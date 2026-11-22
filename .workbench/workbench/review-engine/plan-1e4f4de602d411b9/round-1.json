@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A — Evidence",
+      "problem": "Increment A changes the tracked plan Result but explicitly defers its commit until Increment B. Project policy requires each increment to be one verified, reviewed local commit, so A cannot be completed as specified.",
+      "severity": "major",
+      "suggestion": "Make Increment A end with its own verified, reviewed local commit recording the Result, then make B depend on that commit."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment A, steps 2–3 and Verification",
+      "problem": "The evidence record is incomplete under the project provenance rule: it requires the source URL, retrieval date, and hash, but does not require the tool/version, commit, and conclusion provenance line for the log/code inspection and external retrieval.",
+      "severity": "minor",
+      "suggestion": "Specify a Result provenance entry for each evidence source that includes what was read or run, tool version where applicable, commit, conclusion, and for the external page its URL, retrieval date, and content hash."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is technically aligned with the named population spec, but its Increment A commit/evidence handling conflicts with project policy.",
+  "verdict": "changes_needed"
+}
