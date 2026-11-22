@@ -97,6 +97,43 @@ def _row(conn, ident):
     return dict(zip(names, found)) if found else None
 
 
+def _used_today(conn, day):
+    """`{site: fetches}` of the plan's `day`, from the `fetch:<site>` counters."""
+    return {key[6:]: n for key, n in conn.execute("SELECT key, n FROM counters WHERE day = ? AND substr(key, 1, 6) = 'fetch:'", (day,)).fetchall()}
+
+
+def _takeable(domain, used, refusals, plan):
+    """The rule of a row of `domain` that can be taken now, as far as its site goes (a row that is queued, due and has a site is assumed): the site is a registrable name, is under
+    `per_domain_per_day` for the day and is not stopped for the day. **One place for the rule: `reserve` and `takeable_count` both use it.**"""
+    return _SITE.fullmatch(domain) is not None and used.get(domain, 0) < plan["per_domain_per_day"] and not crawlguard.site_stopped(refusals, domain, plan)
+
+
+def takeable_count(conn, plan, now):
+    """The number of queued rows that `reserve` could take now, one after the other, if the day's fetch, filed and batch ceilings allowed it: queued, with a site, due (`next_try`), at a site that is
+    not stopped for the day, and for each site no more rows than the site may still give today (`per_domain_per_day` less what it has given). Reads and changes nothing."""
+    _plan_numbers(plan, "per_domain_per_day", "domain_refusals")
+    stamp = _stamp(now)
+    day = crawlplan.day_of(now, plan["timezone"])
+    used = _used_today(conn, day)
+    refusals = crawlguard.refusals_today(conn, plan, now)
+    total = 0
+    for domain, rows in conn.execute("SELECT domain, COUNT(*) FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?) GROUP BY domain", (stamp,)).fetchall():
+        if _takeable(domain, used, refusals, plan):
+            total += min(rows, plan["per_domain_per_day"] - used.get(domain, 0))
+    return total
+
+
+def claim_stalled_refill(conn, plan, now):
+    """True the first time it is asked in a day of the plan's `timezone` (and counts it), False after: the refill of a queue whose rows cannot be taken (discovery's `stalled` check) is made once a crawl day."""
+    _plan_numbers(plan, "per_domain_per_day")
+    day = crawlplan.day_of(now, plan["timezone"])
+    with _transaction(conn):
+        if _count(conn, day, "refill_stalled") >= 1:
+            return False
+        _bump(conn, day, "refill_stalled")
+        return True
+
+
 def reserve(conn, plan, now, run, filed):
     """Take the next queued candidate for `run`: `(row, "")`, or `(None, why)` with `why` one of `fetches_per_day`, `filed_total`, `batch`, `nothing_queued`.
 
@@ -120,13 +157,13 @@ def reserve(conn, plan, now, run, filed):
             return None, "filed_total"
         if conn.execute("SELECT COUNT(*) FROM candidates WHERE run_id = ?", (run,)).fetchone()[0] >= plan["batch"]:
             return None, "batch"
-        used = {key[6:]: n for key, n in conn.execute("SELECT key, n FROM counters WHERE day = ? AND substr(key, 1, 6) = 'fetch:'", (day,)).fetchall()}
+        used = _used_today(conn, day)
         refusals = crawlguard.refusals_today(conn, plan, now)
         fetched = {(topic, weight): n for topic, weight, n in conn.execute("SELECT topic, COALESCE(weight, 0), COUNT(*) FROM candidates WHERE tries > 0 GROUP BY topic, COALESCE(weight, 0)")}
         chosen, best = None, None
         cur = conn.execute("SELECT id, domain, topic, COALESCE(weight, 0), added, depth FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?)", (stamp,))
         for ident, domain, topic, weight, added, depth in cur:
-            if not _SITE.fullmatch(domain) or used.get(domain, 0) >= plan["per_domain_per_day"] or crawlguard.site_stopped(refusals, domain, plan):
+            if not _takeable(domain, used, refusals, plan):
                 continue                                                  # (a row that cannot be taken now does not take its topic's turn)
             if isinstance(weight, int) and not isinstance(weight, bool) and weight > 0:
                 key = (0, fractions.Fraction(fetched.get((topic, weight), 0), weight), -weight, str(added), depth, ident)

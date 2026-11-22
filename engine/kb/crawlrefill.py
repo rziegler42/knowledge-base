@@ -1,7 +1,7 @@
 """The `refill` point of a crawl run (`docs/specs/population.md`, "Discovery" and "Bounds against flooding"; the plan `2026-11-16-run-the-steps-of-the-unattended-crawl`, Increment E).
 
 `make_step(fetch=None, sources=None, call=None)` gives the function that a run attaches at its `refill` point (`step` is the one with the shared web client, the real sources and the engine's model call). It asks
-**discovery** (`discover.fill`) to refill the candidate queue, which does nothing unless fewer than the plan's `queue_low` rows are queued, and otherwise adds at most `discover_target` rows within `queued_total`
+**discovery** (`discover.fill`) to refill the candidate queue, which does nothing unless fewer than the plan's `queue_low` rows are queued (or, once a crawl day, fewer than that many can be taken now: a queue of rows at stopped sites is not "enough"), and otherwise adds at most `discover_target` rows within `queued_total`
 and `queued_per_domain`. What the runner gives `fill`:
 
 - `get`: the shared web client (`webclient.get`) under **one policy**: the honest generic user agent, no credential, redirects followed (each hop passes the hook), the types the sources answer in, the Public Suffix List
@@ -25,7 +25,7 @@ import unicodedata
 from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import KbError, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawltopics, discover, models, srcopenalex, textutil, urlhaus, webaddr, webclient
+from . import KbError, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex, textutil, urlhaus, webaddr, webclient
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -225,6 +225,14 @@ def _stamp(now):
     return now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _stalled(conn, plan, now):
+    """Whether a queue that holds `queue_low` rows or more is refilled all the same: when fewer than `queue_low` of its rows can be taken now (stopped sites, sites at their limit of the day, rows
+    that wait for their time) and no refill on that ground has been made in this crawl day. Asking claims the day's refill, so it is asked only when the answer is to be acted on."""
+    if crawlstate.takeable_count(conn, plan, now) >= plan["queue_low"]:
+        return False
+    return crawlstate.claim_stalled_refill(conn, plan, now)
+
+
 def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None):
     plan, log, now = ctx.plan, ctx.log, ctx.clock()
     if ctx.matcher is None:
@@ -351,7 +359,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
     try:
         result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
-                               pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None)
+                               pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now))
     except _Stopped:
         result = {"status": "stopped", "added": 0}
         log.write("discover", "skipped", reason="the stop file is present", now=now)

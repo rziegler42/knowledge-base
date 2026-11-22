@@ -224,9 +224,9 @@ def _picks(plan, topics, topic_part, day):
 
 
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
-         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False):
+         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None):
     """Refill the queue. Returns early with nothing added when the queue holds `queue_low` rows or more that are queued (a `queue_low` of
-    nothing means the queue is never refilled); otherwise adds up to `discover_target` rows, never more, and never past the total cap of
+    nothing means the queue is never refilled), unless `stalled()` says that those rows cannot be taken (a function of no arguments that the caller gives: true once a day when fewer than `queue_low` rows can be taken now, see `crawlstate.takeable_count`); otherwise adds up to `discover_target` rows, never more, and never past the total cap of
     the queue (which ends the refill; a registrable domain at its own cap only leaves that row): `1 - wander_share` of them from queries made from the topics (the
     topics' picks for the day, one query a pick, asked of each source that is on in the order OpenAlex, arXiv, Wikipedia), and `wander_share`
     from the citation links of kept works (at most `wander_part // wander_per_work` kept works, never one twice). A source that refuses
@@ -273,7 +273,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
 
     result = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {}, "walked": 0}
     queued = crawlqueue.counts(conn)["queued"]
-    if queued >= plan["queue_low"]:
+    if queued >= plan["queue_low"] and not (plan["queue_low"] > 0 and stalled is not None and stalled()):   # (`_parts` below keeps the real count of queued rows: the room is under `queued_total`)
         note("discover", "skipped", reason="the queue holds enough")
         return result
     topic_part, wander_part = _parts(plan, queued)

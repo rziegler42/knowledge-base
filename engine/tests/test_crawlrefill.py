@@ -1,6 +1,6 @@
 """The `refill` point of a crawl run (`kb/crawlrefill.py`, Increment E of the plan `2026-11-16-run-the-steps-of-the-unattended-crawl`).
 
-The step asks discovery (`discover.fill`) to refill the candidate queue when fewer than `queue_low` rows are queued. The rules of discovery itself (the order of the sources, the caps, the shares, the pacing of each source) are
+The step asks discovery (`discover.fill`) to refill the candidate queue when fewer than `queue_low` rows are queued, or, once a crawl day, when fewer than that many can be taken now. The rules of discovery itself (the order of the sources, the caps, the shares, the pacing of each source) are
 `discover`'s and are tested there; these tests show what the runner gives it and does with it: the shared web client under one policy, the matcher as `is_blocked`, the owner's `crawl-query` model through its configured
 entry only, a query cache kept between runs at mode 600, and a log that says what happened with hosts and counts and with no address, query or page text, and cannot be flooded. Every test uses a temporary queue, fake
 sources, a fake downloader and a fake model; none makes a request.
@@ -19,7 +19,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_crawllists import Fetch
 from engine.tests.test_discover import Source, candidate, rows_for
 
-from kb import KbError, crawllog, crawlplan, crawlqueue, crawlrefill, crawlrun, srclangsearch, srcopenalex, webclient, weblists
+from kb import KbError, crawllog, crawlplan, crawlqueue, crawlrefill, crawlrun, crawlstate, srclangsearch, srcopenalex, webclient, weblists
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -118,6 +118,30 @@ class Filling(Case):
         line = [l for l in self.lines() if l["step"] == "discover"][0]
         self.assertEqual(line["outcome"], "skipped")
         self.assertEqual(ctx.refill_report["added"], 0)
+
+    def stall_the_queue(self, n=6):
+        self.plan.update(timezone="UTC", domain_refusals=1)
+        self.fill_queue(n)
+        for i in range(n):
+            crawlstate.note_refusal(self.conn, self.plan, self.now, f"h{i}.example")           # every queued site is stopped for the day
+
+    def test_a_queue_whose_rows_are_all_at_stopped_sites_is_refilled_once_a_day(self):
+        self.stall_the_queue()
+        ctx = self.step()
+        self.assertGreater(ctx.refill_report["added"], 0)                      # six rows are queued, none can be taken: the queue is not "enough"
+        self.assertTrue(self.sources["openalex"].searches)
+        searched = len(self.sources["openalex"].searches)
+        ctx = self.step()                                                      # the same day: not again, whatever the queue holds
+        self.assertEqual(len(self.sources["openalex"].searches), searched)
+        self.assertEqual([l["reason"] for l in self.lines() if l["step"] == "discover" and l["outcome"] == "skipped"], ["the queue holds enough"])
+
+    def test_a_queue_with_enough_rows_that_can_be_taken_is_not_refilled(self):
+        self.plan.update(timezone="UTC", domain_refusals=1)
+        self.fill_queue(6)
+        crawlstate.note_refusal(self.conn, self.plan, self.now, "h0.example")        # one site stopped: five rows can still be taken, the mark is five
+        ctx = self.step()
+        self.assertEqual(ctx.refill_report["added"], 0)
+        self.assertEqual([s.searches for s in self.sources.values()], [[], [], [], []])
 
     def test_a_queue_below_the_mark_is_filled_with_rows_from_the_topics_within_the_target(self):
         self.step()

@@ -980,6 +980,15 @@ class Hardening(Case):
         self.assertIn("at least 20 seconds between requests to one site and one address", line)
         self.assertIn("at least 90 seconds between requests to arXiv (arxiv.org and its API host)", line)
 
+    def test_the_summary_says_when_discovery_refills_the_queue_including_the_refill_for_a_stalled_queue(self):
+        self.set_plan(PLAN_TEXT + "[limits]\nqueue_low = 80\ndiscover_target = 120\n")
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Refill:"))
+        self.assertIn("fewer than 80 rows are queued", line)
+        self.assertIn("once a day when fewer than 80 rows can be taken now", line)
+        self.assertIn("a site stopped for the day does not count", line)
+        self.assertIn("up to 120 rows", line)
+
     def test_the_summary_says_that_no_pdf_is_taken_by_default_and_what_limits_apply_when_the_plan_sets_them(self):
         self.set_plan()
         text, _ = self.approve()

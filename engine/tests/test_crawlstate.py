@@ -252,6 +252,70 @@ class Reserve(Case):
         self.assertEqual(self.row(bad)["tries"], 0)
         self.assertEqual(self.reserve(now=NOW + datetime.timedelta(days=1))[0]["id"], bad)
 
+    def test_the_takeable_rows_are_the_queued_rows_that_reserve_would_take_one_after_the_other(self):
+        self.plan = plan(domain_refusals=2, per_domain_per_day=2)
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', 'refusal:bad.example', 2)")
+        for i in range(5):
+            self.add(f"bad{i}", domain="bad.example")                       # a site stopped for the day: queued, not takeable
+        for i in range(4):
+            self.add(f"cap{i}", domain="cap.example")                       # a site that may give two a day
+        self.add("waits", domain="wait.example", next_try="2026-11-16T18:00:00Z")   # not due yet
+        self.add("nosite", domain=None)                                     # a row with no site cannot be paced
+        self.add("good", domain="good.example")
+        self.add("fetching", domain="good2.example", status="fetching")
+        taken = crawlstate.takeable_count(self.conn, self.plan, NOW)
+        self.assertEqual(taken, 3)                                          # two at the capped site (its day's limit), one at good.example
+        got = 0
+        while self.reserve()[0] is not None:
+            got += 1
+        self.assertEqual(got, taken)                                        # the count is what reserve then takes
+        self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW), 0)
+
+    def test_a_site_at_its_limit_of_the_day_is_not_takeable_and_is_again_the_next_day(self):
+        self.plan = plan(per_domain_per_day=1)
+        self.add("a1")
+        self.add("a2")
+        self.assertEqual(self.reserve()[0]["domain"], "a.example")
+        self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW), 0)
+        self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW + datetime.timedelta(days=1)), 1)
+
+    def test_the_takeable_count_changes_nothing(self):
+        self.plan = plan(domain_refusals=1)
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', 'refusal:bad.example', 1)")
+        self.add("x", domain="bad.example")
+        self.add("y")
+        before = self.table()
+        crawlstate.takeable_count(self.conn, self.plan, NOW)
+        self.assertEqual(self.table(), before)
+
+    def test_the_takeable_count_refuses_a_plan_and_a_time_it_cannot_read(self):
+        for bad in ({"per_domain_per_day": True}, {"per_domain_per_day": 0}, {"domain_refusals": "3"}):
+            with self.subTest(bad), self.assertRaises(KbError):
+                crawlstate.takeable_count(self.conn, dict(self.plan, **bad), NOW)
+        with self.assertRaises(KbError):
+            crawlstate.takeable_count(self.conn, self.plan, datetime.datetime(2026, 11, 16, 12, 0))   # no time zone
+
+    def test_a_refill_for_a_stalled_queue_is_claimed_once_a_day_of_the_plans_zone(self):
+        self.assertTrue(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW))
+        self.assertFalse(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW))
+        self.assertFalse(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW + datetime.timedelta(hours=11)))
+        self.assertTrue(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW + datetime.timedelta(hours=12)))   # 2026-11-17 00:00Z, the next day in UTC
+
+    def test_the_claim_follows_the_crawl_day_of_a_zone_that_is_not_utc_and_not_the_utc_date(self):
+        zone = plan(timezone="America/New_York")                           # UTC-5 in November: the day ends at 05:00Z
+        self.assertTrue(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 3, 0, tzinfo=UTC)))     # 22:00 on the 16th
+        self.assertFalse(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 4, 30, tzinfo=UTC)))   # 23:30, the 17th in UTC and the 16th there
+        self.assertTrue(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 5, 30, tzinfo=UTC)))    # 00:30 on the 17th
+        self.assertFalse(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 20, 0, tzinfo=UTC)))
+
+    def test_the_claim_refuses_a_plan_it_cannot_read_and_writes_one_counter(self):
+        with self.assertRaises(KbError):
+            crawlstate.claim_stalled_refill(self.conn, dict(self.plan, timezone="Nowhere/Land"), NOW)
+        with self.assertRaises(KbError):
+            crawlstate.claim_stalled_refill(self.conn, self.plan, datetime.datetime(2026, 11, 16, 12, 0))
+        crawlstate.claim_stalled_refill(self.conn, self.plan, NOW)
+        self.assertEqual(self.counters(), {("2026-11-16", "refill_stalled"): 1})
+
     def test_the_batch_limits_the_rows_one_run_takes_and_another_run_takes_its_own(self):
         self.plan = plan(batch=2)
         for name in "abcde":

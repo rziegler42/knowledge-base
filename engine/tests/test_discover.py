@@ -424,6 +424,36 @@ class FillTest(Case):
         self.assertEqual(self.log.of("discover", "skipped")[0]["reason"], "the queue holds enough")
         self.assertGreater(self.fill({"queue_low": 6}, sources=self.sources())["added"], 0)
 
+    def seed(self, n):
+        for i in range(n):
+            crawlqueue.enqueue(self.conn, candidate(f"https://seed{i}.example.org/x"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)
+
+    def test_a_queue_at_the_mark_is_refilled_when_the_stalled_check_says_so_and_not_when_it_says_no(self):
+        self.seed(5)
+        asked = []
+        sources = self.sources()
+        got = self.fill({"queue_low": 5}, sources=sources, stalled=lambda: asked.append("no") or False)
+        self.assertEqual((got["added"], asked), (0, ["no"]))
+        self.assertEqual([s.searches for s in sources.values()], [[], [], []])
+        self.assertEqual(self.log.of("discover", "skipped")[0]["reason"], "the queue holds enough")
+        got = self.fill({"queue_low": 5}, sources=self.sources(), stalled=lambda: asked.append("yes") or True)
+        self.assertGreater(got["added"], 0)
+        self.assertEqual(asked, ["no", "yes"])
+
+    def test_the_stalled_check_is_not_asked_when_the_queue_is_below_the_mark_or_the_mark_is_nothing(self):
+        asked = []
+        self.seed(3)
+        self.assertGreater(self.fill({"queue_low": 5}, stalled=lambda: asked.append(1) or True)["added"], 0)    # below the mark: filled as before
+        self.assertEqual(asked, [])
+        self.assertEqual(self.fill({"queue_low": 0}, stalled=lambda: asked.append(2) or True)["added"], 0)      # a mark of nothing: never refilled
+        self.assertEqual(asked, [])
+
+    def test_a_refill_for_a_stalled_queue_still_stays_within_the_real_total_of_the_queue(self):
+        self.seed(5)
+        got = self.fill({"queue_low": 5, "discover_target": 40, "queued_total": 8, "wander_share": 0.0}, stalled=lambda: True)
+        self.assertGreater(got["added"], 0)
+        self.assertLessEqual(got["added"], 3)                                # 8 in all, 5 queued: the room is the real count and not the takeable one
+
     def test_a_queue_below_the_mark_is_filled_with_rows_that_have_the_topic_and_its_weight(self):
         got = self.fill({"queue_low": 100, "discover_target": 40, "wander_share": 0.0})
         self.assertGreater(got["added"], 0)
