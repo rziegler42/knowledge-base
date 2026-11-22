@@ -20,6 +20,8 @@ time back at a deadline**, so that the next run starts on time. What this step g
   refusal of the lock ends the part with the reason `locked` and no model call, and the run that was planned stays for a later window.
 - **A book that fails is not tried again in the same window.** `themerun.run` already tries it twice; a later batch leaves it out. Three books in a row that fail for a
   reason that is not a refused answer end the window, as they end `themes-run`.
+- **A book whose prompt overflows the model's window is set aside, not failed.** `themerun` fails it for good at the first try and notes it (`themeoverflow`); the window writes a `skipped` line with the reason `overflow`, asks no
+  model entry, does not count it among the three that end the window, and no later window plans it until its version, the model, the prompt or the piece size changes.
 - **A model that does not answer is not the book's fault.** After a run with a failed try the two model entries of the themes (`theme`, `theme-check`) are asked one
   short call each, in that order, the first that does not answer ends the asking, and its own down clock (`crawlguard.record_entry`) runs; once it has been down for
   `model_down_minutes` the breaker trips (`model_down`) and the run ends.
@@ -126,7 +128,7 @@ def _answers(ctx, probe, answered, tasks=TASKS):
 
 
 def _book_lines(ctx, report):
-    """One `themes` line for each book of the report that was made (`ok`), failed a try (`failed`) or was dropped by the run (`skipped`, with its fixed reason). Returns the
+    """One `themes` line for each book of the report that was made (`ok`), failed a try (`failed`) or was dropped by the run or set aside because its prompt overflowed the model's window (`skipped`, with its fixed reason). Returns the
     number made, the books that failed and the books that were dropped (neither is to be planned again in this window)."""
     made, failed, dropped = 0, set(), set()
     for item in report["items"]:
@@ -134,6 +136,9 @@ def _book_lines(ctx, report):
             made += 1
             stats = item["stats"] or {}
             ctx.log.write("themes", "ok", book=item["book_id"], n=stats.get("calls"), seconds=stats.get("seconds"), now=ctx.clock())
+        elif item["status"] == "failed" and item["reason"] == "overflow":
+            dropped.add(item["book_id"])      # set aside, not failed: its prompt does not fit the window of the model, which says nothing about the model, so no entry is asked and the book is not planned again
+            ctx.log.write("themes", "skipped", book=item["book_id"], reason="overflow", now=ctx.clock())
         elif item["status"] == "failed" or (item["status"] == "waiting" and item["attempts"] > 0):
             failed.add(item["book_id"])
             ctx.log.write("themes", "failed", book=item["book_id"], reason=item["reason"] or None, now=ctx.clock())

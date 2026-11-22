@@ -462,6 +462,8 @@ def _check(code, out, err):
     if type(doc.get("ok")) is not bool or doc.get("vendor") != VENDOR:
         raise KbError("the bridge's reply does not have the shape of contract version 2")
     if not doc["ok"]:
+        if doc.get("error") == OVERFLOW_ERROR and doc.get("detail") == OVERFLOW_DETAIL:   # the fixed words of the bridge, compared whole: nothing of the reply is kept
+            raise ContextOverflow("the bridge could not answer: " + OVERFLOW_ERROR + ": " + OVERFLOW_DETAIL)
         raise KbError("the bridge could not answer: " + _why_failed(doc))
     if code:
         raise KbError(f"the bridge reported success but exited with {code}")
@@ -824,6 +826,13 @@ def _check_answer(text, shape):
         else:
             values[field] = _value(field, doc[field], spec)
     return values
+
+
+OVERFLOW_ERROR, OVERFLOW_DETAIL = "vendor_error", "context_overflow"   # what the bridge says when a prompt does not fit the window of the model
+
+
+class ContextOverflow(KbError):
+    """The bridge could not answer because the prompt does not fit the window of the model (`vendor_error: context_overflow`). The same prompt overflows again, so a caller does not try it again. It holds no text of the reply."""
 
 
 class AnswerRefused(KbError):

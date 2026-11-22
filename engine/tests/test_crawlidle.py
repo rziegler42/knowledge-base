@@ -477,6 +477,24 @@ class FailureTest(IdleCase):
         self.assertEqual(len(self.run_records()), 1)                      # no second plan took the failed book again
         self.assertEqual(self.ended()["reason"], "nothing to do")
 
+    def test_a_book_that_overflows_the_window_has_a_skipped_line_with_its_reason_asks_no_model_entry_and_is_not_planned_again(self):
+        self.books(2)
+        bad, good = sorted(self.store.list_books())
+        self.idle([models.ContextOverflow("the bridge could not answer: vendor_error: context_overflow")] + GOOD)
+        self.assertEqual([(x["book"], x["outcome"], x.get("reason")) for x in self.lines("themes")], [(bad, "skipped", "overflow"), (good, "ok", None)])
+        self.assertEqual(self.probes, [])                                   # an overflow says nothing about the model: no entry is asked
+        self.assertEqual(self.ended()["reason"], "nothing to do")
+        self.idle([])                                                       # a later window: neither book is planned, no call is made
+        self.assertEqual(len(self.fake.calls), 0)
+        self.assertEqual([x["reason"] for x in self.lines("idle")], ["nothing to do", "nothing to do"])
+        self.assertEqual(len(self.lines("themes")), 2)                      # and no line of a book was added
+
+    def test_books_that_overflow_do_not_end_the_window_and_the_others_are_made(self):
+        self.books(5)
+        self.idle([models.ContextOverflow("x")] * 3 + self.distinct(2))
+        self.assertEqual([x["outcome"] for x in self.lines("themes")], ["skipped"] * 3 + ["ok"] * 2)
+        self.assertEqual(self.ended()["reason"], "nothing to do")
+
     def test_three_books_in_a_row_that_fail_end_the_window_and_the_model_entries_are_asked_once_each(self):
         self.books(4)
         self.idle([ValueError("x")] * 3)

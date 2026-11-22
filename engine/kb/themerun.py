@@ -20,12 +20,12 @@ import secrets
 import time
 from collections import Counter
 
-from . import KbError, card, cardstate, convert, ids, models, textutil, theme, themecheck, themeextract, themejournal
+from . import KbError, card, cardstate, convert, ids, models, textutil, theme, themecheck, themeextract, themejournal, themeoverflow
 
 FORMAT = 1
 RECORD = "theme-run.json"
 KIND = "themes"
-REASONS = ("inactive", "no_card", "no_conversion", "too_long", "already_made")
+REASONS = ("inactive", "no_card", "no_conversion", "too_long", "already_made", "set_aside")
 STATUSES = ("waiting", "done", "failed", "dropped")
 SECONDS_PER_PIECE = (9, 14)       # the time of a piece, with the check of its themes, in the trials (9.5 and 10.6 seconds on PDFs, up to 14 on web pages)
 CHECKS_PER_PIECE = (2.0, 2.5)     # the calls to the check for each piece in the trials (2.05 and 2.5)
@@ -35,6 +35,7 @@ STOP_AFTER = 3                    # books in a row that fail for a reason that i
 STOPPED = "stopped at the caller's request: the books not finished stay waiting and keep the pieces they have answered"
 # What an item says of why it did not finish: a fixed kind, never a title or a piece of a reply or of an error message.
 REASON_KINDS = {"refused": "an answer of a model was refused and kept aside", "failed": "a call or a step failed",
+                "overflow": "a prompt did not fit the window of the model, and will not fit again: the book is set aside (themeoverflow)",
                 "no_longer_active": "the book is no longer active or has another current version",
                 "conversion_changed": "the conversion in use changed since the plan"}
 _UNEXPECTED = re.compile(r"an unexpected error \([A-Za-z_][A-Za-z0-9_]{0,59}\)")
@@ -156,7 +157,7 @@ def _run_names(index_root):
             os.close(fd)
     finally:
         os.close(root_fd)
-    return sorted((n for n in names if cardstate._RUN.fullmatch(n) and n not in (themejournal.RUN, themejournal.RUN_CHECKS)), reverse=True)   # the folders of the journals hold no run
+    return sorted((n for n in names if cardstate._RUN.fullmatch(n) and n not in (themejournal.RUN, themejournal.RUN_CHECKS, themeoverflow.RUN)), reverse=True)   # the folders of the journals hold no run
 
 
 def _earlier_records(index_root):
@@ -227,6 +228,8 @@ def _assess(store, book_id, extraction, again, records):
         matches, number = _made_with(store, book_id, version_id, extraction, records)
         if matches:
             return "skip", "already_made", version_id, number
+        if themeoverflow.held(store.cfg["index_root"], book_id, version_id, extraction, themeextract.PIECE_BYTES):
+            return "skip", "set_aside", version_id         # its prompt overflowed the window of the model, and the model, the prompt and the piece size are the same: not tried again
     return "make", version_id, pieces, loaded[0]
 
 
@@ -373,7 +376,7 @@ def _kept(index_root, item):
 
 def _serve(store, cfg, rec, item, frequencies, launcher, root, stop=None):
     """Make, check and file the themes of one book, and say what became of it in the item. Returns "done", "dropped", "refused", "failed",
-    "unexpected" or "cut" (the `stop` was true before a model call: the item is left as it was, no try is charged and the journal keeps the
+    "overflow" (the prompt did not fit the window of the model: the item is failed for good and the book is noted, see `themeoverflow`), "unexpected" or "cut" (the `stop` was true before a model call: the item is left as it was, no try is charged and the journal keeps the
     pieces answered). A reason is a fixed kind (`REASON_KINDS`) or the name of the kind of an unexpected error, never a message."""
     def fail(kind, reason):
         item["attempts"] += 1
@@ -411,6 +414,14 @@ def _serve(store, cfg, rec, item, frequencies, launcher, root, stop=None):
         return "cut"
     except themeextract.ThemeRefused:
         return fail("refused", "refused")
+    except models.ContextOverflow:
+        item["attempts"] += 1                                  # final at the first try: the same prompt overflows again, and the run's count of failures in a row is neither added to nor ended by it
+        item["reason"], item["status"] = "overflow", "failed"
+        try:
+            themeoverflow.write(index_root, book_id, version_id, rec["extraction"], themeextract.PIECE_BYTES)
+        except KbError:
+            pass                                               # without the note the book is planned again by a later run, which is what happened before the note
+        return "overflow"
     except KbError:
         return fail("failed", "failed")
     except Exception as e:   # whatever one book's data does to the program, the other books go on; only the kind of error is shown
@@ -440,7 +451,7 @@ def run(store, cfg, run_id, launcher=None, root=None, stop=None):
     of it is saved in the record. A book that fails does not end the run; the books that failed are tried once more after the last (RETRIES);
     STOP_AFTER books in a row that fail for a reason that is not a refused answer stop it (a server that is down would fail every book), and
     the books not yet tried stay waiting. A book that is no longer active, or whose conversion changed since the plan, is dropped and
-    reported. A run that is stopped at any point and run again repeats no finished book. One window is accepted: a book whose generation was
+    reported. A book whose call overflows the window of the model (`models.ContextOverflow`) fails for good at once, is noted (`themeoverflow`), and neither adds to nor ends that count. A run that is stopped at any point and run again repeats no finished book. One window is accepted: a book whose generation was
     filed and whose record was not yet saved when the program was killed is made again, as a new generation (the newest valid generation is the
     one a reader gets, so the extra one is harmless, and at most one book is made twice). Returns the report; the models and prompt versions
     must be those of the plan. With a `stop` (a function that says true when the caller wants no more work) it is looked at before each book

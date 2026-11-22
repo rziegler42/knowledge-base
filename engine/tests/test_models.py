@@ -689,6 +689,26 @@ class JobTest(Base):
             models.run_job(cfg, "local", "q", job(), launcher=self.launcher, root=self.root)
         self.assertNotIsInstance(cm.exception, models.AnswerRefused)
 
+    def test_a_context_overflow_of_the_bridge_is_a_typed_error_that_keeps_no_text_of_the_reply(self):
+        stdout = json.dumps({"contract": 2, "ok": False, "vendor": "ollama", "error": "vendor_error", "detail": "context_overflow", "note": "secret-title-xyz"})
+        self.plan(stdout=stdout, exit=1)
+        with self.assertRaises(models.ContextOverflow) as cm:
+            models.run_job(config(), "local", "q", job(), launcher=self.launcher, root=self.root)
+        self.assertIsInstance(cm.exception, KbError)
+        self.assertNotIsInstance(cm.exception, models.AnswerRefused)
+        self.assertEqual(str(cm.exception), "the bridge could not answer: vendor_error: context_overflow")
+        self.assertNotIn("secret-title-xyz", str(cm.exception))
+
+    def test_only_the_fixed_reason_of_the_bridge_is_a_context_overflow(self):
+        cases = {"another detail": {"error": "vendor_error", "detail": "timeout"}, "the words as the error": {"error": "context_overflow"},
+                 "the words as the detail of another error": {"error": "unreachable", "detail": "context_overflow"},
+                 "the words with more": {"error": "vendor_error", "detail": "context_overflow_soon"}}
+        for label, fields in cases.items():
+            self.plan(stdout=json.dumps({"contract": 2, "ok": False, "vendor": "ollama", **fields}), exit=1)
+            with self.subTest(label), self.assertRaises(KbError) as cm:
+                models.run_job(config(), "local", "q", job(), launcher=self.launcher, root=self.root)
+            self.assertNotIsInstance(cm.exception, models.ContextOverflow)
+
     def test_a_good_answer_raises_nothing(self):
         self.assertIs(self.run_job()["untrusted"], True)
 

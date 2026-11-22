@@ -1374,6 +1374,12 @@ class IdleWindowTest(StateBase):
         self.assertEqual(json.loads(json.dumps(got)), got)
         self.assertLessEqual(got["last"]["seconds"], cs.MAX_NUMBER)
 
+    def test_a_theme_that_was_set_aside_for_overflowing_the_window_is_not_a_failed_theme(self):
+        self.put_log("2026-11-16", dict(ts="2026-11-16T05:00:00Z", run="r1", step="themes", outcome="skipped", reason="overflow", book="01M6SR0ZCZ1P0XFDV3KMEHG1PT"),
+                     dict(ts="2026-11-16T05:00:01Z", run="r1", step="themes", outcome="failed", reason="failed", book="01M73EX71EM1N3KJC5A05JMX2M"),
+                     dict(ts="2026-11-16T05:00:02Z", run="r1", step="idle", outcome="ok", reason="nothing to do", n=0, seconds=5))
+        self.assertEqual(cs.idle_counts(self.tmp, self.DAY, "UTC")["themes_failed"], 1)
+
     def test_the_windows_of_the_day_are_counted_with_their_seconds_books_and_reasons(self):
         self.put_log("2026-11-16", *self.window_lines())
         got = cs.idle_counts(self.tmp, self.DAY, "UTC")

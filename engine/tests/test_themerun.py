@@ -12,7 +12,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_themecheck import config
 from engine.tests.test_themeextract import Fake, JournalFake, VersionCase, reply, row, uneven, values
 
-from kb import KbError, card, cardstate, models, theme, themecheck, themeextract, themejournal, themerun
+from kb import KbError, card, cardstate, models, theme, themecheck, themeextract, themejournal, themeoverflow, themerun
 from kb import __main__ as kbmain
 from kb import config as kbconfig
 
@@ -1049,6 +1049,102 @@ class JournalRunTest(RunCase):
         version = self.store.read_book(ids[0])["current_version"]
         os.chmod(os.path.join(self.index_root(), cardstate.FOLDER, themejournal.RUN, f"{ids[0]}-{version}.json"), 0o644)
         self.assertEqual(themerun.status(self.store, run)["items"][0]["kept"], 0)
+
+
+class OverflowTest(RunCase):
+    """A book whose call is answered with `context_overflow` cannot be helped by trying again: it fails for good at the first try, with a fixed kind, and is noted so that a later plan leaves it out."""
+
+    def overflow(self):
+        return models.ContextOverflow("the bridge could not answer: vendor_error: context_overflow")
+
+    def overflowed(self):
+        """One book that overflowed in a run: `(book, version)`."""
+        run, ids = self.planned(1)
+        self.run_with(run, [self.overflow()])
+        return ids[0], self.store.read_book(ids[0])["current_version"]
+
+    def test_an_overflow_fails_the_book_for_good_at_the_first_try_and_the_others_go_on(self):
+        run, ids = self.planned(2)
+        report = self.run_with(run, [self.overflow(), *GOOD])
+        self.assertEqual((report["counts"], report["passes"], report["stopped"]), ({"waiting": 0, "done": 1, "failed": 1, "dropped": 0}, 1, None))
+        first = self.items(run)[ids[0]]
+        self.assertEqual((first["status"], first["attempts"], first["reason"], first["generation"]), ("failed", 1, "overflow", None))
+        self.assertEqual(len(self.fake.calls), 3)                          # the overflowing call, and the two calls of the second book: the first book is not asked again
+        self.assertNotIn("context_overflow", self.raw(run) + json.dumps(report))
+
+    def test_the_book_is_noted_with_the_extraction_and_the_piece_size_of_the_run(self):
+        book, version = self.overflowed()
+        run = themerun._run_names(self.index_root())[0]
+        extraction = themerun.read_record(self.index_root(), run)["extraction"]
+        self.assertEqual(themeoverflow.read(self.index_root(), book, version), {"model": extraction["model"], "prompt_version": extraction["prompt_version"], "piece_bytes": themeextract.PIECE_BYTES})
+
+    def test_a_note_that_cannot_be_written_does_not_change_what_the_book_is_in_the_run(self):
+        run, ids = self.planned(1)
+        with unittest.mock.patch.object(themeoverflow, "write", side_effect=KbError("no room")):
+            report = self.run_with(run, [self.overflow()])
+        self.assertEqual((report["counts"]["failed"], self.items(run)[ids[0]]["reason"]), (1, "overflow"))
+
+    def test_three_overflows_in_a_row_do_not_stop_the_run(self):
+        run, ids = self.planned(4)
+        report = self.run_with(run, [self.overflow(), self.overflow(), self.overflow(), *GOOD])
+        self.assertIsNone(report["stopped"])
+        self.assertEqual((report["counts"]["failed"], report["counts"]["done"]), (3, 1))
+
+    def test_an_overflow_between_failures_neither_adds_to_the_count_nor_ends_it(self):
+        run, ids = self.planned(5)
+        with unittest.mock.patch.object(themerun, "RETRIES", 0):
+            report = self.run_with(run, [KbError("x"), self.overflow(), KbError("x"), KbError("x"), *GOOD])
+        self.assertIn("3 books in a row", report["stopped"])               # the three failures of the other kind: the overflow was neither one of them nor between them
+        self.assertEqual(len(self.fake.calls), 4)
+
+    def test_a_failure_of_another_kind_is_tried_again_and_leaves_no_note(self):
+        run, ids = self.planned(2)
+        report = self.run_with(run, [KbError("x"), *GOOD, *GOOD])
+        self.assertEqual((report["counts"]["done"], report["passes"]), (2, 2))
+        self.assertIsNone(themeoverflow.read(self.index_root(), ids[0], self.store.read_book(ids[0])["current_version"]))
+
+    def test_the_folder_of_the_notes_is_not_a_run(self):
+        self.overflowed()
+        self.assertNotIn(themeoverflow.RUN, themerun._run_names(self.index_root()))
+
+
+class SetAsideTest(RunCase):
+    overflow, overflowed = OverflowTest.overflow, OverflowTest.overflowed
+
+    def test_a_book_that_overflowed_is_left_out_of_the_next_plan_with_the_reason_set_aside(self):
+        book, _ = self.overflowed()
+        got = self.plan()
+        self.assertEqual((got["books"], self.skipped(got, "set_aside"), got["skipped"]["set_aside"]), (0, [book], 1))
+
+    def test_again_plans_it_and_a_book_that_was_not_noted_is_not_left_out(self):
+        book, _ = self.overflowed()
+        self.assertEqual(self.plan(again=True)["books"], 1)
+        other = self.converted_book()[0]
+        got = self.plan()
+        self.assertEqual((got["books"], self.skipped(got, "set_aside")), (1, [book]))
+        self.assertEqual([b["book_id"] for b in got["to_make"]], [other])
+
+    def test_a_note_for_another_model_prompt_or_piece_size_does_not_hold_the_book(self):
+        book, version = self.overflowed()
+        held = themeoverflow.read(self.index_root(), book, version)
+        for label, extraction, size in (("model", {"model": "other:1b", "prompt_version": held["prompt_version"]}, held["piece_bytes"]),
+                                        ("prompt", {"model": held["model"], "prompt_version": "v99"}, held["piece_bytes"]),
+                                        ("piece size", {"model": held["model"], "prompt_version": held["prompt_version"]}, held["piece_bytes"] + 1)):
+            themeoverflow.write(self.index_root(), book, version, extraction, size)
+            with self.subTest(label):
+                got = self.plan()
+                self.assertEqual((got["books"], got["skipped"]["set_aside"]), (1, 0))
+
+    def test_a_deleted_note_or_a_note_that_cannot_be_read_does_not_hold_the_book(self):
+        book, version = self.overflowed()
+        themeoverflow.remove(self.index_root(), book, version)
+        self.assertEqual(self.plan()["books"], 1)
+        folder = os.path.join(self.index_root(), cardstate.FOLDER, themeoverflow.RUN)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        with open(os.path.join(folder, f"{book}-{version}.json"), "w") as f:
+            f.write("not json")
+        os.chmod(os.path.join(folder, f"{book}-{version}.json"), 0o600)
+        self.assertEqual(self.plan()["books"], 1)
 
 
 class StatusTest(RunCase):
