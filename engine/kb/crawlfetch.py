@@ -8,7 +8,7 @@ Which of the spec's rules the policy has already, and which this module gives it
 - Already in the shared client (`webclient`, built and tested in the plan before this one), and only used here: the public-address check at connect (a private, loopback, link-local or metadata address is refused
   at the first hop and at every redirect hop, and the address that was checked is the one dialled), ports 80 and 443 only, no credential in an address, no encoded response, a bound on size and time, a response with
   no `Content-Type` or one that disagrees with a sniff of its first bytes refused, one request at a time to a registrable domain and to an address, and an irregular gap.
-- Given here: the plan's user agent (`browser`: a common browser's string, or `generic`: the client's honest one), the plan's `min_gap_s` and `jitter`, the plan's `fetch_timeout_s` as the whole time of one
+- Given here: the plan's user agent (`browser`: a common browser's string, or `generic`: the client's honest one), the plan's `min_gap_s` and `jitter` (and `min_gap_arxiv_s` for arXiv, with the same `jitter`: `Policy.site_gaps`), the plan's `fetch_timeout_s` as the whole time of one
   hop, the page types only (`text/html`, `application/xhtml+xml`), at most 5 redirects, the stored Public Suffix List (a run says loudly when it has none), and the **address hook** of the `lists` step
   (`crawllists.address_hook`) at every hop: the stop file first, then the matcher (the owner's blacklist, the public lists, the URL lists, the pinned hosts and the allow file, under the separate rules of
   `weblists`). No change to `webclient.py` was needed: the stop file between the hops of one fetch is the hook.
@@ -100,6 +100,7 @@ def build(plan, matcher, suffixes, index_root, *, pacer=None, log=None, warn=Non
     if agent is None:
         raise _refuse("user_agent is browser or generic")
     gap, jitter = _number(plan, "min_gap_s"), _number(plan, "jitter")
+    arxiv_gap = _number(plan, "min_gap_arxiv_s") if "min_gap_arxiv_s" in plan else gap     # a plan made by hand without the key paces arXiv as every site
     total = plan.get("fetch_timeout_s")
     if type(total) is not int or total < 1:
         raise _refuse("fetch_timeout_s is a whole number of seconds, at least 1")
@@ -111,7 +112,8 @@ def build(plan, matcher, suffixes, index_root, *, pacer=None, log=None, warn=Non
             log.write("list_update", "failed", reason=log.safe(text), now=now)
         suffixes = None
     policy = webclient.Policy(user_agent=agent, gap=gap, jitter=jitter, max_redirects=capture_url.MAX_REDIRECTS, follow_redirects=True, types=capture_url.PAGE_TYPES,
-                              check=crawllists.address_hook(index_root, matcher), allow_private=False, suffixes=suffixes, pacer=pacer)
+                              check=crawllists.address_hook(index_root, matcher), allow_private=False, suffixes=suffixes, pacer=pacer,
+                              site_gaps={"arxiv.org": (arxiv_gap, jitter)})                 # arXiv's API host and its PDF host are one site (`arxiv.org`) to the pacer
     if pdf_bytes:
         policy.types = capture_url.PAGE_TYPES + ("application/pdf",)
     return FetchPolicy(policy, max(PAGE_MAX_BYTES, pdf_bytes) if pdf_bytes else PAGE_MAX_BYTES, min(capture_url.TIMEOUT, total), total, pdf_bytes)

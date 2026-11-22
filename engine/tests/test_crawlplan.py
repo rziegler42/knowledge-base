@@ -58,13 +58,17 @@ class Files(unittest.TestCase):
 
 
 class Defaults(Files):
+    def test_the_default_of_the_gap_of_arxiv_in_a_dictionary_of_defaults_is_the_default_of_min_gap_s(self):
+        plan = crawlplan.defaults()
+        self.assertEqual(plan["min_gap_arxiv_s"], plan["min_gap_s"])
+
     def test_an_empty_file_is_a_plan_with_every_default_of_the_spec(self):
         plan = self.read("")
         home = os.path.expanduser("~/.config/knowledge-base/")
         expected = {
             "fetches_per_day": 20, "filed_total": 200, "per_domain_per_day": 3, "batch": 8, "cards_per_day": 30, "queue_low": 100, "discover_target": 200, "queries_per_topic": 3,
             "queued_total": 20000, "queued_per_domain": 50, "retries": 3, "fetch_timeout_s": 60, "timezone": "local",
-            "min_gap_s": 8, "jitter": 0.5, "user_agent": "browser",
+            "min_gap_s": 8, "min_gap_arxiv_s": 8, "jitter": 0.5, "user_agent": "browser",
             "bulk_floor_gb": 50, "index_floor_gb": 10,
             "consecutive_failures": 8, "failure_share": 0.5, "window": 20, "model_down_minutes": 30, "domain_refusals": 3,
             "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True, "web_search": False, "web_search_engine": "duckduckgo", "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5,
@@ -144,6 +148,7 @@ topics = ~/somewhere/topics.txt
 """)
         self.assertEqual((plan["fetches_per_day"], plan["batch"], plan["timezone"]), (5, 2, "Europe/London"))
         self.assertEqual((plan["min_gap_s"], plan["jitter"], plan["user_agent"], plan["bulk_floor_gb"], plan["failure_share"]), (2.5, 1, "generic", 100.5, 1))
+        self.assertEqual(plan["min_gap_arxiv_s"], 2.5)             # a file that does not name it gets the file's own min_gap_s
         self.assertEqual((plan["web_search"], plan["openalex"], plan["phishing_domains"], plan["urlhaus_recent"], plan["refresh_hours"]), (True, False, False, True, 6))
         self.assertEqual(plan["pinned_hosts"], ["arxiv.org", "openalex.org", "wikipedia.org"])
         self.assertEqual(plan["hold_kinds"], ["encrypted", "javascript"])
@@ -260,9 +265,17 @@ topics = ~/somewhere/topics.txt
                 self.refused(f"[sources]\nopenalex_key = {bad}\n", "line 2")
         self.refused("[limits]\nopenalex_key = on\n", "line 2")  # a key of the plan in another section than its own is refused
 
+    def test_the_gap_of_arxiv_is_its_own_when_the_file_names_it_and_the_files_min_gap_s_when_it_does_not_in_any_order(self):
+        self.assertEqual(self.read("[pacing]\nmin_gap_arxiv_s = 90\nmin_gap_s = 2\n")["min_gap_arxiv_s"], 90)
+        self.assertEqual(self.read("[pacing]\nmin_gap_s = 2\nmin_gap_arxiv_s = 90\n")["min_gap_arxiv_s"], 90)
+        self.assertEqual(self.read("[pacing]\nmin_gap_arxiv_s = 0\nmin_gap_s = 20\n")["min_gap_arxiv_s"], 0)
+        self.assertEqual(self.read("[pacing]\nmin_gap_s = 20\n")["min_gap_arxiv_s"], 20)
+        self.assertEqual(self.read("[pacing]\njitter = 3\nmin_gap_s = 20\n")["min_gap_arxiv_s"], 20)
+        self.assertEqual(self.read("[limits]\nbatch = 2\n")["min_gap_arxiv_s"], 8)    # neither is named: the default of min_gap_s
+
     def test_whole_numbers_and_numbers_are_checked_for_kind_and_range(self):
         cases = [("limits", "fetches_per_day", ["abc", "1.5", "-1", "0", "1e3", "10000000000", "10001", "", "0x10", "1_0"]), ("limits", "retries", ["0", "21", "x"]),
-                 ("limits", "fetch_timeout_s", ["0", "3601"]), ("pacing", "min_gap_s", ["-1", "3601", "x"]), ("pacing", "jitter", ["-0.1", "3601"]), ("disk", "bulk_floor_gb", ["-1", "x", "1e9"]),
+                 ("limits", "fetch_timeout_s", ["0", "3601"]), ("pacing", "min_gap_s", ["-1", "3601", "x"]), ("pacing", "min_gap_arxiv_s", ["-1", "3601", "x", ""]), ("pacing", "jitter", ["-0.1", "3601"]), ("disk", "bulk_floor_gb", ["-1", "x", "1e9"]),
                  ("breaker", "failure_share", ["0", "1.01", "-0.5", "x"]), ("breaker", "window", ["0", "1001"]), ("breaker", "model_down_minutes", ["0", "10081"]),
                  ("breaker", "domain_refusals", ["0", "101"]), ("limits", "queued_total", ["0", "1000001"]), ("sources", "wander_share", ["1.5", "-0.1"]), ("judge", "min_chars", ["0", "x", "100001"]),
                  ("lists", "refresh_hours", ["0", "0.5", "8761", "x"]), ("lists", "list_max_mb", ["0", "251"]), ("lists", "urlhaus_keep_days", ["0", "3651"])]

@@ -66,11 +66,13 @@ class Result(tuple):
 
 
 class Policy:
-    """How one kind of request is made. A plain object: unknown fields are an error."""
+    """How one kind of request is made. A plain object: unknown fields are an error. `gap` and `jitter` are the pause between two requests to one site; `site_gaps` maps a registrable domain to
+    its own `(gap, jitter)` (a site that is not in it has `gap` and `jitter`), so that one site can be paced more slowly than the rest."""
 
     def __init__(self, *, user_agent=GENERIC_USER_AGENT, headers=None, gap=1.0, jitter=1.0, max_redirects=MAX_REDIRECTS, follow_redirects=True, types=PAGE_TYPES, check=None,
-                 allow_private=False, credential_headers=None, credential_host=None, suffixes=None, pacer=None, accept=ACCEPT):
+                 allow_private=False, credential_headers=None, credential_host=None, suffixes=None, pacer=None, accept=ACCEPT, site_gaps=None):
         self.user_agent, self.headers, self.gap, self.jitter = user_agent, headers, gap, jitter
+        self.site_gaps = dict(site_gaps) if site_gaps else {}
         self.max_redirects, self.follow_redirects, self.types, self.check = max_redirects, follow_redirects, tuple(types), check
         self.allow_private, self.credential_headers, self.credential_host = allow_private, credential_headers, credential_host
         self.suffixes, self.pacer, self.accept = suffixes, pacer, accept
@@ -460,8 +462,10 @@ def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_time
             for name in [k for k in hop_headers if k.lower() == "content-type"]:
                 del hop_headers[name]   # whatever spelling a policy, a call or a credential gave
             hop_headers["Content-Type"] = "application/json"   # last, so that nothing the caller gave can change it
-        keys = [f"site:{webaddr.site_info(host, policy.suffixes)[0]}", _ip_key(addresses[0])]   # the address tried first: a name cannot hold the addresses of other sites
-        with pacer.slot(keys, policy.gap, policy.jitter):
+        site = webaddr.site_info(host, policy.suffixes)[0]
+        keys = [f"site:{site}", _ip_key(addresses[0])]   # the address tried first: a name cannot hold the addresses of other sites
+        gap, jitter = policy.site_gaps.get(site, (policy.gap, policy.jitter))
+        with pacer.slot(keys, gap, jitter):
             rebuilt = None
             try:
                 outcome = _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout, max_bytes, address, secrets, method, body)

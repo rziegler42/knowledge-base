@@ -968,6 +968,18 @@ class Hardening(Case):
         self.assertNotIn("model server down", text)
         self.assertIn("a site that refuses 3 times in a day is stopped for the day.", line)
 
+    def test_the_summary_says_the_gap_of_arxiv_when_it_is_not_the_gap_of_every_site(self):
+        self.set_plan(PLAN_TEXT + "[pacing]\nmin_gap_s = 20\njitter = 3\n")
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Pacing:"))
+        self.assertIn("at least 20 seconds between requests to one site and one address", line)
+        self.assertNotIn("arXiv", line)                              # the same gap everywhere: nothing more to say
+        self.set_plan(PLAN_TEXT + "[pacing]\nmin_gap_s = 20\njitter = 3\nmin_gap_arxiv_s = 90\n")
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Pacing:"))
+        self.assertIn("at least 20 seconds between requests to one site and one address", line)
+        self.assertIn("at least 90 seconds between requests to arXiv (arxiv.org and its API host)", line)
+
     def test_the_summary_says_that_no_pdf_is_taken_by_default_and_what_limits_apply_when_the_plan_sets_them(self):
         self.set_plan()
         text, _ = self.approve()

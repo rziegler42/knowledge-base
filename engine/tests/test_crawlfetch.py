@@ -59,7 +59,7 @@ class Case(Net):
                                      NOW, lists_plan())
         self.assertFalse(report["stop"], report)
         self.matcher.set_urls("urlhaus_recent", ["http://urlhost.example/bad/page", "http://10.9.9.9/x"])
-        self.plan = dict(crawlplan.defaults(), min_gap_s=0, jitter=0, fetch_timeout_s=20)
+        self.plan = dict(crawlplan.defaults(), min_gap_s=0, min_gap_arxiv_s=0, jitter=0, fetch_timeout_s=20)
 
     def build(self, **plan):
         return crawlfetch.build(dict(self.plan, **plan), self.matcher, SUFFIXES, self.index)
@@ -86,6 +86,17 @@ class Fields(Case):
         self.assertEqual(self.build(fetch_timeout_s=4).timeout, 4)
         self.assertEqual(crawlfetch.PAGE_MAX_BYTES, capture_url.MAX_BYTES)
 
+    def test_the_policy_gives_arxiv_the_gap_of_its_own_and_the_plans_jitter(self):
+        p = self.build(min_gap_s=7, min_gap_arxiv_s=90, jitter=1.5).policy
+        self.assertEqual((p.gap, p.jitter, p.site_gaps), (7, 1.5, {"arxiv.org": (90, 1.5)}))
+        p = self.build(min_gap_s=7, min_gap_arxiv_s=0, jitter=0).policy
+        self.assertEqual(p.site_gaps, {"arxiv.org": (0, 0)})
+
+    def test_a_plan_made_without_the_key_of_arxiv_gets_the_plans_min_gap_s(self):
+        plan = {k: v for k, v in dict(self.plan, min_gap_s=11, jitter=2).items() if k != "min_gap_arxiv_s"}
+        p = crawlfetch.build(plan, self.matcher, SUFFIXES, self.index).policy
+        self.assertEqual(p.site_gaps, {"arxiv.org": (11, 2)})
+
     def test_the_user_agent_is_the_plans_choice_a_common_browsers_or_the_honest_generic_one(self):
         self.assertEqual(self.build(user_agent="browser").policy.user_agent, crawlfetch.BROWSER_AGENT)
         self.assertEqual(self.build(user_agent="generic").policy.user_agent, webclient.GENERIC_USER_AGENT)
@@ -101,7 +112,7 @@ class Fields(Case):
                 self.build(user_agent=bad)
 
     def test_a_plan_with_a_missing_or_wrong_value_is_refused_and_a_matcher_is_required(self):
-        for key, bad in (("min_gap_s", -1), ("min_gap_s", "8"), ("jitter", None), ("fetch_timeout_s", 0), ("fetch_timeout_s", True), ("min_gap_s", float("nan")), ("min_gap_s", True), ("jitter", False), ("fetch_timeout_s", 2.5)):
+        for key, bad in (("min_gap_s", -1), ("min_gap_s", "8"), ("jitter", None), ("fetch_timeout_s", 0), ("fetch_timeout_s", True), ("min_gap_s", float("nan")), ("min_gap_s", True), ("jitter", False), ("fetch_timeout_s", 2.5), ("min_gap_arxiv_s", -1), ("min_gap_arxiv_s", "8"), ("min_gap_arxiv_s", True), ("min_gap_arxiv_s", float("nan")), ("min_gap_arxiv_s", None)):
             with self.subTest((key, bad)), self.assertRaises(KbError):
                 self.build(**{key: bad})
         with self.assertRaises(KbError):
@@ -136,6 +147,41 @@ class Pacing(Case):
         self.assertEqual(len(slept), 1)
         self.assertGreaterEqual(slept[0], 8)
         self.assertLessEqual(slept[0], 10 + 1e-6)
+
+    def paced(self, **plan):
+        slept, clock = [], [100.0]
+        pacer = webclient.Pacer(clock=lambda: clock[0], sleep=lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s)), rng=mock.Mock(uniform=lambda a, b: b))
+        for name in ("arxiv.org", "export.arxiv.org", "www.arxiv.org"):
+            self.dns.setdefault(name, [ALL_PUBLIC])
+        self.page()
+        return slept, crawlfetch.build(dict(self.plan, **plan), self.matcher, SUFFIXES, self.index, pacer=pacer)
+
+    def test_the_api_request_and_the_pdf_request_of_one_paper_wait_the_gap_of_arxiv_between_them(self):
+        slept, fp = self.paced(min_gap_s=8, min_gap_arxiv_s=60, jitter=2)
+        self.fetch("http://export.arxiv.org/p", fp)                 # the API host
+        self.fetch("http://arxiv.org/p", fp)                        # the PDF host: one site with the first
+        self.assertEqual(len(slept), 1)
+        self.assertGreaterEqual(slept[0], 60)
+        self.assertLessEqual(slept[0], 62 + 1e-6)
+
+    def test_a_request_to_another_site_waits_the_plans_min_gap_s_and_not_the_gap_of_arxiv(self):
+        for name in ("one.example", "two.example"):
+            self.dns[name] = ["93.184.216.35" if name == "one.example" else "93.184.216.36"]
+        slept, fp = self.paced(min_gap_s=8, min_gap_arxiv_s=60, jitter=2)
+        self.fetch("http://one.example/p", fp)
+        self.fetch("http://two.example/p", fp)                      # another site and another address: no wait at all
+        self.assertEqual(slept, [])
+        self.fetch("http://one.example/p", fp)                      # the same site again: the plan's gap
+        self.assertEqual(len(slept), 1)
+        self.assertGreaterEqual(slept[0], 8)
+        self.assertLessEqual(slept[0], 10 + 1e-6)
+
+    def test_a_site_that_shares_an_address_with_arxiv_waits_for_the_address_key_the_long_gap_set(self):
+        slept, fp = self.paced(min_gap_s=8, min_gap_arxiv_s=60, jitter=2)    # ok.example and arxiv.org are both ALL_PUBLIC in this fake resolver
+        self.fetch("http://arxiv.org/p", fp)
+        self.fetch("http://ok.example/p", fp)
+        self.assertEqual(len(slept), 1)
+        self.assertGreaterEqual(slept[0], 60)                       # the pacer records the long gap on the shared address; accepted, not changed
 
     def test_one_request_at_a_time_goes_to_a_registrable_domain_and_to_an_address(self):
         def slow(conn, path, headers):

@@ -37,6 +37,7 @@ PLAN.update({
     "fetch_timeout_s": ("limits", "int", 60, 1, 3600),
     "timezone": ("limits", "timezone", "local", None, None),
     "min_gap_s": ("pacing", "number", 8, 0, 3600),
+    "min_gap_arxiv_s": ("pacing", "number", 8, 0, 3600),    # the gap between requests to arXiv (its API host and its PDF host are one site); a file that does not name it gets the file's own `min_gap_s`
     "jitter": ("pacing", "number", 0.5, 0, 3600),
     "user_agent": ("pacing", "choice", "browser", ("browser", "generic"), None),
     "bulk_floor_gb": ("disk", "number", 50, 0, 1_000_000),
@@ -220,6 +221,8 @@ def parse_plan(text):
             word = raw.lower()
         if word == "duckduckgo" and plan["web_search_engine"] == "langsearch" and key in ("web_search", "web_search_engine"):
             raise _refuse(number, "web_search = duckduckgo names the engine and web_search_engine says langsearch: write web_search = on")
+    if ("pacing", "min_gap_arxiv_s") not in seen:
+        plan["min_gap_arxiv_s"] = plan["min_gap_s"]            # whatever the order of the lines: arXiv is paced as every site is unless the file says otherwise
     return plan
 
 
