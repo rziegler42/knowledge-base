@@ -2611,5 +2611,195 @@ class SameProblemCommandTest(ProblemCase):
         self.assertFalse(os.path.lexists(self.other_path()))
 
 
+# --- the weave of "fit together" (plan 2026-12-02-link-what-one-theme-provides-to-what-another-needs, Increment A)
+
+@needs_numpy
+class SymmetricSelectionGoldenTest(unittest.TestCase):
+    """The selections of the two symmetric kinds, over fixed random themes, as the code gave them before the directional selection was added (commit 2604a5e). They must not
+    change: the directional kind has its own functions and shares only the order-free helpers."""
+
+    GOLDEN = "c54cd432b1f01f1fe19e8139b8c55e363b3bf8c9a4011cf6b9a4c23301b9b251"
+
+    def test_the_symmetric_selections_are_as_they_were(self):
+        out = []
+        for seed in range(3):
+            keys, books, S, M = random_themes(seed, n=40)
+            X = method_vectors(seed, 40)
+            out.append(repr(weave.select(keys, books, S, M)))
+            out.append(repr(weave.select_same_problem(keys, books, S, M, X)))
+            out.append(repr(weave.select(keys, books, S, M, block=7, use_floor=False)))
+        self.assertEqual(hashlib.sha256("\n".join(out).encode()).hexdigest(), self.GOLDEN)
+
+
+def reference_fit(keys, books, summaries, provides, needs, slots=3, top=300):
+    """The rule of the plan for "fit together", in plain Python and in the plainest order. A link runs from a provider A to a needer B of another book; its closeness is
+    provides(A).needs(B). The bands are the quarters of the summary closeness over the unordered pairs of themes of different books; the floor is the median of the closeness
+    over the ordered pairs. Each theme puts forward, as provider, its `top` closest needers in each band and, as needer, its `top` closest providers in each band (those above
+    the floor). The links are taken strongest first, a tie to the provider's key and then the needer's; a theme keeps at most `slots` outgoing and `slots` incoming links in a
+    band, and links out to at most one theme of one book in a band and in from at most one theme of one book in a band."""
+    order = sorted(range(len(keys)), key=lambda i: keys[i])
+    keys = [keys[i] for i in order]
+    books = [books[i] for i in order]
+    S = [unit(summaries[i]) for i in order]
+    P = [unit(provides[i]) for i in order]
+    N = [unit(needs[i]) for i in order]
+    n = len(keys)
+    unordered = [(a, b) for a, b in itertools.combinations(range(n), 2) if books[a] != books[b]]
+    ordered = [(a, b) for a in range(n) for b in range(n) if a != b and books[a] != books[b]]
+    if not ordered:
+        return None, None, []
+    cs = {}
+    for a, b in unordered:
+        cs[(a, b)] = cs[(b, a)] = closeness(S[a], S[b])
+    cf = {(a, b): closeness(P[a], N[b]) for a, b in ordered}
+    edges = [quantile_of([cs[p] for p in unordered], q) for q in (0.25, 0.5, 0.75)]
+    median = quantile_of(list(cf.values()), 0.5)
+
+    def band(w):
+        return sum(1 for e in edges if w >= e)
+
+    cand = set()
+    for t in range(n):
+        for b in range(4):
+            outs = sorted((p for p in ordered if p[0] == t and cf[p] > median and band(cs[p]) == b), key=lambda p: (-cf[p], p[1]))
+            ins = sorted((p for p in ordered if p[1] == t and cf[p] > median and band(cs[p]) == b), key=lambda p: (-cf[p], p[0]))
+            cand.update(outs[:top])
+            cand.update(ins[:top])
+    out_count, in_count, taken, links = {}, {}, set(), []
+    for p in sorted(cand, key=lambda p: (-cf[p], p)):
+        a, c = p
+        b = band(cs[p])
+        if out_count.get((a, b), 0) >= slots or in_count.get((c, b), 0) >= slots or ("out", a, b, books[c]) in taken or ("in", c, b, books[a]) in taken:
+            continue
+        out_count[(a, b)] = out_count.get((a, b), 0) + 1
+        in_count[(c, b)] = in_count.get((c, b), 0) + 1
+        taken.add(("out", a, b, books[c]))
+        taken.add(("in", c, b, books[a]))
+        links.append((keys[a], keys[c], cf[p], cs[p], b))
+    return edges, median, links
+
+
+def needs_vectors(seed, n, dim=3):
+    """Vectors for the needs of `n` themes, drawn apart from those of `random_themes` and `method_vectors`."""
+    rng = random.Random(seed + 104729)
+    return [[rng.gauss(0, 1) for _ in range(dim)] for _ in range(n)]
+
+
+@needs_numpy
+class SelectFitTogetherTest(unittest.TestCase):
+    def themes(self, seed, n=30, books=5):
+        keys, book, S, P = random_themes(seed, n=n, books=books)
+        return keys, book, S, P, needs_vectors(seed, n)
+
+    def run_select(self, *args, **kw):
+        return weave.select_fit_together(*args, **kw)
+
+    def test_the_links_are_those_of_the_plain_rule(self):
+        for seed in range(5):
+            for top in (300, 2):
+                with self.subTest(seed=seed, top=top):
+                    keys, books, S, P, N = self.themes(seed)
+                    got = self.run_select(keys, books, S, P, N, top=top)
+                    edges, median, links = reference_fit(keys, books, S, P, N, top=top)
+                    self.assertGreater(len(links), 0)
+                    self.assertEqual((got["edges"], got["median"]), (edges, median))
+                    self.assertEqual(got["links"], sorted(links, key=lambda link: (-link[2], link[0], link[1])))
+
+    def test_the_same_links_whatever_the_order_of_the_themes_or_the_size_of_a_block(self):
+        keys, books, S, P, N = self.themes(3, n=40)
+        first = self.run_select(keys, books, S, P, N)
+        order = list(range(len(keys)))
+        random.Random(9).shuffle(order)
+        for block in (1, 5, 256):
+            with self.subTest(block=block):
+                got = self.run_select([keys[i] for i in order], [books[i] for i in order], [S[i] for i in order], [P[i] for i in order], [N[i] for i in order],
+                                      block=block)
+                self.assertEqual(got["links"], first["links"])
+
+    def test_the_closeness_runs_from_the_provides_of_the_first_to_the_needs_of_the_second(self):
+        # two themes of different books: A provides what B needs (closeness 1), B provides nothing A needs (closeness -1); and a third pair to make a median below
+        keys = [("a", "v1", "t"), ("b", "v1", "t"), ("c", "v1", "t")]
+        books = ["a", "b", "c"]
+        S = [[1, 0], [1, 0], [1, 0]]
+        P = [[1, 0], [0, 1], [0, -1]]
+        N = [[-1, 0], [1, 0], [-1, 0]]
+        got = self.run_select(keys, books, S, P, N)
+        pairs = {(a, b): c for a, b, c, w, band in got["links"]}
+        self.assertIn((keys[0], keys[1]), pairs)
+        self.assertEqual(pairs[(keys[0], keys[1])], SCALE)
+        self.assertNotIn((keys[1], keys[0]), pairs)
+
+    def test_a_pair_may_be_linked_both_ways_each_in_its_own_slots(self):
+        keys = [("a", "v1", "t"), ("b", "v1", "t"), ("c", "v1", "t")]
+        books = ["a", "b", "c"]
+        S = [[1, 0], [1, 0], [1, 0]]
+        P = [[1, 0], [1, 0], [0, 1]]
+        N = [[1, 0], [1, 0], [0, -1]]
+        got = self.run_select(keys, books, S, P, N)
+        pairs = {(a, b) for a, b, *_ in got["links"]}
+        self.assertIn((keys[0], keys[1]), pairs)
+        self.assertIn((keys[1], keys[0]), pairs)
+
+    def test_the_median_is_over_the_ordered_pairs_and_a_pair_at_it_is_not_linked(self):
+        keys, books, S, P, N = self.themes(4, n=12, books=4)
+        got = self.run_select(keys, books, S, P, N)
+        by = {k: i for i, k in enumerate(keys)}
+        values = [closeness(unit(P[i]), unit(N[j])) for i in range(len(keys)) for j in range(len(keys)) if books[i] != books[j]]
+        self.assertEqual(got["median"], quantile_of(values, 0.5))
+        self.assertEqual(got["pairs"], len(values))
+        for a, b, c, *_ in got["links"]:
+            self.assertGreater(c, got["median"])
+            self.assertEqual(c, closeness(unit(P[by[a]]), unit(N[by[b]])))
+
+    def test_the_bands_are_the_quarters_of_the_summary_closeness_over_unordered_pairs(self):
+        keys, books, S, P, N = self.themes(5, n=14, books=4)
+        got = self.run_select(keys, books, S, P, N)
+        values = [closeness(unit(S[i]), unit(S[j])) for i, j in itertools.combinations(range(len(keys)), 2) if books[i] != books[j]]
+        self.assertEqual(got["edges"], [quantile_of(values, q) for q in (0.25, 0.5, 0.75)])
+
+    def test_slots_and_one_book_in_a_band_hold_in_each_direction(self):
+        for seed in range(4):
+            keys, books, S, P, N = self.themes(seed, n=60, books=6)
+            got = self.run_select(keys, books, S, P, N, slots=2)
+            outs, ins, out_books, in_books = {}, {}, set(), set()
+            book_of = dict(zip(keys, books))
+            for a, b, c, w, band in got["links"]:
+                self.assertNotEqual(book_of[a], book_of[b])
+                outs[(a, band)] = outs.get((a, band), 0) + 1
+                ins[(b, band)] = ins.get((b, band), 0) + 1
+                self.assertNotIn((a, band, book_of[b]), out_books)
+                self.assertNotIn((b, band, book_of[a]), in_books)
+                out_books.add((a, band, book_of[b]))
+                in_books.add((b, band, book_of[a]))
+            self.assertLessEqual(max(outs.values()), 2)
+            self.assertLessEqual(max(ins.values()), 2)
+            # one pool would let a theme hold more than `slots` links in a band in all; with two it may hold up to twice
+            both = {}
+            for (t, band), v in list(outs.items()) + list(ins.items()):
+                both[(t, band)] = both.get((t, band), 0) + v
+            self.assertGreater(max(both.values()), 2)
+
+    def test_a_pair_exactly_on_an_edge_is_in_the_band_above(self):
+        # every summary is the same, so every pair's wording closeness is on all three edges, and every link is in the nearest band
+        keys = [("a", "v1", "t"), ("b", "v1", "t"), ("c", "v1", "t")]
+        got = self.run_select(keys, ["a", "b", "c"], [[1, 0], [1, 0], [1, 0]], [[1, 0], [1, 0], [0, 1]], [[1, 0], [1, 0], [0, -1]])
+        self.assertEqual(got["edges"], [float(SCALE)] * 3)
+        self.assertTrue(got["links"])
+        self.assertEqual({band for *_, band in got["links"]}, {3})
+
+    def test_a_theme_missing_any_of_its_three_vectors_is_left_out_and_named(self):
+        keys, books, S, P, N = self.themes(6, n=10)
+        S[1], P[2], N[3] = None, [0, 0, 0], [float("nan"), 0, 1]
+        got = self.run_select(keys, books, S, P, N)
+        self.assertEqual(sorted(got["left_out"]), sorted([keys[1], keys[2], keys[3]]))
+        for a, b, *_ in got["links"]:
+            self.assertNotIn(a, got["left_out"])
+            self.assertNotIn(b, got["left_out"])
+
+    def test_no_two_books_no_links(self):
+        got = self.run_select([("a", "v1", "t1"), ("a", "v1", "t2")], ["a", "a"], [[1, 0], [0, 1]], [[1, 0], [0, 1]], [[1, 0], [0, 1]])
+        self.assertEqual((got["links"], got["pairs"], got["median"]), ([], 0, None))
+
+
 if __name__ == "__main__":
     unittest.main()

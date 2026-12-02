@@ -325,6 +325,133 @@ def select_same_problem(keys, books, summaries, problems, methods, slots=SLOTS, 
     return select(keys, books, summaries, problems, slots=slots, top=top, block=block, use_floor=use_floor, extras=methods)
 
 
+# --- the weave of "fit together": a link has a direction (plan `2026-12-02-link-what-one-theme-provides-to-what-another-needs`)
+#
+# Everything here is its own code and not a mode of `select`, because every piece of the symmetric selection assumes one matrix and unordered pairs (a pair is put in key
+# order, put forward once from both ends, and counted over `cols > rows`). Only what has no idea of order is shared: `_prepare`, `exact_ranks` / `exact_quantiles`.
+
+def _closeness_between(np, A, B, rows):
+    """The closeness, in billionths, of each row `rows` (indexes) of `A` to every row of `B`."""
+    return np.clip(np.rint((A[rows] @ B.T) * SCALE), -SCALE, SCALE).astype(np.int64)
+
+
+def _unordered_passes(np, S, book, block):
+    """The blocks of the closeness of `S` over the unordered pairs of themes of different books (for the band edges of the summary closeness, which is the same both ways)."""
+    n = len(book)
+    cols = np.arange(n)
+
+    def passes():
+        for start in range(0, n, block):
+            stop = min(start + block, n)
+            eligible = (cols[None, :] > np.arange(start, stop)[:, None]) & (book[start:stop, None] != book[None, :])
+            yield _closeness_between(np, S, S, np.arange(start, stop))[eligible]
+    return passes
+
+
+def _ordered_passes(np, P, N, book, block):
+    """The blocks of provides·needs over the ordered pairs of themes of different books: every provider row against every needer."""
+    n = len(book)
+
+    def passes():
+        for start in range(0, n, block):
+            stop = min(start + block, n)
+            eligible = book[start:stop, None] != book[None, :]
+            yield _closeness_between(np, P, N, np.arange(start, stop))[eligible]
+    return passes
+
+
+def _directional_candidates(np, S, P, N, book, edges, floor, top, block, providers=None, needers=None):
+    """The ordered pairs (provider, needer) put forward: each theme of `providers` (indexes, in order) puts forward its `top` closest needers in each band, and each theme of
+    `needers` its `top` closest providers in each band, of other books and above `floor` if it is not `None`, the closest first and a tie to the lower index. A pair put forward
+    from both ends is one, in its own direction, with the value its provider worked out. Returns `(a, b, closeness, wording, band)` as arrays, `a` the provider."""
+    n = len(book)
+    providers = np.arange(n, dtype=np.int64) if providers is None else np.asarray(providers, dtype=np.int64)
+    needers = np.arange(n, dtype=np.int64) if needers is None else np.asarray(needers, dtype=np.int64)
+    found = ([], [], [], [], [])
+    for side, sources in (("provider", providers), ("needer", needers)):
+        for start in range(0, len(sources), block):
+            rows = sources[start:start + block]
+            if side == "provider":
+                cf = _closeness_between(np, P, N, rows)        # row r, column j: rows[r] provides, j needs
+            else:
+                cf = _closeness_between(np, N, P, rows)        # row r, column k: k provides, rows[r] needs
+            cs = _closeness_between(np, S, S, rows)
+            band = np.digitize(cs, edges)
+            for r, i in enumerate(rows.tolist()):
+                row_cf = cf[r]
+                allowed = book != book[i]
+                if floor is not None:
+                    allowed = allowed & (row_cf > floor)
+                for b in range(BANDS):
+                    idx = np.nonzero(allowed & (band[r] == b))[0]
+                    if not len(idx):
+                        continue
+                    idx = idx[np.lexsort((idx, -row_cf[idx]))[:top]]
+                    mine = np.full(len(idx), i, dtype=np.int64)
+                    found[0].append(mine if side == "provider" else idx)
+                    found[1].append(idx if side == "provider" else mine)
+                    found[2].append(row_cf[idx])
+                    found[3].append(cs[r][idx])
+                    found[4].append(np.full(len(idx), b, dtype=np.int64))
+    if not found[0]:
+        empty = np.zeros(0, dtype=np.int64)
+        return (empty,) * 5
+    a, b = np.concatenate(found[0]), np.concatenate(found[1])
+    _, first = np.unique(a * n + b, return_index=True)      # the provider's side comes first, so its value is the one kept
+    return a[first], b[first], np.concatenate(found[2])[first], np.concatenate(found[3])[first], np.concatenate(found[4])[first]
+
+
+def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, top=TOP, block=BLOCK):
+    """The earned links of the weave of "fit together" for the themes `keys` (each with a key that can be put in an order, a book, and a summary, a provides and a needs vector;
+    a theme with any of the three missing, zero or not finite is left out and named). A link runs **from** a provider A **to** a needer B of another book, and its closeness is
+    provides(A)·needs(B) in billionths. The bands are the quarters of the summary closeness over the unordered pairs of themes of different books; the floor is the median of
+    the closeness over the ordered pairs, and a pair exactly at it is not linked. Each theme has `slots` outgoing and `slots` incoming links in each band; a link takes an
+    outgoing slot at A and an incoming slot at B; a theme links out to at most one theme of one book in a band and in from at most one theme of one book in a band; links are
+    taken strongest first, a tie to the provider's key and then the needer's. A→B and B→A are separate links.
+    Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top"}`: `links` is a list of `(provider_key, needer_key, closeness, wording, band)`, strongest first and
+    then by the keys; `pairs` is the number of ordered pairs of themes of different books."""
+    slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
+    np = _np()
+    kept, order, left_out, rows_s, rows_p, rows_n = _prepare(np, keys, books, summaries, provides, needs)
+    n = len(kept)
+    result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top}
+    if n < 2:
+        return result
+    K = [keys[i] for i in kept]
+    ids = {}
+    try:
+        book = np.array([ids.setdefault(books[i], len(ids)) for i in kept], dtype=np.int64)
+    except TypeError:
+        raise KbError("the books of the themes must be values that can be compared for equality, such as text") from None
+    S, P, N = np.stack(rows_s), np.stack(rows_p), np.stack(rows_n)
+    per_book = np.bincount(book)
+    result["pairs"] = pairs = n * n - int((per_book * per_book).sum())
+    if pairs == 0:
+        return result
+    edges = exact_quantiles(_unordered_passes(np, S, book, block), (0.25, 0.5, 0.75))
+    median = exact_quantiles(_ordered_passes(np, P, N, book, block), (0.5,))[0]
+    result["edges"], result["median"] = edges, median
+    a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block)
+    if not len(a):
+        return result
+    strongest = np.lexsort((b, a, -c))
+    outs = [[0] * BANDS for _ in range(n)]
+    ins = [[0] * BANDS for _ in range(n)]
+    taken = set()
+    links = []
+    for x, y, closer, wording, where in zip(a[strongest].tolist(), b[strongest].tolist(), c[strongest].tolist(), s[strongest].tolist(), bd[strongest].tolist()):
+        bx, by = int(book[x]), int(book[y])
+        if outs[x][where] >= slots or ins[y][where] >= slots or ("out", x, where, by) in taken or ("in", y, where, bx) in taken:
+            continue
+        outs[x][where] += 1
+        ins[y][where] += 1
+        taken.add(("out", x, where, by))
+        taken.add(("in", y, where, bx))
+        links.append((K[x], K[y], closer, wording, where))
+    result["links"] = links
+    return result
+
+
 
 def repair_links(keys, books, summaries, methods, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, extras=None):
     """The links of a weave repaired for themes that were added, changed or taken out, from the links it had and with its band edges and its median kept. `keys` (with their
