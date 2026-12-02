@@ -1,6 +1,6 @@
 # Link themes whose problem is the same and whose method differs
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-02
 Candidate: theme-weave#theme-links-same-problem
 Specs: docs/specs/weave.md
@@ -579,7 +579,63 @@ The reviewer ran nothing, so the counts and the breaks are mine. It also noted t
 hashes, so any later edit voids the approval again: the bundle is made after D, and the summary text of the approval
 (`crawlapprove.py`) is unchanged.
 
-**Left for the owner.** The commit of A in the main tree at the sitting of Increment E (paths: this plan, `engine/kb/weave.py`,
-`engine/tests/test_weave.py`, with the trailer
-`Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`). A security review of the added kind is to be
-asked at Increment C, once.
+### Increment E (the weave over the owner's real library, and the owner's reading; run on 2026-12-02; the commit of its documents waits for the owner's reading)
+
+**What was done.**
+1. *The sitting, at the owner's word ("start E", then "Go now").* The session left the worktree (kept on disk) and replayed A to D in
+   the main tree, each from the files as that increment left them, each through the commit helper, in order: A `48f12d8`, B
+   `2fddeb8`, C `b14cbcc`, D `651c572` (trailers `Plan: ...#A` to `#D`). The tree is clean and `engine/kb`, and the 13 files changed, are
+   byte-identical to the verified worktree. `wb plan-status` still reads `approved` after the Result sections were edited.
+2. *The crawl approval.* The first copy changed `engine/kb`; the owner approved again in a terminal: digest
+   `46306d5ac15a620c266efcdc6d004c32`, fingerprint `1886a82e1ef9` (the summary differed from the earlier one in the fingerprint and
+   the date of the code only). A crawl run that had started at 16:04Z, before the first copy, ended at 16:44Z with the code it had
+   loaded; a new run started at 16:45Z under the new approval, with no refused start in between.
+3. *The build of the second weave over the real library* (16,134 themes): 150 seconds, peak footprint 7.03 GB (4.64 GB resident) on a
+   16 GB machine, under the stop of 8 GB; 14,924 themes processed, 1,210 left out for want of a text, 72,678 links. Nothing was sent to a model.
+   The first weave of the real library (generation 36) was not rebuilt: the idle window keeps it up to date.
+4. *The first weave is unchanged at the real size.* Built from the same copy of the vectors by the code of `f6be1c4` and by the new
+   code: the themes table (15,008), the links table (71,528), the meta (without the time and the numpy version), the table
+   definitions and the columns are identical.
+5. *The second weave's links.* The quartiles of the problem closeness and the method closeness over the 72,678 links, the shares by method
+   closeness, their correlation and the agent's reading of 10 themes (86 links; seed 20261202) are in `docs/specs/weave.md`, Evidence. The agent's reading is marked as the agent's. **The owner's reading is not yet
+   given**, so completion criterion 7 is not met until it is.
+6. *Documents.* `docs/specs/weave.md` (a Built entry and a measured Evidence entry), `docs/specs/population.md` (the correction below),
+   `README.md` and `engine/README.md`.
+
+**A finding that corrects what D recorded.** D set the reserve at 45 seconds from a repair of **21** waiting themes (31 to 32
+seconds). A repair that is **due** (5 percent of the weave waiting) takes longer: at 16:42Z the old code made one of **889** themes
+on the real library in **76 seconds**, while a scratch build was running. A repair that begins with 45 seconds left can therefore run
+about 30 seconds or more past the end of its window. The spec (`population.md`) now says so. Whether to raise the reserve is the
+owner's decision (it is a constant in `crawlidle.py`, so a change needs a new approval of the crawl); the recommendation is in the
+report that goes with this Result.
+
+**Verification as run.** (The plan's base commit `e7093bf` and the `f6be1c4` used below hold the same engine code: `f6be1c4` only adds the plan.) The time of a repair
+on a copy, which step 2 of E asks for each kind, is given by Increment D's measurement (21 themes, both kinds) and by the live repair of
+889 themes above, not by a second run. The build and the status ran on the real library; the comparison of the first weave ran on a scratch copy
+of the file of vectors with `time -l`, the base code extracted from `f6be1c4` into a scratch folder; the engine's tests were not
+rerun in the main tree because its files are byte-identical to those that passed in the worktree (941 tests of the weave, the walk
+and the crawl's log, status, report and idle parts; 2,133 of the crawl's test files). The repair of a due weave was not run by me on
+the real library: the figure of 76 seconds is the log of the crawl's own window.
+
+**Review.** The `reviewer` agent on the documents, round 1: one blocking finding, six not blocking. Blocking: the sample was said to
+hold "about 130 links", which the 12-link slot rule makes impossible for 10 themes; it holds 86 (counted from the printed reading), and the
+spec now says so: applied. Not blocking, applied: the owner's name taken off the "shown, not enforced" choice (it is the plan's choice,
+approved with the plan); "answers the worry" about crowding made weaker (a distribution does not show that nothing was crowded out);
+the agent's reading limited to "in these 10"; the claim of a wording-closeness distribution in item 5 corrected; the kind of the 889-theme
+repair named and its figure marked as a loaded machine's; the base commits `e7093bf` and `f6be1c4` explained. The reviewer ran nothing
+and could not check the figures from the real library.
+
+**The owner's decision on the reserve ("keep 45"):** `WEAVE_RESERVE_S` stays at 45 seconds; no change of code, so the crawl approval
+`46306d5ac15a620c266efcdc6d004c32` stands. The overrun of a due repair past its window (about 30 seconds in the one measured case) is
+accepted and is stated in `docs/specs/population.md`.
+
+**At the owner's word to commit ("commit"), the owner's reading of the links had not been given.** The documents are committed with
+that said (the spec's Evidence still reads "the owner's reading of these links: not yet given"), so **completion criterion 7 is met
+in its first part (the weave was built over the real library, nothing was sent to a model, the figures are recorded) and not in its
+second (the owner has read the links of some real themes and said what they make of them)**. The plan is therefore left `In
+Progress` and not set to `Completed`. Not yet seen: the step `weave-same-problem` in a live window of the crawl (the first run under
+the new approval had not ended when this was written).
+
+**Left for the owner.** The reading of the links of 10 themes (the printout is described in the Evidence of `docs/specs/weave.md`);
+the commit of E's documents (done, as above) once the reading is in (paths: this plan, `docs/specs/weave.md`, `docs/specs/population.md`,
+`README.md`, `engine/README.md`, with the trailer `Plan: ...#E`); then the plan's status can be set to `Completed`.
