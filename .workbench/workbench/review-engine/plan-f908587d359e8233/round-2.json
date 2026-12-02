@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, Steps 4–5",
+      "problem": "The stop-rule formula is ambiguous about whether “sort time” is the total time of all repeated `np.lexsort` calls or one call. Those give materially different results: for five columns, one-sort time × 4/5 understates the saving by a factor of five. Step 4 only says to time “the sort,” so the ambiguous measurement can wrongly stop the plan before B.",
+      "severity": "major",
+      "suggestion": "Require Step 4 to record both the aggregate time for all k sort calls and the per-call time, and define the stop rule as aggregate-sort-time × (k−1)/k (or equivalently per-sort-time × (k−1))."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan otherwise aligns with its named specs; the stop-rule measurement needs an unambiguous basis.",
+  "verdict": "changes_needed"
+}

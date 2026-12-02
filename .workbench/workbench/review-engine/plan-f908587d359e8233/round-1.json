@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, Steps 3–4",
+      "problem": "The scratch setup only requires 5.2% of all vector themes to be removed before the full vector file is restored. Repair eligibility is calculated separately for each weave from its processed themes; same-problem excludes themes lacking any required vector. Thus either kind can fall below the 5% due threshold, making the timed command refuse rather than measure a due repair.",
+      "severity": "major",
+      "suggestion": "For each kind, inspect and record status after restoration, require `repair_due: true` and `full_build_needed: false`, and add more selected books if necessary before timing."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment A, Steps 3–5; Increment B, Step 3; Result requirements",
+      "problem": "The measurement procedure does not require recording sufficient provenance for the promised spec evidence: the exact source-vector hash, reduced-weave/start-state hashes, engine commit, interpreter and numpy versions, commands, and status/repair outputs are not all required. The resulting before/after figures would not be independently auditable.",
+      "severity": "major",
+      "suggestion": "Require the Result and measured spec entries to record those inputs, versions, commands, timing outputs, link-comparison result, and the conclusion for each kind."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment A, Steps 5–6 and Evidence",
+      "problem": "If the stop rule is met, Step 5 says to stop before the review step. The new baseline-pinning test is then neither reviewed nor committed, despite the plan requiring every increment to be reviewed and committed and A claiming one local commit as evidence.",
+      "severity": "major",
+      "suggestion": "Make the stop branch explicit: review and commit the test increment before the terminal stop, or explicitly discard the test and state that A was not completed; do not leave an unreviewed change as an implied increment."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The optimization is scoped consistently with the weave and population specs, but the plan needs a reliable due-repair setup, reproducible measurement evidence, and a valid stop-rule path.",
+  "verdict": "changes_needed"
+}
