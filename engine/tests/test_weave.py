@@ -3485,9 +3485,9 @@ E1, E2, E3 = [1, 0, 0], [0, 1, 0], [0, 0, 1]
 TIE = 1000000000            # e1·e1 in billionths: the closeness of every candidate that the hand cases below make
 
 
-def repair_reference_cases():
+def repair_reference_cases(seeds=range(5)):
     """The random cases of `test_a_repair_that_adds_and_removes_themes_keeps_the_rules_and_the_floor_on_incoming_links`, each as the arguments of its repair."""
-    for seed in range(5):
+    for seed in seeds:
         for least, cap in ((2, 3), (6, 1), (8, 3)):
             keys, books, S, P = random_themes(seed, n=36, books=6)
             N = needs_vectors(seed, 36)
@@ -3546,6 +3546,12 @@ class FitTogetherRepairRulesTest(unittest.TestCase):
         got = self.repair([("o", None, E1, E3), ("z1", "z", E2, E1), ("z2", "z", E2, E1)], [("o", "z1", TIE, 0)], added={"z2"})
         self.assertEqual(got, {("o", "z1", 0)})
 
+    def test_candidates_that_tie_in_the_re_gather_are_taken_in_the_order_of_their_keys(self):
+        # y lost its one incoming link to the removed r; twenty providers of twenty books provide e1 exactly as closely, and the first by key takes the slot
+        providers = [(f"p{i:02d}", None, E1, E3) for i in range(20)]
+        got = self.repair(providers + [("y", None, E2, E1)], [("r", "y", TIE, 0)], gone={"r"}, slots=1)
+        self.assertEqual({(a, b) for a, b, given in got if b == "y"}, {("p00", "y")})
+
     def test_a_given_link_dropped_after_the_re_gather_frees_its_book_for_a_second_re_gather(self):
         # y needs e1 and holds only the given g1 -> y. r is gone, so a, which provided to it, gathers again: it provides e1 and takes y's second slot. y now has K = 1
         # earned link, so g1 -> y is dropped, which frees a slot and the book g at y; g2, of book g, provides e1 too, and comes in only by a second re-gather
@@ -3568,10 +3574,66 @@ class FitTogetherRepairReferenceTest(unittest.TestCase):
         (4, 2, 3): 'a277b08d040138da', (4, 6, 1): 'a6bedd4fa9a9b38b', (4, 8, 3): '4f5093b3c8a1b932',
     }
 
-    def test_the_repair_gives_the_recorded_links(self):
+    def test_the_repair_on_both_sides_gives_the_recorded_links(self):
         for case, args, kw in repair_reference_cases():
             with self.subTest(case=case):
-                self.assertEqual(digest_of_links(weave.repair_fit_links(*args, **kw)["links"]), self.GOLDEN[case])
+                self.assertEqual(digest_of_links(weave.repair_fit_links(*args, both_sides=True, **kw)["links"]), self.GOLDEN[case])
+
+    def test_the_repair_gives_the_same_links_as_the_repair_on_both_sides(self):
+        for case, args, kw in repair_reference_cases(range(20)):
+            with self.subTest(case=case):
+                self.assertEqual(digest_of_links(weave.repair_fit_links(*args, **kw)["links"], whole=False),
+                                 digest_of_links(weave.repair_fit_links(*args, both_sides=True, **kw)["links"], whole=False))
+
+
+@needs_numpy
+class FitTogetherRepairSidesTest(unittest.TestCase):
+    """A theme that lost a link gathers again only on the side where it lost it: as provider if it lost an outgoing link, as needer if it lost an incoming one. The theme
+    that took a new candidate in place of a displaced link lost nothing, and does not gather. The gathers of `fill` are told apart from the gather of the new themes (the
+    first, when themes are added) and from that of the floor on incoming links (the one with no floor of strength)."""
+
+    EDGES, MEDIAN = FitTogetherRepairRulesTest.EDGES, FitTogetherRepairRulesTest.MEDIAN
+
+    def gathers(self, themes, old, gone=(), added=(), slots=3, least=0):
+        calls, real = [], weave._directional_candidates
+
+        def recording(np_, S, P, N, book, edges, floor, top, block, providers=None, needers=None):
+            if floor is not None:
+                calls.append((sorted(names[i] for i in providers), sorted(names[i] for i in needers)))
+            return real(np_, S, P, N, book, edges, floor, top, block, providers=providers, needers=needers)
+
+        themes = sorted(themes, key=lambda t: ((t[1] or t[0]), t[0]))      # the order the repair numbers the themes in: by key, the book first
+        names = [name for name, *_ in themes]
+        with unittest.mock.patch.object(weave, "_directional_candidates", recording):
+            got = FitTogetherRepairRulesTest.repair(self, themes, old, gone=gone, added=added, slots=slots, least=least)
+        return (calls[1:] if added else calls), got
+
+    def test_the_theme_whose_link_was_displaced_gathers_as_provider_and_the_taker_does_not_gather(self):
+        # the new x provides e1 more closely than o does to y, whose one slot it takes: o lost an outgoing link, y lost nothing
+        calls, got = self.gathers([("x", None, E1, E3), ("y", None, E2, E1), ("o", None, E2, E3)], [("o", "y", 900000000, 0)], added={"x"}, slots=1)
+        self.assertEqual(got, {("x", "y", 0)})
+        self.assertEqual(calls, [(["o"], [])])
+
+    def test_the_theme_whose_link_was_displaced_gathers_as_needer_and_the_providing_taker_does_not_gather(self):
+        # the new y needs e1 more closely than o is provided by x, whose one outgoing slot y takes: o lost an incoming link, x lost nothing
+        calls, got = self.gathers([("x", None, E1, E3), ("y", None, E2, E1), ("o", None, E2, E3)], [("x", "o", 900000000, 0)], added={"y"}, slots=1)
+        self.assertEqual(got, {("x", "y", 0)})
+        self.assertEqual(calls, [([], ["o"])])
+
+    def test_the_provider_of_a_gone_theme_gathers_as_provider_only(self):
+        calls, got = self.gathers([("a", None, E1, E3), ("b", None, E2, E3)], [("a", "r", TIE, 0)], gone={"r"})
+        self.assertEqual(calls, [(["a"], [])])
+
+    def test_the_needer_of_a_gone_theme_gathers_as_needer_only(self):
+        calls, got = self.gathers([("a", None, E2, E1), ("b", None, E2, E3)], [("r", "a", TIE, 0)], gone={"r"})
+        self.assertEqual(calls, [([], ["a"])])
+
+    def test_the_ends_of_a_dropped_given_link_gather_on_their_own_sides(self):
+        # as the second-pass case of the rules: a gathers as provider; then g1 -> y, given, is dropped, so g1 gathers as provider and y as needer
+        calls, got = self.gathers([("a", None, E1, E3), ("y", None, E2, E1), ("g1", "g", E2, E3), ("g2", "g", E1, E3)], [("g1", "y", 0, 1), ("a", "r", TIE, 0)],
+                                  gone={"r"}, slots=2, least=1)
+        self.assertEqual(calls, [(["a"], []), (["g1"], ["y"])])
+        self.assertEqual({a for a, b, given in got if b == "y" and not given}, {"a", "g2"})
 
 
 @needs_numpy
@@ -3603,6 +3665,17 @@ class FitTogetherRepairTest(FitCase):
         self.assertEqual(made["meta"]["no_provider"], want["no_provider"])
         self.assertTrue(os.path.lexists(weave.previous_path_of(self.index_root(), FIT)))
         self.assertEqual(counts["generation"], 2)
+
+    def test_the_repair_on_the_grid_gives_the_same_links_as_the_repair_on_both_sides(self):
+        old = self.read_fit()
+        self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
+        keyed = self.keyed()
+        keys, books, S, P, N = self.inputs([n for n in keyed if not n.startswith("A")])      # the themes of book A are gone, as a removed book's are
+        gone = {k for n, k in keyed.items() if n.startswith("A")}
+        args = (keys, books, S, P, N, old["links"], old["meta"]["edges"], old["meta"]["median"], gone, {k for k in keys if k[0] == keyed["F0"][0]})
+        got, want = weave.repair_fit_links(*args), weave.repair_fit_links(*args, both_sides=True)
+        self.assertTrue(got["dropped"])
+        self.assertEqual(digest_of_links(got["links"], whole=False), digest_of_links(want["links"], whole=False))
 
     def change_text(self, name, field):
         first = self.keyed()[name]

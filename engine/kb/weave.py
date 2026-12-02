@@ -432,7 +432,8 @@ def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, c
         return [], 0
     a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, None, top, block, providers=[], needers=short)
     cand = {j: [] for j in short}
-    for x, y, closer, wording, where in zip(*(v[np.lexsort((a, -c, b))].tolist() for v in (a, b, c, s, bd))):
+    by_needer = np.lexsort((a, -c, b))
+    for x, y, closer, wording, where in zip(*(v[by_needer].tolist() for v in (a, b, c, s, bd))):
         cand[y].append((closer, x, wording, where))        # each needer's candidates, strongest first, a tie to the provider
     pointer = {j: 0 for j in short}
 
@@ -539,7 +540,7 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
 
 
 def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN,
-                     given_cap=GIVEN_CAP):
+                     given_cap=GIVEN_CAP, both_sides=False):
     """The links of a weave of "fit together" repaired, from the links it had (rows of six, the given mark last) and with its edges and median kept. `keys` (with their books and
     vectors, as for `select_fit_together`) are the themes now; `removed` are keys whose links are dropped in both directions (changed themes, which are also in `added`, and gone
     ones); `added` are keys linked anew, as provider and as needer. The rule (the plan, Increment C):
@@ -547,11 +548,14 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
         outgoing slot (earned links only) or replaces the weakest earned outgoing link of a full slot if that is weaker; at the needer it takes a free incoming slot or replaces
         the weakest incoming link (earned or given) of a full slot if that is weaker; where an end already links to a theme of the candidate's book in the band (given links
         counted), that link is replaced if it is weaker and the candidate refused if it is not; a candidate that either end cannot admit changes nothing;
-      * a given link whose needer now has `least` earned incoming links is dropped, and each theme that lost a link puts forward its earned candidates again, as provider
-        and as needer, into free slots only; the two are repeated until no given link is dropped, so that no earned pair that would fit is left out;
+      * a given link whose needer now has `least` earned incoming links is dropped, and each theme that lost a link puts forward its earned candidates again, into free
+        slots only, **on the side where it lost it**: as provider if it lost an outgoing link (or the book of one), as needer if it lost an incoming one. A dropped link
+        frees nothing else, so nothing else can admit a pair that was kept out. The theme that took a candidate in place of a link it displaced lost nothing, and does
+        not gather. The two are repeated until no given link is dropped, so that no earned pair that would fit is left out;
       * the floor on incoming links is run again over **every** theme under `least` (a provider freed elsewhere can serve an unchanged theme), the given links kept counting
         against their providers' cap.
-    Returns `{"links", "dropped", "added", "touched", "given", "no_provider"}`."""
+    With `both_sides` (for the tests, as the reference) every theme that lost or took a link gathers again on both sides, as the repair did before 2026-12-02.
+    Returns `{"links", "dropped", "added", "touched", "given", "no_provider"}`; `touched` counts every theme at an end of a dropped link."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
     least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
     np = _np()
@@ -580,9 +584,14 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
         del in_idx[(y, band)][x]
         touched.update((x, y))
 
+    lost_out, lost_in = set(), set()       # the themes that lost an outgoing link, and an incoming one
     for a, b, c, w, band, given in old_links:
         if a in removed or b in removed or a not in index or b not in index:
             touched.update(index[t] for t in (a, b) if t in index and t not in removed)
+            if a in index and a not in removed:
+                lost_out.add(index[a])
+            if b in index and b not in removed:
+                lost_in.add(index[b])
         else:
             put(index[a], index[b], c, w, band, given)
     n = len(K)
@@ -597,7 +606,8 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
         news = sorted(index[k] for k in added if k in index)
         if news:
             a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=news, needers=news)
-            for x, y, closer, wording, where in zip(*(v[np.lexsort((b, a, -c))].tolist() for v in (a, b, c, s_, bd))):
+            strongest = np.lexsort((b, a, -c))
+            for x, y, closer, wording, where in zip(*(v[strongest].tolist() for v in (a, b, c, s_, bd))):
                 if (x, y) in links:
                     continue
                 drops, refused = [], False
@@ -621,15 +631,20 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
                     drops.append((o, y))
                 if refused:
                     continue
-                for pair in dict.fromkeys(drops):
-                    drop(*pair)
+                for p, q in dict.fromkeys(drops):
+                    drop(p, q)
+                    if p != x:                     # x took the candidate in place of (x, q): its outgoing slot and book are taken again, so it lost nothing
+                        lost_out.add(p)
+                    if q != y:                     # likewise y, in place of (p, y)
+                        lost_in.add(q)
                 put(x, y, closer, wording, where, 0)
 
-        def fill(again):
-            """The earned candidates of the themes `again`, as provider and as needer, taken strongest first into free slots only. A given link that is now an earned
-            candidate with a free earned slot at its provider becomes earned, as a full build would mark it."""
-            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=again, needers=again)
-            for x, y, closer, wording, where in zip(*(v[np.lexsort((b, a, -c))].tolist() for v in (a, b, c, s_, bd))):
+        def fill(providers, needers):
+            """The earned candidates of the themes `providers` as provider and of the themes `needers` as needer, taken strongest first into free slots only. A given
+            link that is now an earned candidate with a free earned slot at its provider becomes earned, as a full build would mark it."""
+            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=providers, needers=needers)
+            strongest = np.lexsort((b, a, -c))
+            for x, y, closer, wording, where in zip(*(v[strongest].tolist() for v in (a, b, c, s_, bd))):
                 outs, ins = out_idx.get((x, where), {}), in_idx.get((y, where), {})
                 if (x, y) in links:
                     if links[(x, y)][3] and sum(1 for _, g in outs.values() if not g) < slots:
@@ -642,7 +657,8 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
                 put(x, y, closer, wording, where, 0)
 
         def drop_given_at_least():
-            """The given links whose needer now has `least` earned incoming links dropped; returns the themes at their ends, which have a slot and a book free again."""
+            """The given links whose needer now has `least` earned incoming links dropped. Returns their providers, which have a book free again, and their needers, which
+            have a slot and a book free again."""
             earned_in = {}
             for (x, y), (c, w, band, given) in links.items():
                 if not given:
@@ -650,12 +666,19 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
             gone = [p for p, v in links.items() if v[3] and earned_in.get(p[1], 0) >= least]
             for x, y in gone:
                 drop(x, y)
-            return {t for pair in gone for t in pair}
+            return {x for x, _ in gone}, {y for _, y in gone}
 
-        pending = set(touched) | drop_given_at_least()
-        while pending:                       # each pass only drops given links, of which there are fewer each time, so this ends
-            fill(sorted(pending))
-            pending = drop_given_at_least()
+        outs, ins = drop_given_at_least()
+        if both_sides:
+            every = set(touched) | outs | ins
+            outs, ins = every, every
+        else:
+            outs, ins = lost_out | outs, lost_in | ins
+        while outs or ins:                   # each pass only drops given links, of which there are fewer each time, so this ends
+            fill(sorted(outs), sorted(ins))
+            outs, ins = drop_given_at_least()
+            if both_sides:
+                outs = ins = outs | ins
         earned = [(x, y, c, w, band) for (x, y), (c, w, band, g) in links.items() if not g]
         kept_given = [(x, y, c, w, band) for (x, y), (c, w, band, g) in links.items() if g]
         given_new, starved = _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap, kept_given) if least else ([], 0)
