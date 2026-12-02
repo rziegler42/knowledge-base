@@ -3481,6 +3481,99 @@ class FitTogetherRepairLinksTest(unittest.TestCase):
                     no_earned_pair_that_fits_is_left_out(self, pick(keys), None, pick(S), pick(P), pick(N), out["links"], meta)
 
 
+E1, E2, E3 = [1, 0, 0], [0, 1, 0], [0, 0, 1]
+TIE = 1000000000            # e1·e1 in billionths: the closeness of every candidate that the hand cases below make
+
+
+def repair_reference_cases():
+    """The random cases of `test_a_repair_that_adds_and_removes_themes_keeps_the_rules_and_the_floor_on_incoming_links`, each as the arguments of its repair."""
+    for seed in range(5):
+        for least, cap in ((2, 3), (6, 1), (8, 3)):
+            keys, books, S, P = random_themes(seed, n=36, books=6)
+            N = needs_vectors(seed, 36)
+            first = [i for i in range(len(keys)) if i % 5]
+            pick = lambda v, idx: [v[i] for i in idx]
+            got = weave.select_fit_together(pick(keys, first), pick(books, first), pick(S, first), pick(P, first), pick(N, first), least=least, given_cap=cap)
+            gone = {keys[first[0]], keys[first[3]]}
+            now = [i for i in range(len(keys)) if keys[i] not in gone]
+            added = {keys[i] for i in now if i not in first}
+            yield ((seed, least, cap), (pick(keys, now), pick(books, now), pick(S, now), pick(P, now), pick(N, now), got["links"], got["edges"], got["median"], gone,
+                                        added), {"least": least, "given_cap": cap})
+
+
+def digest_of_links(links, whole=True):
+    """The links sorted and hashed, every field of each. With `whole` false only `(provider, needer, band, given)` are hashed, for a comparison in which a pair may be
+    found from the needer's end, whose closeness can differ from the provider's by rounding."""
+    rows = [[list(a), list(b), c, w, band, given] if whole else [list(a), list(b), band, given] for a, b, c, w, band, given in links]
+    return hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest()[:16]
+
+
+@needs_numpy
+class FitTogetherRepairRulesTest(unittest.TestCase):
+    """Rules of the directional repair that the random cases do not pin: a candidate that only ties is refused at each of the four places that compare it, and a given link
+    dropped after the re-gather is followed by a second re-gather. Every summary is e1, so every pair is in band 3, and only a closeness of 1 is above the median."""
+
+    EDGES, MEDIAN = [100, 200, 300], 500000000
+
+    def repair(self, themes, old, gone=(), added=(), slots=3, least=0):
+        """`themes` are `(name, book, provides, needs)`; `old` are `(provider, needer, closeness, given)` by name; a name in `gone` is a theme no longer there."""
+        key = lambda name, book=None: (book or name, "v1", name)
+        keys = [key(name, book) for name, book, _, _ in themes]
+        at = {k[2]: k for k in keys}
+        at.update({name: key(name) for name in gone})
+        out = weave.repair_fit_links(keys, [k[0] for k in keys], [E1] * len(keys), [p for *_, p, _ in themes], [n for *_, n in themes],
+                                     [(at[a], at[b], c, c, 3, g) for a, b, c, g in old], self.EDGES, self.MEDIAN, {at[name] for name in gone},
+                                     {at[name] for name in added}, slots=slots, least=least)
+        return {(a[2], b[2], given) for a, b, c, w, band, given in out["links"]}
+
+    def test_a_tie_with_the_weakest_link_of_a_full_incoming_slot_is_refused(self):
+        # y needs e1 and holds o -> y in its one slot; the new x provides e1, as close as o
+        got = self.repair([("x", None, E1, E3), ("y", None, E2, E1), ("o", None, E2, E3)], [("o", "y", TIE, 0)], added={"x"}, slots=1)
+        self.assertEqual(got, {("o", "y", 0)})
+
+    def test_a_tie_with_the_weakest_earned_link_of_a_full_outgoing_slot_is_refused(self):
+        # o provides e1 and holds o -> z in its one slot; the new y needs e1, as close as z
+        got = self.repair([("o", None, E1, E3), ("z", None, E2, E1), ("y", None, E2, E1)], [("o", "z", TIE, 0)], added={"y"}, slots=1)
+        self.assertEqual(got, {("o", "z", 0)})
+
+    def test_a_tie_with_a_link_from_the_same_book_at_the_needer_is_refused(self):
+        # y holds o1 -> y, from book o; the new o2, of book o too, provides e1 as closely; the slots are free
+        got = self.repair([("o2", "o", E1, E3), ("y", None, E2, E1), ("o1", "o", E1, E3)], [("o1", "y", TIE, 0)], added={"o2"})
+        self.assertEqual(got, {("o1", "y", 0)})
+
+    def test_a_tie_with_a_link_to_the_same_book_at_the_provider_is_refused(self):
+        # o holds o -> z1, to book z; the new z2, of book z too, needs e1 as closely; the slots are free
+        got = self.repair([("o", None, E1, E3), ("z1", "z", E2, E1), ("z2", "z", E2, E1)], [("o", "z1", TIE, 0)], added={"z2"})
+        self.assertEqual(got, {("o", "z1", 0)})
+
+    def test_a_given_link_dropped_after_the_re_gather_frees_its_book_for_a_second_re_gather(self):
+        # y needs e1 and holds only the given g1 -> y. r is gone, so a, which provided to it, gathers again: it provides e1 and takes y's second slot. y now has K = 1
+        # earned link, so g1 -> y is dropped, which frees a slot and the book g at y; g2, of book g, provides e1 too, and comes in only by a second re-gather
+        got = self.repair([("a", None, E1, E3), ("y", None, E2, E1), ("g1", "g", E2, E3), ("g2", "g", E1, E3)], [("g1", "y", 0, 1), ("a", "r", TIE, 0)],
+                          gone={"r"}, slots=2, least=1)
+        self.assertEqual({a for a, b, given in got if b == "y" and not given}, {"a", "g2"})
+        self.assertNotIn(("g1", "y", 1), got)
+
+
+@needs_numpy
+class FitTogetherRepairReferenceTest(unittest.TestCase):
+    """The links that the repair gives on the random cases, recorded from the code at commit e5de9ca, before the re-gather looks only at the side a theme lost, every
+    field of each, sorted and hashed. The repair with `both_sides=True` gathers the same rows as that code and must still give exactly these."""
+
+    GOLDEN = {
+        (0, 2, 3): 'e2d44c2702b891fb', (0, 6, 1): '9bd4015250b5af3c', (0, 8, 3): '372d3b5aa8720640',
+        (1, 2, 3): '7e4a712509042303', (1, 6, 1): 'cd4b2b8716a9315d', (1, 8, 3): '861607ef11365511',
+        (2, 2, 3): '601f30e064ddb8ff', (2, 6, 1): 'cd796a864a02fe16', (2, 8, 3): '77712202a1dee3cd',
+        (3, 2, 3): '64180db36a63a53c', (3, 6, 1): '54217d26987d6015', (3, 8, 3): 'c1bad5f7f41dccd4',
+        (4, 2, 3): 'a277b08d040138da', (4, 6, 1): 'a6bedd4fa9a9b38b', (4, 8, 3): '4f5093b3c8a1b932',
+    }
+
+    def test_the_repair_gives_the_recorded_links(self):
+        for case, args, kw in repair_reference_cases():
+            with self.subTest(case=case):
+                self.assertEqual(digest_of_links(weave.repair_fit_links(*args, **kw)["links"]), self.GOLDEN[case])
+
+
 @needs_numpy
 class FitTogetherRepairTest(FitCase):
     SPEC = fit_grid(5, 4)           # twenty themes in five books: one theme is exactly 5 percent of them
