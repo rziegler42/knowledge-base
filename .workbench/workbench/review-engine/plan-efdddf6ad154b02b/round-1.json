@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment C, “Affected areas,” steps 4–6, and Verification",
+      "problem": "This increment changes `crawllog.STEPS` and `crawlstatus.STEPS`, but defers the associated behavior/tests to D and does not include the required log/status test or spec updates. The C verification cannot pass as written: `test_crawllog` has an exact fixed step list, and `test_crawlstatus` compares `crawlstatus.STEPS` exactly with the enumerated steps in `docs/specs/population.md`. Adding `weave-fit-together` without updating both fails those tests.",
+      "severity": "major",
+      "suggestion": "Make C include `docs/specs/population.md`, `engine/tests/test_crawllog.py`, and `engine/tests/test_crawlstatus.py` (plus any affected report fixtures/tests), and update their exact step lists. Alternatively, defer all `KINDS`/log-step changes to D and keep C independent of the idle window."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The candidate and named specs otherwise align, but Increment C cannot meet its stated verification with the listed work.",
+  "verdict": "changes_needed"
+}

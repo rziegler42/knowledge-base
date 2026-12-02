@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment C, step 2 (directional repair); Completion criteria 1 and 4",
+      "problem": "The repair reruns the incoming-link floor only for themes whose incoming links changed and newly added themes, but availability is global because each provider has a cap of three given links. If an unchanged under-K theme was counted as having no available provider, then another needer later drops a given link after earning K links, that provider capacity becomes available. The unchanged theme is never reconsidered, so it remains under K despite now having an available provider, violating the stated floor invariant.",
+      "severity": "major",
+      "suggestion": "Make repair recompute the floor across every under-K theme after the earned-link repair (using the specified global strongest-needers-first order), or explicitly track and revisit all under-K themes affected by freed provider capacity and prove equivalent deterministic behavior. Add a repair test for this cap-release case."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has a major repair-floor gap caused by provider capacity changing outside the limited repair set.",
+  "verdict": "changes_needed"
+}
