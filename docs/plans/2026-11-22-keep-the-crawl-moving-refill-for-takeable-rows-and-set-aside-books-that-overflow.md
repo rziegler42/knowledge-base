@@ -1,6 +1,6 @@
 # Keep the crawl moving: refill for takeable rows and set aside books that overflow the model's window
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-22
 Candidate: none (work too small to need roadmap direction: two corrections that follow from findings in the live crawl of 2026-11-22, built together so that the owner approves the crawl once)
 Specs: docs/specs/population.md, docs/specs/theme.md
