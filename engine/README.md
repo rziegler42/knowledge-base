@@ -1221,14 +1221,17 @@ The search is refused before the query is sent for a missing file, a link, a fil
   under K. A file whose K or cap is not this engine's is refused, as is a given link on a theme that already has K earned ones.
 - *Show.* `show --kind fit-together` prints, for each band, the outgoing (`out`) and the incoming (`in`) links. Each has its direction,
   its given mark and the provides and needs texts of the two ends, cleaned as everywhere.
-- *Repair.* It drops given links whose needer has earned K, lets the themes that lost a link gather again, and runs the floor over
-  every theme under K.
+- *Repair.* It drops given links whose needer has earned K, lets the themes that lost a link gather again, each only on the side
+  where it lost it (as provider or as needer), and runs the floor over every theme under K.
 - *The idle window.* It repairs it after the other two, under the step `weave-fit-together`.
 
 **Measured on 2026-12-02 on the owner's library** (Python 3.15.0, numpy as pinned, a 16 GB machine, nothing sent to any model):
 - A build over 17,292 themes made 168,845 links, 281 of them given, in 139 seconds, with a peak footprint of 10.1 GB (4.2 GB resident).
   It is the owner's command, to be run with other large programs closed.
-- A due repair (892 themes) took 178 seconds and 9.0 GB, longer than a build, because every theme that lost a link gathers again.
+- A due repair (892 themes) took 178 seconds and 9.0 GB, longer than a build: every theme that lost a link gathered again on both
+  sides, and the candidates were sorted once for each of their five columns. Gathering only on the side it lost, and sorting once,
+  brought it to 78 seconds and 5.85 GB on the same copy, with the crawl stopped (Python 3.15.0, numpy 2.5.4, the engine of `e5de9ca`
+  with the change of plan `2026-12-02-make-the-repair-of-the-weave-of-fit-together-cheaper`).
 
 **Limit:** a link matches the provides and needs texts. It does not judge whether one supplies the other, and a reading of 10 themes
 found many links that match words and not needs.

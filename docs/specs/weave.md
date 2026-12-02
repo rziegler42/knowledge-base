@@ -208,7 +208,8 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *Bands and floor.* The bands are the quarters of the summary closeness over the unordered pairs of themes of different books, as
     in the other weaves. The floor is the exact median of provides·needs over the **ordered** pairs.
   - *Slots.* A theme keeps 3 outgoing and 3 incoming earned links in each band, one book per band at each end, so at most 24 earned
-    links. The cut on the candidates is 300 per band, from both ends.
+    links. The cut on the candidates is 300 per band, from both ends in a build; in a repair a theme puts forward its own from the
+    side where it lost a link (below).
   - *The themes in the weave.* A theme is in the weave only with a usable summary, provides and needs vector. Its row holds the
     hashes of the three texts.
   - *Given links.* Whether there are given links, K and the cap are the owner's (the `[agreed]` bullet below). The plan's choice 5
@@ -222,11 +223,14 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *The repair.* It drops the links of changed and gone themes in both directions, and takes new themes as provider and as needer. A
     candidate replaces the weakest link of a full slot only if it is strictly stronger; a given link at the same book frees no earned
     slot. Then, in turn until nothing changes, it drops the given links of needers that now have K earned links and lets each theme that
-    lost a link gather again into free slots, a given link becoming earned where its provider has a free earned slot. Then it runs the
-    floor on incoming links over every theme under K, the kept given links counting against their providers' cap.
+    lost a link gather again into free slots, a given link becoming earned where its provider has a free earned slot. A theme gathers
+    only on the side where it lost the link: as provider if it lost an outgoing link, as needer if it lost an incoming one. The theme
+    that took a candidate in place of a link it displaced lost nothing and does not gather. Then it runs the floor on incoming links
+    over every theme under K, the kept given links counting against their providers' cap. Because of the cut on the candidates, a
+    repair can leave out a pair that a gather from the other end would have found (see "Evidence").
   - *The idle window.* It repairs the three weaves in turn, the third logged under `weave-fit-together` (`docs/specs/population.md`).
   - *Limits.* A full build peaks at about 10.1 GB on a 16 GB machine at 17,292 themes, and grows with the themes. A due repair takes
-    longer than a full build (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the
+    about 80 seconds and 6 GB at that size (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the
     reading of 2026-12-02 found many matches of words, not of needs.
 - **[agreed]** The floor of strength (the owner, 2026-11-13). A link is kept only if its closeness for the weave's kind is above the
   median closeness of all pairs of themes of different books, worked out for each weave. A pair no closer than a typical pair is not
@@ -463,6 +467,18 @@ tested. It does not cover how themes are made or how the agent searches, which h
     the 892 of them in the weave were then repaired in, 5.4 percent of the weave, so the repair was due. It took 178 seconds with a peak
     footprint of 8.97 GB, longer than the 130 seconds of the build it started from. In it, 11,272 links were displaced and 12,077
     themes gathered again. The status took 6.7 seconds.
+  - *A cheaper repair* (plan `2026-12-02-make-the-repair-of-the-weave-of-fit-together-cheaper`; measured on 2026-12-02 with Python
+    3.15.0 and numpy 2.5.4, on the same full copy and the same reduced build, with the crawl stopped, by the engine of `e5de9ca` with
+    that plan's change of `repair_fit_links`, which its commits hold). A theme now gathers only on the side where it lost a link, and
+    the candidates are sorted once instead of once for each of their five columns. A timed run of the earlier repair by that plan
+    (193 seconds) had put 72 of its seconds in that sort. The repair took **78.3 seconds** with a peak footprint of 5.85 GB for the
+    status and the repair together, and the status 11.4 seconds. A build from the same copy took 131.9 seconds.
+    - It gives 169,489 links against 169,729 for the earlier repair. 154 links are only in the new one and 394 only in the earlier
+      one, mostly near the floor: their median closeness is about 0.53, against 0.68 for all links. 265 themes have fewer earned outgoing
+      links and 294 fewer earned incoming ones. None was left under K without a provider.
+    - Against a full build from the same copy, the new repair differs by 19,010 and 18,366 links and the earlier one by 19,159 and
+      18,275. A repair drifts from a build by about 11 percent either way.
+    - The owner accepted the difference on 2026-12-02 ("Accept it").
   - *Links per theme.* Earned incoming links: 93 themes have none and 95 have one, which the given links bring to 2. 8,309 themes
     have the full 12 incoming. 43 themes provide to no theme. The 160 themes with more than 12 outgoing links (at most 15) carry
     given links on top of their earned ones.
