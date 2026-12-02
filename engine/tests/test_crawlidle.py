@@ -24,7 +24,7 @@ from kb import KbError, cardstate, catalog, crawlguard, crawlidle, crawllog, cra
 
 NOW = datetime.datetime(2026, 11, 18, 12, 0, 0, tzinfo=datetime.timezone.utc)
 HOUR = datetime.timedelta(hours=1)
-KINDS = ("same-mechanism", "same-problem")        # the kinds of weave, as `kb.weave.KINDS` has them; the second is logged under a step of its own
+KINDS = ("same-mechanism", "same-problem")        # the first two kinds of weave, for the stand-in of `WeaveTest` (`kb.weave.KINDS` has a third since fit together: `THREE`); the second is logged under a step of its own
 SECOND = "weave-same-problem"
 
 
@@ -683,7 +683,7 @@ class WeaveTest(IdleCase):
 
     def weave_with(self, status=None, repair=None, np=None, second_status=KbError("there is no weave"), second_repair=None, repair_takes=0, second_repair_takes=0,
                    on_first_repair=None):
-        """A stand-in for `kb.weave` with the two kinds. `status` and `repair` are those of the first kind and are counted in `calls["status"]` and `calls["repair"]` as they
+        """A stand-in for `kb.weave` with the first two kinds (the third is tested by `ThirdKindTest`). `status` and `repair` are those of the first kind and are counted in `calls["status"]` and `calls["repair"]` as they
         always were; `second_status` and `second_repair` are those of the second (which by default has no weave), counted in `calls["second_status"]` and
         `calls["second_repair"]`. `repair_takes` and `second_repair_takes` are the seconds that a repair of each kind moves the clock on."""
         calls = {"status": 0, "repair": [], "second_status": 0, "second_repair": [], "order": []}
@@ -872,6 +872,91 @@ class WeaveTest(IdleCase):
         self.assertEqual((calls["status"], calls["second_status"], calls["order"]), (0, 0, []))
         self.assertEqual(self.weave_lines(), [("skipped", "numpy is not installed", None)])
         self.assertEqual(self.second_lines(), [("skipped", "numpy is not installed", None)])
+
+
+THREE = ("same-mechanism", "same-problem", "fit-together")      # the kinds of weave as `kb.weave.KINDS` has them since the weave of "fit together"
+THIRD = "weave-fit-together"
+
+
+class ThirdKindTest(IdleCase):
+    """The weave of "fit together", the third kind, in the window: plan 2026-12-02-link-what-one-theme-provides-to-what-another-needs, increment D."""
+
+    def weave_of(self, answers, kinds=THREE):
+        """A stand-in for `kb.weave` with `kinds`. `answers[kind]` is `(status, repair, seconds the repair takes, what to do during the repair)`; a kind left out has no
+        weave. `calls` holds `(what, kind)` in order."""
+        calls = []
+
+        def status_of(index_root, cfg, store, now=None, kind="same-mechanism"):
+            calls.append(("status", kind))
+            answer = answers.get(kind, (KbError("there is no weave"),))[0]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def repair_of(index_root, cfg, store, now=None, force=False, kind="same-mechanism"):
+            calls.append(("repair", kind))
+            status, answer, takes, during = (*answers[kind], 0, None)[:4]
+            self.now += datetime.timedelta(seconds=takes)
+            if during:
+                during()
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return types.SimpleNamespace(_np=lambda: None, KINDS=kinds, status=status_of, repair=repair_of), calls
+
+    def state(self, due=True):
+        return {"repair_due": due, "full_build_needed": False, "waiting": {"total": 5, "new": 5, "changed": 0}}
+
+    def outcomes(self, step):
+        return [(x["outcome"], x["reason"], x["n"]) for x in self.lines(step)]
+
+    def test_the_real_list_of_kinds_is_the_three_in_this_order(self):
+        from kb import weave
+        self.assertEqual(weave.KINDS, THREE)
+
+    def test_the_three_kinds_are_repaired_in_order_and_the_third_is_logged_under_its_own_step(self):
+        weave, calls = self.weave_of({k: (self.state(), {"themes_added": n}) for k, n in zip(THREE, (7, 3, 2))})
+        self.idle(weave=weave)
+        self.assertEqual(calls, [(what, k) for k in THREE for what in ("status", "repair")])
+        self.assertEqual((self.outcomes("weave"), self.outcomes(SECOND), self.outcomes(THIRD)), ([("ok", None, 7)], [("ok", None, 3)], [("ok", None, 2)]))
+
+    def test_a_refused_repair_of_the_second_kind_does_not_stop_the_third(self):
+        weave, calls = self.weave_of({"same-mechanism": (self.state(), {"themes_added": 1}), "same-problem": (self.state(), KbError("a secret path /x/y")),
+                                      "fit-together": (self.state(), {"themes_added": 2})})
+        self.idle(weave=weave)
+        self.assertEqual(self.outcomes(SECOND), [("failed", "the repair was refused", None)])
+        self.assertEqual(self.outcomes(THIRD), [("ok", None, 2)])
+        self.assertNotIn("secret", json.dumps(self.lines(THIRD)))
+
+    def test_a_skipped_second_kind_leaves_the_third_its_turn(self):
+        weave, calls = self.weave_of({"same-mechanism": (self.state(), {"themes_added": 1}), "fit-together": (self.state(), {"themes_added": 2})})
+        self.idle(weave=weave)
+        self.assertEqual(self.outcomes(SECOND), [("skipped", "no weave", None)])
+        self.assertEqual(self.outcomes(THIRD), [("ok", None, 2)])
+
+    def test_the_third_kind_has_the_entry_test_with_the_time_left_when_it_is_looked_at(self):
+        self.crawl_plan["themes_window_s"] = 300
+        weave, calls = self.weave_of({"same-mechanism": (self.state(), {"themes_added": 1}, 100), "same-problem": (self.state(), {"themes_added": 1}, 170),
+                                      "fit-together": (self.state(), {"themes_added": 2})})
+        self.idle(weave=weave)                                            # 300 - 100 - 170 = 30 seconds are left for the third, less than the reserve
+        self.assertEqual(self.outcomes(THIRD), [("skipped", "too little time", None)])
+        self.assertNotIn(("status", "fit-together"), calls)
+        self.assertEqual(self.ended()["reason"], "deadline")
+
+    def test_the_third_kind_with_just_the_reserve_left_is_looked_at(self):
+        self.crawl_plan["themes_window_s"] = 300
+        weave, calls = self.weave_of({"same-mechanism": (self.state(), {"themes_added": 1}, 100), "same-problem": (self.state(), {"themes_added": 1}, 155),
+                                      "fit-together": (self.state(due=False),)})
+        self.idle(weave=weave)                                            # 45 seconds are left: the reserve exactly
+        self.assertEqual(self.outcomes(THIRD), [("skipped", "not due", 5)])
+
+    def test_a_stop_file_made_while_the_second_kind_is_repaired_keeps_the_third_from_being_looked_at(self):
+        weave, calls = self.weave_of({"same-mechanism": (self.state(), {"themes_added": 1}), "same-problem": (self.state(), {"themes_added": 1}, 0, self.stop_file),
+                                      "fit-together": (self.state(), {"themes_added": 2})})
+        self.idle(weave=weave)
+        self.assertNotIn(("status", "fit-together"), calls)
+        self.assertEqual(self.outcomes(THIRD), [])
+        self.assertEqual(self.ended()["reason"], "stopped")
 
 
 class EndTest(IdleCase):

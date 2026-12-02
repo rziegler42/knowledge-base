@@ -386,9 +386,9 @@ def _vectors(ctx, library, stop, why, end, say, probe, launcher, root):
 
 def _weave(ctx, library, end, say, weaving):
     """The `weave` part of the window: the repair of the weave of each kind in turn (`weaving.KINDS`, the first kind first), for each only when it is due, never a full build,
-    and only with the least time left **at the moment that kind is looked at**, so that a repair of the first kind that takes the time leaves the second for the next window.
-    A kind is logged under its own step (`WEAVE_STEPS`), with the same outcomes and the same fixed reasons; a refusal or a skip of one kind does not stop the other, but a stop
-    file made while an earlier kind was repaired keeps the next from being looked at (a repair makes no call of a model, but it is work, and the stop file ends the window).
+    and only with the least time left **at the moment that kind is looked at**, so that a repair of an earlier kind that takes the time leaves the later ones for the next
+    window. A kind is logged under its own step (`WEAVE_STEPS`), with the same outcomes and the same fixed reasons; a refusal or a skip of one kind does not stop the others,
+    but a stop file made while an earlier kind was repaired keeps the later ones from being looked at (a repair makes no call of a model, but it is work, and the stop file ends the window).
     Returns `"limited"` when too little time was left for any kind, `"stopped"` when a stop file ended it, otherwise None."""
     limited = False
     for number, kind in enumerate(weaving.KINDS):

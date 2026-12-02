@@ -447,4 +447,253 @@ Left for the owner: the answer to 5a, and K and the given-link cap at B step 1.
 
 ## Result
 
-Empty until work starts.
+### Increment A — done, reviewed, held as a snapshot until the replay (not committed)
+
+**What was done.** In `engine/kb/weave.py`, after `select_same_problem`, new functions of their own: `_closeness_between`,
+`_unordered_passes`, `_ordered_passes`, `_directional_candidates` and `select_fit_together`. Nothing else in the module changed, and
+`KINDS` still holds two kinds (C adds the third). In `engine/tests/test_weave.py`: `SymmetricSelectionGoldenTest`, a hash of what
+`select` and `select_same_problem` give over fixed random themes, recorded from the code at `2604a5e` before any change; a
+plain-Python `reference_fit` of the rule; and `SelectFitTogetherTest`, with 10 tests. Built in a scratch git worktree, outside the
+main tree, so the crawl's approval stands.
+
+**Verification as run.**
+- `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk` from the worktree: 317 tests, OK. The band-edge
+  test was added after review, and `SelectFitTogetherTest` was run again: 10 tests, OK.
+- Before the code existed the new tests failed (no `select_fit_together`) and the golden test passed.
+- Deliberate breaks, each restored byte for byte and checked by hash, all caught:
+  - provides and needs swapped: 12 failures;
+  - the closeness made the mean of both directions: 12;
+  - the pair keys put in key order: 13;
+  - one slot pool for in and out: 11;
+  - the median over unordered pairs: 11;
+  - a pair exactly at the median linked: 1;
+  - one book per band dropped for incoming: 11;
+  - an edge value put in the band below (after review): 5.
+
+**Measurement (step 4)**, read only, nothing sent to a model (numpy in `engine/.venv`, worktree at `2604a5e` plus this increment,
+2 December 2026, on the owner's machine of 16 GB while the crawl ran):
+- 17,531 themes in the vectors file, 1,173 left out and 16,358 in. A vector counted only when its text hash matched the theme's.
+- 266,214,530 ordered pairs. The median provides·needs is 0.4836, and the band edges are 0.2979, 0.3574 and 0.4250.
+- 159,693 earned links.
+- Selection 91–96 s, whole run 97–104 s.
+- Peak memory footprint 9.68–9.69 GB, and maximum resident 5.3–5.5 GB. This is the same measure as the second weave's 7.1 GB.
+- The second run held the 29,296,374 candidate pairs (1.17 GB) alive through the stand-in floor pass and peaked at the same 9.68 GB,
+  so the peak is in the gather and not after it.
+- **The stop line of choice 8 (15 minutes, 10 GB) was not crossed, with a margin of about 0.3 GB.**
+- Incoming earned links per theme, 0/1/2/3/4/5 or more: 83/95/106/392/459/15,223. Outgoing: 35/45/71/405/459/15,343. At most 12 each.
+- A throwaway stand-in of the floor on incoming links, below the floor allowed, with its own unfloored gather for the needers under K:
+  - K = 2: 178 needers under K, 261 given links on 233 providers, 4 providers at the cap of 3, none left without a provider.
+  - K = 3: 284 needers, 545 given links on 465 providers, 12 at the cap, none left.
+
+**Departures from the plan, recorded.**
+- Step 4 measured the live vectors file opened read only (`mode=ro`), not a copy. The index disk had about 12.7 GB free against the
+  10 GB floor that stops the crawl, and a copy is 1.4 GB. The database has no WAL or shared-memory file beside it, so nothing was
+  written there.
+- Choice 8 said the floor pass reads the same candidates with no second gather. Under the owner's answer to 5a it cannot: the
+  candidates are gathered above the floor, and the merge forgets which end put a pair forward. B needs a second, unfloored gather from
+  the needers under K only, which is about 180–290 rows and took under a second in the stand-in. This is put to the owner at B step 1.
+
+**Review.** The `reviewer` agent, 1 round. Recommendation: blocking findings. Every finding was checked and applied:
+- (blocking) The stop line was measured with the stand-in apart from the held candidates. Applied: measured again with the candidates
+  held, and got the same peak.
+- The floored gather cannot supply what 5a allows. Recorded above, for B.
+- The golden test covers the selections, not the built file, its meta or `repair_links`. Accepted for A, which changes neither.
+  **C records a golden of the built file and of a repair of both symmetric kinds before it changes anything.**
+- The step was measured on the live file, not a copy. Recorded above.
+- There was no test for a pair exactly on a band edge. Applied: a test, and a break for it.
+
+Rejected: none.
+
+### Increment B, step 1 — the owner's word (2026-12-02)
+
+The owner was shown the figures above and said: **K = 2, keep the cap of 3 given links per provider, and allow the second gather** (the
+unfloored gather from the needers under K only, which departs from choice 8's "no second gather").
+
+### Increment B — done, reviewed, held as a snapshot until the replay (not committed)
+
+**What was done.** In `engine/kb/weave.py`:
+- the constants `LEAST_IN = 2` and `GIVEN_CAP = 3`;
+- `_give_incoming`, the floor on incoming links as choices 5, 5a and 9 say;
+- `select_fit_together` now takes `least` and `given_cap`, returns rows of six with the given mark last, and returns `least`, `given_cap`,
+  `given` and `no_provider`.
+
+The floor's candidates come from a second gather, unfloored, from the needers under K only (the owner's word above). In
+`engine/tests/test_weave.py`:
+- the tests of A now run with K = 0 and take the mark off;
+- `reference_given`, a plain-Python rescan of every needer each round, not a heap;
+- `FitTogetherFloorOnIncomingTest`, with 9 tests. The hand cases use K = 2. The random-theme cases use K of 4 to 8, because random
+  themes earn most themes several incoming links and K of 2 or 3 gave the floor nothing to do.
+
+**Verification as run.**
+- `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk` from the worktree: 327 tests, OK. This is after
+  the review fixes. It was 326 before them.
+- Before the code the new tests errored (unknown keyword `least`).
+- Deliberate breaks, each restored byte for byte and checked by hash, all caught:
+  - given links held to a floor of strength: 28 failures, 2 errors;
+  - no cap per provider: 13;
+  - given links not marked: 27, 1;
+  - a given link to the same book or to itself: 25;
+  - the floor counted on outgoing links: 24;
+  - needers taken by key, not strongest first: 16;
+  - a given link taking no incoming slot: 9;
+  - one book per band at the needer dropped: 19;
+  - one book per band at the provider dropped: 25.
+- The fix for the count of themes with no possible provider has a test of its own. It was not run as a deliberate break.
+
+**Review.** The `reviewer` agent, 1 round. Recommendation: no blocking findings.
+- Applied: with fewer than two themes, or every theme in one book, `no_provider` was 0 though every theme was under K with no provider.
+  It is now the number of themes when K is above 0, with a test.
+- Applied: the docstring of `select_fit_together` said "the earned links".
+- Left for the owner: the text of choice 8 still says "no second gather". The owner's word to allow it is recorded above, in the Result.
+  Whether to amend choice 8 and approve the plan again is the owner's decision.
+
+Rejected: none. The reviewer could not check the time and memory of the second gather at the real size. The stand-in of A did the same
+gather in under a second, and E measures the real build.
+
+### Increment C — done, reviewed, held as a snapshot until the replay (not committed)
+
+**What was done.** In `engine/kb/weave.py`:
+- `fit-together` is the third of `KINDS`, with its own files (`weave-fit-together.sqlite` and its previous generation), its own spec
+  (fields summary, provides and needs; hashes provides, needs and summary; the link column `given`) and its own meta keys (`least`,
+  `given_cap`, `no_provider`). The two symmetric kinds keep exactly their keys.
+- `_check_rows_fit`, the check of the link rows of the new kind, as step 1 lists it. It asks for no order of the keys.
+- `_build_fit`, the build: one selection, earned and given links.
+- `repair_fit_links`, the directional repair, and the branch of `repair` that writes it with the ordered count of pairs.
+  `_give_incoming` takes the given links a repair keeps, which count against their provider's cap.
+- `show`: the outgoing and incoming links by band, each with its direction, its given mark and the provides and needs texts;
+  `ABOUT_FIT` says what the numbers and the direction are.
+- The step `weave-fit-together` in `crawlidle.WEAVE_STEPS`, `crawllog.STEPS` and `crawlstatus.STEPS`; `crawl-status` counts its
+  repairs with the others; the help of `theme-links`; the three places in `docs/specs/population.md` that name the steps or the kinds.
+
+**Departures.**
+- *The order of the repair.* Step 2 says to drop the given links of needers at K, then run the floor. A drop frees an incoming slot and
+  a book, and a theme that lost a link fills free slots only once, so a slot freed after the re-gather stayed empty. The repair now drops
+  and re-gathers in turn until no given link is dropped. Each pass only drops given links, so it ends. Then it runs the floor over every
+  theme under K. A deliberate break of one pass only is caught.
+- *More than 27 links on a theme.* `_check_rows_fit` refuses it, but no file that keeps the other rules can reach it. 12 earned links
+  out, 12 in and 3 given out is the most the rules allow, and that is 27. The test is therefore that a theme with every slot and the cap
+  full has 27 links and is accepted.
+
+**Verification as run.** Python 3.15.0, numpy 2.5.4, worktree at base `2604a5e`.
+- Before the code, the C tests errored or failed (18 of them). The two crawl tests of the new step failed for the right reason before
+  the step was added.
+- `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk engine.tests.test_crawlidle
+  engine.tests.test_crawllog engine.tests.test_crawlstatus engine.tests.test_crawlreport` from the worktree: 989 tests, OK.
+- `theme-links build`, `status`, `show` and `repair` with `--kind fit-together` run through the command's entry point over a small
+  vectors file made by the test, under its scratch index root (`FitTogetherCommandTest`). No separate run was made.
+- `SymmetricFilesGoldenTest` was recorded before any C change, twice with the same hash, and passes after C. It covers the built files
+  and a repair of both symmetric kinds.
+- The report fixture gained one `weave-fit-together` line, so its count of lines went from 44 to 45 in two tests.
+- Deliberate breaks: 24, each restored byte for byte and checked by hash, all caught. They include the five that step 5 names:
+  - the link rows sorted by key on write;
+  - `show` printing the needer's provides text;
+  - a repair with no floor run again;
+  - a repair writing the first weave's file;
+  - a needs text not tracked.
+
+  The first run missed three breaks, and tests were added for them:
+  - the re-gather of the themes that lost a link (a test that no earned pair that would fit is left out);
+  - `no_provider` not written by a repair (a library where themes stay under K);
+  - the given mark in `show`.
+
+**Review.** The `reviewer` agent, 1 round. Recommendation: no blocking findings. All seven findings were applied:
+- F1: `ABOUT_FIT` said a given link is below the floor. A given link can be above the median when its provider's earned slots are full.
+  It now says such a link may be below the floor.
+- F2: `show` mixed the two directions in one list per band. Choice 7 says apart, so each band of the new kind now has an `out` list
+  and an `in` list.
+- F3: the reading of the file trusted the file's own K and cap. It now refuses a file whose K or cap is not the engine's.
+  `_check_rows_fit` also refuses what the file alone shows is wrong:
+  - a given link on a theme that has K earned incoming links;
+  - more given links on a theme than K;
+  - any given link when K is 0.
+- F4: a given link that the repair could now make earned stayed given. When the provider has a free earned slot in the band, it now
+  becomes earned, as a full build would mark it. The test helper asks this of every given link above the median.
+- F5: the plan's case of a provider freed elsewhere had no test built to show it. A test made by hand now shows it: an untouched theme
+  with no provider gets the freed provider's given link.
+- F6: the test of the marks in `show` allowed none. It now compares both marks with the theme's own.
+- F7, a departure: C also counts `weave-fit-together` in `crawl-status` and names the third kind in the idle-window paragraphs of
+  `docs/specs/population.md`. The plan gives both to D. Adding the kind to `KINDS` already makes the idle window loop over it, so the
+  spec would not be true without them. D keeps the tests of the behaviour of the third repair.
+
+Not done from F6: no test or break covers the rule that a repair replaces a link only on a strictly stronger candidate.
+
+**After the review.**
+- The verification line again: 991 tests, OK.
+- Five breaks of the fixes, all caught.
+- The whole list again: 28 of 29 caught. The one missed is "one pass only" of the drop and re-gather loop. Since given links are made
+  earned where they can be, the random cases no longer show a slot left free by one pass. A case could not be made by hand in this
+  sitting. The loop stays, because it is the safe order.
+- The snapshot of C holds 12 files; `engine/kb/weave.py` is sha256 3a52795d…, `engine/tests/test_weave.py` is 07dc66a2….
+
+**Security review (step 6).**
+- The owner was asked once about a security review of the reading of the new file.
+- The recommendation was to skip it:
+  - A crafted file needs write access to the index root, which already holds the theme vectors and the catalog.
+  - The file holds only checked ids and whole numbers.
+  - The texts `show` prints come from the theme vectors file, cleaned.
+- The owner's word (2026-12-02): skip it, and go on to D.
+
+### Increment D — done, reviewed, held as a snapshot until the replay (not committed)
+
+**What was done.**
+- `engine/tests/test_crawlidle.py`: `ThirdKindTest`, with 7 tests, over a stand-in for the weave with the three kinds. It covers:
+  - the real list of kinds;
+  - the order of the three, each logged under its own step;
+  - a refused repair of the second kind not stopping the third;
+  - a skipped second kind leaving the third its turn;
+  - the third's entry test, with 30 seconds left (skipped) and with exactly 45 left (looked at);
+  - a stop file made during the second repair keeping the third from being looked at.
+- `engine/kb/crawlidle.py`: the docstring of `_weave` now speaks of the later kinds, not "the second".
+
+**Departures.**
+- Steps 2 and 3 (the count in `crawl-status` and the paragraphs of `docs/specs/population.md`) were done in C, as C's Result records.
+- The tests of step 1 passed when first written. The window's loop already runs over `KINDS`, and C added the step of the third kind.
+  So they were not seen to fail before code; D's four breaks show instead that each test bites.
+
+**Verification as run.** Python 3.15.0, numpy 2.5.4, worktree at base `2604a5e`.
+- `engine/.venv/bin/python -m unittest engine.tests.test_crawlidle engine.tests.test_crawllog engine.tests.test_crawlstatus
+  engine.tests.test_crawlreport engine.tests.test_weave engine.tests.test_walk`: 998 tests, OK.
+- The four breaks of step 4, each restored byte for byte and checked by hash, all caught:
+  - the third kind never run: 6 failures;
+  - the third logged under the second's step: 6;
+  - a refused repair of the second ending the loop: 1;
+  - the stop file looked at only before the second: 1.
+
+  The first form of the third break returned a value that `_weave` ignores, so it broke nothing and was missed. It was rewritten to
+  end the loop.
+- Not covered, as the plan says: how long the third repair takes at the real size. E measures it.
+
+**Review.** The `reviewer` agent, 1 round. Recommendation: no blocking findings. It checked each item of step 1 against a test and found
+no way for the stand-in to pass on wrong code.
+- F1, the departure from step 1 not recorded: it was already written above. The reviewer had read the plan before this entry was written.
+- F2, applied: the comment on `KINDS` in `test_crawlidle.py` and the docstring of `WeaveTest`'s stand-in still spoke of two kinds as
+  the real list.
+- F3, applied: one sentence of `docs/specs/population.md` still said "the first kind ... leaves the second". It now says an earlier
+  kind leaves the later ones.
+
+After the fixes: `test_crawlidle` and `test_crawlstatus`, which compares the spec's step list, 440 tests, OK.
+
+The snapshot of D holds 3 files: `engine/kb/crawlidle.py` (sha256 21118601…), `engine/tests/test_crawlidle.py` (83304bc7…) and
+`docs/specs/population.md` (effe7115…). The other files are as in C.
+
+### Increment E — in progress
+
+**The owner's word (2026-12-02):** "start e", the word to replay.
+
+**Step 2, as run on 2026-12-02**, before the replay.
+- What was run:
+  - Python 3.15.0, numpy 2.5.4.
+  - One copy of the real file of theme vectors (1,485,107,200 bytes, sha256 3c87844c3e3dab0e…), copied into two scratch index roots.
+  - The weaves of same mechanism and same problem were built from it twice: with the main tree's code at `2604a5e` (before the change)
+    and with the worktree holding A to D (after it).
+  - Nothing was sent to any model, and the real index was not written.
+- What was compared: a digest of each built file's meta (without the time of the build and the numpy version), its themes and its links.
+- Result: both pairs of digests are the same, so the change leaves both existing weaves as they were.
+
+| Weave | Links | Themes | Before | After |
+|---|---|---|---|---|
+| Same mechanism | 82,725 | 17,383 | 136.7 s | 142.2 s |
+| Same problem | 82,179 | 16,866 | 181.7 s | 181.0 s |
+
+- Peak memory footprint of the two builds in one process: 8.04 GB before the change and 8.61 GB after it. The cause of the
+  0.57 GB difference was not found.
