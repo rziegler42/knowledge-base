@@ -326,7 +326,7 @@ def select_same_problem(keys, books, summaries, problems, methods, slots=SLOTS, 
 
 
 
-def repair_links(keys, books, summaries, methods, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK):
+def repair_links(keys, books, summaries, methods, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, extras=None):
     """The links of a weave repaired for themes that were added, changed or taken out, from the links it had and with its band edges and its median kept. `keys` (with their
     books and vectors, as for `select`) are the themes now; `removed` are keys whose links are dropped (themes that changed, which are also in `added`, and themes that are gone,
     which are not in `keys`), and `added` are keys that are linked anew (new themes, and changed themes). The rule: the links of themes in `removed`, or no longer in `keys`, are
@@ -340,7 +340,7 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
     np = _np()
     if edges is None or median is None:
         raise KbError("the weave has no edges or median to repair with: it needs a full build")
-    kept, order, left_out, rows_s, rows_m, _ = _prepare(np, keys, books, summaries, methods)
+    kept, order, left_out, rows_s, rows_m, rows_x = _prepare(np, keys, books, summaries, methods, extras)
     removed, added = set(removed), set(added)
     K = [keys[i] for i in kept]
     index = {k: i for i, k in enumerate(K)}
@@ -352,8 +352,8 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
     old_pairs = {(a, b) for a, b, *_ in old_links}
     links, slot, touched = {}, {}, set()
 
-    def put(a, b, m, w, band):
-        links[(a, b)] = (m, w, band)
+    def put(a, b, m, w, band, *more):
+        links[(a, b)] = (m, w, band, *more)
         slot.setdefault((a, band), {})[b] = m
         slot.setdefault((b, band), {})[a] = m
 
@@ -363,18 +363,19 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
         del slot[(o, band)][x]
         touched.update(y for y in (x, o))
 
-    for a, b, m, w, band in old_links:
+    for a, b, m, w, band, *more in old_links:
         if a in removed or b in removed or a not in index or b not in index:
             touched.update(index[x] for x in (a, b) if x in index and x not in removed)
         else:
-            put(index[a], index[b], m, w, band)
+            put(index[a], index[b], m, w, band, *more)
     n = len(K)
     if n >= 2:
         S, M = np.stack(rows_s), np.stack(rows_m)
+        X = np.stack(rows_x) if extras is not None else None
         news = sorted(index[k] for k in added if k in index)
         if news:
-            a, b, m, s_, bd = _candidates(np, S, M, book, news, edges, median, top, block)
-            for x, y, closer, wording, where in zip(*(v[np.lexsort((b, a, -m))].tolist() for v in (a, b, m, s_, bd))):
+            a, b, m, s_, bd, *xs = _candidates(np, S, M, book, news, edges, median, top, block, X=X)
+            for x, y, closer, wording, where, *more in zip(*(v[np.lexsort((b, a, -m))].tolist() for v in (a, b, m, s_, bd, *xs))):
                 if (x, y) in links:
                     continue
                 drops, refused = [], False
@@ -398,36 +399,67 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
                     continue
                 for end, o in drops:
                     drop(end, o, where)
-                put(x, y, closer, wording, where)
+                put(x, y, closer, wording, where, *more)
         again = sorted(touched)
         if again:
-            a, b, m, s_, bd = _candidates(np, S, M, book, again, edges, median, top, block)
-            for x, y, closer, wording, where in zip(*(v[np.lexsort((b, a, -m))].tolist() for v in (a, b, m, s_, bd))):
+            a, b, m, s_, bd, *xs = _candidates(np, S, M, book, again, edges, median, top, block, X=X)
+            for x, y, closer, wording, where, *more in zip(*(v[np.lexsort((b, a, -m))].tolist() for v in (a, b, m, s_, bd, *xs))):
                 if (x, y) in links:
                     continue
                 if (len(slot.get((x, where), {})) >= slots or len(slot.get((y, where), {})) >= slots
                         or any(book[o] == book[y] for o in slot.get((x, where), {})) or any(book[o] == book[x] for o in slot.get((y, where), {}))):
                     continue
-                put(x, y, closer, wording, where)
-    out = sorted(((K[a], K[b], m, w, band) for (a, b), (m, w, band) in links.items()), key=lambda link: (-link[2], link[0], link[1]))
+                put(x, y, closer, wording, where, *more)
+    out = sorted(((K[a], K[b], m, w, band, *more) for (a, b), (m, w, band, *more) in links.items()), key=lambda link: (-link[2], link[0], link[1]))
     now = {(a, b) for a, b, *_ in out}
     return {"links": out, "dropped": len(old_pairs - now), "added": len(now - old_pairs), "touched": len(touched)}
 
 # --- the file of the weave
 
-_AGAIN = f"run `{COMMAND}` to build it again"
+def _command(kind=KIND, verb="build"):
+    """The command that makes or mends the weave of `kind`: the first kind's is the one it always was, and any other names its kind."""
+    base = f"python3 -m kb theme-links {verb}"
+    return base if kind == KIND else f"{base} --kind {kind}"
+
+
+def _again(kind=KIND):
+    return f"run `{_command(kind)}` to build it again"
+
+
+def _retarget(error, kind):
+    """`error` with the command of the first kind, which the messages of this module name, put right for `kind`: a refusal about the file of another kind says how to build
+    that one."""
+    if kind == KIND:
+        return error
+    return KbError(str(error).replace(f"`{COMMAND}`", f"`{_command(kind)}`"))
+
+
+# what differs between the kinds of weave, besides the vector that decides the closeness: the vectors a build collects for a theme, the texts whose hashes the themes table
+# records (so that a change of any of them is seen as a change of the theme), and whether a link carries the closeness of the method vectors as a number of its own
+_SPECS = {"same-mechanism": {"fields": ("summary", "method"), "hashes": ("method", "summary"), "carries_method": False},
+          "same-problem": {"fields": ("summary", "problem", "method"), "hashes": ("problem", "summary", "method"), "carries_method": True}}
+
+
+def _theme_columns(kind=KIND):
+    return ["book_id", "version_id", "theme_id", "theme_generation"] + [f"{h}_sha256" for h in _SPECS[_kind(kind)]["hashes"]] + ["links"]
+
+
+def _link_columns(kind=KIND):
+    return ["a_book", "a_version", "a_theme", "b_book", "b_version", "b_theme", "closeness", "wording", "band"] + (["method_closeness"] if _SPECS[_kind(kind)]["carries_method"] else [])
+
+
+def _schema(kind=KIND):
+    """The statements that make a file of the weave of `kind`, from its columns (the column names are fixed in this module and never come from outside)."""
+    themes = ", ".join(f"{c} {'INTEGER' if c in ('theme_generation', 'links') else 'TEXT'} NOT NULL" for c in _theme_columns(kind))
+    links = ", ".join(f"{c} {'TEXT' if c.endswith(('_book', '_version', '_theme')) else 'INTEGER'} NOT NULL" for c in _link_columns(kind))
+    return ("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            f"CREATE TABLE themes ({themes}, PRIMARY KEY (book_id, version_id, theme_id))",
+            f"CREATE TABLE links ({links}, PRIMARY KEY (a_book, a_version, a_theme, b_book, b_version, b_theme))")
+
+
+_AGAIN = _again(KIND)
 _META_KEYS = ("format", "kind", "generation", "vectors_model", "vectors_configured", "vectors_dimension", "vectors_built", "vectors_document_prefix_sha256",
               "edges", "median", "pairs", "slots", "top", "bands", "built", "numpy")
-_THEME_COLUMNS = ["book_id", "version_id", "theme_id", "theme_generation", "method_sha256", "summary_sha256", "links"]
-_LINK_COLUMNS = ["a_book", "a_version", "a_theme", "b_book", "b_version", "b_theme", "closeness", "wording", "band"]
-_SCHEMA = (
-    "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    "CREATE TABLE themes (book_id TEXT NOT NULL, version_id TEXT NOT NULL, theme_id TEXT NOT NULL, theme_generation INTEGER NOT NULL, "
-    "method_sha256 TEXT NOT NULL, summary_sha256 TEXT NOT NULL, links INTEGER NOT NULL, PRIMARY KEY (book_id, version_id, theme_id))",
-    "CREATE TABLE links (a_book TEXT NOT NULL, a_version TEXT NOT NULL, a_theme TEXT NOT NULL, b_book TEXT NOT NULL, b_version TEXT NOT NULL, "
-    "b_theme TEXT NOT NULL, closeness INTEGER NOT NULL, wording INTEGER NOT NULL, band INTEGER NOT NULL, "
-    "PRIMARY KEY (a_book, a_version, a_theme, b_book, b_version, b_theme))",
-)
 _GENERATION_LAST = 10 ** 12 - 1   # the highest generation a weave file can hold (twelve digits)
 _COUNT = re.compile(r"[0-9]{1,15}")   # the number of pairs of themes of different books: about the square of the number of themes
 _NUMPY_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]{0,31}")
@@ -438,12 +470,6 @@ def _kind(kind):
     if type(kind) is not str or kind not in KINDS:
         raise KbError("the kind of weave is one of: " + ", ".join(KINDS))
     return kind
-
-
-def _built_here(kind):
-    """The weave of `kind` is made by this version of the engine, or a refusal that says it is not (the second kind is built by a later increment of the plan)."""
-    if _kind(kind) != KIND:
-        raise KbError(f"the weave of {kind} is not built by this version of the engine yet")
 
 
 def path_of(index_root, kind=KIND):
@@ -502,10 +528,11 @@ def _clean_leftovers(index_root):
             raise KbError(f"a leftover of an earlier build is in the way and cannot be removed ({e.strerror}): {path}") from None
 
 
-def _connect(path, create=False, readonly=False):
-    """The file at `path`, checked: a database of this engine's shape that holds nothing else, and not a link. `readonly` opens it so that nothing can be written."""
+def _connect(path, create=False, readonly=False, which=KIND):
+    """The file at `path` of the weave of kind `which`, checked: a database of this engine's shape for that kind that holds nothing else, and not a link. `readonly` opens it
+    so that nothing can be written."""
     if not create and (not os.path.lexists(path) or os.path.islink(path) or not os.path.isfile(path)):
-        raise KbError(f"there is no file of the weave yet: run `{COMMAND}` to build one")
+        raise KbError(f"there is no file of the weave yet: run `{_command(_kind(which))}` to build one")
     try:
         target = Path(path).as_uri() + "?mode=ro" if readonly else path
     except (ValueError, UnicodeError):
@@ -514,21 +541,24 @@ def _connect(path, create=False, readonly=False):
         conn = sqlite3.connect(target, timeout=5 if readonly else 30, uri=readonly)
         try:
             if create:
-                for statement in _SCHEMA:
+                for statement in _schema(which):
                     conn.execute(statement)
                 conn.execute(f"PRAGMA user_version = {FORMAT}")
                 conn.commit()
             else:
-                _check_shape(conn)
+                try:
+                    _check_shape(conn, which)
+                except KbError as e:
+                    raise _retarget(e, which) from None      # a refusal about the shape of a file of another kind names how to build that kind
         except BaseException:
             conn.close()
             raise
         return conn
     except sqlite3.Error as e:
-        raise KbError(f"the file of the weave cannot be opened ({e}): {_AGAIN}") from None
+        raise KbError(f"the file of the weave cannot be opened ({e}): {_again(which)}") from None
 
 
-def _check_shape(conn):
+def _check_shape(conn, which=KIND):
     if conn.execute("PRAGMA user_version").fetchone()[0] != FORMAT:
         raise _bad("is not in the shape this version of the engine writes")
     objects = conn.execute("SELECT type, name FROM sqlite_master").fetchall()
@@ -536,7 +566,7 @@ def _check_shape(conn):
         raise _bad("holds a trigger or a view this engine did not put there")
     if {name for kind, name in objects if kind == "table"} != {"meta", "themes", "links"}:
         raise _bad("has tables that are not the ones this version of the engine writes")
-    for table, columns in (("themes", _THEME_COLUMNS), ("links", _LINK_COLUMNS), ("meta", ["key", "value"])):
+    for table, columns in (("themes", _theme_columns(which)), ("links", _link_columns(which)), ("meta", ["key", "value"])):
         if [r[1] for r in conn.execute(f"PRAGMA table_info({table})")] != columns:
             raise _bad("has tables that are not the ones this version of the engine writes")
 
@@ -602,8 +632,9 @@ def _whole_number(value, least, most):
     return value
 
 
-def check_rows(meta, themes, links):
-    """Refuse rows that are not what a build writes: `themes` as `[{"key", "links", ...}]`, `links` as `[(key_a, key_b, closeness, wording, band)]`. Every link joins
+def check_rows(meta, themes, links, kind=KIND):
+    """Refuse rows that are not what a build writes: `themes` as `[{"key", "links", ...}]`, `links` as `[(key_a, key_b, closeness, wording, band)]` (for a kind whose links
+    carry the closeness of the method vectors, one more number: `[(key_a, key_b, closeness, wording, band, method_closeness)]`). Every link joins
     two themes of the file, of different books, in the order of their keys, once; its closeness is above the median and its band is the one its wording and the edges
     give; no theme has more links in a band than the slots, or two to one book in a band; and the number of links of a theme is the number it has. (`meta` needs
     `slots`, `median`, `edges` and `bands`.) The slots are those the file records: a build is given the number of slots, 3 by default, and a file says which it used."""
@@ -620,12 +651,15 @@ def check_rows(meta, themes, links):
     seen = set()
     if links and (meta["median"] is None or meta["edges"] is None):
         raise _bad("holds links but no edges or median")
-    for a, b, closeness, wording, band in links:
-        if a not in have or b not in have or not a < b or a[0] == b[0] or (a, b) in seen:
+    carries = _SPECS[_kind(kind)]["carries_method"]
+    for a, b, closeness, wording, band, *rest in links:
+        if a not in have or b not in have or not a < b or a[0] == b[0] or (a, b) in seen or len(rest) != (1 if carries else 0):
             raise _bad("holds a link that is not between two different themes of different books, in order, once")
         seen.add((a, b))
         _whole_number(closeness, -SCALE, SCALE)
         _whole_number(wording, -SCALE, SCALE)
+        for carried in rest:
+            _whole_number(carried, -SCALE, SCALE)
         if closeness <= meta["median"] or band != sum(1 for e in meta["edges"] if wording >= e) or type(band) is not int:
             raise _bad("holds a link that is not above the floor or is in the wrong band")
         for x, y in ((a, b), (b, a)):
@@ -641,41 +675,48 @@ def check_rows(meta, themes, links):
 
 def read(path, kind=KIND):
     """The file of the weave of `kind` at `path`, every row checked as the build writes it. Returns `{"meta", "themes", "links"}`: `themes` as `[{"key": (book, version, theme),
-    "theme_generation", "method_sha256", "summary_sha256", "links"}]` by key, `links` as `[(key_a, key_b, closeness, wording, band)]`, strongest first. A file that is
-    missing, is a link, is not what a build writes, or is a weave of another kind is a refusal that names the command to run."""
+    "theme_generation", "<text>_sha256" for each text the kind records, "links"}]` by key (the first kind records the method and the summary, the second the problem, the
+    summary and the method), `links` as `[(key_a, key_b, closeness, wording, band)]`, strongest first (the second kind adds the closeness of the method vectors as a sixth
+    number). A file that is missing, is a link, is not what a build writes, or is a weave of another kind is a refusal that names the command to run, with its kind."""
     _kind(kind)
-    with closing(_connect(path, readonly=True)) as conn:
+    try:
+        return _read(path, kind)
+    except KbError as e:
+        raise _retarget(e, kind) from None
+
+
+def _read(path, kind):
+    hashes = _SPECS[kind]["hashes"]
+    with closing(_connect(path, readonly=True, which=kind)) as conn:
         meta = _read_meta(conn, kind)
         try:
-            theme_rows = conn.execute("SELECT book_id, version_id, theme_id, theme_generation, method_sha256, summary_sha256, links FROM themes "
-                                      "ORDER BY book_id, version_id, theme_id").fetchall()
-            link_rows = conn.execute("SELECT a_book, a_version, a_theme, b_book, b_version, b_theme, closeness, wording, band FROM links").fetchall()
+            theme_rows = conn.execute(f"SELECT {', '.join(_theme_columns(kind))} FROM themes ORDER BY book_id, version_id, theme_id").fetchall()
+            link_rows = conn.execute(f"SELECT {', '.join(_link_columns(kind))} FROM links").fetchall()
         except sqlite3.Error as e:
             raise KbError(f"the file of the weave cannot be read ({e}): {_AGAIN}") from None
     hexset = themevectors._HEX
     themes = []
-    for book, version, theme_id, generation, method_sha, summary_sha, n in theme_rows:
-        if (not isinstance(method_sha, str) or len(method_sha) != 64 or set(method_sha) - hexset or not isinstance(summary_sha, str) or len(summary_sha) != 64
-                or set(summary_sha) - hexset):
+    for book, version, theme_id, generation, *shas, n in theme_rows:
+        if not all(isinstance(sha, str) and len(sha) == 64 and not set(sha) - hexset for sha in shas):
             raise _bad("holds a row that is not what this engine writes")
-        themes.append({"key": _key(book, version, theme_id), "theme_generation": _whole_number(generation, 1, 10 ** 9), "method_sha256": method_sha,
-                       "summary_sha256": summary_sha, "links": _whole_number(n, 0, 10 ** 6)})
-    links = [(_key(*row[0:3]), _key(*row[3:6]), row[6], row[7], row[8]) for row in link_rows]
-    check_rows(meta, themes, links)
+        themes.append({"key": _key(book, version, theme_id), "theme_generation": _whole_number(generation, 1, 10 ** 9),
+                       **{f"{h}_sha256": sha for h, sha in zip(hashes, shas)}, "links": _whole_number(n, 0, 10 ** 6)})
+    links = [(_key(*row[0:3]), _key(*row[3:6]), *row[6:]) for row in link_rows]
+    check_rows(meta, themes, links, kind)
     links.sort(key=lambda link: (-link[2], link[0], link[1]))
     return {"meta": meta, "themes": themes, "links": links}
 
 
 # --- the build
 
-def _existing(final, previous):
+def _existing(final, previous, kind=KIND):
     """`(generation to go on from, whether a file is in the way at `final` that is not a weave, whether the file at `final` is a weave)`. When the file in place is a weave
     its generation is the one to go on from. When it is missing or is not one, the generation goes on from the generation before if that is a weave, so that the numbers do
     not start again under a file that holds a higher one."""
     here = None
     if os.path.lexists(final):
         try:
-            here = read(final)["meta"]["generation"]
+            here = read(final, kind)["meta"]["generation"]
         except KbError:
             here = None
     if here is not None:
@@ -683,15 +724,15 @@ def _existing(final, previous):
     before = 0
     if os.path.lexists(previous):
         try:
-            before = read(previous)["meta"]["generation"]
+            before = read(previous, kind)["meta"]["generation"]
         except KbError:
             before = 0
     return before, os.path.lexists(final), False
 
 
-def _refuse_the_last_generation(generation, final):
+def _refuse_the_last_generation(generation, final, previous_file=PREVIOUS_FILE):
     if generation >= _GENERATION_LAST:
-        raise KbError(f"the generation of the weave ({generation}) is the highest that the file can hold: remove {os.path.basename(final)} and {PREVIOUS_FILE} "
+        raise KbError(f"the generation of the weave ({generation}) is the highest that the file can hold: remove {os.path.basename(final)} and {previous_file} "
                       f"(the generation before holds the number too) from the index folder, and build again")
 
 
@@ -747,11 +788,12 @@ def _vectors_file(index_root, cfg):
         yield conn, entry, vmeta, {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
 
 
-def _usable_vectors(np, conn, entry, by_theme):
-    """`{(key, field): vector}` for the summary and the method vector of each theme whose text is the text the theme still has and whose vector is of the right length."""
+def _usable_vectors(np, conn, entry, by_theme, fields=("summary", "method")):
+    """`{(key, field): vector}` for the vectors of `fields` (the summary and the method by default) of each theme whose text is the text the theme still has and whose vector
+    is of the right length."""
     wanted = {}
     for v in themevectors.iter_vectors(conn, entry["dimension"], lenient=True, ordered=False):
-        if v["field"] not in ("summary", "method") or v["vector"] is None:
+        if v["field"] not in fields or v["vector"] is None:
             continue
         key = (v["book_id"], v["version_id"], v["theme_id"])
         row = by_theme.get(key)
@@ -760,34 +802,33 @@ def _usable_vectors(np, conn, entry, by_theme):
     return wanted
 
 
-def _publish(index_root, meta, theme_rows, link_rows, expect_generation=None):
+def _publish(index_root, meta, theme_rows, link_rows, expect_generation=None, kind=KIND):
     """Write the weave from its rows and put it in place under the lock, keeping the generation before as it was. The file is made in a folder of its own and renamed; it is never
     written in place, which would change the generation before (a second name for the same file). With `expect_generation`, a weave in place of another generation than that is a
     refusal that writes nothing. Returns `(generation, replaced)`."""
-    final, previous = path_of(index_root), os.path.join(index_root, PREVIOUS_FILE)
+    final, previous = path_of(index_root, kind), previous_path_of(index_root, kind)
     with lock(index_root):
         folder = None
         try:
             _clean_leftovers(index_root)
-            old_generation, replaced, in_place = _existing(final, previous)
-            _refuse_the_last_generation(old_generation, final)
+            old_generation, replaced, in_place = _existing(final, previous, kind)
+            _refuse_the_last_generation(old_generation, final, os.path.basename(previous))
             if expect_generation is not None and (not in_place or old_generation != expect_generation):
                 raise KbError("the weave in place changed while the repair was worked out, so nothing was written; run it again")
             meta = {**meta, "generation": str(old_generation + 1)}
             # the file is built in a folder of its own, private to the owner and with a name no one can know before it is made, and renamed into place
             folder = tempfile.mkdtemp(prefix=BUILD_PREFIX, dir=index_root)
             identity = vectors._identity(folder)
-            fresh = os.path.join(folder, INDEX_FILE)
-            _connect(fresh, create=True).close()
+            fresh = os.path.join(folder, os.path.basename(final))
+            _connect(fresh, create=True, which=kind).close()
             os.chmod(fresh, 0o600)  # the links are about the owner's books
-            with closing(_connect(fresh)) as conn:
+            theme_columns, link_columns = _theme_columns(kind), _link_columns(kind)
+            with closing(_connect(fresh, which=kind)) as conn:
                 conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", sorted(meta.items()))
-                conn.executemany("INSERT INTO themes (book_id, version_id, theme_id, theme_generation, method_sha256, summary_sha256, links) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, ?)", theme_rows)
-                conn.executemany("INSERT INTO links (a_book, a_version, a_theme, b_book, b_version, b_theme, closeness, wording, band) "
-                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", link_rows)
+                conn.executemany(f"INSERT INTO themes ({', '.join(theme_columns)}) VALUES ({', '.join('?' * len(theme_columns))})", theme_rows)
+                conn.executemany(f"INSERT INTO links ({', '.join(link_columns)}) VALUES ({', '.join('?' * len(link_columns))})", link_rows)
                 conn.commit()
-            read(fresh)    # what is about to be put in place is a file that can be read back
+            read(fresh, kind)    # what is about to be put in place is a file that can be read back
             if vectors._identity(folder) != identity:
                 raise KbError("the folder in which the weave was built is not the one that was made; nothing was put in place")
             for stale in (final + "-journal", final + "-wal", final + "-shm"):
@@ -806,44 +847,52 @@ def _publish(index_root, meta, theme_rows, link_rows, expect_generation=None):
 
 
 def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
-    """Build the weave of "same mechanism" from the file of the theme vectors and put it in place of the old one, keeping the generation before. Reads the file of the
+    """Build the weave of `kind` ("same mechanism" unless another is named) from the file of the theme vectors and put it in place of the old one, keeping the generation before. Reads the file of the
     vectors read-only and nothing else, sends nothing to any model, and refuses (before it writes anything) a file for another model, dimension or document prefix than
     the config sets, or one that is missing or not the engine's (it needs the model work of the config to be on, to find the embedding entry, though nothing is sent). Returns the counts: the themes of the vectors file (`themes_in_vectors_file`), those the build processed
     (`themes_processed`, of which `themes_with_links` and `themes_with_no_link`), those left out (`left_out` and its `left_out_reasons`), the `links`, the `links_without_floor`
     (what the slot rule makes without the floor, from a second selection) of which `links_at_or_under_the_floor` are no closer than the median, the processed themes with no link in the farthest band (`no_link_in_farthest_band`), the `edges`, the `median` and the number of
     `pairs`, the `generation` and whether a file that was not a weave was `replaced`."""
-    _built_here(kind)
+    _kind(kind)
+    spec = _SPECS[kind]
+    fields = spec["fields"]
     np = _np()
-    _refuse_the_last_generation(_existing(path_of(index_root), os.path.join(index_root, PREVIOUS_FILE))[0], path_of(index_root))
+    final, previous = path_of(index_root, kind), previous_path_of(index_root, kind)
+    _refuse_the_last_generation(_existing(final, previous, kind)[0], final, os.path.basename(previous))
     with _vectors_file(index_root, cfg) as (conn, entry, vmeta, by_theme):
-        wanted = _usable_vectors(np, conn, entry, by_theme)
+        wanted = _usable_vectors(np, conn, entry, by_theme, fields)
     keys = sorted(by_theme)
     reasons = {"no_text": 0, "no_usable_vector": 0}
     for key in keys:
-        if "summary" not in by_theme[key]["hashes"] or "method" not in by_theme[key]["hashes"]:
+        if any(f not in by_theme[key]["hashes"] for f in fields):
             reasons["no_text"] += 1
-        elif (key, "summary") not in wanted or (key, "method") not in wanted:
+        elif any((key, f) not in wanted for f in fields):
             reasons["no_usable_vector"] += 1
-    summaries = [wanted.get((k, "summary")) for k in keys]
-    methods = [wanted.get((k, "method")) for k in keys]
-    chosen = select(keys, [k[0] for k in keys], summaries, methods, slots=slots, top=top, block=block)
-    without = select(keys, [k[0] for k in keys], summaries, methods, slots=slots, top=top, block=block, use_floor=False)
+    vectors_of = {f: [wanted.get((k, f)) for k in keys] for f in fields}
+    books = [k[0] for k in keys]
+
+    def choose(**kw):
+        if kind == KIND:
+            return select(keys, books, vectors_of["summary"], vectors_of["method"], slots=slots, top=top, block=block, **kw)
+        return select_same_problem(keys, books, vectors_of["summary"], vectors_of["problem"], vectors_of["method"], slots=slots, top=top, block=block, **kw)
+
+    chosen = choose()
+    without = choose(use_floor=False)
     left_out = set(chosen["left_out"])
     processed = [k for k in keys if k not in left_out]
     degree, farthest = {}, set()
-    for a, b, closeness, wording, band in chosen["links"]:
+    for a, b, closeness, wording, band, *_ in chosen["links"]:
         for x in (a, b):
             degree[x] = degree.get(x, 0) + 1
             if band == 0:
                 farthest.add(x)
-    meta = {"format": str(FORMAT), "kind": KIND, "vectors_model": vmeta["model"], "vectors_configured": vmeta["configured"],
+    meta = {"format": str(FORMAT), "kind": kind, "vectors_model": vmeta["model"], "vectors_configured": vmeta["configured"],
             "vectors_dimension": vmeta["dimension"], "vectors_built": vmeta["built"], "vectors_document_prefix_sha256": vmeta["document_prefix_sha256"],
             "edges": json.dumps(chosen["edges"]), "median": json.dumps(chosen["median"]), "pairs": str(chosen["pairs"]), "slots": str(slots), "top": str(top),
             "bands": str(BANDS), "built": datetime.now(timezone.utc).isoformat(timespec="seconds"), "numpy": np.__version__}
-    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], by_theme[k]["hashes"]["method"], by_theme[k]["hashes"]["summary"], degree.get(k, 0))
-                  for k in processed]
-    link_rows = [(*a, *b, closeness, wording, band) for a, b, closeness, wording, band in chosen["links"]]
-    generation, replaced = _publish(index_root, meta, theme_rows, link_rows)
+    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in processed]
+    link_rows = [(*a, *b, *rest) for a, b, *rest in chosen["links"]]
+    generation, replaced = _publish(index_root, meta, theme_rows, link_rows, kind=kind)
     return {"themes_in_vectors_file": len(keys), "themes_processed": len(processed), "themes_with_links": len(degree),
             "themes_with_no_link": len(processed) - len(degree), "left_out": len(left_out), "left_out_reasons": reasons, "links": len(chosen["links"]),
             "links_without_floor": len(without["links"]), "links_at_or_under_the_floor": sum(1 for link in without["links"] if link[2] <= without["median"]),
@@ -857,10 +906,11 @@ REPAIR_SHARE = Fraction(1, 20)   # a repair is due when the themes waiting reach
 REPAIR_DAYS = 30                 # or when the oldest waiting book was added this many days ago
 
 
-def _same_theme(row, recorded):
-    """Whether the theme of the vectors file is the one the weave recorded: its generation and the hashes of the two texts."""
-    return ((row["theme_generation"], row["hashes"].get("method"), row["hashes"].get("summary"))
-            == (recorded["theme_generation"], recorded["method_sha256"], recorded["summary_sha256"]))
+def _same_theme(row, recorded, kind=KIND):
+    """Whether the theme of the vectors file is the one the weave recorded: its generation and the hashes of the texts that the kind records."""
+    hashes = _SPECS[kind]["hashes"]
+    return ((row["theme_generation"], *(row["hashes"].get(h) for h in hashes))
+            == (recorded["theme_generation"], *(recorded[f"{h}_sha256"] for h in hashes)))
 
 
 def _age_in_days(store, books, now):
@@ -881,23 +931,24 @@ def _age_in_days(store, books, now):
     return oldest
 
 
-def _inspect(index_root, cfg, store, now, np=None):
+def _inspect(index_root, cfg, store, now, np=None, kind=KIND):
     """What the weave in place and the file of vectors say about each other: `{"made", "vmeta", "entry", "by_theme", "wanted", "new", "changed", "gone", "left_out", "status"}`.
     `new` are the themes of the vectors file that the weave did not process and that have a summary vector and a method vector that count, `left_out` those it did not process and
     that have not, `changed` those it processed whose generation or text is not what it recorded, `gone` those it processed that are no longer in the file. `wanted` is the
     vectors, only if `np` is given (for a repair). The numbers of the status are worked out from these."""
     now = now if now is not None else datetime.now(timezone.utc)
+    fields = _SPECS[_kind(kind)]["fields"]
     with _vectors_file(index_root, cfg) as (conn, entry, vmeta, by_theme):
-        made = read(path_of(index_root))
+        made = read(path_of(index_root, kind), kind)
         in_weave = {t["key"]: t for t in made["themes"]}
-        wanted = _usable_vectors(np, conn, entry, by_theme) if np is not None else None
+        wanted = _usable_vectors(np, conn, entry, by_theme, fields) if np is not None else None
         new, left_out = [], []
         for key in sorted(by_theme):
             if key in in_weave:
                 continue
-            usable = ((key, "summary") in wanted and (key, "method") in wanted) if wanted is not None else _has_usable_vectors(conn, by_theme[key], entry["dimension"])
+            usable = all((key, f) in wanted for f in fields) if wanted is not None else _has_usable_vectors(conn, by_theme[key], entry["dimension"], fields)
             (new if usable else left_out).append(key)
-    changed = [k for k, t in sorted(in_weave.items()) if k in by_theme and not _same_theme(by_theme[k], t)]
+    changed = [k for k, t in sorted(in_weave.items()) if k in by_theme and not _same_theme(by_theme[k], t, kind)]
     gone = [k for k in sorted(in_weave) if k not in by_theme]
     wmeta = made["meta"]
     processed = len(in_weave)
@@ -925,8 +976,8 @@ def _inspect(index_root, cfg, store, now, np=None):
               "changed_or_gone_share": (moved / processed) if processed else 0.0, "full_build_needed": full, "full_build_because": why_full,
               "repair_due": due, "repair_due_because": why_due, "oldest_waiting_days": age,
               "limits": {"share": float(REPAIR_SHARE), "days": REPAIR_DAYS},
-              "next": (f"a full build is needed: run `{COMMAND}`" if full else
-                       "a repair is due: run `python3 -m kb theme-links repair`" if due else
+              "next": (f"a full build is needed: run `{_command(kind)}`" if full else
+                       f"a repair is due: run `{_command(kind, 'repair')}`" if due else
                        "nothing is due" if not waiting else "themes are waiting, but a repair is not due yet (`repair --now` goes on)")}
     return {"made": made, "vmeta": vmeta, "entry": entry, "by_theme": by_theme, "wanted": wanted, "new": new, "changed": changed, "gone": gone,
             "left_out": left_out, "status": status}
@@ -935,12 +986,12 @@ def _inspect(index_root, cfg, store, now, np=None):
 def status(index_root, cfg, store, now=None, kind=KIND):
     """What is waiting to be linked, and whether a repair is due or a full build is needed. Reads the file of the vectors, the weave and (for the age of a book, which it
     asks of `store`: `read_book` only) the library, all read-only; sends nothing to any model and needs no numpy. A theme the weave processed that ended with no link is counted
-    apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable summary or method vector is counted apart too (`left_out`) and never waits.
+    apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable vector of each of the kind's texts (the summary and the method; for "same problem" the problem too) is counted apart too (`left_out`) and never waits.
     The themes that wait are the new ones and those whose generation or text changed (a changed book is removed and added again); the themes that are gone are counted and
     alone make nothing due. A repair is due when the waiting themes are 5 percent or more of the themes of the weave, or the oldest waiting book was added 30 days ago or more;
     a full build is needed instead when more than 5 percent of the themes of the weave changed or are gone, or the vectors are of another model, dimension or prefix."""
-    _built_here(kind)
-    return _inspect(index_root, cfg, store, now)["status"]
+    _kind(kind)
+    return _inspect(index_root, cfg, store, now, kind=kind)["status"]
 
 
 def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
@@ -948,27 +999,34 @@ def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
     and the median and the slots are the weave's own) and put the result in place as the next generation, keeping the generation before as it was. The new file is written and
     renamed and the old one is never written in place. Refused, with nothing written: when a full build is needed (even if `force`), when nothing is waiting and nothing is
     gone, when no repair is due unless `force`, and when the weave in place changed while the repair was worked out. Needs numpy. Returns the counts."""
-    _built_here(kind)
+    _kind(kind)
+    spec = _SPECS[kind]
+    fields = spec["fields"]
     np = _np()
-    info = _inspect(index_root, cfg, store, now, np=np)
+    info = _inspect(index_root, cfg, store, now, np=np, kind=kind)
     state = info["status"]
     if state["full_build_needed"]:
-        raise KbError("a full build is needed, not a repair (" + "; ".join(state["full_build_because"]) + f"): run `{COMMAND}`")
+        raise KbError("a full build is needed, not a repair (" + "; ".join(state["full_build_because"]) + f"): run `{_command(kind)}`")
     if not state["waiting"]["total"] and not state["gone"]:
         raise KbError("nothing is waiting to be linked and no theme is gone, so there is nothing to repair")
     if not state["repair_due"] and not force:
-        raise KbError("no repair is due (" + state["next"] + "); `python3 -m kb theme-links repair --now` goes on")
+        raise KbError("no repair is due (" + state["next"] + f"); `{_command(kind, 'repair')} --now` goes on")
     made, by_theme, wanted = info["made"], info["by_theme"], info["wanted"]
     meta = made["meta"]
-    _refuse_the_last_generation(meta["generation"], path_of(index_root))
-    keys = [k for k in sorted(by_theme) if (k, "summary") in wanted and (k, "method") in wanted]
+    _refuse_the_last_generation(meta["generation"], path_of(index_root, kind), os.path.basename(previous_path_of(index_root, kind)))
+    keys = [k for k in sorted(by_theme) if all((k, f) in wanted for f in fields)]
     unusable_changed = [k for k in info["changed"] if k not in set(keys)]
     old_keys = {t["key"] for t in made["themes"]}
     lost_vectors = [k for k in sorted(old_keys) if k in by_theme and k not in set(keys) and k not in set(info["changed"])]   # unchanged, but no summary or method vector counts now
     removed = set(info["changed"]) | set(info["gone"])      # a theme that lost its vectors is not in `keys`, so its links are dropped with the others
     added = set(info["new"]) | {k for k in info["changed"] if k in set(keys)}
-    result = repair_links(keys, [k[0] for k in keys], [wanted[(k, "summary")] for k in keys], [wanted[(k, "method")] for k in keys], made["links"],
-                          meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"])
+    vectors_of = {f: [wanted[(k, f)] for k in keys] for f in fields}
+    if kind == KIND:
+        result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["method"], made["links"],
+                              meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"])
+    else:
+        result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["problem"], made["links"],
+                              meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"], extras=vectors_of["method"])
     degree = {}
     for a, b, *_ in result["links"]:
         for x in (a, b):
@@ -977,13 +1035,13 @@ def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
     for k in keys:
         per_book[k[0]] = per_book.get(k[0], 0) + 1
     vmeta = info["vmeta"]
-    new_meta = {"format": str(FORMAT), "kind": KIND, "vectors_model": vmeta["model"], "vectors_configured": vmeta["configured"], "vectors_dimension": vmeta["dimension"],
+    new_meta = {"format": str(FORMAT), "kind": kind, "vectors_model": vmeta["model"], "vectors_configured": vmeta["configured"], "vectors_dimension": vmeta["dimension"],
                 "vectors_built": vmeta["built"], "vectors_document_prefix_sha256": vmeta["document_prefix_sha256"], "edges": json.dumps(meta["edges"]),
                 "median": json.dumps(meta["median"]), "pairs": str((len(keys) ** 2 - sum(c * c for c in per_book.values())) // 2), "slots": str(meta["slots"]),
                 "top": str(meta["top"]), "bands": str(BANDS), "built": datetime.now(timezone.utc).isoformat(timespec="seconds"), "numpy": np.__version__}
-    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], by_theme[k]["hashes"]["method"], by_theme[k]["hashes"]["summary"], degree.get(k, 0)) for k in keys]
-    link_rows = [(*a, *b, closeness, wording, band) for a, b, closeness, wording, band in result["links"]]
-    generation, _ = _publish(index_root, new_meta, theme_rows, link_rows, expect_generation=meta["generation"])
+    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in keys]
+    link_rows = [(*a, *b, *rest) for a, b, *rest in result["links"]]
+    generation, _ = _publish(index_root, new_meta, theme_rows, link_rows, expect_generation=meta["generation"], kind=kind)
     return {"generation": generation, "themes_in_weave": len(keys), "themes_added": len(info["new"]), "themes_changed": len(info["changed"]),
             "themes_gone": len(info["gone"]), "themes_left_out_now": len(info["left_out"]) + len(unusable_changed), "themes_lost_vectors": len(lost_vectors), "links_before": len(made["links"]),
             "links": len(result["links"]), "links_dropped": result["dropped"], "links_added": result["added"], "themes_that_lost_a_link": result["touched"],
@@ -998,22 +1056,37 @@ ABOUT = ("closeness is how close the method texts of the two themes are (1 is th
          "say how the pair was found and are not a judgement of whether it is useful.")
 
 
-def _theme_result(row, score):
-    """A theme as the search shows it (`themevectors.result_of`: every text of the file cleaned, the marked fields between the untrusted-text markers), with the method text
-    as the matched text, or the summary if the theme has no method text any more."""
+ABOUT_PROBLEM = ("closeness is how close the problem texts of the two themes are (1 is the same direction), so a link says the two themes are about the same problem; "
+                 "method_closeness is how close their method texts are, so a low number means the problem was solved another way (it decides nothing: a link whose methods are alike is "
+                 "kept, and the number is there for you to read); wording_closeness is how close their summaries, the book's own words, are (a low number means far apart in wording). "
+                 "A link is a lead, not a finding; the numbers say how the pair was found and are not a judgement of whether it is useful.")
+
+
+def _theme_result(row, score, first="method"):
+    """A theme as the search shows it (`themevectors.result_of`: every text of the file cleaned, the marked fields between the untrusted-text markers), with the text of the
+    part `first` as the matched text (the method for the first kind, the problem for the second), or the summary if the theme has no such text any more."""
     texts = themevectors.texts_of(row["theme"])
-    for field in ("method", "summary"):
+    for field in (first, "summary"):
         if field in texts:
             return themevectors.result_of(row, score, field)
-    return {"book_id": row["book_id"], "version_id": row["version_id"], "theme_id": row["theme_id"], "missing": True, "reason": "the theme has no method or summary text"}
+    return {"book_id": row["book_id"], "version_id": row["version_id"], "theme_id": row["theme_id"], "missing": True, "reason": f"the theme has no {first} or summary text"}
 
 
-def _has_usable_vectors(conn, row, dimension):
-    """Whether the file of theme vectors holds, for this theme, a summary vector and a method vector that count: of the text the theme still has, and of the right length."""
+def _method_of(row):
+    """The method text of a theme as the search shows it (cleaned, with its mark), or `None` if the theme has none: shown beside the problem in the weave of "same problem"."""
+    if "method" not in themevectors.texts_of(row["theme"]):
+        return None
+    shown = themevectors.result_of(row, None, "method")
+    return {"excerpt": shown["excerpt"], "mark": shown["excerpt_mark"]}
+
+
+def _has_usable_vectors(conn, row, dimension, fields=("summary", "method")):
+    """Whether the file of theme vectors holds, for this theme, a vector of each of `fields` (the summary and the method by default) that counts: of the text the theme still
+    has, and of the right length."""
     have = set()
     try:
-        for field, sha, blob in conn.execute("SELECT field, text_sha256, vector FROM vectors WHERE book_id = ? AND version_id = ? AND theme_id = ? "
-                                             "AND field IN ('summary', 'method')", (row["book_id"], row["version_id"], row["theme_id"])):
+        for field, sha, blob in conn.execute(f"SELECT field, text_sha256, vector FROM vectors WHERE book_id = ? AND version_id = ? AND theme_id = ? "
+                                             f"AND field IN ({', '.join('?' * len(fields))})", (row["book_id"], row["version_id"], row["theme_id"], *fields)):
             if row["hashes"].get(field) == sha:
                 try:
                     themevectors.unpack(blob, dimension)
@@ -1022,7 +1095,7 @@ def _has_usable_vectors(conn, row, dimension):
                     pass
     except sqlite3.Error as e:
         raise KbError(f"the file of theme vectors cannot be read ({e})") from None
-    return have == {"summary", "method"}
+    return have == set(fields)
 
 
 def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
@@ -1032,7 +1105,9 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
     linked: build again), one the build left out because it has no usable summary or method vector (a build cannot help: the vectors must be made), or one that is no longer in
     the file of vectors. A weave made from an older build of the vectors is shown, with a `warning` first in what is printed and `weave.current` false. The numbers of the weave
     are not worked out again from the vectors here. The theme is named by its book and its id (and its version if the file holds more than one)."""
-    _built_here(kind)
+    _kind(kind)
+    fields, first = _SPECS[kind]["fields"], ("method" if kind == KIND else "problem")
+    again = _again(kind)
     if (not isinstance(book_id, str) or not ids._ID.fullmatch(book_id) or not isinstance(theme_id, str) or not themevectors._THEME_ID.fullmatch(theme_id)
             or (version_id is not None and (not isinstance(version_id, str) or not themevectors._VERSION.fullmatch(version_id)))):
         raise KbError("a theme is named by the id of its book and its own id (and its version, if the book has more than one): these are not ids")
@@ -1042,7 +1117,7 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
         vmeta = themevectors.check_entry(conn, entry)
         rows = themevectors.read_themes(conn)
         themevectors.check_vector_rows(conn)
-        made = read(path_of(index_root))
+        made = read(path_of(index_root, kind), kind)
         by_key = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
         in_weave = {t["key"]: t for t in made["themes"]}
 
@@ -1056,28 +1131,35 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
             raise KbError("no such theme in the file of theme vectors or in the weave (the ids are those `python3 -m kb theme-search` prints)")
         key = (in_file or in_links)[0]
         if key not in by_key:
-            raise KbError(f"the theme is in the weave but no longer in the file of theme vectors: {_AGAIN}")
+            raise KbError(f"the theme is in the weave but no longer in the file of theme vectors: {again}")
         if key not in in_weave:
-            if not _has_usable_vectors(conn, by_key[key], entry["dimension"]):
-                raise KbError("the theme was left out of the weave: it has no usable summary vector or method vector (its text is missing, or its vector is stale or not "
+            if not _has_usable_vectors(conn, by_key[key], entry["dimension"], fields):
+                names = " vector or ".join(fields[:-1]) + f" vector or {fields[-1]} vector" if len(fields) > 2 else "summary vector or method vector"
+                raise KbError(f"the theme was left out of the weave: it has no usable {names} (its text is missing, or its vector is stale or not "
                               "usable), and building the weave again does not change that; the vectors are made by `python3 -m kb theme-vectors`")
-            raise KbError(f"the theme is not yet linked: the weave was made before it was in the file of theme vectors: {_AGAIN}")
+            raise KbError(f"the theme is not yet linked: the weave was made before it was in the file of theme vectors: {again}")
     wmeta = made["meta"]
     current = (wmeta["vectors_built"], wmeta["vectors_model"]) == (vmeta["built"], vmeta["model"])
     note = None if current else (f"out of date: the file of theme vectors was built on {vmeta['built']}, after this weave was made from the build of "
-                                 f"{wmeta['vectors_built']}; {_AGAIN}")
-    centre = _theme_result(by_key[key], None)
+                                 f"{wmeta['vectors_built']}; {again}")
+    centre = _theme_result(by_key[key], None, first)
+    if kind != KIND:
+        centre["method"] = _method_of(by_key[key])
     bands = [{"band": b, "name": BAND_NAMES[b], "links": []} for b in range(BANDS)]
     total = 0
-    for a, b, closeness, wording, band in made["links"]:
+    for a, b, closeness, wording, band, *more in made["links"]:
         if key not in (a, b):
             continue
         other = b if a == key else a
         row = by_key.get(other)
-        shown = _theme_result(row, closeness / SCALE) if row is not None else {
+        shown = _theme_result(row, closeness / SCALE, first) if row is not None else {
             "book_id": other[0], "version_id": other[1], "theme_id": other[2], "missing": True, "reason": "the theme is no longer in the file of theme vectors"}
-        bands[band]["links"].append({"closeness": closeness / SCALE, "wording_closeness": wording / SCALE, "kind": KIND,
-                                     "matched": {"this": centre.get("excerpt_field", "method"), "other": shown.get("excerpt_field", "method")}, "theme": shown})
+        link = {"closeness": closeness / SCALE, "wording_closeness": wording / SCALE, "kind": kind,
+                "matched": {"this": centre.get("excerpt_field", first), "other": shown.get("excerpt_field", first)}, "theme": shown}
+        if kind != KIND:
+            link["method_closeness"] = more[0] / SCALE
+            link["method"] = {"this": _method_of(by_key[key]), "other": _method_of(row) if row is not None else None}
+        bands[band]["links"].append(link)
         total += 1
-    return {"warning": note, "weave": {"kind": KIND, "generation": wmeta["generation"], "built": wmeta["built"], "vectors_built": wmeta["vectors_built"],
-                                       "current": current, "note": note, "about": ABOUT}, "theme": centre, "links": total, "bands": bands}
+    return {"warning": note, "weave": {"kind": kind, "generation": wmeta["generation"], "built": wmeta["built"], "vectors_built": wmeta["vectors_built"],
+                                       "current": current, "note": note, "about": ABOUT if kind == KIND else ABOUT_PROBLEM}, "theme": centre, "links": total, "bands": bands}

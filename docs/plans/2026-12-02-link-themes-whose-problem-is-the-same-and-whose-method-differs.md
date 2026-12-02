@@ -457,6 +457,58 @@ would be at most one billionth, as for the other closenesses).
 
 **Copy.** The files as B leaves them are kept for the replay, outside the repository, with their hashes kept beside them (a plan cannot hold the hash of itself).
 
+### Increment C (the file, the commands and the repair for the new kind; implemented in the worktree, not committed; copy kept)
+
+**What was done.**
+- A table of what differs between the kinds (`_SPECS`): the vectors a build collects, the texts whose hashes the themes table records,
+  and whether a link carries the method closeness. The tables, the shape check, the file names, the commands and the messages are
+  made from it. For the first kind the generated `CREATE TABLE` statements, the columns and the `_AGAIN` text are identical to the
+  base commit's literals (compared by a script that reads them from `f6be1c4`).
+- The second kind's themes table records the hashes of the problem, summary and method texts, and its links table has a sixth number,
+  `method_closeness`. `check_rows` takes the kind and refuses a link of the wrong length; `read` gives six-tuples for the second kind
+  and five for the first. `_same_theme` compares all three hashes, so a change of any text is a change of the theme.
+- `build`, `status`, `repair` and `show` take the kind and work for both. `repair_links` takes `extras` and carries the sixth number
+  for old, new and replaced links; without it the code and the rows are the first weave's. A theme is in the second weave only with
+  all three vectors, and a theme that lost one is dropped with its links.
+- `show` for the second kind gives the problem text (cleaned by the same function) and the method text of both themes, the three
+  numbers, and an explanation (`ABOUT_PROBLEM`) that says the method closeness decides nothing. The first kind's output is unchanged.
+- `theme-links build`, `show`, `status` and `repair` take `--kind` with the two names as the only choices, the first kind by default.
+- A's temporary refusal (`_built_here`) is removed, with its test, because the second kind is now built; the test of a relabelled
+  file was rewritten (a file of one kind that says it is the other is refused whatever it is read as).
+
+**Verification as run.**
+- Tests first: the new tests failed with the "not built by this version" refusal and a missing `extras` argument before the code.
+- `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk engine.tests.test_crawlidle` from the worktree
+  root: 391 tests, OK, after the fixes below (before C, `test_weave` and `test_walk` gave 277). The golden test of the first weave
+  (recorded at `f6be1c4`) passes.
+- The CLI part of the plan's verification (`theme-links build --kind same-problem` over a small file under a scratch index root) was
+  run in-process through `kbmain.main` with the embedding call patched to raise, by `SameProblemCommandTest`, not as a subprocess;
+  it also covers the choices of `--kind`, which refuse an unknown kind with exit 2.
+- Deliberate breaks, each restored byte for byte: 13 of 14 caught (show printing the method as the problem; a repair writing the
+  other kind's file; the file for the generation before shared; a changed problem text not seen; a changed method text not seen; a
+  repaired link with a wrong carried number; an old link losing its number; the repair not given the third vectors; the carried
+  number not checked on read; a refusal naming the first kind's command; the first kind shown with a method closeness; the status
+  naming the first kind's repair command; the first kind's fields used for the second kind's build). The one not caught changes the
+  name of the file inside the temporary folder of a build, which is renamed into place: it has no effect that any test could see,
+  and it is recorded as an equivalent mutant.
+- Not run: the rest of the engine's tests (nothing outside `weave.py`, `__main__.py` and the tests changed); the time and memory of
+  a build and a repair of the second kind at the size of the library (Increment E).
+
+**Review.** The `reviewer` agent, round 1: no blocking findings, five not blocking. Applied: (1) two docstrings that still said "same
+mechanism" only; (2) one refusal about the shape of a file, raised while a file is written, named the first kind's command, now
+retargeted; (5) `_inspect` now checks the kind. Accepted and recorded: (3) `method_closeness` is range-checked, not recomputed, when
+a file is read, which is the trust the first kind gives `closeness` and `wording` (the files are private to the owner and
+`check_rows` has no vectors); Increment E states it in the spec's limits; (4) the verification's CLI run is in-process, said above.
+The reviewer ran nothing, so the counts and the breaks are mine.
+
+**The security review (asked once, as the plan says).** What a review would look at: the SQL built from column names and
+placeholders (constants and `?` only), the second pair of files with the link, copy and lock code of `_keep_previous` and
+`_publish`, the reading of a forged or damaged weave file, and the text of untrusted books shown by `show`. Nothing new reaches a
+network, a model, a subprocess or a path. A review runs only if the owner asks.
+
+**Copy.** The files as C leaves them are kept for the replay (`engine/kb/weave.py`, `engine/kb/__main__.py`,
+`engine/tests/test_weave.py`, this plan), with their hashes beside them.
+
 **Left for the owner.** The commit of A in the main tree at the sitting of Increment E (paths: this plan, `engine/kb/weave.py`,
 `engine/tests/test_weave.py`, with the trailer
 `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`). A security review of the added kind is to be

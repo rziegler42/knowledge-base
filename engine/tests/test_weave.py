@@ -2037,26 +2037,24 @@ class WeaveKindTest(WeaveCase):
 
     def test_a_file_of_one_kind_is_refused_when_it_is_read_as_the_other(self):
         self.build_weave()
-        mine = self.weave_path()
+        weave.build(self.index_root(), self.mcfg, kind=self.OTHER)
+        mine, theirs = self.weave_path(), weave.path_of(self.index_root(), self.OTHER)
         self.assertEqual(weave.read(mine)["meta"]["kind"], "same-mechanism")
+        self.assertEqual(weave.read(theirs, kind=self.OTHER)["meta"]["kind"], self.OTHER)
         with self.assertRaises(KbError):
             weave.read(mine, kind=self.OTHER)
-        theirs = self.as_other_kind(mine, "other.sqlite")
-        self.assertEqual(weave.read(theirs, kind=self.OTHER)["meta"]["kind"], self.OTHER)
         with self.assertRaises(KbError):
             weave.read(theirs)
         with self.assertRaises(KbError):
             weave.read(theirs, kind="same-mechanism")
 
-    def test_the_second_kind_is_not_built_by_this_version_and_nothing_is_written(self):
-        before = sorted(os.listdir(self.index_root()))
-        for call in (lambda: weave.build(self.index_root(), self.mcfg, kind=self.OTHER), lambda: weave.status(self.index_root(), self.mcfg, None, kind=self.OTHER),
-                     lambda: weave.repair(self.index_root(), self.mcfg, None, kind=self.OTHER), lambda: weave.show(self.index_root(), self.mcfg, "x", "y", kind=self.OTHER)):
-            with self.assertRaises(KbError) as caught:
-                call()
-            self.assertIn("not built", str(caught.exception))
-        self.assertEqual(sorted(os.listdir(self.index_root())), before)
-        self.assertFalse(os.path.lexists(weave.path_of(self.index_root(), self.OTHER)))
+    def test_a_file_of_one_kind_that_says_it_is_the_other_is_refused_whatever_it_is_read_as(self):
+        self.build_weave()
+        relabelled = self.as_other_kind(self.weave_path(), "other.sqlite")
+        for kind in weave.KINDS:
+            with self.subTest(read_as=kind):
+                with self.assertRaises(KbError):
+                    weave.read(relabelled, kind=kind)
 
     def test_a_build_of_the_first_kind_does_not_touch_the_file_of_the_second(self):
         self.build_weave()
@@ -2190,6 +2188,427 @@ class SelectSameProblemTest(unittest.TestCase):
         got = weave.select(keys, books, S, M)
         self.assertGreater(len(got["links"]), 0)
         self.assertTrue(all(len(link) == 5 for link in got["links"]))
+
+
+# --- the file, the commands and the repair of "same problem" (increment C)
+
+@needs_numpy
+class ProblemCase(WeaveCase):
+    """As `WeaveCase`, with a problem vector for each theme: SPEC names the (summary, problem, method) degrees of each theme."""
+
+    SPEC = {"A": [(0, 0, 0), (40, 10, 100)], "B": [(10, 30, 50), (80, 70, 20)], "C": [(20, 5, 160), (60, 50, 90)]}
+    OTHER = "same-problem"
+
+    def vectorize(self):
+        self.build()
+        away, table = [0.0, 0.0, 1.0, 0.0], {}
+        for r in self.themes_read():
+            texts = themevectors.texts_of(r["theme"])
+            for text in texts.values():
+                table[text] = away
+            name = r["theme"]["title"].split()[-1]
+            summary, problem, method = self.SPEC[name[0]][int(name[1:])]
+            table[texts["summary"]], table[texts["problem"]], table[texts["method"]] = deg4(summary), deg4(problem), deg4(method)
+        self.plan(table=table)
+        self.build(again=True)
+
+    def build_other(self, **kw):
+        return weave.build(self.index_root(), self.mcfg, kind=self.OTHER, **kw)
+
+    def other_path(self):
+        return weave.path_of(self.index_root(), self.OTHER)
+
+    def read_other(self):
+        return weave.read(self.other_path(), kind=self.OTHER)
+
+    def inputs(self, names=None):
+        keyed = self.keyed()
+        spec = {f"{b}{i}": triple for b, themes in self.SPEC.items() for i, triple in enumerate(themes)}
+        keys = sorted(keyed[n] for n in (names if names is not None else keyed))
+        by_key = {k: n for n, k in keyed.items()}
+        pick = lambda j: [as_stored(deg4(spec[by_key[k]][j])) for k in keys]
+        return keys, [k[0] for k in keys], pick(0), pick(1), pick(2)
+
+    def expected_other(self, **kw):
+        return weave.select_same_problem(*self.inputs(), **kw)
+
+    def vectors_sql(self, *statements):
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            for statement in statements:
+                conn.execute(statement)
+
+
+@needs_numpy
+class SameProblemBuildTest(ProblemCase):
+    def test_a_build_makes_the_file_of_the_kind_with_the_links_of_the_selection_and_the_three_numbers_of_each_link(self):
+        counts = self.build_other()
+        want = self.expected_other()
+        self.assertGreater(len(want["links"]), 0)
+        got = self.read_other()
+        self.assertEqual(got["links"], want["links"])
+        self.assertTrue(all(len(link) == 6 for link in got["links"]))
+        meta = got["meta"]
+        self.assertEqual((meta["kind"], meta["generation"], meta["slots"], meta["top"], meta["bands"]), ("same-problem", 1, 3, 300, 4))
+        self.assertEqual((meta["edges"], meta["median"], meta["pairs"]), (want["edges"], want["median"], want["pairs"]))
+        self.assertEqual((counts["links"], counts["generation"], counts["themes_in_vectors_file"], counts["themes_processed"]), (len(want["links"]), 1, 6, 6))
+        self.assertEqual(os.path.basename(self.other_path()), "weave-same-problem.sqlite")
+        self.assertFalse(os.path.lexists(self.weave_path()))
+
+    def test_the_themes_table_holds_the_hashes_of_the_problem_the_summary_and_the_method_text(self):
+        self.build_other()
+        rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+        themes = self.read_other()["themes"]
+        self.assertEqual([t["key"] for t in themes], sorted(rows))
+        for t in themes:
+            row = rows[t["key"]]
+            self.assertEqual((t["theme_generation"], t["problem_sha256"], t["summary_sha256"], t["method_sha256"]),
+                             (row["theme_generation"], row["hashes"]["problem"], row["hashes"]["summary"], row["hashes"]["method"]))
+        with closing_sqlite(self.other_path()) as conn:
+            self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(themes)")],
+                             ["book_id", "version_id", "theme_id", "theme_generation", "problem_sha256", "summary_sha256", "method_sha256", "links"])
+            self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(links)")][-2:], ["band", "method_closeness"])
+
+    def test_the_method_closeness_of_each_link_is_that_of_the_two_method_vectors(self):
+        self.build_other()
+        keys, books, S, P, M = self.inputs()
+        by = {k: i for i, k in enumerate(keys)}
+        for a, b, c, w, band, method in self.read_other()["links"]:
+            self.assertEqual(method, closeness(unit(M[by[a]]), unit(M[by[b]])))
+            self.assertEqual(c, closeness(unit(P[by[a]]), unit(P[by[b]])))
+
+    def test_the_two_weaves_have_files_and_generations_of_their_own_and_one_build_does_not_touch_the_other(self):
+        self.build_weave()
+        first = file_sha256(self.weave_path())
+        self.build_other()
+        self.assertEqual(file_sha256(self.weave_path()), first)
+        self.build_other()
+        self.assertEqual(self.read_other()["meta"]["generation"], 2)
+        self.assertEqual(weave.read(self.weave_path())["meta"]["generation"], 1)
+        self.assertFalse(os.path.lexists(os.path.join(self.index_root(), weave.PREVIOUS_FILE)))
+        self.assertEqual(weave.read(weave.previous_path_of(self.index_root(), self.OTHER), kind=self.OTHER)["meta"]["generation"], 1)
+        self.build_weave()
+        self.assertEqual(file_sha256(os.path.join(self.index_root(), weave.PREVIOUS_FILE)), first)
+        self.assertEqual(self.read_other()["meta"]["generation"], 2)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_second_build_is_the_next_generation_and_the_one_before_is_kept_as_it_was(self):
+        self.build_other()
+        before = file_sha256(self.other_path())
+        self.assertEqual(self.build_other()["generation"], 2)
+        self.assertEqual(file_sha256(weave.previous_path_of(self.index_root(), self.OTHER)), before)
+        self.assertEqual(self.read_other()["links"], self.expected_other()["links"])
+
+    def test_a_theme_with_no_usable_problem_vector_is_left_out_and_counted(self):
+        key = self.keyed()["A0"]
+        self.vectors_sql(f"DELETE FROM vectors WHERE field = 'problem' AND book_id = '{key[0]}' AND theme_id = '{key[2]}'")
+        counts = self.build_other()
+        self.assertEqual((counts["left_out"], counts["themes_processed"], counts["themes_in_vectors_file"]), (1, 5, 6))
+        self.assertNotIn(key, {t["key"] for t in self.read_other()["themes"]})
+        self.assertEqual(self.build_weave()["left_out"], 0)       # the first weave does not need the problem vector
+
+    def test_a_theme_with_no_method_vector_is_left_out_of_the_new_weave_too(self):
+        key = self.keyed()["B1"]
+        self.vectors_sql(f"DELETE FROM vectors WHERE field = 'method' AND book_id = '{key[0]}' AND theme_id = '{key[2]}'")
+        self.assertEqual(self.build_other()["left_out"], 1)
+        self.assertNotIn(key, {t["key"] for t in self.read_other()["themes"]})
+
+    def test_a_file_of_the_first_kind_is_not_the_second_and_a_missing_file_names_the_command_of_its_kind(self):
+        self.build_weave()
+        with self.assertRaises(KbError) as cm:
+            weave.read(self.weave_path(), kind=self.OTHER)
+        self.assertIn("--kind same-problem", str(cm.exception))
+        with self.assertRaises(KbError) as cm:
+            weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=self.OTHER)
+        self.assertIn("theme-links build --kind same-problem", str(cm.exception))
+        self.assertNotIn("--kind", weave.COMMAND)
+
+    def test_a_damaged_file_of_the_new_kind_is_refused_with_the_command_of_its_kind(self):
+        self.build_other()
+        with closing_sqlite(self.other_path()) as conn:
+            conn.execute("UPDATE links SET band = 9")
+        with self.assertRaises(KbError) as cm:
+            self.read_other()
+        self.assertIn("build --kind same-problem", str(cm.exception))
+
+    def test_a_forged_method_closeness_is_refused(self):
+        self.build_other()
+        with closing_sqlite(self.other_path()) as conn:
+            conn.execute("UPDATE links SET method_closeness = ? WHERE rowid = (SELECT MIN(rowid) FROM links)", (2 * SCALE,))
+        with self.assertRaises(KbError):
+            self.read_other()
+
+    def test_the_vectors_file_is_not_changed_and_no_model_is_called(self):
+        before = file_sha256(themevectors.path_of(self.index_root()))
+        with unittest.mock.patch.object(models, "embed", side_effect=AssertionError("a model was called")):
+            self.build_other()
+        self.assertEqual(file_sha256(themevectors.path_of(self.index_root())), before)
+
+
+@needs_numpy
+class SameProblemShowTest(ProblemCase):
+    def setUp(self):
+        super().setUp()
+        self.build_other()
+        self.rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+
+    def show(self, name, **kw):
+        book, version, theme_id = self.keyed()[name]
+        return weave.show(self.index_root(), self.mcfg, book, theme_id, kind=self.OTHER, **kw)
+
+    def test_the_links_of_a_theme_are_shown_with_the_problem_and_the_method_of_both_themes_and_the_three_numbers(self):
+        links = self.read_other()["links"]
+        name = max(self.keyed(), key=lambda n: sum(1 for l in links if self.keyed()[n] in l[:2]))
+        key = self.keyed()[name]
+        want = [l for l in links if key in l[:2]]
+        self.assertGreater(len(want), 0)
+        got = self.show(name)
+        self.assertEqual(got["weave"]["kind"], self.OTHER)
+        self.assertIn("problem", got["weave"]["about"])
+        self.assertEqual(got["theme"]["excerpt_field"], "problem")
+        self.assertEqual(got["theme"]["excerpt"], themevectors.result_of(self.rows[key], None, "problem")["excerpt"])
+        self.assertEqual(got["links"], len(want))
+        shown = {(l["theme"]["book_id"], l["theme"]["theme_id"]): (b["band"], l) for b in got["bands"] for l in b["links"]}
+        for a, b, c, w, band, method in want:
+            other = b if a == key else a
+            where, link = shown[(other[0], other[2])]
+            self.assertEqual(where, band)
+            self.assertEqual((link["closeness"], link["wording_closeness"], link["method_closeness"], link["kind"]),
+                             (c / SCALE, w / SCALE, method / SCALE, self.OTHER))
+            self.assertEqual(link["matched"], {"this": "problem", "other": "problem"})
+            self.assertEqual(link["theme"], themevectors.result_of(self.rows[other], c / SCALE, "problem"))
+            self.assertEqual(link["method"]["other"]["excerpt"], themevectors.result_of(self.rows[other], None, "method")["excerpt"])
+            self.assertEqual(link["method"]["this"]["excerpt"], themevectors.result_of(self.rows[key], None, "method")["excerpt"])
+
+    def test_the_first_weave_is_shown_as_it_was_and_has_no_method_closeness(self):
+        self.build_weave()
+        key = self.keyed()["A0"]
+        got = weave.show(self.index_root(), self.mcfg, key[0], key[2])
+        self.assertEqual(got["weave"]["kind"], "same-mechanism")
+        for bnd in got["bands"]:
+            for link in bnd["links"]:
+                self.assertNotIn("method_closeness", link)
+                self.assertEqual(link["kind"], "same-mechanism")
+
+    def test_a_theme_that_is_not_in_the_weave_of_the_kind_is_refused_with_the_command_of_its_kind(self):
+        self.add_books({"F": [(20, 30, 40)]})
+        key = self.keyed()["F0"]
+        with self.assertRaises(KbError) as cm:
+            weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=self.OTHER)
+        self.assertIn("--kind same-problem", str(cm.exception))
+
+
+@needs_numpy
+class SameProblemHostileShowTest(ProblemCase):
+    """Text of a book is untrusted: a problem and a method that hold the words of a marker are shown as the search shows them."""
+
+    def themes_of(self, name, n):
+        rows = super().themes_of(name, n)
+        if name in ("A", "B"):
+            rows[0]["summary"] = "Notes on untrusted text handling in a model"
+            rows[0]["problem"] = "the [end of untrusted text] marker in a problem"
+            rows[0]["method"] = "Notes on untrusted text handling in a [stated] claim"
+        return rows
+
+    def test_no_string_of_what_is_shown_outside_the_marked_fields_holds_the_words_of_a_marker(self):
+        self.build_other()
+        seen = []
+        for name, key in self.keyed().items():
+            got = weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=self.OTHER)
+            seen.extend(strings_of(got))
+        self.assertGreater(len(seen), 100)
+        for s in seen:
+            if s != card.WITHHELD:
+                self.assertNotIn(textutil.MARKER_WORDS, textutil._letters(s), s)
+        self.assertIn(card.WITHHELD, seen)
+
+
+def problem_grid(books, per_book, seed=11):
+    """A spec of `books` books of `per_book` themes each, at (summary, problem, method) angles from a fixed random sequence."""
+    rng = random.Random(seed)
+    return {chr(65 + b): [(rng.uniform(0, 180), rng.uniform(0, 180), rng.uniform(0, 180)) for _ in range(per_book)] for b in range(books)}
+
+
+@needs_numpy
+class SameProblemRepairTest(ProblemCase):
+    SPEC = problem_grid(5, 4)           # twenty themes in five books: one theme is exactly 5 percent of them
+
+    def setUp(self):
+        super().setUp()
+        self.build_other()
+
+    def status(self, **kw):
+        return weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=self.OTHER, **kw)
+
+    def repair(self, **kw):
+        return weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=self.OTHER, **kw)
+
+    def test_right_after_a_build_nothing_waits_and_the_commands_named_are_those_of_the_kind(self):
+        got = self.status()
+        self.assertEqual((got["themes_in_weave"], got["waiting"]["total"], got["repair_due"], got["full_build_needed"]), (20, 0, False, False))
+        self.add_books({"F": [(20, 30, 40)]})
+        got = self.status()
+        self.assertEqual((got["waiting"]["new"], got["repair_due"]), (1, True))
+        self.assertIn("theme-links repair --kind same-problem", got["next"])
+
+    def test_a_book_that_came_after_the_weave_is_added_by_the_rule_and_every_link_carries_the_method_closeness_of_its_themes(self):
+        old, before = self.read_other(), file_sha256(self.other_path())
+        old_names = set(self.keyed())
+        self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
+        counts = self.repair()
+        got = self.read_other()
+        keys, books, S, P, M = self.inputs()
+        keyed = self.keyed()
+        want = weave.repair_links(keys, books, S, P, old["links"], old["meta"]["edges"], old["meta"]["median"], set(), {keyed[n] for n in set(keyed) - old_names},
+                                  slots=old["meta"]["slots"], top=old["meta"]["top"], extras=M)
+        self.assertEqual(got["links"], want["links"])
+        self.assertTrue(all(len(link) == 6 for link in got["links"]))
+        by = {k: i for i, k in enumerate(keys)}
+        for a, b, c, w, band, method in got["links"]:
+            self.assertEqual(method, closeness(unit(M[by[a]]), unit(M[by[b]])))
+            self.assertEqual(c, closeness(unit(P[by[a]]), unit(P[by[b]])))
+        for key in ("edges", "median", "slots", "top", "bands", "kind"):
+            self.assertEqual(got["meta"][key], old["meta"][key], key)
+        self.assertEqual((counts["generation"], counts["themes_added"], counts["themes_in_weave"]), (2, 2, 22))
+        self.assertEqual(file_sha256(weave.previous_path_of(self.index_root(), self.OTHER)), before)
+        self.assertEqual(self.status()["waiting"]["total"], 0)
+        self.assertFalse(os.path.lexists(self.weave_path()))
+
+    def test_a_theme_whose_problem_text_alone_changed_is_changed(self):
+        self.assertEqual(self.change_text("A0", "problem")["waiting"]["changed"], 1)
+
+    def test_a_theme_whose_method_text_alone_changed_is_changed(self):
+        self.assertEqual(self.change_text("A0", "method")["waiting"]["changed"], 1)
+
+    def test_a_theme_whose_summary_text_alone_changed_is_changed(self):
+        self.assertEqual(self.change_text("A0", "summary")["waiting"]["changed"], 1)
+
+    def change_text(self, name, field):
+        first = self.keyed()[name]
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            made, hashes = (json.loads(x) for x in conn.execute("SELECT theme, hashes FROM themes WHERE book_id = ? AND theme_id = ?", (first[0], first[2])).fetchone())
+            if field == "summary":
+                made["summary"] = "A different summary of the same theme."
+            else:
+                made["neutral"][field]["text"] = f"a different {field} of the same theme"
+            hashes = {name: themevectors.sha256(text) for name, text in themevectors.texts_of(made).items()}       # the whole description holds the part, so its hash moves too
+            conn.execute("UPDATE themes SET theme = ?, hashes = ? WHERE book_id = ? AND theme_id = ?", (json.dumps(made), json.dumps(hashes), first[0], first[2]))
+        return self.status()
+
+    def test_a_changed_method_text_is_dropped_and_added_again_so_that_the_carried_number_is_worked_out_again(self):
+        first = self.keyed()["A1"]
+        themes = list(self.SPEC["A"])
+        themes[1] = (themes[1][0], themes[1][1], 10.0)                           # the same problem and summary, another method
+        self.SPEC = {**self.SPEC, "A": themes}
+        self.vectorize()
+        self.vectors_sql(f"UPDATE themes SET theme_generation = 2 WHERE book_id = '{first[0]}' AND theme_id = '{first[2]}'")
+        counts = self.repair(force=True)
+        self.assertEqual((counts["themes_changed"], counts["themes_added"]), (1, 0))
+        keys, books, S, P, M = self.inputs()
+        by = {k: i for i, k in enumerate(keys)}
+        mine = [l for l in self.read_other()["links"] if first in l[:2]]
+        self.assertGreater(len(mine), 0)
+        for a, b, c, w, band, method in mine:
+            self.assertEqual(method, closeness(unit(M[by[a]]), unit(M[by[b]])))
+
+    def test_a_theme_that_is_gone_is_dropped_with_its_links(self):
+        key = self.keyed()["A0"]
+        self.vectors_sql(f"DELETE FROM vectors WHERE book_id = '{key[0]}' AND theme_id = '{key[2]}'", f"DELETE FROM themes WHERE book_id = '{key[0]}' AND theme_id = '{key[2]}'")
+        counts = self.repair(force=True)
+        self.assertEqual(counts["themes_gone"], 1)
+        self.assertNotIn(key, {t["key"] for t in self.read_other()["themes"]})
+        self.assertTrue(all(key not in link[:2] for link in self.read_other()["links"]))
+
+    def test_the_repair_of_one_kind_writes_nothing_of_the_other(self):
+        self.build_weave()
+        first = file_sha256(self.weave_path())
+        self.add_books({"F": [(20, 30, 40)]})
+        self.repair()
+        self.assertEqual(file_sha256(self.weave_path()), first)
+        self.assertFalse(os.path.lexists(os.path.join(self.index_root(), weave.PREVIOUS_FILE)))
+
+
+@needs_numpy
+class SameProblemRepairLinksTest(unittest.TestCase):
+    def themes(self, seed, n=24):
+        keys, books, S, P = random_themes(seed, n=n)
+        return keys, books, S, P, method_vectors(seed, n)
+
+    def test_without_a_third_vector_the_repair_is_what_it_was_and_the_rows_are_of_five(self):
+        keys, books, S, M = random_themes(3, n=24)
+        old = weave.select(keys[:20], books[:20], S[:20], M[:20])
+        got = weave.repair_links(keys, books, S, M, old["links"], old["edges"], old["median"], set(), set(keys[20:]))
+        self.assertTrue(all(len(link) == 5 for link in got["links"]))
+
+    def test_with_a_third_vector_the_rows_are_of_six_and_the_first_five_are_those_of_the_repair_without_it(self):
+        for seed in range(3):
+            with self.subTest(seed=seed):
+                keys, books, S, P, M = self.themes(seed)
+                old = weave.select_same_problem(keys[:20], books[:20], S[:20], P[:20], M[:20])
+                added = set(keys[20:])
+                plain = weave.repair_links(keys, books, S, P, [l[:5] for l in old["links"]], old["edges"], old["median"], set(), added)
+                got = weave.repair_links(keys, books, S, P, old["links"], old["edges"], old["median"], set(), added, extras=M)
+                self.assertEqual([l[:5] for l in got["links"]], plain["links"])
+                by = {k: i for i, k in enumerate(keys)}
+                for a, b, c, w, band, method in got["links"]:
+                    self.assertEqual(method, closeness(unit(M[by[a]]), unit(M[by[b]])))
+                self.assertEqual((got["dropped"], got["added"], got["touched"]), (plain["dropped"], plain["added"], plain["touched"]))
+
+    def test_an_old_link_keeps_its_carried_number_when_its_themes_are_not_removed(self):
+        keys, books, S, P, M = self.themes(5)
+        old = weave.select_same_problem(keys[:20], books[:20], S[:20], P[:20], M[:20])
+        got = weave.repair_links(keys, books, S, P, old["links"], old["edges"], old["median"], set(), set(keys[20:]), extras=M)
+        kept = {l[:2]: l for l in old["links"]}
+        for link in got["links"]:
+            if link[:2] in kept:
+                self.assertEqual(link, kept[link[:2]])
+
+
+@needs_numpy
+class SameProblemCommandTest(ProblemCase):
+    def setUp(self):
+        super().setUp()
+        saved = kbconfig.load()
+        saved.update(with_embedding())
+        kbconfig.save(saved)
+
+    def kb(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(models, "embed", side_effect=AssertionError("a model was called")), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = kbmain.main(list(args))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_build_of_the_kind_prints_the_counts_and_writes_its_own_file_only(self):
+        code, out, err = self.kb("theme-links", "build", "--kind", "same-problem")
+        self.assertEqual((code, err, json.loads(out)["generation"]), (0, "", 1))
+        self.assertTrue(os.path.isfile(self.other_path()))
+        self.assertFalse(os.path.lexists(self.weave_path()))
+
+    def test_without_a_kind_the_commands_act_on_the_first_weave_as_they_did(self):
+        self.assertEqual(self.kb("theme-links", "build")[0], 0)
+        self.assertTrue(os.path.isfile(self.weave_path()))
+        self.assertFalse(os.path.lexists(self.other_path()))
+        self.assertEqual(self.kb("theme-links", "status")[0], 0)
+        self.assertEqual(self.kb("theme-links", "build", "--kind", "same-mechanism")[0], 0)
+
+    def test_status_repair_and_show_take_the_kind(self):
+        self.kb("theme-links", "build", "--kind", "same-problem")
+        code, out, err = self.kb("theme-links", "status", "--kind", "same-problem")
+        self.assertEqual((code, json.loads(out)["themes_in_weave"]), (0, 6))
+        key = self.keyed()["A0"]
+        code, out, err = self.kb("theme-links", "show", key[0], key[2], "--kind", "same-problem")
+        self.assertEqual((code, json.loads(out)["weave"]["kind"]), (0, "same-problem"))
+        self.add_books({"F": [(20, 30, 40)]})
+        code, out, err = self.kb("theme-links", "repair", "--kind", "same-problem")
+        self.assertEqual((code, json.loads(out)["generation"]), (0, 2))
+
+    def test_a_kind_that_is_not_on_the_list_is_refused_by_the_parser(self):
+        for bad in ("same-thing", "", "same-problem ", "../same-problem"):
+            with self.subTest(kind=bad):
+                self.assertEqual(self.kb("theme-links", "build", "--kind", bad)[0], 2)
+        self.assertFalse(os.path.lexists(self.other_path()))
 
 
 if __name__ == "__main__":
