@@ -2563,6 +2563,94 @@ class SameProblemRepairLinksTest(unittest.TestCase):
                 self.assertEqual(link, kept[link[:2]])
 
 
+def symmetric_repair_cases():
+    """Random repairs of the two symmetric kinds, each as `(case, args, kwargs)` for `repair_links`: some themes gone, some changed, some new, so that both the gather of the
+    new themes and the second gather run. The kind is `"mechanism"` (no extra column) or `"problem"` (the method closeness carried as a sixth number)."""
+    for seed in range(5):
+        for slots in (1, 2, 3):
+            for kind in ("mechanism", "problem"):
+                keys, book, S, V = random_themes(seed, n=36, books=6)
+                M = method_vectors(seed, 36)
+                old_n = 30
+                if kind == "problem":
+                    old = weave.select_same_problem(keys[:old_n], book[:old_n], S[:old_n], V[:old_n], M[:old_n], slots=slots)
+                else:
+                    old = weave.select(keys[:old_n], book[:old_n], S[:old_n], V[:old_n], slots=slots)
+                picked = random.Random(seed + 100).sample(sorted(keys[:old_n]), 5)
+                gone, changed = set(picked[:3]), set(picked[3:])
+                now = [i for i, k in enumerate(keys) if k not in gone]
+                pick = lambda v: [v[i] for i in now]
+                kw = {"slots": slots, **({"extras": pick(M)} if kind == "problem" else {})}
+                yield ((seed, slots, kind), (pick(keys), pick(book), pick(S), pick(V), old["links"], old["edges"], old["median"], gone | changed,
+                                             set(keys[old_n:]) | changed), kw)
+
+
+def digest_of_symmetric_links(links):
+    """The links of a symmetric weave sorted and hashed, every field of each."""
+    return hashlib.sha256(json.dumps(sorted([list(a), list(b), *rest] for a, b, *rest in links)).encode()).hexdigest()[:16]
+
+
+@needs_numpy
+class SymmetricRepairReferenceTest(unittest.TestCase):
+    """The links that `repair_links` gives on random repairs of both symmetric kinds, recorded from the code at commit f074947, before its candidates were sorted once: every
+    field of each link, sorted and hashed. Sorting once must give exactly these."""
+
+    GOLDEN = {
+        (0, 1, 'mechanism'): '907378deebbcb9d8', (0, 1, 'problem'): '2af6cafa6fddc211',
+        (0, 2, 'mechanism'): '3dccd69068f42732', (0, 2, 'problem'): '39e926ac5bf35507',
+        (0, 3, 'mechanism'): 'b5c7ca69dd55a8ad', (0, 3, 'problem'): '1feb1bc2e5a866d4',
+        (1, 1, 'mechanism'): 'cceb0c0e9da7ccd1', (1, 1, 'problem'): '55a5381938348fd0',
+        (1, 2, 'mechanism'): 'e0cf21e3afebf0d2', (1, 2, 'problem'): 'ae0429588dc4bda8',
+        (1, 3, 'mechanism'): '31e0e8f25b5b74eb', (1, 3, 'problem'): '37b377345165130f',
+        (2, 1, 'mechanism'): 'ef5037df32b35dbc', (2, 1, 'problem'): 'e1635c1bedf41291',
+        (2, 2, 'mechanism'): '5bfa74db90f434c5', (2, 2, 'problem'): '98a72e179ff78572',
+        (2, 3, 'mechanism'): '90504f29bb06b4cb', (2, 3, 'problem'): '5bf3b7cc09d750ac',
+        (3, 1, 'mechanism'): 'b624f820f3c116df', (3, 1, 'problem'): '9e1a4d39c5c82cf4',
+        (3, 2, 'mechanism'): '2f383707273a906d', (3, 2, 'problem'): '05e1c0145e42c12b',
+        (3, 3, 'mechanism'): '8c1114ca31634f7c', (3, 3, 'problem'): 'b9a40d26e4365fbd',
+        (4, 1, 'mechanism'): 'd79432a9b0d00123', (4, 1, 'problem'): 'c12e395a271240f9',
+        (4, 2, 'mechanism'): '2f7af0f05dae1e88', (4, 2, 'problem'): 'a88477234a868b4a',
+        (4, 3, 'mechanism'): '3dbba5fb05bd18eb', (4, 3, 'problem'): '6f1f77f2eb78b894',
+    }
+
+    def test_every_case_places_links_by_both_gathers(self):
+        # a candidate of the gather of the new themes has an end among them, so a new link with neither end among them was placed by the second gather
+        for case, args, kw in symmetric_repair_cases():
+            with self.subTest(case=case):
+                got = weave.repair_links(*args, **kw)
+                old, added = {(a, b) for a, b, *_ in args[4]}, args[8]
+                new = [(a, b) for a, b, *_ in got["links"] if (a, b) not in old]
+                self.assertTrue(any(a in added or b in added for a, b in new), "the first gather places no link")
+                self.assertTrue(any(a not in added and b not in added for a, b in new), "the second gather places no link")
+
+    def test_the_repair_gives_the_recorded_links(self):
+        for case, args, kw in symmetric_repair_cases():
+            with self.subTest(case=case):
+                self.assertEqual(digest_of_symmetric_links(weave.repair_links(*args, **kw)["links"]), self.GOLDEN[case])
+
+
+@needs_numpy
+class SymmetricRepairTiesTest(unittest.TestCase):
+    """Candidates whose closeness ties exactly are taken in the order of their keys, in each of the two gathers of `repair_links`, as the plain-Python rule takes them. Every
+    summary is the same, so every pair is in band 3; b and c are 30 degrees either side of a, so a-b and a-c tie, and b-c (60 degrees) is below the median."""
+
+    EDGES, MEDIAN = [100, 200, 300], round(math.cos(math.radians(45)) * 1e9)
+    KEYS, BOOKS, S, M = ["a", "b", "c"], ["1", "2", "3"], [angle(0)] * 3, [angle(0), angle(30), angle(-30)]
+
+    def check(self, old, removed, added):
+        args = (self.KEYS, self.BOOKS, self.S, self.M)
+        got = weave.repair_links(*args, old, self.EDGES, self.MEDIAN, removed, added, slots=1)
+        self.assertEqual(got["links"], reference_repair(old, *args, self.EDGES, self.MEDIAN, 1, 300, removed, added))
+        self.assertEqual([(a, b) for a, b, *_ in got["links"]], [("a", "b")])
+
+    def test_a_tie_in_the_gather_of_the_new_themes_goes_to_the_first_key(self):
+        self.check([], set(), {"a"})
+
+    def test_a_tie_in_the_second_gather_goes_to_the_first_key(self):
+        # a held one link, to r, which is gone: a gathers again, and b and c tie for its one slot
+        self.check([("a", "r", 900000000, 1000000000, 3)], {"r"}, set())
+
+
 @needs_numpy
 class SameProblemCommandTest(ProblemCase):
     def setUp(self):

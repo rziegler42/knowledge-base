@@ -1,6 +1,6 @@
 # Sort the candidates once in the repair of the symmetric weaves
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-02
 Candidate: none (a follow-on of plan `2026-12-02-make-the-repair-of-the-weave-of-fit-together-cheaper`: the same change, applied to the other two kinds)
 Specs: docs/specs/weave.md, docs/specs/population.md
@@ -184,4 +184,63 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+**Step 1, the tests,** in `engine/tests/test_weave.py`, passing on the code of `f074947`:
+- `SymmetricRepairReferenceTest`: 30 random repairs (seeds 0 to 4, slots 1 to 3, each kind: same mechanism without the extra column,
+  same problem with it), 3 themes gone, 2 changed and 6 new in each; every field of the sorted links hashed and compared with the
+  digests recorded from that code. A test checks that every case places new links by both gathers: a new link with an end among the
+  added themes, and one with neither end among them, which only the second gather can place (3 to 6 such links in each case).
+- `SymmetricRepairTiesTest`: two hand cases, one for each gather, in which two candidates tie exactly for one slot; each is
+  compared with `reference_repair` and must go to the first key. With `np.lexsort` patched, in a test process only, to break ties by
+  the last key first, both fail.
+- `engine/.venv/bin/python -B -m unittest engine.tests.test_weave` in the main tree, after the review's fix: 242 tests, OK.
+
+**Steps 2 to 4, the measurement, on 2026-12-02,** with the crawl stopped by the stop file from 23:34:12Z (the crawl ended at
+23:35:27Z) to 23:50:16Z; at commit `f074947`, Python 3.15.0, numpy 2.5.4, by a script outside the repository, each run in its own
+process from the repository root; nothing sent to any model, the real index only read. The script's phases, each run as
+`engine/.venv/bin/python -B <script> <phase> <repository> <scratch root> ...`: `copy`; `draw 0.052`; `build <kind> 115` and
+`repair <kind> today` under `/usr/bin/time -l`; `status <kind>`; `split <kind>`. B runs `repair <kind> new` the same way.
+- The copy of the real file of theme vectors: sha256 00cd5b66db3ac2c5923261606146b24110c21e18eb894ff4de78c55ea71d2455, 21,708 themes. In the seed-2026 order of the books, the
+  first 115 hold 1,211 themes (5.6 percent), and were taken out for the builds.
+- **Same mechanism:** the build of 19,570 themes, 93,103 links, 168.7 s, peak footprint 8.55 GB; start sha256 e8bd97883c03a06beb49dcea27c4ab1f2187059103c74a5d9958c0e0e1a030c7.
+  Status from it with the full file: 1,161 new themes waiting, `repair_due: true`, `full_build_needed: false`.
+- **Same problem:** the build of 19,002 themes, 92,433 links, 210.7 s, peak footprint 9.12 GB; start sha256 4bdde6acb80839278bbcbd3c5e4390090384eeaccf97fdceaefbd2c495d5fef0.
+  Status: 1,127 new themes waiting, `repair_due: true`, `full_build_needed: false`.
+- **Today's repair, the code unchanged,** each under `/usr/bin/time -l` from its start:
+  - same mechanism: status 6.6 s; repair 90.0 s (97.3 s in all), peak footprint 5.59 GB; 1,161 added, 7,323 links dropped,
+    13,369 added, 99,149 links, 10,095 themes that lost a link. The file kept: sha256 3e1eec4cfc172044265101619dd9bd3a7b7ae23b1022403720d5f820ce2f00b5.
+  - same problem: status 7.2 s; repair 116.9 s (125.5 s in all), peak footprint 6.80 GB; 1,127 added, 7,226 dropped, 13,182 added,
+    98,389 links, 9,957 themes that lost a link. The file kept: sha256 82bbf1058258a73ffa2d97f7cdc3455410c0f3ba7472992cb6959a5a358c5e1c.
+- **The split,** by a copy of `repair_links` that times each part, checked first to give the recorded digests of step 1 on all 30
+  cases, each from its start again (the repairs gave the same counts):
+  - same mechanism, k = 5: `repair_links` 49.7 s of a 98.9 s repair; `_candidates` (both gathers) 17.3 s; the second gather's
+    5 sorts 22.05 s, so 4.4 s each, the new themes' 1.50 s, 0.30 s each; the take of the columns and the lists 1.0 s;
+  - same problem, k = 6: `repair_links` 61.1 s of 107.9 s; `_candidates` 28.2 s; the second gather's 6 sorts 22.12 s, 3.7 s each,
+    the new themes' 1.61 s, 0.27 s each; the take and the lists 1.3 s.
+  - The k sorts of a gather are the same call on the same arrays, so the time of one is the total divided by k; their spread was
+    not measured. The times of the sorts are of `np.lexsort` alone: the take of each column, which stays after the change, is in the
+    lists. The rest of `repair_links` (about 8 s) is its loops; the rest of a repair (about 40 to 55 s) is the reading of the weave
+    and of the vectors, and the writing. The peak footprint of the split runs was not measured.
+  - **Noise:** the timed copy of same problem took 107.9 s against 116.9 s for the unchanged code, faster, though the plan expected
+    it to be slower. So two runs of one repair can differ by about 9 s, about half the expected saving; one before and one after,
+    as B makes, read with that margin.
+  - **The scale:** the library has grown past the plan's figures: 21,708 themes in the file (the plan assumed about 17,300), and
+    peaks of 8.55 and 9.12 GB for the builds (the plan assumed somewhat more than 5.7 and 7.1). Both ran with the crawl stopped.
+
+**Step 5, the stop rule.** The expected saving, all k sorts of both gathers times (k − 1) / k: same mechanism 23.6 × 4/5 ≈ 18.9 s,
+same problem 23.7 × 5/6 ≈ 19.8 s. Both are above 15 s, so the plan goes on to B. Estimated repairs after the change: about 71 s and
+97 s, within the noise above.
+
+**Step 6, the review.** The `reviewer` agent, 1 round. Recommendation: no blocking findings. It traced both tie cases and found each
+a real tie that reaches only the gather it names, and the pin hashing every field of both kinds. Applied:
+- the time of one sort was not given: now given, with why it is the total divided by k;
+- the commands were not recorded and the hashes were cut: the phases and full hashes are now given;
+- the timed copy was faster than the code for same problem, against the plan's premise: recorded as noise of about 9 s;
+- 18.8 was 18.9;
+- the test checked that the second gather runs, not that it places a link: it now asserts a link placed by each gather in every
+  case;
+- the scale differed from the plan's assumption: recorded.
+Answered: the two kinds' second-gather sorts were 22.05 and 22.12 s, not a slip; "the gathers" is `_candidates` over both gathers.
+
+**A is done and reviewed,** and committed on the owner's word ("Commit a, start b") with this Result: `engine/tests/test_weave.py`.
