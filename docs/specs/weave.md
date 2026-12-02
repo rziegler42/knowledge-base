@@ -198,12 +198,53 @@ tested. It does not cover how themes are made or how the agent searches, which h
   strictly weaker (of equal weakest links, the one to the greater key); where an end already links to a theme of the candidate's book in that band, that link is replaced if it is weaker
   and the candidate is refused if it is not; a candidate that either end cannot admit changes nothing; and a theme that lost a link takes its next candidates into free slots only.
   A theme that is unchanged but no longer has a summary or a method vector that counts is dropped with its links.
+- **[proposed]** Built, the weave of *fit together* (plan `2026-12-02-link-what-one-theme-provides-to-what-another-needs`; the rules below are that plan's
+  choices, approved with the plan, not decisions of the owner unless marked):
+  - *The commands and the file.* Every command above takes `--kind fit-together`. The file is `weave-fit-together.sqlite`, with
+    `weave-fit-together.previous.sqlite` for the generation before, under the same lock.
+  - *Direction.* A link has a direction: it runs **from** a theme that provides **to** a theme of another book that needs. Its
+    closeness is provides(A)·needs(B), so it is stored as written and never put in key order. A→B and B→A are two links, each in its
+    own slots.
+  - *Bands and floor.* The bands are the quarters of the summary closeness over the unordered pairs of themes of different books, as
+    in the other weaves. The floor is the exact median of provides·needs over the **ordered** pairs.
+  - *Slots.* A theme keeps 3 outgoing and 3 incoming earned links in each band, one book per band at each end, so at most 24 earned
+    links. The cut on the candidates is 300 per band, from both ends.
+  - *The themes in the weave.* A theme is in the weave only with a usable summary, provides and needs vector. Its row holds the
+    hashes of the three texts.
+  - *Given links.* Whether there are given links, K and the cap are the owner's (the `[agreed]` bullet below). The plan's choice 5
+    places them: a given link takes an incoming slot of its band and ignores the provider's outgoing slots, and one book per band holds
+    at both ends. So a theme holds at most 3 × 4 × 2 + 3 = 27 links, and a file with more is refused; the reachability rule asks for
+    such a cap on every weave. The file records K, the cap and the count of themes left under K (`no_provider`).
+  - *What the reading of a file checks.* The file's K and cap must be this engine's. A given link sits only on a theme with fewer
+    than K earned incoming links, and a theme has at most K of them. No given link may be there when K is 0.
+  - *`show --kind fit-together`.* For each band it prints two lists, the outgoing (`out`) and the incoming (`in`) links. Each link has
+    its direction, its given mark and the provides and needs texts of the two ends.
+  - *The repair.* It drops the links of changed and gone themes in both directions, and takes new themes as provider and as needer. A
+    candidate replaces the weakest link of a full slot only if it is strictly stronger; a given link at the same book frees no earned
+    slot. Then, in turn until nothing changes, it drops the given links of needers that now have K earned links and lets each theme that
+    lost a link gather again into free slots, a given link becoming earned where its provider has a free earned slot. Then it runs the
+    floor on incoming links over every theme under K, the kept given links counting against their providers' cap.
+  - *The idle window.* It repairs the three weaves in turn, the third logged under `weave-fit-together` (`docs/specs/population.md`).
+  - *Limits.* A full build peaks at about 10.1 GB on a 16 GB machine at 17,292 themes, and grows with the themes. A due repair takes
+    longer than a full build (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the
+    reading of 2026-12-02 found many matches of words, not of needs.
 - **[agreed]** The floor of strength (the owner, 2026-11-13). A link is kept only if its closeness for the weave's kind is above the
   median closeness of all pairs of themes of different books, worked out for each weave. A pair no closer than a typical pair is not
   a link of that kind, so it is not stored, and a theme may keep fewer than 12 links, most of all in the wording-farthest band. It
   is the weave's own measure and not a judgment of whether a link is useful. The farthest band is to be checked for sparseness when
   a weave is built. **The owner's reading of the first weave over the real library (2026-11-13):** keep the farthest band sparse;
   keep weak links available for exploration; treat the median as a provisional filter, not a settled limit.
+- **[agreed]** Given links in the weave of *fit together*, beside the floor of strength (the owner, 2026-12-02, plan
+  `2026-12-02-link-what-one-theme-provides-to-what-another-needs`).
+  - The answer to the plan's choice 5a: the plan recommended that "given links are exempt from the floor of strength and are marked",
+    and the owner answered "yes".
+  - At the plan's Increment B, after seeing the figures, the owner chose K = 2, kept a cap of 3 given links on a provider, and allowed
+    a second gather, unfloored, for the needers under K. The plan records this choice as the owner's, not the owner's exact words.
+  - So a theme with fewer than 2 earned incoming links is given links, up to 2 in all, from the providers closest to its needs. These
+    may be below the floor, and each is marked `given`. The floor of strength still holds for every link not marked given.
+  - The owner kept the given links after the reading of 2026-12-02, in the words "1, keep the given links and finish e". That reading,
+    by a model of another vendor, rejected the one given link of its sample (see "Evidence").
+  - How a given link sits in the slots is the plan's choice 5, not the owner's: see the bullet on what is built above.
 - **[idea]** The ledger records pairs judged unrelated as well as threads, so a pair is not paid for twice and can be judged again
   when the model or prompt improves.
 - **[proposed]** There is a bound on the threads per theme, large and never expected to be reached, to catch a runaway. Reaching it
@@ -407,6 +448,42 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *The first weave is unchanged.* Built from the same copy of the file of vectors by the code of `f6be1c4` and by the code with the second kind added, its themes table (15,008 themes), its links table (71,528 links), its meta without the time and the numpy version, its table definitions and its columns are identical.
   - *The agent's reading of the links of 10 themes* (drawn with seed 20261202 from the themes that have a link; **the agent's, not the owner's**, and no test of usefulness): in these 10, the nearest band holds mostly links of the same subject, some of them with the same method (temporal logic verification with formal methods for hardware verification, 0.79 method closeness), which are the links that the method closeness exposes and which are a small share overall; the farthest bands in several cases join through the shape of the problem sentence ("predicting ...", "ensuring ...", "difficulty in ...") rather than through a shared structure, and one theme whose problem text is generic ("understanding the basic aspects of ...") is linked to unrelated themes; a few links across fields read as real analogies (a loss from a mismatch of polarization with impedance-matching transformers; the lack of dedicated means in early graphics systems with the lack of efficient search in navigational databases). The sample is 10 themes and their 86 links (7, 12, 12, 12, 4, 7, 5, 9, 12 and 6).
   - *The owner's reading of these links* (2 December 2026; the owner adopted this line, which the agent had drafted, with "yes"): "Worth keeping as a source of leads, not as a filter: the nearest band is mostly same-subject restatements, the far bands are noisy where a problem text is generic, and the stored method closeness lets the walk or the reader set aside the few links whose methods are alike. Keep the weave as built; handle generic themes when walking, not by pruning links." The line was drafted by the agent from its own reading of the 10 themes and the figures above, and the owner adopted it as it stood; what the owner read to do so is not recorded.
+- **[measured]** The weave of *fit together* over the real library, on 2026-12-02 (Python 3.15.0, numpy 2.5.4, repository at
+  `ae093fd`, a 16 GB machine; the library is the owner's and is not in this repository; no call to any model; plan
+  `2026-12-02-link-what-one-theme-provides-to-what-another-needs`).
+  - *The build.* 18,554 themes in the file, 17,292 in the weave, and 1,262 left out for want of a text (`no_text`). 168,845 links, of
+    which 281 given (0.17 percent). Every theme in the weave has an incoming link, and none was left under K without a provider.
+    297,593,978 ordered pairs. Edges 0.2965, 0.3561 and 0.4239; the floor, the median of provides·needs, 0.4839. It took 139 seconds,
+    with a peak footprint of **10.13 GB** (4.23 GB resident). That is above the plan's stop line of 10 GB, and the owner accepted it.
+    The plan's measurement at 16,358 themes had peaked at 9.68 GB, so the peak grows about as the themes do.
+  - *The first two weaves are unchanged.* Both were built from one copy of the file of vectors, by the code of `2604a5e` and by the
+    code with the third kind added. The meta (without the time and the numpy version), the themes and the links of each are identical:
+    82,725 links for same mechanism and 82,179 for same problem.
+  - *A due repair.* This was on a scratch copy: the weave was built without the themes of 93 books drawn at random (967 themes), and
+    the 892 of them in the weave were then repaired in, 5.4 percent of the weave, so the repair was due. It took 178 seconds with a peak
+    footprint of 8.97 GB, longer than the 130 seconds of the build it started from. In it, 11,272 links were displaced and 12,077
+    themes gathered again. The status took 6.7 seconds.
+  - *Links per theme.* Earned incoming links: 93 themes have none and 95 have one, which the given links bring to 2. 8,309 themes
+    have the full 12 incoming. 43 themes provide to no theme. The 160 themes with more than 12 outgoing links (at most 15) carry
+    given links on top of their earned ones.
+  - *The reading of 10 themes*, drawn with a seed made from the hash of the weave file: 196 links, one of them given. The owner had it
+    read by a model of another vendor, "as this project is intended to be used by a research agent rather than a human". The owner
+    did not name the model, and it is not recorded.
+    - That model's test: whether following a link would give "a missing method, resource, model, or input—or just … another discussion
+      of the same subject".
+    - Its verdict: "some useful connections, but many links connect related language without showing that the provider supplies what
+      the receiver lacks", even at high closeness. It found these convincing or plausible: Pgx into a game simulation platform, out of
+      order execution into instruction-level parallelism, and molecular simulation into synaptic plasticity, the last as partial.
+    - It rejected the one given link: "It adds apparent coverage without filling the need".
+    - It would "rather see an explicitly unmet need than a forced provider" and keep partial links "with a sentence stating exactly
+      which part they could supply".
+  - *The agent's own reading* of the same 10 themes was made before the other model's was seen, and is **the agent's, not the
+    owner's**.
+    - The links at about 0.75 and above are mostly real fits.
+    - Many outgoing links match words, not needs ("connections", "logic", "clock", "paper").
+    - The links just above the median are mostly noise.
+    - Both readings agree on the strong links and on the matching of words. The other model is stricter: it also faults links at high
+      closeness that supply a result or an analysis where an input is needed.
 
 ## Acceptance criteria
 

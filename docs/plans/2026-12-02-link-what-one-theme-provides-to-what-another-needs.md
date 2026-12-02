@@ -1,6 +1,6 @@
 # Link what one theme provides to what another needs
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-02
 Candidate: theme-weave#theme-links-fit-together
 Specs: docs/specs/weave.md, docs/specs/population.md
@@ -676,7 +676,7 @@ After the fixes: `test_crawlidle` and `test_crawlstatus`, which compares the spe
 The snapshot of D holds 3 files: `engine/kb/crawlidle.py` (sha256 21118601…), `engine/tests/test_crawlidle.py` (83304bc7…) and
 `docs/specs/population.md` (effe7115…). The other files are as in C.
 
-### Increment E — in progress
+### Increment E — done, reviewed, documents not yet committed
 
 **The owner's word (2026-12-02):** "start e", the word to replay.
 
@@ -697,3 +697,153 @@ The snapshot of D holds 3 files: `engine/kb/crawlidle.py` (sha256 21118601…), 
 
 - Peak memory footprint of the two builds in one process: 8.04 GB before the change and 8.61 GB after it. The cause of the
   0.57 GB difference was not found.
+
+**Step 1, as done on 2026-12-02.**
+- The crawl run in progress was ended with the stop file, at the owner's word. Its window ended as `stopped` at 20:43:59Z, after
+  themes for 48 books and 2,128 theme texts embedded.
+- The snapshots were replayed in order and committed through the git helper:
+  - A: `a0a2a33`;
+  - B: `2e67e08`;
+  - C: `3ce28f5`;
+  - D: `ae093fd`, which also holds this plan's Result for A to D.
+- Each copied file was checked against its snapshot's hash. After the replay, the main tree's `engine/` was the same as the
+  worktree's.
+- The verification line, once in the main tree after the replay: 998 tests, OK.
+- The owner approved the crawl in a terminal. The plan's digest is now 851edfebbea1.
+
+**Step 3, the build, as run on 2026-12-02.**
+- What was run: `python -m kb theme-links build --kind fit-together` over the real index, under `/usr/bin/time -l`, Python 3.15.0,
+  numpy 2.5.4, commit `ae093fd`. The stop file was in place, so no crawl run competed with it.
+- Themes: 18,554 in the file of vectors. 17,292 are in the weave, and 1,262 were left out because they have no text.
+- Links: 168,845, of which 281 were given. No theme has no incoming link, and no needer was left without a provider (`no_provider` 0).
+- Ordered pairs: 297,593,978.
+- Edges: 296,511,070, 356,125,462 and 423,902,517. Median: 483,927,906.5.
+- Time: 139.4 seconds.
+- Memory: maximum resident 4.23 GB, peak memory footprint **10.13 GB**.
+- The file `weave-fit-together.sqlite` is 34,738,176 bytes.
+- **The stop line of choice 8 (10 GB) was crossed, by 0.13 GB.** A measured 9.68 GB at 16,358 themes. The library has grown by 5.7%
+  since, and the peak grew by 4.6%, with the gather. At the themes still to be made, about 426 books, a full build would peak at
+  about 12 GB.
+- **The owner's word (2026-12-02): "1, accept it and finish e".** The crossing is accepted. A bound on the candidates is left as a
+  follow-up, for when the library grows.
+- The stop file was removed at 20:51:58Z, and the crawl went on.
+- The distribution of links per theme, counted after the review asked for it. It was read only from the weave file (sha256 9cf6f64b…),
+  by a script outside the repository, at commit `ae093fd`.
+  - Incoming, all: 2: 318, 3: 424, 4: 453, 5: 447, 6: 1,221, 7: 1,013, 8: 803, 9: 1,771, 10: 1,461, 11: 1,072, 12: 8,309.
+  - Incoming, earned only: 0: 93, 1: 95, 2: 130, and from 3 up as above. So 93 themes hold 2 given links and 95 hold one, which is the
+    281.
+  - Outgoing: 0: 43, 1: 38, 2: 92, 3: 439, 4: 445, 5: 496, 6: 1,218, 7: 1,043, 8: 891, 9: 1,811, 10: 1,620, 11: 1,246, 12: 7,750,
+    13: 140, 14: 16, 15: 4. The 160 themes above 12 carry given links on top of their earned ones, which choice 5 allows.
+
+**Step 3, a due repair, as run on 2026-12-02.**
+- What was run, on a scratch index root:
+  - A copy of the real file of theme vectors, 18,554 themes, sha256 e4d5e507ba49ddd0….
+  - The themes of 93 books drawn at random (seed 2026), 967 themes, were taken out of a second copy.
+  - The weave was built from that copy, then the full copy was put back.
+  - Then status and repair were run, each phase in its own process under `/usr/bin/time -l`, at commit `ae093fd`.
+  - The real catalog was opened read only, for the ages of the books. Nothing was sent to any model.
+- The build from the reduced copy: 16,400 themes, 160,150 links, 129.7 s, peak memory footprint 10.05 GB.
+- The status: 892 themes waiting, 5.4 percent of the weave, so the repair was due (not forced). It took 6.7 s.
+- The repair: 892 themes added, 160,150 links before and 169,729 after, 11,272 dropped and 20,851 added, 12,077 themes that lost a
+  link, 268 given, `no_provider` 0.
+- **It took 178.2 s, peak memory footprint 8.97 GB (maximum resident 4.94 GB).**
+- **Conclusion: a due repair of this weave costs more time than a full build.** The new themes displace weaker links, and every
+  theme that lost one gathers its candidates again. Here that is 12,077 themes, close to a full gather.
+- In the idle window a repair begins with as little as 45 s left, so it can run past the window's deadline by about 2 to 3 minutes,
+  and it holds about 9 GB in the crawl's process. The plan expected a repair to overrun the deadline (Increment D's verification), but
+  not by this much.
+- A cheaper repair, which re-gathers a theme only on the side where it lost a link, is left as a follow-up and is not part of this plan.
+
+**Step 4, the reading, 2026-12-02.**
+
+*The sample.*
+- Ten themes of the real weave, drawn by `random.Random` with a seed made from the first 16 hex of the sha256 of the weave file
+  (9cf6f64bcd8acc8a), so not chosen by hand.
+- Each was shown as `theme-links show --kind fit-together` shows it: its provides and needs, its outgoing links with each needer's
+  needs, and its incoming links with each provider's provides. 196 links in all.
+- One of them is marked given: thermal printer mechanisms → conductive ink technology. (The agent first told the owner there were two.
+  That was a miscount of the word in the file's header, and it was corrected.)
+
+*The owner's words.* "I used an AI model from another vendor to check the links as this project is intended to be used by a research
+agent rather than a human." The owner then gave that model's reading.
+
+*The reading by the other vendor's model, given by the owner.* This is a summary, with its words in quotation marks.
+- Its test of a link: "If I followed this link, would I obtain a missing method, resource, model, or input—or just encounter another
+  discussion of the same subject?"
+- Its verdict: "the sample contains some useful connections, but many links connect related language without showing that the
+  provider supplies what the receiver lacks". It would trust the weave "more as a source of possible reading suggestions than as a map
+  of dependencies".
+- The links it found convincing or plausible:
+  - Pgx and Crazy Stone into the game simulation platform;
+  - agent-based modelling out to cooperation between communicating agents and to economic actors;
+  - AI agents and robot behaviour into agent-based modelling;
+  - molecular simulation and force fields into synaptic plasticity, though as partial fits;
+  - out-of-order execution into instruction-level parallelism;
+  - operating-system development and exokernels into network-level fault injection, as partial fits;
+  - wireless networking out to the mobile dialog system.
+- The failures it names again and again:
+  - a result offered where equipment is needed, an analysis where data is needed, or an activity where its prerequisite is needed;
+  - a similarly named operation from another field ("connections", "logic", "clock", "links", "network", "long-distance").
+- Some of the theme texts are themselves too broad. The axiom of separation "provides a way to avoid logical contradictions", and
+  instruction-level parallelism needs "a processor capable of re-ordering instructions".
+- High closeness does not save a link: "even high closeness scores can accompany a basic mismatch".
+- On given links, it rejects the one in the sample: "It adds apparent coverage without filling the need." Its conclusion: "I would
+  rather see an explicitly unmet need than a forced provider, and I would preserve promising partial connections with a sentence
+  stating exactly which part they could supply."
+
+*The agent's own reading*, made before the other one was seen, kept apart:
+- The links at about 0.75 and above are mostly real fits (the same ones named above, and amateur radio and transformers into long
+  distance links).
+- Many outgoing links are matches of words, not of needs: "connections", "logic", "paper" and "portable", "clock" and "instruction".
+- Because each band has its own slots, the band of wording farthest takes the best of what is there, even when that is weak; interstellar
+  travel as a provider of long-distance links is one.
+- The links just above the median (about 0.49 to 0.55) are mostly noise. All six incoming links of the axiom of separation are of
+  this kind.
+- A theme in German matched across languages. One book per band held; the same textbooks recur across many themes.
+
+The two readings agree on the strong links and on the matching of words. Where they differ, the other model is stricter, and its test,
+whether a link supplies what the needer lacks, is closer to what the weave claims.
+
+*What was put to the owner.* Whether, after this reading, to keep the given links (5a) or to drop them (K = 0, a change to the
+approved plan). The agent recommended keeping them, for three reasons:
+- they are marked, and `show` explains the mark;
+- they are 0.17 percent of the links;
+- the larger fault is in the earned links, which a model check that writes the bridge sentence would address, not a change of K.
+
+*The owner's word (2026-12-02):* "1, keep the given links and finish e".
+
+**Steps 5 and 6, the documents.**
+- `docs/specs/weave.md`:
+  - a `[proposed]` bullet on the built weave of fit together, with the plan's choices marked as the plan's;
+  - an `[agreed]` bullet on given links, with the owner's answer to 5a, the owner's choice at B step 1, and the owner's word after
+    the reading;
+  - a `[measured]` entry in "Evidence": the build, the first two weaves unchanged, the due repair, the links per theme, and the two
+    readings kept apart.
+  - Every hunk of the diff is an addition, so no earlier `[agreed]` text was changed.
+- `docs/specs/population.md`: the due repair of the third weave, and what it means for the idle window.
+- `README.md` and `engine/README.md`: the third kind named, and a paragraph on it in the engine's README.
+
+**Verification.** `test_crawlstatus`, which compares the spec's step list, OK after the edits. No code changed in E after the replay
+commits, so the 998 tests run on the main tree then still stand.
+
+**Step 7, the review.** The `reviewer` agent, 2 rounds.
+- Round 1: blocking findings, all applied.
+  - F1: plan choices sat under the `[agreed]` mark. They were moved to the `[proposed]` bullet.
+  - F2: `population.md` said the owner accepted the repair cost, which the owner was never asked. It now says this is not decided.
+  - F3: the words given as the owner's were the plan's wording, which the owner answered "yes" to, and a paraphrase. Both are now
+    recorded as such.
+  - F4 to F6: the agent's reading is now an entry of its own, the other model's rejection of the given link is attributed to it, and
+    the model is said to be not recorded.
+  - F7: a clause attached to the wrong number.
+  - F8: the cap of 27 links on a theme was not stated.
+  - F9: step 3's distribution of incoming and outgoing links was missing. It was counted, read only, and recorded above.
+  - F10: a stale comment on `WEAVE_RESERVE_S` in `engine/kb/crawlidle.py`. Deferred, since an engine edit voids the crawl approval.
+- Round 2: no blocking findings. N1, applied: the open decision on the repair cost is now recorded below.
+
+**Left for the owner.**
+- Whether the idle window should repair this weave, given a due repair of 178 seconds and about 9 GB, which can overrun a window by
+  two to three minutes.
+- A cheaper repair, a bound on the candidates, and a model check of each link that writes which part of the need is supplied, as
+  follow-ups.
+
+**Unpushed.** The commits of A to D (`2604a5e` to `ae093fd`) and the earlier `c69b052` are local, and are pushed only on the owner's word.
