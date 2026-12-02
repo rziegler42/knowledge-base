@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints, “My choices” 1 and 5; Increment B steps 1–2",
+      "problem": "The plan deliberately allows a same-problem link whose methods are identical and applies no rule for methods to differ. This conflicts with the named weave spec’s agreed definition of same problem: the problem is close across fields and “the method differs.” The resulting weave can therefore fail its stated kind and roadmap outcome.",
+      "severity": "blocker",
+      "suggestion": "Resolve the definition before approval: specify and test an enforceable method-difference rule, or obtain an owner-approved change to the weave spec and candidate that redefines this kind as problem closeness with method closeness displayed only."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Non-goals and candidate dependency treatment",
+      "problem": "The plan schedules same-problem while explicitly excluding fit-together, but the named weave spec’s agreed build order is same mechanism, then fit together, then same problem. The plan neither completes fit-together nor records an owner-approved change of that direction.",
+      "severity": "blocker",
+      "suggestion": "Make fit-together a prerequisite, or stop for an explicit owner change of direction and update the applicable roadmap/spec before relying on this plan."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment D, Affected areas",
+      "problem": "The plan proposes changing docs/specs/population.md while stating that it has not yet read that specification. Its idle-window behavior and log guarantees cannot be shown aligned with the existing specification, and no concrete documentation change or completion criterion is defined.",
+      "severity": "major",
+      "suggestion": "Read population.md before approval, state the exact compatible change to its idle-window and logging requirements, and add it to the completion criteria and verification."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two unresolved conflicts with agreed weave direction and definition, plus an ungrounded planned change to the population specification.",
+  "verdict": "changes_needed"
+}

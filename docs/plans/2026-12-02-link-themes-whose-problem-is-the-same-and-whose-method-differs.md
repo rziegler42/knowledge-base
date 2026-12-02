@@ -1,0 +1,368 @@
+# Link themes whose problem is the same and whose method differs
+
+Status: Proposed
+Created: 2026-12-02
+Candidate: theme-weave#theme-links-same-problem
+Specs: docs/specs/weave.md
+
+## Goal
+
+A weave of "same problem" links exists over the themes of the library, beside the weave of "same mechanism". A link joins two themes of
+different books whose problem texts are close, so that an agent who knows how one field solved a problem can see how other fields
+solved the same one. The weave is precomputed and stored, with the same store, slot rule, floor of strength and repair as the first
+weave (`docs/specs/weave.md`, "Keeping the graph sparse without losing novelty"), and an agent can look at the links of a theme in
+it. When the plan is done the owner has read the links of some real themes and said what they make of them.
+
+## Scope
+
+- The weave module `engine/kb/weave.py` learns the idea of a kind of weave: the name, the file, which vectors of a theme a build
+  collects, the columns of the themes table and the hashes it records, and which vector decides the closeness of a link. The first
+  kind, *same mechanism*, behaves and stores exactly as it does today, and the names that other code reads (`walk.py` reads `KIND`,
+  `INDEX_FILE`, `COMMAND`, `BAND_NAMES`, `SCALE`, `path_of` and `read`, whose link rows are 5-tuples) keep their meaning.
+- The second kind, *same problem*: the closeness of a link is the closeness of the **problem** vectors of the two themes; the wording
+  distance is, as in the first weave, the closeness of their summary vectors. The four bands, 3 slots in each band, one link to one
+  book in a band, the floor at the median closeness of all pairs of themes of different books (worked out for this weave) and the
+  repair are the first weave's rules, applied to the problem closeness.
+- Each link also carries the closeness of the **method** vectors of its two themes, as a number and never as a pass or a fail, and
+  the matched texts shown with a link are the problem texts of both themes and their method texts, so that a reader sees "same
+  problem" and "different method" side by side.
+- The commands `theme-links build`, `show`, `status` and `repair` take the kind (`--kind same-problem`; with none given they act on
+  *same mechanism* as they do today).
+- The idle window of the crawl repairs both weaves when a repair is due (`engine/kb/crawlidle.py`).
+- The weave spec, the READMEs and the evidence, where they describe what is built.
+
+## Non-goals
+
+- The other kinds of weave (*fit together*, *alike*, *builds on*, *incompatible*, *disagrees*) and the walk.
+- Filtering links by how different their methods are. The owner's rule is that the library never drops a link for looking weak or
+  noisy (the spec, "What a thread is"), and "the method differs" is carried as a number for the agent to read, not applied as a
+  threshold. See "Assumptions and constraints".
+- Any call to a model, any network use, and any change to the file of the theme vectors, the themes or the cards.
+- Slots for a directional weave, an approximate nearest-neighbour index, and any package other than numpy.
+- Testing whether the library helps an agent extrapolate. That waits for the weaves and the walk.
+
+## Assumptions and constraints
+
+- **The owner's decisions** that this plan applies: separate weaves, one for each criterion, each with a score that means one thing;
+  *same problem* is the mirror of *same mechanism* (the problem close across fields, the method different); the slot rule, the floor and
+  the batching rule are the first weave's; links are precomputed and stored; the library never prunes a link for looking weak
+  (`docs/specs/weave.md`, marked `[agreed]`; the draft notes of 2026-11-13).
+- **The definition that needs the owner's word before approval.** The spec marks *same problem* `[agreed]` as "the problem is close
+  across fields and the method differs, so it shows how other fields solved the same problem". This plan builds the problem
+  closeness and **shows** whether the method differs, as a number, without a rule that makes it differ (choice 1 below). A link of
+  the weave can therefore have the same method on both sides; whether that is enough is the owner's decision, and the owner's
+  approval of the plan is taken as the answer. If the owner wants a rule that enforces a difference (a ceiling on the method
+  closeness, or a rank among the candidates by problem closeness minus method closeness), it is a different weave from the one this
+  plan builds, and the plan is changed and approved again before work starts. The plan changes no text of the spec that is marked
+  `[agreed]`; Increment E records what was built and what the owner said.
+- **The order of the weaves.** The spec's agreed building order is *same mechanism*, *fit together*, *same problem*, *alike*, and the
+  spec says that which kinds the first plan builds is not decided. The owner asked for the plan for this candidate, and the roadmap
+  lists its only dependency as `theme-links` and says that order and dependencies are hints only, so this plan does not build *fit
+  together* first. It is the owner's order to change, and no direction of the roadmap or the spec is changed by this plan.
+- **My choices, not the owner's, to confirm at approval:**
+  1. The method closeness is carried on each link as a number and nothing is filtered by it. The other reading, that a link is kept
+     only if the methods are far apart, would make the weave answer a second question and would break "a score that means one thing".
+  2. The same four bands, 3 slots and the median floor as the first weave, each worked out again from the problem closeness.
+  3. A theme is in this weave only if it has a usable summary vector, problem vector **and** method vector, because every link
+     carries all three closenesses and none may be empty. A theme missing any of the three is left out and counted. The themes table
+     of this weave records the hash of the problem text, the summary text and the method text of each theme (the first weave records
+     the summary and the method), and a theme is changed if its generation or any of the three hashes differs, so that a changed
+     problem text or a changed method text is seen and its links are replaced.
+  4. The kind is a fixed list in the code (two names); the file names come from it, never from user input.
+  5. Links are taken strongest problem closeness first, so near-duplicate themes whose methods are also alike can take slots; a
+     link of this weave need not show a different method, and the method closeness is there for the reader to see that.
+- **The measurement this rests on.** Read only, with nothing sent to a model (Python 3.15.0, repository at `e7093bf`, 2 December
+  2026), on the owner's library, which is not in this repository: the file of the theme vectors holds 15,763 themes; 14,816
+  (94 percent) have a summary vector and a problem vector, 15,008 have a summary and a method vector, and 14,569 (92 percent) have
+  all three, so about 1,200 themes would be left out of the new weave. The first weave was measured at 1,805 themes in 5 seconds
+  (`docs/specs/weave.md`, "Evidence"); the library has grown about eightfold, so the pairs have grown about seventy-fold. A build
+  runs the selection twice (once without the floor, to count what the floor leaves out), so its time and its memory at this size are
+  not known and are measured in Increment A before anything is built on them.
+- **The engine is on disk under an approval.** The unattended crawl is approved against a hash of `engine/kb` on disk, so a change
+  copied into the main tree voids the approval until the owner approves again, and the crawl refuses to start until then. The work
+  of A to D is built and tested in a worktree, one local commit for each increment there. The owner then picks a time, and in one
+  sitting the files of each increment are copied into the main tree in order and committed through the git helper (one commit for
+  each increment, with its trailer), and the owner approves the crawl once, at the end (Increment E, step 1).
+- Tests that import numpy run in the pinned environment (`engine/.venv/bin/python`). Nothing is installed.
+- A full build over the real library reads the file of the theme vectors only and runs on the owner's machine. The weave files stay
+  in the index root, outside the repository.
+- Nothing tracked points to anything untracked: figures from the real library are given with their provenance line (what was run,
+  with which tool versions, at which commit), and no path of an untracked file is cited.
+
+## Completion criteria
+
+1. `python3 -m kb theme-links build --kind same-problem` makes `weave-same-problem.sqlite` in the index root. Every link joins themes
+   of different books, no theme has more than 12 links, more than 3 in one band or two to one book in a band, and every link is
+   closer (by problem closeness) than the median problem closeness of all pairs of themes of different books. The same vectors file
+   gives the same links.
+2. The file says what it was made from (the model, the dimension and the build of the vectors file), its kind, its generation, the
+   band edges, the median it used, the slot count, and every theme it processed with its generation and the hashes of its problem,
+   summary and method texts, those left with no link included. A weave of one kind is never read as the weave of the other, and the
+   check of the shape of a file is the check of its own kind.
+3. Each link of the new weave carries the problem closeness, the wording closeness and the method closeness of its two themes.
+   `theme-links show --kind same-problem` prints the links of a theme by band, each with the other theme as a theme search shows it,
+   the three numbers, and the problem and method texts of both, every text cleaned and withheld whole if it holds the words of an
+   untrusted-text marker, as the rest of the engine shows it.
+4. `status` and `repair` work for the new kind by the first weave's rules (the three triggers, the 5 percent limit, one previous
+   generation kept, a changed or removed book treated as removed and added again).
+5. The weave of *same mechanism* built from the same vectors file is identical, link for link and in every meta value except `built`
+   and `numpy`, before and after the change; its file format, its commands, the names and the link rows that `walk.py` reads, and
+   the tests of the walk are unchanged.
+6. The idle window repairs the weave of each kind when a repair of it is due and at least `WEAVE_RESERVE_S` seconds are left when it
+   begins; a repair that has begun is not cut, as today; a failure or a skip of one kind does not stop the other; the new kind is
+   logged under its own step name; and `docs/specs/population.md` says so, with the measured time of a repair at the real size.
+7. The weave has been built over the owner's real library, nothing was sent to any model, the figures are recorded in the Result,
+   and the owner has read the links of some real themes and said what they make of them.
+
+## Increments
+
+### Increment A — a kind of weave in the module, with the first weave unchanged
+
+**Outcome:** the cost of a build at the size of the real library is known, and `engine/kb/weave.py` takes a kind (a name, a file
+name, which vectors a build collects, the columns of the themes table and the hashes it records, and which vector decides the
+closeness), with the kind *same mechanism* giving every result it gives today.
+**Dependencies:** none. The work is done in a worktree (see "Assumptions and constraints").
+**Affected areas:** `engine/kb/weave.py`, `engine/tests/test_weave.py`. Read, not changed: `engine/kb/walk.py`,
+`engine/kb/crawlidle.py` and `engine/kb/__main__.py`, which call the module.
+**Steps:**
+1. Measure first, before any change, on a copy: put a copy of the file of the theme vectors under a scratch index root (the owner's
+   index is not written), run the present `theme-links build` over it with `/usr/bin/time -l`, and record the seconds, the peak
+   memory and the number of themes. **The plan stops here and reports to the owner if the build takes more than 15 minutes or its
+   peak memory is over 8 GB** (my numbers, to confirm at approval), because the module's own limit is recorded as a few thousand
+   themes (`docs/specs/weave.md`, the limits accepted after the security review), and an index for the candidates would then be a
+   plan of its own and not a part of this one.
+2. Make a golden test: from a small fixed set of vectors, build the weave of *same mechanism*, and record its links and its meta
+   except `built` and `numpy`. Run the whole of `engine.tests.test_weave` and `engine.tests.test_walk` and see them pass as they are
+   now.
+3. Write the tests for the kind first and see them fail: the two kinds are a fixed list, an unknown name is refused, each kind has
+   its own file, previous file and meta `kind`, a file of one kind is refused when the other kind reads it, and the module-level
+   names that `walk.py` reads (`KIND`, `INDEX_FILE`, `COMMAND`, `BAND_NAMES`, `SCALE`, `path_of`, `read`) keep their meaning and
+   `read` of the first weave still gives 5-tuple link rows.
+4. Pass the kind down from `build`, `status`, `repair`, `show` and the file functions, with *same mechanism* as the default so that
+   every present caller is unchanged. Do not change `select`, `repair_links`, the themes table or the link table here.
+5. The golden test and the tests of the walk pass with the new code and give the same links and the same meta (the format stays 1).
+6. Deliberate breaks, each restored byte for byte and each caught: the default kind changed; both kinds sharing one file; a file of
+   one kind read as the other; the meta `kind` not checked; the kind taken from the caller without the list; `read` giving rows of
+   another length for the first weave.
+7. The `reviewer` agent.
+**Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk`. The walk is run because it
+reads the module's names and rows. No wider run: `crawlidle` and `__main__` call the module with no kind, which is the unchanged
+default, and Increment D runs the tests of the crawl.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`.
+
+### Increment B — the selection of links by problem closeness
+
+**Outcome:** a function that, given the summary, problem and method vectors of themes and the book of each, returns the links of
+*same problem* by the slot rule and the floor, each with its three numbers, with no file and no store.
+**Dependencies:** A.
+**Affected areas:** `engine/kb/weave.py`, `engine/tests/test_weave.py`.
+**Steps:**
+1. Write the tests first, on small vectors made by hand so that the answer is known, and see them fail: the closeness of a link is
+   the closeness of the problem vectors and not the method vectors (a pair close in method and far in problem is not linked, and the
+   reverse is); the bands are the quarters of the summary closeness over pairs of themes of different books; the floor is the median
+   problem closeness of those pairs and a pair exactly at it is not linked; the slot rule; every link carries the method closeness of
+   its two themes as a number, and a pair whose methods are identical is linked all the same (nothing is filtered by method); the
+   same links whatever the order or the block size; a theme missing a problem, a summary or a method vector is left out and
+   counted.
+2. Reuse the module's selection with the field that decides the closeness as a parameter, so that the two kinds share the code that
+   the first weave's tests and review already cover; write no second copy of the slot rule. Carrying the method closeness is a
+   change of its own and is a step of its own: a third matrix of the method vectors in the candidates, and a third number in each
+   tuple that the slot and the repair code pass on. The tuple is widened **only when the kind asks for it**, so that the path of
+   *same mechanism* is the same code with the same tuples as before, and the golden test of A shows it.
+3. Deliberate breaks, each restored and each caught: the method vectors used for the closeness; the method closeness used as a
+   filter; no floor; a pair exactly at the median linked; the bands taken from the problem closeness instead of the summary
+   closeness; a theme without a problem vector linked from its method vector.
+4. The `reviewer` agent.
+**Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk`, which also re-runs the
+golden test of A, because the selection code is shared and the walk reads its rows.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#B`.
+
+### Increment C — the file, the commands and the repair for the new kind
+
+**Outcome:** `theme-links build`, `show`, `status` and `repair` work with `--kind same-problem`, on a file of its own whose themes
+table records the hashes of the problem, summary and method texts and whose link table records the three numbers of each link.
+**Dependencies:** B.
+**Affected areas:** `engine/kb/weave.py`, `engine/kb/__main__.py`, `engine/tests/test_weave.py`.
+**Steps:**
+1. Write the tests first and see them fail: a build over a small vectors file makes the file and gives the links of B; the file
+   holds the problem closeness, the wording closeness and the method closeness of each link, and the kind and the median it used;
+   its themes table holds the three hashes; the vectors that a build collects are the summary, the problem and the method (a theme
+   missing one is left out and counted); `show` prints the links by band with the problem and method texts of both themes and the
+   three numbers; `status` and `repair` follow the first weave's tests (a repair when due, a refusal when none of the three triggers
+   holds, the full build needed above 5 percent, one previous generation kept, a changed book removed and added again); a theme
+   whose problem text alone changed, and one whose method text alone changed, are each seen as changed; a weave of one kind and a
+   vectors file that has changed are said to be out of date.
+2. Give the new kind its own themes table (the three hashes), its own link table (the third number) and its own check of the shape
+   of a file, and make `_usable_vectors`, `_inspect`, `_has_usable_vectors`, `_same_theme` and the build and the repair use the
+   kind's list of vectors and hashes. The tables of *same mechanism* are unchanged, so its file keeps its format, and a file of
+   either kind that does not match its kind is refused.
+3. `show` for the new kind gives the problem text and the method text of each theme, each cleaned and withheld whole if it holds a
+   marker word, by the same function as the first weave's single text (one call for each field, or a small function that makes
+   both), and the explanation (`ABOUT`) says what the three numbers are for each kind.
+4. Add `--kind` to the four commands, with a fixed list of choices, defaulting to *same mechanism*, and the help text.
+5. Deliberate breaks, each restored and each caught: `show` printing the method text as the problem text; the repair of one kind
+   writing the other kind's file; the previous generation of one kind overwritten by the other; a repair that keeps the old method
+   closeness of a replaced link; a changed problem text not seen as a change; a changed method text not seen as a change.
+6. The `reviewer` agent, and an ask to the owner about a security review (below).
+**Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk`, and a run of `theme-links
+build --kind same-problem` over a small vectors file made by the test, under a scratch index root, not the owner's library.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#C`.
+
+### Increment D — the idle window repairs both weaves
+
+**Outcome:** the idle window of the crawl repairs the weave of each kind when a repair of it is due, and a failure or a limit of one
+leaves the other its turn.
+**Dependencies:** C.
+**Affected areas:** `engine/kb/crawlidle.py`, `engine/tests/test_crawlidle.py`, and `docs/specs/population.md`. Read for this plan: its
+idle-window bullets say the weave repair "takes seconds (a full build took 5.2 seconds on a copy on 2026-11-18) and is begun when it
+is due and at least 30 seconds are left", name a log step `weave` with fixed reasons, and list the log steps (the paragraph on the
+log and item 20 of its acceptance list). The change to the spec is stated in step 3.
+**Steps:**
+1. Write the tests first, changing the fake `weave` module of `test_crawlidle.py` so that its `status` and `repair` take a kind, and
+   see them fail. What `WEAVE_RESERVE_S` is today is an entry test (the part skips when fewer seconds are left), and a repair that
+   has begun is not cut; this increment keeps that and adds no clock inside a repair. The new behaviour: the kinds are asked in
+   turn, *same mechanism* first; each kind has the entry test on its own, with the time left at that moment, so a window that has
+   time for the first repair and not for the second skips the second and says "too little time"; a due repair of each kind runs; a
+   failure of the first is logged and the second still runs; a kind with nothing waiting is skipped without work.
+2. The log. The spec keeps one fixed set of reasons for a `weave` line, so the reason is not made to carry the kind. The line of
+   *same mechanism* keeps its step name `weave` and its text, so that the tests and the reports that read it do not change; the
+   lines of the new kind have their own step name, `weave-same-problem`, with the same outcomes and the same fixed reasons. The
+   plan reads `crawlstatus` and `crawlreport` for any place that counts these lines or checks the step names, and keeps them right
+   (a read, then a test if one counts them).
+3. Loop over the kinds in `_weave`, keeping the present behaviour for a single kind unchanged. **The spec change that goes with
+   it** (a statement of what is built, and the plan's measurement of Increment A, not a change of direction): in
+   `docs/specs/population.md` the idle-window bullet that says the repair "takes seconds" is rewritten with the measured time of a
+   repair of each kind at the real size, the entry test (at least 30 seconds left, for each kind in turn) is stated for both kinds,
+   the log paragraph lists the step `weave-same-problem`, and item 20 of the acceptance list says that the kinds are repaired in turn
+   and that a failure or a skip of one does not stop the other. If the measurement of A shows a repair too long for the idle window,
+   the plan stops and reports before D is built.
+4. Deliberate breaks, each restored and each caught: the second kind never run; a failure of the first stopping the second; the
+   entry test made once for both kinds; the second kind run with no time left; the second kind logged under the first one's step
+   name.
+5. The `reviewer` agent.
+**Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_crawlidle engine.tests.test_weave engine.tests.test_walk`
+and the tests of `crawlstatus` and `crawlreport` if step 2 finds that they count the lines. This step is in code the unattended
+crawl runs. The tests use fakes and send nothing to any model. A wider run is not named. What the tests do not cover is how long a
+repair takes over the real library, which no test shows; that is measured in Increment E (a repair of the first weave is measured
+there too), and if a repair is long, a window with the reserve would run past its deadline by one repair, as it can today.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#D`.
+
+### Increment E — the weave over the owner's real library, and the owner's reading
+
+**Outcome:** `weave-same-problem.sqlite` exists over the real library, the figures are recorded, and the owner has read the links of
+some real themes. The spec and the READMEs say what is built.
+**Dependencies:** D, and the owner's word to copy the changes into the main tree, followed by the owner's new approval of the crawl
+(the approval hashes `engine/kb`).
+**Affected areas:** the index root (the new weave file, outside the repository), `docs/specs/weave.md`, `README.md`,
+`engine/README.md`.
+**Steps:**
+1. With the owner's word and at a time the owner picks (the crawl refuses to start between the first copy and the approval), copy
+   the files of Increment A into the main tree and commit them through the git helper with A's trailer, then B, C and D in the same
+   way, each commit made from the files as that increment left them in the worktree, and ask the owner for the crawl approval
+   again at the end.
+2. Run `engine/.venv/bin/python -m kb theme-links build --kind same-problem` on the real library. Record the number of themes
+   linked and left out, the links, the band edges, the median, the time and the memory, and the share of themes with no link in the
+   farthest band, as the first weave's evidence was recorded. Run `status`. A repair cannot be run over a fresh build (it refuses
+   when nothing waits, even when told to go on), so measure it on a copy: a scratch index root with a copy of the vectors file from
+   which a few themes have been taken out and a build of the copy, then the themes put back and `repair --now`; record the time of
+   it for both kinds.
+3. Draw 10 themes by a fixed seed (the first weave's rule), print their links with `show`, and give them to the owner. The owner
+   says what they make of them; the agent's own reading is marked as the agent's.
+4. Write the figures, the owner's reading and the limits into `docs/specs/weave.md` ("Evidence") and mark the weave as built. Update
+   the two READMEs.
+5. The `reviewer` agent on the documents.
+**Verification:** the build and `status` ran on the real library and the repair on a copy, with nothing sent to a model; the first
+weave, built from the same copy of the vectors file by the code of the base commit (`e7093bf`, in a worktree) and by the changed
+code, has identical links (a comparison of the two files' links; this builds the first weave twice at the size of the library, which
+Increment A has measured); `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_crawlidle engine.tests.test_walk`.
+**Evidence:** the one local commit of the documents, with the trailer `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#E`, and the Result's record of the run.
+
+## Verification for the plan as a whole
+
+Each increment's recorded verification still stands unless a later increment changed its inputs. Increments B, C and D change
+`weave.py`, which A's golden test covers, so the golden test and `engine.tests.test_weave` are rerun after each. The plan as a whole
+adds one run: the real library, in E, because the speed and memory of a build at about eight times the size of the first weave's
+measurement are not shown by the tests. No wider run is named. What could break outside the tested area: the crawl's idle window
+(if the loop of D mis-spends the reserve) and the engine hash that the crawl approval holds; both are named in the risks.
+
+## Risks and sensitive actions
+
+- **The crawl approval.** Copying a change of `engine/kb` into the main tree voids it, and the crawl then refuses to start until the
+  owner approves it again. The plan builds in a worktree and copies in one sitting at a time the owner picks, with the approval at
+  the end. Until the first copy the crawl runs the code it was approved with.
+- **The idle window.** D changes code the unattended loop runs. A repair that has begun is not cut, so a repair of a weave over the
+  real library that takes minutes would make a window run past its deadline by that much; the plan measures a repair of each kind in
+  E and reports it. The full build stays a command of the owner and never runs in the window.
+- **Time and memory at 15,000 themes.** The first weave was measured at 1,805 themes and the module's recorded limit is a few
+  thousand. Increment A measures a build at the real size before the rest is built, with a stop at 15 minutes or 8 GB (to confirm);
+  the candidate arrays hold up to 300 candidates for each theme in each of 4 bands. If the limit is passed, an index for the
+  candidates becomes a separate plan and this one stops.
+- **Callers outside the weave.** The walk reads the module's names and rows, so A and C run the walk's tests and keep the rows of
+  the first weave as they are.
+- **A weak proxy.** Closeness of problem texts is a proxy for "the same problem", as closeness of method texts was for "the same
+  mechanism", and the owner's reading of the first weave found the method sentences short and generic. The same may hold for the
+  problem sentences. The plan records the owner's reading and changes no rule on it.
+- **Security.** No new input reaches a privileged use: the kind is one of two names fixed in the code, the file is derived from it, the
+  vectors file is the library's own, nothing is sent to a model and nothing is fetched. The text shown by `show` is cleaned and withheld whole
+  if it holds a marker, as it is today. The first weave's module had a security review (its Increment E-A). The agent asks the owner,
+  at Increment C, whether to run one for the added kind; a review runs only when the owner asks.
+
+## Review record
+
+**Round 1 of the `reviewer` agent (whole plan, before approval; model not recorded by the harness).** 12 findings, three blocking.
+All were checked against `engine/kb/weave.py`, `walk.py`, `crawlidle.py` and the tests before acting.
+
+Applied:
+- 1 (blocking): the themes table and the test for a changed theme did not follow the new kind. The plan now gives the new kind its
+  own themes table with the problem, summary and method hashes, its own shape check, and the vectors it collects (Scope,
+  assumption 3, completion criterion 2, Increment C steps 1 and 2).
+- 2 (blocking): themes with no method vector. A theme is in this weave only with all three vectors; the others are left out and
+  counted (assumption 3, and the count of about 1,200 themes left out).
+- 3 (blocking): `walk.py` reads the module's names and 5-tuple link rows, and its tests were not run. The plan names them, keeps
+  them as they are, and adds `engine.tests.test_walk` to A, B, C, D and E (Scope, completion criterion 5, Increment A step 3).
+- 4: carrying the third number through the selection is now its own step in B, widened only when the kind asks for it.
+- 5: `show` for two texts for each theme is now a step in C.
+- 6: what the reserve is today (an entry test, a repair not cut) is stated, the second kind gets its own entry test, the log line
+  of the first kind keeps its name, and the reports that count lines are read in D.
+- 7: a repair cannot run over a fresh build; E measures it on a copy.
+- 8: the time and memory of a build at the size of the library are measured in A before the rest is built, with a stop at 15
+  minutes or 8 GB. The two `select` calls in a build and the doubled build of the identity check are stated.
+- 9: how the commits reach the main tree is stated (one commit for each increment, from the files as that increment left them).
+- 10: the scratchpad path and the description of an untracked report are replaced by a provenance line.
+- 11: the effect of strongest-first on near-duplicate themes is stated as assumption 5. No contradiction with the spec was found.
+- 12: the golden test leaves out `built` and `numpy`, the identity check on the real library builds from the base commit, and the
+  unclear sentence is gone.
+
+Rejected: none.
+
+Left for the owner: the choices marked mine in "Assumptions and constraints" (the method closeness carried and not filtered, the
+first weave's rules, the three-vector rule for a theme, the 15 minutes and 8 GB stop), and whether to run a security review at C. The
+reviewer found no concrete security risk. Not checked by the reviewer: any test run, whether the first weave builds at 15,763
+themes, the whole of `test_weave.py`, and whether the idle log accepts a changed step name (the plan keeps the first kind's name).
+
+**Round 1 of codex (`gpt-5.6-terra`, through `review-engine`; round 1 of 3).** Verdict `changes_needed`, 3 findings.
+- R1-F1 (blocker), a link may have the same method on both sides, against the spec's "the method differs": **not applied as a
+  change of the plan; recorded as the owner's decision.** The plan already named this as my choice. The finding's second suggestion
+  (an owner-approved definition) is the route taken: the plan now states the conflict at the top of "Assumptions and constraints",
+  says that approving the plan is the owner's answer, and says what changes if the owner wants an enforced difference (a different
+  weave and a new approval). Adding an enforcing rule on my own would decide a definition that is the owner's.
+- R1-F2 (blocker), the build order of the spec: **rejected as a defect, recorded.** The order in the spec is a suggestion, the spec
+  says which kinds the first plan builds is not decided, the roadmap says order and dependencies are hints, and the owner asked for
+  this candidate. The plan now says so in "The order of the weaves". No direction is changed.
+- R1-F3 (major), `population.md` named but not read: **applied.** I read it; Increment D now says what it holds (the repair
+  "takes seconds", a fixed set of reasons on a `weave` line, the list of log steps, item 20) and states the change to each, and a
+  stop if A shows a repair too long. That also found that the earlier version's plan to put the kind in the reason would have broken
+  the spec's fixed reasons, so the new kind has its own log step name.
+
+**Round 2 (codex):** not yet asked.
+
+## Deferred work
+
+- *Fit together*, *alike*, the walk and the check of whether an ordinary search would have returned a theme: their own candidates in
+  the roadmap.
+- An index for the candidates, if a build over the library is too slow or large: a plan of its own, if E shows it.
+- Whether links just above the median are useful, and a larger sample for the owner's reading: not part of this plan.
+
+## Result
+
+Empty until work starts.
