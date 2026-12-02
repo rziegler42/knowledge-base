@@ -2692,7 +2692,10 @@ class SelectFitTogetherTest(unittest.TestCase):
         return keys, book, S, P, needs_vectors(seed, n)
 
     def run_select(self, *args, **kw):
-        return weave.select_fit_together(*args, **kw)
+        """The earned links alone: the floor on incoming links is off (K = 0, Increment B tests it), and the given mark, always 0 here, is taken off each row."""
+        got = weave.select_fit_together(*args, least=0, **kw)
+        self.assertTrue(all(link[5] == 0 for link in got["links"]))
+        return dict(got, links=[link[:5] for link in got["links"]])
 
     def test_the_links_are_those_of_the_plain_rule(self):
         for seed in range(5):
@@ -2799,6 +2802,200 @@ class SelectFitTogetherTest(unittest.TestCase):
     def test_no_two_books_no_links(self):
         got = self.run_select([("a", "v1", "t1"), ("a", "v1", "t2")], ["a", "a"], [[1, 0], [0, 1]], [[1, 0], [0, 1]], [[1, 0], [0, 1]])
         self.assertEqual((got["links"], got["pairs"], got["median"]), ([], 0, None))
+
+
+def reference_given(keys, books, summaries, provides, needs, earned, edges, slots=3, top=300, least=2, cap=3):
+    """The floor on incoming links of the plan (choice 5, Increment B), in plain Python: after the earned links, each theme with fewer than `least` incoming links is given
+    links from the providers closest to its needs, below the floor of strength included. A needer's candidates are its own `top` closest providers of other books in each
+    band. A given link takes an incoming slot at the needer; it ignores the provider's outgoing slots, but a provider carries at most `cap` given links; one book per band
+    holds at both ends (the provider's outgoing books count its earned and given links). The needers take providers strongest first by their best available candidate, a tie
+    to the needer's key; a provider is chosen strongest first, a tie to its key. A needer that runs out of available providers while under `least` is counted. Returns the
+    given links as `(provider, needer, closeness, wording, band)` and the count of needers left without a provider."""
+    order = sorted(range(len(keys)), key=lambda i: keys[i])
+    keys = [keys[i] for i in order]
+    books = [books[i] for i in order]
+    S = [unit(summaries[i]) for i in order]
+    P = [unit(provides[i]) for i in order]
+    N = [unit(needs[i]) for i in order]
+    at = {k: i for i, k in enumerate(keys)}
+    n = len(keys)
+
+    def band(w):
+        return sum(1 for e in edges if w >= e)
+
+    have, in_slot, in_books, out_books = {}, {}, set(), set()
+    for a, b, c, w, bd in earned:
+        a, b = at[a], at[b]
+        have[b] = have.get(b, 0) + 1
+        in_slot[(b, bd)] = in_slot.get((b, bd), 0) + 1
+        in_books.add((b, bd, books[a]))
+        out_books.add((a, bd, books[b]))
+    cand = {}
+    for j in range(n):
+        if have.get(j, 0) >= least:
+            continue
+        mine = set()
+        for bd in range(4):
+            ps = sorted((p for p in range(n) if books[p] != books[j] and band(closeness(S[p], S[j])) == bd), key=lambda p: (-closeness(P[p], N[j]), p))
+            mine.update(ps[:top])
+        cand[j] = sorted(mine, key=lambda p: (-closeness(P[p], N[j]), p))
+    given_on, given, starved = {}, [], 0
+    active = set(cand)
+
+    def available(j):
+        for p in cand[j]:
+            bd = band(closeness(S[p], S[j]))
+            if given_on.get(p, 0) < cap and in_slot.get((j, bd), 0) < slots and (j, bd, books[p]) not in in_books and (p, bd, books[j]) not in out_books:
+                return p, bd
+        return None
+
+    while active:
+        best = None
+        for j in sorted(active):
+            got = available(j)
+            if got is None:
+                starved += 1
+                active.discard(j)
+                continue
+            c = closeness(P[got[0]], N[j])
+            if best is None or c > best[0]:
+                best = (c, j, got)
+        if best is None:
+            break
+        c, j, (p, bd) = best
+        w = closeness(S[p], S[j])
+        given.append((keys[p], keys[j], c, w, bd))
+        given_on[p] = given_on.get(p, 0) + 1
+        in_slot[(j, bd)] = in_slot.get((j, bd), 0) + 1
+        in_books.add((j, bd, books[p]))
+        out_books.add((p, bd, books[j]))
+        have[j] = have.get(j, 0) + 1
+        if have[j] >= least:
+            active.discard(j)
+    return given, starved
+
+
+@needs_numpy
+class FitTogetherFloorOnIncomingTest(unittest.TestCase):
+    """Increment B: the floor on incoming links (K = 2, a cap of 3 given links per provider, given links below the floor of strength allowed: the owner's answer to 5a)."""
+
+    def three(self):
+        # A and B provide what each other needs (closeness 1); C needs what nobody provides (closeness -1 from A and B) and provides what is half needed (0): the median
+        # of the six ordered values (1, 1, -1, -1, 0, 0) is 0, so A->B and B->A are earned and nothing reaches C above the floor.
+        keys = [("a", "v1", "t"), ("b", "v1", "t"), ("c", "v1", "t")]
+        return keys, ["a", "b", "c"], [[1, 0], [1, 0], [1, 0]], [[1, 0], [1, 0], [0, 1]], [[1, 0], [1, 0], [-1, 0]]
+
+    def by_pair(self, got):
+        return {(a, b): (c, given) for a, b, c, w, band, given in got["links"]}
+
+    def test_a_theme_under_K_is_given_links_below_the_floor_of_strength_and_they_are_marked(self):
+        keys, books, S, P, N = self.three()
+        got = weave.select_fit_together(keys, books, S, P, N)
+        pairs = self.by_pair(got)
+        A, B, C = keys
+        self.assertEqual(pairs[(A, B)], (SCALE, 0))
+        self.assertEqual(pairs[(B, A)], (SCALE, 0))
+        self.assertEqual(pairs[(A, C)], (-SCALE, 1))
+        self.assertEqual(pairs[(B, C)], (-SCALE, 1))
+        # A and B had one earned incoming link each and are given one more; nobody gets more than K
+        self.assertEqual(pairs[(C, A)], (0, 1))
+        self.assertEqual(pairs[(C, B)], (0, 1))
+        incoming = {}
+        for a, b, *_ in got["links"]:
+            incoming[b] = incoming.get(b, 0) + 1
+        self.assertEqual(incoming, {A: 2, B: 2, C: 2})
+        self.assertEqual((got["given"], got["no_provider"], got["least"], got["given_cap"]), (4, 0, 2, 3))
+
+    def test_a_theme_with_K_incoming_links_is_given_none(self):
+        keys, books, S, P, N = self.three()
+        got = weave.select_fit_together(keys, books, S, P, N, least=1)
+        given = [(a, b) for a, b, c, w, band, g in got["links"] if g]
+        self.assertEqual(given, [(keys[0], keys[2])])   # only C was under 1; A and B each had one earned link
+
+    def test_a_given_link_takes_an_incoming_slot_and_a_full_band_takes_none(self):
+        keys, books, S, P, N = self.three()
+        got = weave.select_fit_together(keys, books, S, P, N, slots=1)
+        incoming = {}
+        for a, b, c, w, band, g in got["links"]:
+            incoming[b] = incoming.get(b, 0) + 1
+        self.assertEqual(incoming, {keys[0]: 1, keys[1]: 1, keys[2]: 1})   # one band, one slot: A and B are full; C takes one given link and is then full
+        self.assertEqual(got["no_provider"], 3)
+
+    def test_a_provider_at_its_cap_is_passed_over(self):
+        keys, books, S, P, N = self.three()
+        got = weave.select_fit_together(keys, books, S, P, N, given_cap=1)
+        on = {}
+        for a, b, c, w, band, g in got["links"]:
+            if g:
+                on[a] = on.get(a, 0) + 1
+        self.assertLessEqual(max(on.values()), 1)
+        self.assertEqual(got["no_provider"], 1)
+
+    def test_the_given_links_are_those_of_the_plain_rule(self):
+        for seed in range(6):
+            # random themes earn most themes several incoming links, so K is set high enough here that the floor has work to do
+            for least, cap, slots, top in ((6, 3, 3, 300), (7, 1, 3, 300), (4, 2, 1, 300), (6, 3, 3, 2)):
+                with self.subTest(seed=seed, least=least, cap=cap, slots=slots, top=top):
+                    keys, books = random_themes(seed, n=24, books=6)[:2]
+                    S = random_themes(seed, n=24, books=6)[2]
+                    P, N = method_vectors(seed, 24), needs_vectors(seed, 24)
+                    got = weave.select_fit_together(keys, books, S, P, N, slots=slots, top=top, least=least, given_cap=cap)
+                    earned = [link[:5] for link in got["links"] if not link[5]]
+                    self.assertEqual(sorted(earned), sorted(reference_fit(keys, books, S, P, N, slots=slots, top=top)[2]))
+                    given, starved = reference_given(keys, books, S, P, N, earned, got["edges"], slots=slots, top=top, least=least, cap=cap)
+                    self.assertGreater(len(given), 0)
+                    self.assertEqual(sorted(link[:5] for link in got["links"] if link[5]), sorted(given))
+                    self.assertEqual((got["given"], got["no_provider"]), (len(given), starved))
+                    self.assertEqual(got["links"], sorted(got["links"], key=lambda link: (-link[2], link[0], link[1])))
+
+    def test_the_rules_hold_at_both_ends_and_the_same_book_is_never_linked(self):
+        for seed in range(4):
+            keys, books, S, P = random_themes(seed, n=50, books=5)
+            N = needs_vectors(seed, 50)
+            got = weave.select_fit_together(keys, books, S, P, N, least=8)
+            self.assertGreater(got["given"], 0)
+            book_of = dict(zip(keys, books))
+            ins, given_on, in_books, out_books = {}, {}, set(), set()
+            for a, b, c, w, band, g in got["links"]:
+                self.assertNotEqual(book_of[a], book_of[b])
+                self.assertIn(g, (0, 1))
+                if not g:
+                    self.assertGreater(c, got["median"])
+                else:
+                    given_on[a] = given_on.get(a, 0) + 1
+                ins[(b, band)] = ins.get((b, band), 0) + 1
+                self.assertNotIn((b, band, book_of[a]), in_books)
+                self.assertNotIn((a, band, book_of[b]), out_books)
+                in_books.add((b, band, book_of[a]))
+                out_books.add((a, band, book_of[b]))
+            self.assertLessEqual(max(ins.values()), 3)
+            self.assertLessEqual(max(given_on.values()), 3)
+
+    def test_the_same_links_whatever_the_order_of_the_themes_or_the_size_of_a_block(self):
+        keys, books, S, P = random_themes(8, n=40, books=6)
+        N = needs_vectors(8, 40)
+        first = weave.select_fit_together(keys, books, S, P, N, least=8)
+        self.assertGreater(first["given"], 0)
+        order = list(range(len(keys)))
+        random.Random(3).shuffle(order)
+        for block in (1, 7, 256):
+            with self.subTest(block=block):
+                got = weave.select_fit_together([keys[i] for i in order], [books[i] for i in order], [S[i] for i in order], [P[i] for i in order],
+                                                [N[i] for i in order], block=block, least=8)
+                self.assertEqual(got["links"], first["links"])
+
+    def test_themes_with_no_possible_provider_are_all_counted(self):
+        one_book = weave.select_fit_together([("a", "v1", "t1"), ("a", "v1", "t2")], ["a", "a"], [[1, 0], [0, 1]], [[1, 0], [0, 1]], [[1, 0], [0, 1]])
+        alone = weave.select_fit_together([("a", "v1", "t1")], ["a"], [[1, 0]], [[1, 0]], [[1, 0]])
+        none = weave.select_fit_together([], [], [], [], [])
+        self.assertEqual((one_book["no_provider"], alone["no_provider"], none["no_provider"]), (2, 1, 0))
+        self.assertEqual(weave.select_fit_together([("a", "v1", "t1")], ["a"], [[1, 0]], [[1, 0]], [[1, 0]], least=0)["no_provider"], 0)
+
+    def test_K_of_zero_gives_no_links(self):
+        keys, books, S, P, N = self.three()
+        got = weave.select_fit_together(keys, books, S, P, N, least=0)
+        self.assertEqual([link for link in got["links"] if link[5]], [])
+        self.assertEqual(got["given"], 0)
 
 
 if __name__ == "__main__":

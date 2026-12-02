@@ -401,20 +401,97 @@ def _directional_candidates(np, S, P, N, book, edges, floor, top, block, provide
     return a[first], b[first], np.concatenate(found[2])[first], np.concatenate(found[3])[first], np.concatenate(found[4])[first]
 
 
-def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, top=TOP, block=BLOCK):
-    """The earned links of the weave of "fit together" for the themes `keys` (each with a key that can be put in an order, a book, and a summary, a provides and a needs vector;
+LEAST_IN = 2      # the floor on incoming links of "fit together": a theme with fewer incoming links is given some (the owner, 2026-12-02)
+GIVEN_CAP = 3     # the most given links one provider carries (the owner, 2026-12-02)
+
+
+def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, cap):
+    """The floor on incoming links: after the earned links `earned` (a list of `(provider, needer, closeness, wording, band)` by index), each theme with fewer than `least`
+    incoming links is given links from its own `top` closest providers in each band, **below the floor of strength included** (the owner's answer to 5a), by a gather of its
+    own from those needers alone. A given link takes an incoming slot at the needer; it ignores the provider's outgoing slots, but a provider carries at most `cap` given
+    links; one book per band holds at both ends. The needers take providers strongest first by their best available candidate, a tie to the needer; a needer's provider is its
+    strongest available, a tie to the provider. Returns the given links, in the form of `earned`, and the number of needers left under `least` with no available provider."""
+    import heapq
+    n = len(book)
+    have = [0] * n
+    in_slot = {}
+    in_books, out_books = set(), set()
+    for x, y, c, w, bd in earned:
+        have[y] += 1
+        in_slot[(y, bd)] = in_slot.get((y, bd), 0) + 1
+        in_books.add((y, bd, int(book[x])))
+        out_books.add((x, bd, int(book[y])))
+    short = [j for j in range(n) if have[j] < least]
+    if not short:
+        return [], 0
+    a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, None, top, block, providers=[], needers=short)
+    cand = {j: [] for j in short}
+    for x, y, closer, wording, where in zip(*(v[np.lexsort((a, -c, b))].tolist() for v in (a, b, c, s, bd))):
+        cand[y].append((closer, x, wording, where))        # each needer's candidates, strongest first, a tie to the provider
+    given_on = [0] * n
+    pointer = {j: 0 for j in short}
+
+    def best(j):
+        mine = cand[j]
+        while pointer[j] < len(mine):
+            closer, x, wording, where = mine[pointer[j]]
+            if (given_on[x] < cap and in_slot.get((j, where), 0) < slots and (j, where, int(book[x])) not in in_books
+                    and (x, where, int(book[j])) not in out_books):
+                return mine[pointer[j]]
+            pointer[j] += 1
+        return None
+
+    heap, starved, given = [], 0, []
+    for j in short:
+        first = best(j)
+        if first is None:
+            starved += 1
+        else:
+            heapq.heappush(heap, (-first[0], j))
+    while heap:
+        neg, j = heapq.heappop(heap)
+        now = best(j)
+        if now is None:
+            starved += 1
+            continue
+        if -neg != now[0]:                   # its best was taken or closed since it was pushed: back in the queue at its present best
+            heapq.heappush(heap, (-now[0], j))
+            continue
+        closer, x, wording, where = now
+        given.append((x, j, closer, wording, where))
+        given_on[x] += 1
+        in_slot[(j, where)] = in_slot.get((j, where), 0) + 1
+        in_books.add((j, where, int(book[x])))
+        out_books.add((x, where, int(book[j])))
+        have[j] += 1
+        pointer[j] += 1
+        if have[j] < least:
+            following = best(j)
+            if following is None:
+                starved += 1
+            else:
+                heapq.heappush(heap, (-following[0], j))
+    return given, starved
+
+
+def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN, given_cap=GIVEN_CAP):
+    """The links of the weave of "fit together", earned and given, for the themes `keys` (each with a key that can be put in an order, a book, and a summary, a provides and a needs vector;
     a theme with any of the three missing, zero or not finite is left out and named). A link runs **from** a provider A **to** a needer B of another book, and its closeness is
     provides(A)·needs(B) in billionths. The bands are the quarters of the summary closeness over the unordered pairs of themes of different books; the floor is the median of
     the closeness over the ordered pairs, and a pair exactly at it is not linked. Each theme has `slots` outgoing and `slots` incoming links in each band; a link takes an
     outgoing slot at A and an incoming slot at B; a theme links out to at most one theme of one book in a band and in from at most one theme of one book in a band; links are
     taken strongest first, a tie to the provider's key and then the needer's. A→B and B→A are separate links.
-    Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top"}`: `links` is a list of `(provider_key, needer_key, closeness, wording, band)`, strongest first and
-    then by the keys; `pairs` is the number of ordered pairs of themes of different books."""
+    Then the floor on incoming links (`_give_incoming`, with `least` and `given_cap`; `least` of 0 turns it off).
+    Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top", "least", "given_cap", "given", "no_provider"}`: `links` is a list of
+    `(provider_key, needer_key, closeness, wording, band, given)`, `given` 1 for a link the floor gave and 0 for an earned one, strongest first and then by the keys; `pairs`
+    is the number of ordered pairs of themes of different books; `given` the number of given links and `no_provider` the number of needers left under `least`."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
+    least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
     np = _np()
     kept, order, left_out, rows_s, rows_p, rows_n = _prepare(np, keys, books, summaries, provides, needs)
     n = len(kept)
-    result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top}
+    result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top, "least": least, "given_cap": given_cap,
+              "given": 0, "no_provider": n if least else 0}   # until a pair of themes of different books is found, every theme is under K with no provider
     if n < 2:
         return result
     K = [keys[i] for i in kept]
@@ -432,13 +509,11 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
     median = exact_quantiles(_ordered_passes(np, P, N, book, block), (0.5,))[0]
     result["edges"], result["median"] = edges, median
     a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block)
-    if not len(a):
-        return result
     strongest = np.lexsort((b, a, -c))
     outs = [[0] * BANDS for _ in range(n)]
     ins = [[0] * BANDS for _ in range(n)]
     taken = set()
-    links = []
+    earned = []
     for x, y, closer, wording, where in zip(a[strongest].tolist(), b[strongest].tolist(), c[strongest].tolist(), s[strongest].tolist(), bd[strongest].tolist()):
         bx, by = int(book[x]), int(book[y])
         if outs[x][where] >= slots or ins[y][where] >= slots or ("out", x, where, by) in taken or ("in", y, where, bx) in taken:
@@ -447,8 +522,13 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
         ins[y][where] += 1
         taken.add(("out", x, where, by))
         taken.add(("in", y, where, bx))
-        links.append((K[x], K[y], closer, wording, where))
-    result["links"] = links
+        earned.append((x, y, closer, wording, where))
+    del a, b, c, s, bd, strongest
+    given, starved = _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap) if least else ([], 0)
+    links = [(K[x], K[y], closer, wording, where, 0) for x, y, closer, wording, where in earned]
+    links += [(K[x], K[y], closer, wording, where, 1) for x, y, closer, wording, where in given]
+    result["links"] = sorted(links, key=lambda link: (-link[2], link[0], link[1]))
+    result["given"], result["no_provider"] = len(given), starved
     return result
 
 
