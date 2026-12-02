@@ -44,9 +44,11 @@ LOCK_FILE = "weave.lock"
 BUILD_PREFIX = ".weave-build-"       # the folders in which a build is made; a killed build leaves one, and the next removes it
 FORMAT = 1
 KIND = "same-mechanism"          # the kind that every caller gets when it names none
-KINDS = ("same-mechanism", "same-problem")   # the kinds of weave, a fixed list: the name of a kind never comes from outside it
+KINDS = ("same-mechanism", "same-problem", "fit-together")   # the kinds of weave, a fixed list: the name of a kind never comes from outside it
+FIT = "fit-together"             # the one kind whose links have a direction: from the theme that provides to the theme that needs
 _FILES = {"same-mechanism": (INDEX_FILE, PREVIOUS_FILE),
-          "same-problem": ("weave-same-problem.sqlite", "weave-same-problem.previous.sqlite")}
+          "same-problem": ("weave-same-problem.sqlite", "weave-same-problem.previous.sqlite"),
+          "fit-together": ("weave-fit-together.sqlite", "weave-fit-together.previous.sqlite")}
 COMMAND = "python3 -m kb theme-links build"
 BANDS = 4
 SLOTS = 3
@@ -405,22 +407,26 @@ LEAST_IN = 2      # the floor on incoming links of "fit together": a theme with 
 GIVEN_CAP = 3     # the most given links one provider carries (the owner, 2026-12-02)
 
 
-def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, cap):
+def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, cap, kept_given=()):
     """The floor on incoming links: after the earned links `earned` (a list of `(provider, needer, closeness, wording, band)` by index), each theme with fewer than `least`
     incoming links is given links from its own `top` closest providers in each band, **below the floor of strength included** (the owner's answer to 5a), by a gather of its
     own from those needers alone. A given link takes an incoming slot at the needer; it ignores the provider's outgoing slots, but a provider carries at most `cap` given
     links; one book per band holds at both ends. The needers take providers strongest first by their best available candidate, a tie to the needer; a needer's provider is its
-    strongest available, a tie to the provider. Returns the given links, in the form of `earned`, and the number of needers left under `least` with no available provider."""
+    strongest available, a tie to the provider. `kept_given` are given links a repair keeps: they count as incoming links, take their slots and their books, and count
+    against their provider's cap. Returns the new given links, in the form of `earned`, and the number of needers left under `least` with no available provider."""
     import heapq
     n = len(book)
     have = [0] * n
     in_slot = {}
     in_books, out_books = set(), set()
-    for x, y, c, w, bd in earned:
+    given_on = [0] * n
+    for number, (x, y, c, w, bd) in enumerate(list(earned) + list(kept_given)):
         have[y] += 1
         in_slot[(y, bd)] = in_slot.get((y, bd), 0) + 1
         in_books.add((y, bd, int(book[x])))
         out_books.add((x, bd, int(book[y])))
+        if number >= len(earned):
+            given_on[x] += 1
     short = [j for j in range(n) if have[j] < least]
     if not short:
         return [], 0
@@ -428,7 +434,6 @@ def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, c
     cand = {j: [] for j in short}
     for x, y, closer, wording, where in zip(*(v[np.lexsort((a, -c, b))].tolist() for v in (a, b, c, s, bd))):
         cand[y].append((closer, x, wording, where))        # each needer's candidates, strongest first, a tie to the provider
-    given_on = [0] * n
     pointer = {j: 0 for j in short}
 
     def best(j):
@@ -531,6 +536,135 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
     result["given"], result["no_provider"] = len(given), starved
     return result
 
+
+
+def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN,
+                     given_cap=GIVEN_CAP):
+    """The links of a weave of "fit together" repaired, from the links it had (rows of six, the given mark last) and with its edges and median kept. `keys` (with their books and
+    vectors, as for `select_fit_together`) are the themes now; `removed` are keys whose links are dropped in both directions (changed themes, which are also in `added`, and gone
+    ones); `added` are keys linked anew, as provider and as needer. The rule (the plan, Increment C):
+      * the earned candidates of the added themes (above the median, their top in each band from both ends) are taken strongest first; at the provider a candidate takes a free
+        outgoing slot (earned links only) or replaces the weakest earned outgoing link of a full slot if that is weaker; at the needer it takes a free incoming slot or replaces
+        the weakest incoming link (earned or given) of a full slot if that is weaker; where an end already links to a theme of the candidate's book in the band (given links
+        counted), that link is replaced if it is weaker and the candidate refused if it is not; a candidate that either end cannot admit changes nothing;
+      * a given link whose needer now has `least` earned incoming links is dropped, and each theme that lost a link puts forward its earned candidates again, as provider
+        and as needer, into free slots only; the two are repeated until no given link is dropped, so that no earned pair that would fit is left out;
+      * the floor on incoming links is run again over **every** theme under `least` (a provider freed elsewhere can serve an unchanged theme), the given links kept counting
+        against their providers' cap.
+    Returns `{"links", "dropped", "added", "touched", "given", "no_provider"}`."""
+    slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
+    least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
+    np = _np()
+    if edges is None or median is None:
+        raise KbError("the weave has no edges or median to repair with: it needs a full build")
+    kept, order, left_out, rows_s, rows_p, rows_n = _prepare(np, keys, books, summaries, provides, needs)
+    removed, added = set(removed), set(added)
+    K = [keys[i] for i in kept]
+    index = {k: i for i, k in enumerate(K)}
+    try:
+        ids = {}
+        book = np.array([ids.setdefault(books[i], len(ids)) for i in kept], dtype=np.int64)
+    except TypeError:
+        raise KbError("the books of the themes must be values that can be compared for equality, such as text") from None
+    old_pairs = {(a, b) for a, b, *_ in old_links}
+    links, out_idx, in_idx, touched = {}, {}, {}, set()
+
+    def put(x, y, c, w, band, given):
+        links[(x, y)] = (c, w, band, given)
+        out_idx.setdefault((x, band), {})[y] = (c, given)
+        in_idx.setdefault((y, band), {})[x] = (c, given)
+
+    def drop(x, y):
+        c, w, band, given = links.pop((x, y))
+        del out_idx[(x, band)][y]
+        del in_idx[(y, band)][x]
+        touched.update((x, y))
+
+    for a, b, c, w, band, given in old_links:
+        if a in removed or b in removed or a not in index or b not in index:
+            touched.update(index[t] for t in (a, b) if t in index and t not in removed)
+        else:
+            put(index[a], index[b], c, w, band, given)
+    n = len(K)
+    given_new, starved = [], (n if least else 0)
+    if n >= 2:
+        S, P, N = np.stack(rows_s), np.stack(rows_p), np.stack(rows_n)
+
+        def weakest(there):
+            lowest = min(c for c, _ in there.values())
+            return lowest, max(o for o, (c, _) in there.items() if c == lowest)
+
+        news = sorted(index[k] for k in added if k in index)
+        if news:
+            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=news, needers=news)
+            for x, y, closer, wording, where in zip(*(v[np.lexsort((b, a, -c))].tolist() for v in (a, b, c, s_, bd))):
+                if (x, y) in links:
+                    continue
+                drops, refused = [], False
+                outs, ins = out_idx.get((x, where), {}), in_idx.get((y, where), {})
+                same = [(o, oc, g) for o, (oc, g) in outs.items() if book[o] == book[y]]
+                earned_outs = {o: v for o, v in outs.items() if not v[1]}
+                if same:
+                    refused = refused or same[0][1] >= closer
+                    drops.append((x, same[0][0]))
+                if (not same or same[0][2]) and len(earned_outs) >= slots:      # swapping an earned link of the same book keeps the count; a given one frees no earned slot
+                    lowest, o = weakest(earned_outs)
+                    refused = refused or lowest >= closer
+                    drops.append((x, o))
+                same = [(o, oc) for o, (oc, _) in ins.items() if book[o] == book[x]]
+                if same:
+                    refused = refused or same[0][1] >= closer
+                    drops.append((same[0][0], y))
+                elif len(ins) >= slots:
+                    lowest, o = weakest(ins)
+                    refused = refused or lowest >= closer
+                    drops.append((o, y))
+                if refused:
+                    continue
+                for pair in dict.fromkeys(drops):
+                    drop(*pair)
+                put(x, y, closer, wording, where, 0)
+
+        def fill(again):
+            """The earned candidates of the themes `again`, as provider and as needer, taken strongest first into free slots only. A given link that is now an earned
+            candidate with a free earned slot at its provider becomes earned, as a full build would mark it."""
+            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=again, needers=again)
+            for x, y, closer, wording, where in zip(*(v[np.lexsort((b, a, -c))].tolist() for v in (a, b, c, s_, bd))):
+                outs, ins = out_idx.get((x, where), {}), in_idx.get((y, where), {})
+                if (x, y) in links:
+                    if links[(x, y)][3] and sum(1 for _, g in outs.values() if not g) < slots:
+                        drop(x, y)
+                        put(x, y, closer, wording, where, 0)
+                    continue
+                if (sum(1 for _, g in outs.values() if not g) >= slots or len(ins) >= slots
+                        or any(book[o] == book[y] for o in outs) or any(book[o] == book[x] for o in ins)):
+                    continue
+                put(x, y, closer, wording, where, 0)
+
+        def drop_given_at_least():
+            """The given links whose needer now has `least` earned incoming links dropped; returns the themes at their ends, which have a slot and a book free again."""
+            earned_in = {}
+            for (x, y), (c, w, band, given) in links.items():
+                if not given:
+                    earned_in[y] = earned_in.get(y, 0) + 1
+            gone = [p for p, v in links.items() if v[3] and earned_in.get(p[1], 0) >= least]
+            for x, y in gone:
+                drop(x, y)
+            return {t for pair in gone for t in pair}
+
+        pending = set(touched) | drop_given_at_least()
+        while pending:                       # each pass only drops given links, of which there are fewer each time, so this ends
+            fill(sorted(pending))
+            pending = drop_given_at_least()
+        earned = [(x, y, c, w, band) for (x, y), (c, w, band, g) in links.items() if not g]
+        kept_given = [(x, y, c, w, band) for (x, y), (c, w, band, g) in links.items() if g]
+        given_new, starved = _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap, kept_given) if least else ([], 0)
+        for x, y, c, w, band in given_new:
+            put(x, y, c, w, band, 1)
+    out = sorted(((K[a], K[b], c, w, band, given) for (a, b), (c, w, band, given) in links.items()), key=lambda link: (-link[2], link[0], link[1]))
+    now = {(a, b) for a, b, *_ in out}
+    return {"links": out, "dropped": len(old_pairs - now), "added": len(now - old_pairs), "touched": len(touched),
+            "given": sum(1 for link in out if link[5]), "no_provider": starved}
 
 
 def repair_links(keys, books, summaries, methods, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, extras=None):
@@ -644,7 +778,9 @@ def _retarget(error, kind):
 # what differs between the kinds of weave, besides the vector that decides the closeness: the vectors a build collects for a theme, the texts whose hashes the themes table
 # records (so that a change of any of them is seen as a change of the theme), and whether a link carries the closeness of the method vectors as a number of its own
 _SPECS = {"same-mechanism": {"fields": ("summary", "method"), "hashes": ("method", "summary"), "carries_method": False},
-          "same-problem": {"fields": ("summary", "problem", "method"), "hashes": ("problem", "summary", "method"), "carries_method": True}}
+          "same-problem": {"fields": ("summary", "problem", "method"), "hashes": ("problem", "summary", "method"), "carries_method": True},
+          # a link of "fit together" runs from a (provides) to b (needs) and carries the mark `given` (1 for a link the floor on incoming links gave, 0 for an earned one)
+          "fit-together": {"fields": ("summary", "provides", "needs"), "hashes": ("provides", "needs", "summary"), "carries_method": False}}
 
 
 def _theme_columns(kind=KIND):
@@ -652,7 +788,9 @@ def _theme_columns(kind=KIND):
 
 
 def _link_columns(kind=KIND):
-    return ["a_book", "a_version", "a_theme", "b_book", "b_version", "b_theme", "closeness", "wording", "band"] + (["method_closeness"] if _SPECS[_kind(kind)]["carries_method"] else [])
+    kind = _kind(kind)
+    return (["a_book", "a_version", "a_theme", "b_book", "b_version", "b_theme", "closeness", "wording", "band"] + (["method_closeness"] if _SPECS[kind]["carries_method"] else [])
+            + (["given"] if kind == FIT else []))
 
 
 def _schema(kind=KIND):
@@ -667,6 +805,12 @@ def _schema(kind=KIND):
 _AGAIN = _again(KIND)
 _META_KEYS = ("format", "kind", "generation", "vectors_model", "vectors_configured", "vectors_dimension", "vectors_built", "vectors_document_prefix_sha256",
               "edges", "median", "pairs", "slots", "top", "bands", "built", "numpy")
+_META_FIT = ("least", "given_cap", "no_provider")     # what the file of "fit together" records besides: K, the cap on given links and the themes left under K
+
+
+def _meta_keys(kind):
+    """The keys of the meta of a file of `kind`: the two symmetric kinds keep exactly the keys they always had."""
+    return _META_KEYS + (_META_FIT if kind == FIT else ())
 _GENERATION_LAST = 10 ** 12 - 1   # the highest generation a weave file can hold (twelve digits)
 _COUNT = re.compile(r"[0-9]{1,15}")   # the number of pairs of themes of different books: about the square of the number of themes
 _NUMPY_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]{0,31}")
@@ -806,8 +950,14 @@ def _read_meta(conn, kind=KIND):
         rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
     except sqlite3.Error as e:
         raise KbError(f"the file of the weave cannot be read ({e}): {_AGAIN}") from None
-    if set(rows) != set(_META_KEYS) or not all(isinstance(v, str) for v in rows.values()):
+    if set(rows) != set(_meta_keys(kind)) or not all(isinstance(v, str) for v in rows.values()):
         raise _bad("does not say what it was made from")
+    extra = {}
+    if kind == FIT:
+        if (rows["least"] != str(LEAST_IN) or rows["given_cap"] != str(GIVEN_CAP)       # this engine writes its own K and cap, and reads no others
+                or not re.fullmatch(r"(0|[1-9][0-9]{0,8})", rows["no_provider"])):
+            raise _bad("does not say what it was made from")
+        extra = {"least": int(rows["least"]), "given_cap": int(rows["given_cap"]), "no_provider": int(rows["no_provider"])}
     hexset = themevectors._HEX
     if (rows["format"] != str(FORMAT) or rows["kind"] != kind or not re.fullmatch(r"[1-9][0-9]{0,11}", rows["generation"])
             or not models._valid_model(rows["vectors_model"]) or not models._valid_model(rows["vectors_configured"])
@@ -823,7 +973,7 @@ def _read_meta(conn, kind=KIND):
     return {"format": FORMAT, "kind": kind, "generation": int(rows["generation"]), "vectors_model": rows["vectors_model"],
             "vectors_configured": rows["vectors_configured"], "vectors_dimension": int(rows["vectors_dimension"]), "vectors_built": rows["vectors_built"],
             "vectors_document_prefix_sha256": rows["vectors_document_prefix_sha256"], "edges": edges, "median": median, "pairs": int(rows["pairs"]),
-            "slots": int(rows["slots"]), "top": int(rows["top"]), "bands": BANDS, "built": rows["built"], "numpy": rows["numpy"]}
+            "slots": int(rows["slots"]), "top": int(rows["top"]), "bands": BANDS, "built": rows["built"], "numpy": rows["numpy"], **extra}
 
 
 def _key(book, version, theme_id):
@@ -849,6 +999,8 @@ def check_rows(meta, themes, links, kind=KIND):
     if (median is None) != (edges is None) or (median is not None and (not _is_number(median) or not isinstance(edges, list) or len(edges) != 3
                                                                        or not all(_is_number(e) for e in edges) or edges != sorted(edges))):
         raise _bad("holds edges or a median that are not what the build writes")
+    if _kind(kind) == FIT:
+        return _check_rows_fit(meta, themes, links)
     have = {}
     for t in themes:
         if t["key"] in have:
@@ -878,6 +1030,60 @@ def check_rows(meta, themes, links, kind=KIND):
     for key, n in have.items():
         if n != degree.get(key, 0):
             raise _bad("holds a theme whose number of links is not the number it has")
+
+
+def _check_rows_fit(meta, themes, links):
+    """`check_rows` for "fit together", whose links have a direction and a mark: `links` as `[(provider, needer, closeness, wording, band, given)]`. A link joins two themes of
+    the file of different books, once in its direction (A->B beside B->A is two links, and no order of the keys is asked); `given` is 0 or 1; a link not marked given is above
+    the median; its band is the one its wording and the edges give; a theme has at most `slots` incoming links in a band (given ones included) and `slots` outgoing earned
+    links in a band; one book per band at each end (a provider's given and earned links counted together); at most `given_cap` given links on a provider; at most
+    `BANDS * slots * 2 + given_cap` links on a theme in all; and the number of links of a theme (in and out) is the number it has. The floor on incoming links needs the
+    vectors and is not checked here, but what the file alone shows of it is: a theme with a given link has fewer than `least` earned incoming links and at most `least`
+    given ones (none when `least` is 0). (`meta` needs `slots`, `median`, `edges`, `least` and `given_cap`.)"""
+    have = {}
+    for t in themes:
+        if t["key"] in have:
+            raise _bad("holds a theme twice")
+        have[t["key"]] = t["links"]
+    if links and (meta["median"] is None or meta["edges"] is None):
+        raise _bad("holds links but no edges or median")
+    slots, cap = meta["slots"], meta["given_cap"]
+    seen, ins, outs, given_on, books_in, books_out, degree = set(), {}, {}, {}, set(), set(), {}
+    for row in links:
+        if len(row) != 6:
+            raise _bad("holds a link that is not what this engine writes")
+        a, b, closeness, wording, band, given = row
+        if a not in have or b not in have or a == b or a[0] == b[0] or (a, b) in seen:
+            raise _bad("holds a link that is not between two different themes of different books, once in its direction")
+        seen.add((a, b))
+        _whole_number(closeness, -SCALE, SCALE)
+        _whole_number(wording, -SCALE, SCALE)
+        _whole_number(given, 0, 1)
+        if type(band) is not int or band != sum(1 for e in meta["edges"] if wording >= e) or (not given and closeness <= meta["median"]):
+            raise _bad("holds a link that is not above the floor or is in the wrong band")
+        ins[(b, band)] = ins.get((b, band), 0) + 1
+        if given:
+            given_on[a] = given_on.get(a, 0) + 1
+        else:
+            outs[(a, band)] = outs.get((a, band), 0) + 1
+        if (ins[(b, band)] > slots or outs.get((a, band), 0) > slots or given_on.get(a, 0) > cap
+                or (b, band, a[0]) in books_in or (a, band, b[0]) in books_out):
+            raise _bad("holds more links of a theme in a band than the slots allow, more given links than the cap, or two to one book")
+        books_in.add((b, band, a[0]))
+        books_out.add((a, band, b[0]))
+        for x in (a, b):
+            degree[x] = degree.get(x, 0) + 1
+            if degree[x] > BANDS * slots * 2 + cap:
+                raise _bad("holds more links on a theme than the cap of the weave")
+    for key, n in have.items():
+        if n != degree.get(key, 0):
+            raise _bad("holds a theme whose number of links is not the number it has")
+    earned_in, given_in = {}, {}
+    for a, b, c, w, band, given in links:
+        (given_in if given else earned_in)[b] = (given_in if given else earned_in).get(b, 0) + 1
+    for b, n in given_in.items():          # a link is given only to a theme under K, and only until it has K
+        if n > meta["least"] or earned_in.get(b, 0) >= meta["least"]:
+            raise _bad("holds a given link on a theme that has enough links of its own, or more given links on a theme than the floor asks for")
 
 
 def read(path, kind=KIND):
@@ -1077,6 +1283,8 @@ def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
             reasons["no_usable_vector"] += 1
     vectors_of = {f: [wanted.get((k, f)) for k in keys] for f in fields}
     books = [k[0] for k in keys]
+    if kind == FIT:
+        return _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of, reasons)
 
     def choose(**kw):
         if kind == KIND:
@@ -1104,6 +1312,41 @@ def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
             "themes_with_no_link": len(processed) - len(degree), "left_out": len(left_out), "left_out_reasons": reasons, "links": len(chosen["links"]),
             "links_without_floor": len(without["links"]), "links_at_or_under_the_floor": sum(1 for link in without["links"] if link[2] <= without["median"]),
             "no_link_in_farthest_band": len(processed) - len(farthest), "edges": chosen["edges"], "median": chosen["median"], "pairs": chosen["pairs"],
+            "generation": generation, "replaced": replaced}
+
+
+def _fit_meta(vmeta, edges, median, pairs, slots, top, least, given_cap, no_provider, np):
+    return {"format": str(FORMAT), "kind": FIT, "vectors_model": vmeta["model"], "vectors_configured": vmeta["configured"], "vectors_dimension": vmeta["dimension"],
+            "vectors_built": vmeta["built"], "vectors_document_prefix_sha256": vmeta["document_prefix_sha256"], "edges": json.dumps(edges), "median": json.dumps(median),
+            "pairs": str(pairs), "slots": str(slots), "top": str(top), "bands": str(BANDS), "built": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "numpy": np.__version__, "least": str(least), "given_cap": str(given_cap), "no_provider": str(no_provider)}
+
+
+def _fit_degree(links):
+    degree, incoming = {}, {}
+    for a, b, *_ in links:
+        for x in (a, b):
+            degree[x] = degree.get(x, 0) + 1
+        incoming[b] = incoming.get(b, 0) + 1
+    return degree, incoming
+
+
+def _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of, reasons):
+    """The build of "fit together": one selection (`select_fit_together`, earned and given links), not a second one without the floor; what the floor leaves out is not
+    counted here (the plan, choice 8)."""
+    chosen = select_fit_together(keys, books, vectors_of["summary"], vectors_of["provides"], vectors_of["needs"], slots=slots, top=top, block=block)
+    left_out = set(chosen["left_out"])
+    processed = [k for k in keys if k not in left_out]
+    degree, incoming = _fit_degree(chosen["links"])
+    meta = _fit_meta(vmeta, chosen["edges"], chosen["median"], chosen["pairs"], slots, top, chosen["least"], chosen["given_cap"], chosen["no_provider"], np)
+    spec = _SPECS[FIT]
+    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in processed]
+    link_rows = [(*a, *b, *rest) for a, b, *rest in chosen["links"]]
+    generation, replaced = _publish(index_root, meta, theme_rows, link_rows, kind=FIT)
+    return {"themes_in_vectors_file": len(keys), "themes_processed": len(processed), "themes_with_links": len(degree),
+            "themes_with_no_link": len(processed) - len(degree), "left_out": len(left_out), "left_out_reasons": reasons, "links": len(chosen["links"]),
+            "given": chosen["given"], "no_provider": chosen["no_provider"], "themes_with_no_incoming_link": len(processed) - len(incoming),
+            "edges": chosen["edges"], "median": chosen["median"], "pairs": chosen["pairs"], "least": chosen["least"], "given_cap": chosen["given_cap"],
             "generation": generation, "replaced": replaced}
 
 
@@ -1228,6 +1471,23 @@ def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
     removed = set(info["changed"]) | set(info["gone"])      # a theme that lost its vectors is not in `keys`, so its links are dropped with the others
     added = set(info["new"]) | {k for k in info["changed"] if k in set(keys)}
     vectors_of = {f: [wanted[(k, f)] for k in keys] for f in fields}
+    if kind == FIT:
+        result = repair_fit_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["provides"], vectors_of["needs"], made["links"], meta["edges"],
+                                  meta["median"], removed, added, slots=meta["slots"], top=meta["top"], least=meta["least"], given_cap=meta["given_cap"])
+        degree, _ = _fit_degree(result["links"])
+        per_book = {}
+        for k in keys:
+            per_book[k[0]] = per_book.get(k[0], 0) + 1
+        new_meta = _fit_meta(info["vmeta"], meta["edges"], meta["median"], len(keys) ** 2 - sum(c * c for c in per_book.values()), meta["slots"], meta["top"],
+                             meta["least"], meta["given_cap"], result["no_provider"], np)
+        theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in keys]
+        link_rows = [(*a, *b, *rest) for a, b, *rest in result["links"]]
+        generation, _ = _publish(index_root, new_meta, theme_rows, link_rows, expect_generation=meta["generation"], kind=kind)
+        return {"generation": generation, "themes_in_weave": len(keys), "themes_added": len(info["new"]), "themes_changed": len(info["changed"]),
+                "themes_gone": len(info["gone"]), "themes_left_out_now": len(info["left_out"]) + len(unusable_changed), "themes_lost_vectors": len(lost_vectors),
+                "links_before": len(made["links"]), "links": len(result["links"]), "links_dropped": result["dropped"], "links_added": result["added"],
+                "themes_that_lost_a_link": result["touched"], "given": result["given"], "no_provider": result["no_provider"],
+                "repair_due_because": state["repair_due_because"] or ["told to go on"]}
     if kind == KIND:
         result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["method"], made["links"],
                               meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"])
@@ -1279,12 +1539,24 @@ def _theme_result(row, score, first="method"):
     return {"book_id": row["book_id"], "version_id": row["version_id"], "theme_id": row["theme_id"], "missing": True, "reason": f"the theme has no {first} or summary text"}
 
 
+ABOUT_FIT = ("a link runs from the theme that provides to the theme that needs: closeness is how close the provides text of the first is to the needs text of the second (1 is "
+             "the same direction), so a link says one theme offers what the other is missing; direction says whether this theme is the one that provides (out) or the one that "
+             "needs (in), and both directions between two themes may be there; wording_closeness is how close their summaries, the book's own words, are (a low number means far "
+             "apart in wording). A link marked given was not earned: it was given so that a theme that needs has at least a few providers, may be below the floor "
+             "of strength, and is the best that was free, not necessarily a strong match. A link is a lead, not a finding; the numbers say how the pair was found and are not a judgement of whether it is useful.")
+
+
+def _text_of(row, field):
+    """The `field` text of a theme as the search shows it (cleaned, with its mark), or `None` if the theme has none."""
+    if row is None or field not in themevectors.texts_of(row["theme"]):
+        return None
+    shown = themevectors.result_of(row, None, field)
+    return {"excerpt": shown["excerpt"], "mark": shown["excerpt_mark"]}
+
+
 def _method_of(row):
     """The method text of a theme as the search shows it (cleaned, with its mark), or `None` if the theme has none: shown beside the problem in the weave of "same problem"."""
-    if "method" not in themevectors.texts_of(row["theme"]):
-        return None
-    shown = themevectors.result_of(row, None, "method")
-    return {"excerpt": shown["excerpt"], "mark": shown["excerpt_mark"]}
+    return _text_of(row, "method")
 
 
 def _has_usable_vectors(conn, row, dimension, fields=("summary", "method")):
@@ -1313,7 +1585,7 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
     the file of vectors. A weave made from an older build of the vectors is shown, with a `warning` first in what is printed and `weave.current` false. The numbers of the weave
     are not worked out again from the vectors here. The theme is named by its book and its id (and its version if the file holds more than one)."""
     _kind(kind)
-    fields, first = _SPECS[kind]["fields"], ("method" if kind == KIND else "problem")
+    fields, first = _SPECS[kind]["fields"], {KIND: "method", FIT: "summary"}.get(kind, "problem")
     again = _again(kind)
     if (not isinstance(book_id, str) or not ids._ID.fullmatch(book_id) or not isinstance(theme_id, str) or not themevectors._THEME_ID.fullmatch(theme_id)
             or (version_id is not None and (not isinstance(version_id, str) or not themevectors._VERSION.fullmatch(version_id)))):
@@ -1350,9 +1622,12 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
     note = None if current else (f"out of date: the file of theme vectors was built on {vmeta['built']}, after this weave was made from the build of "
                                  f"{wmeta['vectors_built']}; {again}")
     centre = _theme_result(by_key[key], None, first)
-    if kind != KIND:
+    if kind == FIT:
+        centre["provides"], centre["needs"] = _text_of(by_key[key], "provides"), _text_of(by_key[key], "needs")
+    elif kind != KIND:
         centre["method"] = _method_of(by_key[key])
-    bands = [{"band": b, "name": BAND_NAMES[b], "links": []} for b in range(BANDS)]
+    bands = [({"band": b, "name": BAND_NAMES[b], "out": [], "in": []} if kind == FIT else {"band": b, "name": BAND_NAMES[b], "links": []}) for b in range(BANDS)]
+    # the links of "fit together" are kept apart by direction (choice 7): those this theme provides to, and those that provide to it
     total = 0
     for a, b, closeness, wording, band, *more in made["links"]:
         if key not in (a, b):
@@ -1363,10 +1638,15 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
             "book_id": other[0], "version_id": other[1], "theme_id": other[2], "missing": True, "reason": "the theme is no longer in the file of theme vectors"}
         link = {"closeness": closeness / SCALE, "wording_closeness": wording / SCALE, "kind": kind,
                 "matched": {"this": centre.get("excerpt_field", first), "other": shown.get("excerpt_field", first)}, "theme": shown}
-        if kind != KIND:
+        if kind == FIT:
+            link["direction"] = "out" if a == key else "in"
+            link["given"] = bool(more[0])
+            link["matched"] = {"this": "provides" if a == key else "needs", "other": "needs" if a == key else "provides"}
+            link["provides"], link["needs"] = _text_of(by_key.get(a), "provides"), _text_of(by_key.get(b), "needs")
+        elif kind != KIND:
             link["method_closeness"] = more[0] / SCALE
             link["method"] = {"this": _method_of(by_key[key]), "other": _method_of(row) if row is not None else None}
-        bands[band]["links"].append(link)
+        bands[band][link["direction"] if kind == FIT else "links"].append(link)
         total += 1
     return {"warning": note, "weave": {"kind": kind, "generation": wmeta["generation"], "built": wmeta["built"], "vectors_built": wmeta["vectors_built"],
-                                       "current": current, "note": note, "about": ABOUT if kind == KIND else ABOUT_PROBLEM}, "theme": centre, "links": total, "bands": bands}
+                                       "current": current, "note": note, "about": {KIND: ABOUT, FIT: ABOUT_FIT}.get(kind, ABOUT_PROBLEM)}, "theme": centre, "links": total, "bands": bands}

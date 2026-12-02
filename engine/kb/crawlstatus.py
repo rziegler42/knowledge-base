@@ -44,7 +44,7 @@ PARAM_WITHHELD = "[withheld]"
 
 # The steps and outcomes of the spec's log, in its order (a test reads the spec's own text and compares).
 STEPS = ("run_start", "refuse", "list_update", "discover", "enqueue", "block", "fetch", "capture", "scan", "hold", "convert", "index", "judge",
-         "reject", "card", "propose", "move", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "fail", "breaker", "stop", "run_end", "report")
+         "reject", "card", "propose", "move", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "weave-fit-together", "fail", "breaker", "stop", "run_end", "report")
 OUTCOMES = ("ok", "skipped", "rejected", "failed", "blocked", "held", "refused", "tripped")
 FIELDS = ("ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds")
 BREAKER_KINDS = ("consecutive_failures", "failure_share", "model_down", "stage_bound")  # the runner plan's contract for `crawl/breaker.json`
@@ -824,7 +824,7 @@ def count_idle(found):
                 vector_texts += _number(record["n"])
             elif outcome == "failed":
                 vectors_failed += 1
-        elif step in ("weave", "weave-same-problem"):         # the repairs of the weave of each kind are counted together
+        elif step in ("weave", "weave-same-problem", "weave-fit-together"):         # the repairs of the weave of each kind are counted together
             if outcome == "ok":
                 weave_repairs += 1
                 weave_added += _number(record["n"])

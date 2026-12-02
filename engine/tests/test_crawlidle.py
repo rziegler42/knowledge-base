@@ -1121,6 +1121,15 @@ class RegistryTest(unittest.TestCase):
         self.assertIs(real["idle"], crawlidle.step)
         self.assertEqual(crawlrun.POINTS[-1], "idle")
 
+    def test_every_kind_of_the_real_weave_has_a_step_of_its_own_that_the_log_and_the_status_know(self):
+        from kb import crawlstatus, weave
+        self.assertEqual(set(crawlidle.WEAVE_STEPS), set(weave.KINDS))
+        self.assertEqual(len(set(crawlidle.WEAVE_STEPS.values())), len(weave.KINDS))
+        self.assertEqual(crawlidle.WEAVE_STEPS["fit-together"], "weave-fit-together")
+        for step in crawlidle.WEAVE_STEPS.values():
+            self.assertIn(step, crawllog.STEPS)
+            self.assertIn(step, crawlstatus.STEPS)
+
 
 if __name__ == "__main__":
     unittest.main()

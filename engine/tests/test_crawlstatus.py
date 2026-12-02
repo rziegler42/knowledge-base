@@ -1421,6 +1421,14 @@ class IdleWindowTest(StateBase):
         self.assertEqual((got["weave_repairs"], got["weave_themes_added"], got["weave_failed"]), (2, 27, 2))
         self.assertEqual(got["bad"], {})
 
+    def test_the_repairs_of_the_weave_of_fit_together_are_counted_with_the_others(self):
+        self.put_log("2026-11-16", dict(ts="2026-11-16T05:05:00Z", run="r1", step="weave", outcome="ok", n=22, seconds=6),
+                     dict(ts="2026-11-16T05:05:20Z", run="r1", step="weave-fit-together", outcome="ok", n=4, seconds=9),
+                     dict(ts="2026-11-16T07:05:02Z", run="r3", step="weave-fit-together", outcome="failed", reason="the repair was refused"))
+        got = cs.idle_counts(self.tmp, self.DAY, "UTC")
+        self.assertEqual((got["weave_repairs"], got["weave_themes_added"], got["weave_failed"]), (2, 26, 1))
+        self.assertEqual(got["bad"], {})
+
     def test_the_texts_embedded_for_cards_and_the_failed_steps_of_the_cards_are_counted_apart_from_those_of_the_themes(self):
         self.put_log("2026-11-16", dict(ts="2026-11-16T05:05:00Z", run="r1", step="card_vectors", outcome="ok", n=30, seconds=12),
                      dict(ts="2026-11-16T05:06:00Z", run="r1", step="theme_vectors", outcome="ok", n=7, seconds=3),

@@ -2002,7 +2002,7 @@ class WeaveKindTest(WeaveCase):
         return target
 
     def test_the_kinds_are_a_fixed_list_and_the_first_is_the_default(self):
-        self.assertEqual(weave.KINDS, ("same-mechanism", "same-problem"))
+        self.assertEqual(weave.KINDS, ("same-mechanism", "same-problem", "fit-together"))
         self.assertEqual(weave.KIND, "same-mechanism")
 
     def test_the_names_that_other_code_reads_keep_their_meaning(self):
@@ -2022,7 +2022,7 @@ class WeaveKindTest(WeaveCase):
         self.assertEqual(os.path.basename(weave.path_of(root, self.OTHER)), "weave-same-problem.sqlite")
         self.assertEqual(os.path.basename(weave.previous_path_of(root, self.OTHER)), "weave-same-problem.previous.sqlite")
         files = {weave.path_of(root, k) for k in weave.KINDS} | {weave.previous_path_of(root, k) for k in weave.KINDS}
-        self.assertEqual(len(files), 4)
+        self.assertEqual(len(files), 6)
 
     def test_a_kind_that_is_not_on_the_list_is_refused_everywhere(self):
         for bad in ("same-thing", "", None, "same-mechanism ", "../x", 3):
@@ -2804,6 +2804,35 @@ class SelectFitTogetherTest(unittest.TestCase):
         self.assertEqual((got["links"], got["pairs"], got["median"]), ([], 0, None))
 
 
+@needs_numpy
+class SymmetricFilesGoldenTest(ProblemCase):
+    """The files of the two symmetric kinds, built and then repaired after a book is added, as the code made them before Increment C changed the build, the reading of a file
+    and the repair (recorded at the worktree of A and B, which did not touch them). The keys are named by the themes' titles; the time, the version of numpy and what the
+    vectors file was built from are left out."""
+
+    SPEC = problem_grid(5, 4)
+    GOLDEN = "a2b523a372ac72819f18bcfc0be435ee1f8bd5e1927aafa446a276abdef965b1"
+
+    def snapshot(self, kind):
+        made = weave.read(weave.path_of(self.index_root(), kind), kind=kind)
+        names = {key: name for name, key in self.keyed().items()}
+        links = [(names[a], names[b], *rest) for a, b, *rest in made["links"]]
+        themes = [(names[t["key"]], t["theme_generation"], t["links"]) for t in made["themes"]]
+        meta = {k: v for k, v in made["meta"].items() if k not in ("built", "numpy") and not k.startswith("vectors_")}
+        return {"links": links, "themes": themes, "meta": meta}
+
+    def test_the_files_of_the_symmetric_kinds_are_as_they_were(self):
+        out = {}
+        for kind in ("same-mechanism", "same-problem"):
+            out[kind] = {"counts": weave.build(self.index_root(), self.mcfg, kind=kind), "built": self.snapshot(kind)}
+        self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
+        for kind in ("same-mechanism", "same-problem"):
+            out[kind]["repair"] = weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=kind)
+            out[kind]["repaired"] = self.snapshot(kind)
+        text = json.dumps(out, sort_keys=True, default=str)
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), self.GOLDEN, text[:400])
+
+
 def reference_given(keys, books, summaries, provides, needs, earned, edges, slots=3, top=300, least=2, cap=3):
     """The floor on incoming links of the plan (choice 5, Increment B), in plain Python: after the earned links, each theme with fewer than `least` incoming links is given
     links from the providers closest to its needs, below the floor of strength included. A needer's candidates are its own `top` closest providers of other books in each
@@ -2996,6 +3025,572 @@ class FitTogetherFloorOnIncomingTest(unittest.TestCase):
         got = weave.select_fit_together(keys, books, S, P, N, least=0)
         self.assertEqual([link for link in got["links"] if link[5]], [])
         self.assertEqual(got["given"], 0)
+
+
+# --- Increment C: the file, the commands and the repair of the weave of "fit together"
+
+FIT = "fit-together"
+
+
+def fit_grid(books, per_book, seed=13):
+    """A spec of `books` books of `per_book` themes each, at (summary, provides, needs) angles from a fixed random sequence."""
+    rng = random.Random(seed)
+    return {chr(65 + b): [(rng.uniform(0, 180), rng.uniform(0, 180), rng.uniform(0, 180)) for _ in range(per_book)] for b in range(books)}
+
+
+def fit_invariants(test, links, books_of, meta):
+    """The rules a file of "fit together" keeps, checked from its links alone: a link joins themes of different books, once in its direction; an earned link is above the
+    median; at most `slots` incoming links (earned and given) and `slots` outgoing earned links in a band; one book per band in each direction; at most `given_cap` given
+    links on a provider; at most 27 links on a theme in all."""
+    slots, cap = meta["slots"], meta["given_cap"]
+    ins, outs, given_on, books_in, books_out, total, seen = {}, {}, {}, set(), set(), {}, set()
+    for a, b, c, w, band, given in links:
+        test.assertNotEqual(books_of[a], books_of[b])
+        test.assertNotIn((a, b), seen)
+        seen.add((a, b))
+        test.assertIn(given, (0, 1))
+        if not given:
+            test.assertGreater(c, meta["median"])
+            outs[(a, band)] = outs.get((a, band), 0) + 1
+        else:
+            given_on[a] = given_on.get(a, 0) + 1
+        ins[(b, band)] = ins.get((b, band), 0) + 1
+        test.assertNotIn((a, band, books_of[b]), books_out)
+        test.assertNotIn((b, band, books_of[a]), books_in)
+        books_out.add((a, band, books_of[b]))
+        books_in.add((b, band, books_of[a]))
+        for x in (a, b):
+            total[x] = total.get(x, 0) + 1
+    test.assertLessEqual(max(ins.values(), default=0), slots)
+    test.assertLessEqual(max(outs.values(), default=0), slots)
+    test.assertLessEqual(max(given_on.values(), default=0), cap)
+    test.assertLessEqual(max(total.values(), default=0), weave.BANDS * slots * 2 + cap)
+
+
+def no_needer_left_with_an_available_provider(test, keys, books, S, P, N, links, meta):
+    """Every theme under K has no available provider left among its own `top` closest providers of other books in each band, below the floor included: the floor on incoming
+    links was run over every theme under K (the case of a provider freed elsewhere included)."""
+    at = {k: i for i, k in enumerate(keys)}
+    Su, Pu, Nu = [unit(v) for v in S], [unit(v) for v in P], [unit(v) for v in N]
+    edges = meta["edges"]
+    band_of = lambda w: sum(1 for e in edges if w >= e)
+    have, in_slot, books_in, books_out, given_on = {}, {}, set(), set(), {}
+    for a, b, c, w, band, given in links:
+        have[b] = have.get(b, 0) + 1
+        in_slot[(b, band)] = in_slot.get((b, band), 0) + 1
+        books_in.add((b, band, a[0]))
+        books_out.add((a, band, b[0]))
+        if given:
+            given_on[a] = given_on.get(a, 0) + 1
+    for j in keys:
+        if have.get(j, 0) >= meta["least"]:
+            continue
+        for bd in range(weave.BANDS):
+            ps = sorted((p for p in keys if p[0] != j[0] and band_of(closeness(Su[at[p]], Su[at[j]])) == bd),
+                        key=lambda p: (-closeness(Pu[at[p]], Nu[at[j]]), p))[:meta["top"]]
+            for p in ps:
+                open_ = (given_on.get(p, 0) < meta["given_cap"] and in_slot.get((j, bd), 0) < meta["slots"]
+                         and (j, bd, p[0]) not in books_in and (p, bd, j[0]) not in books_out)
+                test.assertFalse(open_, f"{j} is under K and {p} could still give it a link in band {bd}")
+
+
+def no_earned_pair_that_fits_is_left_out(test, keys, books, S, P, N, links, meta):
+    """With `top` above the number of themes: every pair of themes of different books above the median that is not linked is kept out by a full slot (the provider's
+    earned outgoing slots in the band, or the needer's incoming slots in the band) or by a link of one of its ends to the other's book in that band."""
+    at = {k: i for i, k in enumerate(keys)}
+    Su, Pu, Nu = [unit(v) for v in S], [unit(v) for v in P], [unit(v) for v in N]
+    band_of = lambda w: sum(1 for e in meta["edges"] if w >= e)
+    linked, outs, ins, books_in, books_out = set(), {}, {}, set(), set()
+    for a, b, c, w, band, given in links:
+        linked.add((a, b))
+        if not given:
+            outs[(a, band)] = outs.get((a, band), 0) + 1
+        ins[(b, band)] = ins.get((b, band), 0) + 1
+        books_in.add((b, band, a[0]))
+        books_out.add((a, band, b[0]))
+    for a, b, c, w, band, given in links:
+        if given and c > meta["median"]:
+            test.assertGreaterEqual(outs.get((a, band), 0), meta["slots"], f"the given link {a} -> {b} is above the median and its provider has a free earned slot")
+    for p in keys:
+        for n in keys:
+            if p[0] == n[0] or (p, n) in linked or closeness(Pu[at[p]], Nu[at[n]]) <= meta["median"]:
+                continue
+            bd = band_of(closeness(Su[at[p]], Su[at[n]]))
+            test.assertTrue(outs.get((p, bd), 0) >= meta["slots"] or ins.get((n, bd), 0) >= meta["slots"] or (n, bd, p[0]) in books_in or (p, bd, n[0]) in books_out,
+                            f"{p} -> {n} is above the median, in band {bd}, and nothing keeps it out")
+
+
+class FitCase(WeaveCase):
+    """As `WeaveCase`, with a provides vector and a needs vector for each theme: SPEC names the (summary, provides, needs) degrees of each theme."""
+
+    SPEC = fit_grid(4, 3)
+
+    def vectorize(self):
+        self.build()
+        away, table = [0.0, 0.0, 1.0, 0.0], {}
+        for r in self.themes_read():
+            texts = themevectors.texts_of(r["theme"])
+            for text in texts.values():
+                table[text] = away
+            name = r["theme"]["title"].split()[-1]
+            summary, provides, needs = self.SPEC[name[0]][int(name[1:])]
+            table[texts["summary"]], table[texts["provides"]], table[texts["needs"]] = deg4(summary), deg4(provides), deg4(needs)
+        self.plan(table=table)
+        self.build(again=True)
+
+    def build_fit(self, **kw):
+        return weave.build(self.index_root(), self.mcfg, kind=FIT, **kw)
+
+    def fit_path(self):
+        return weave.path_of(self.index_root(), FIT)
+
+    def read_fit(self):
+        return weave.read(self.fit_path(), kind=FIT)
+
+    def inputs(self, names=None):
+        keyed = self.keyed()
+        spec = {f"{b}{i}": triple for b, themes in self.SPEC.items() for i, triple in enumerate(themes)}
+        keys = sorted(keyed[n] for n in (names if names is not None else keyed))
+        by_key = {k: n for n, k in keyed.items()}
+        pick = lambda j: [as_stored(deg4(spec[by_key[k]][j])) for k in keys]
+        return keys, [k[0] for k in keys], pick(0), pick(1), pick(2)
+
+    def vectors_sql(self, *statements):
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            for statement in statements:
+                conn.execute(statement)
+
+    def status_fit(self, **kw):
+        return weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=FIT, **kw)
+
+    def repair_fit(self, **kw):
+        return weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=FIT, **kw)
+
+
+@needs_numpy
+class FitTogetherBuildTest(FitCase):
+    def test_a_build_makes_the_file_of_the_kind_with_the_links_of_the_selection_and_their_direction_and_mark(self):
+        counts = self.build_fit()
+        want = weave.select_fit_together(*self.inputs())
+        self.assertGreater(len(want["links"]), 0)
+        self.assertGreater(want["given"], 0)
+        got = self.read_fit()
+        self.assertEqual(got["links"], want["links"])
+        self.assertTrue(all(len(link) == 6 for link in got["links"]))
+        meta = got["meta"]
+        self.assertEqual((meta["kind"], meta["generation"], meta["slots"], meta["top"], meta["bands"], meta["least"], meta["given_cap"]), (FIT, 1, 3, 300, 4, 2, 3))
+        self.assertEqual((meta["edges"], meta["median"], meta["pairs"], meta["no_provider"]), (want["edges"], want["median"], want["pairs"], want["no_provider"]))
+        self.assertEqual((counts["links"], counts["given"], counts["no_provider"], counts["generation"], counts["themes_in_vectors_file"], counts["themes_processed"]),
+                         (len(want["links"]), want["given"], want["no_provider"], 1, 12, 12))
+        self.assertNotIn("links_without_floor", counts)
+        self.assertEqual(os.path.basename(self.fit_path()), "weave-fit-together.sqlite")
+        self.assertFalse(os.path.lexists(self.weave_path()))
+        fit_invariants(self, got["links"], {k: k[0] for k in self.keyed().values()}, meta)
+
+    def test_the_themes_table_holds_the_hashes_of_the_summary_the_provides_and_the_needs_text_and_the_count_of_links_in_and_out(self):
+        self.build_fit()
+        rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+        made = self.read_fit()
+        degree = {}
+        for a, b, *_ in made["links"]:
+            for x in (a, b):
+                degree[x] = degree.get(x, 0) + 1
+        for t in made["themes"]:
+            for field in ("summary", "provides", "needs"):
+                self.assertEqual(t[f"{field}_sha256"], rows[t["key"]]["hashes"][field])
+            self.assertNotIn("method_sha256", t)
+            self.assertEqual(t["links"], degree.get(t["key"], 0))
+
+    def test_a_link_is_read_back_in_the_direction_it_was_written_and_both_directions_may_be_there(self):
+        self.build_fit()
+        with closing_sqlite(self.fit_path()) as conn:
+            stored = conn.execute("SELECT a_book, a_version, a_theme, b_book, b_version, b_theme FROM links").fetchall()
+        got = {(a, b) for a, b, *_ in self.read_fit()["links"]}
+        self.assertEqual(got, {(tuple(r[0:3]), tuple(r[3:6])) for r in stored})
+        self.assertTrue(any(a > b for a, b in got), "some link runs from a greater key to a lesser one")
+
+    def test_the_symmetric_kinds_refuse_the_file_of_fit_together_and_it_refuses_theirs(self):
+        self.build_fit()
+        self.build_weave()
+        with self.assertRaises(KbError):
+            weave.read(self.fit_path())
+        with self.assertRaises(KbError) as cm:
+            weave.read(self.weave_path(), kind=FIT)
+        self.assertIn("--kind fit-together", str(cm.exception))
+
+    def test_a_file_that_names_another_K_or_cap_is_refused(self):
+        for key, value in (("least", "5"), ("given_cap", "999")):
+            with self.subTest(key=key):
+                self.build_fit()
+                with closing_sqlite(self.fit_path()) as conn:
+                    conn.execute("UPDATE meta SET value = ? WHERE key = ?", (value, key))
+                with self.assertRaises(KbError):
+                    self.read_fit()
+
+    def test_a_link_stored_against_the_rule_is_refused_not_flipped(self):
+        self.build_fit()
+        made = self.read_fit()
+        a, b, c, w, band, given = next(link for link in made["links"] if not link[5] and not any(x[0] == link[1] and x[1] == link[0] for x in made["links"]))
+        with closing_sqlite(self.fit_path()) as conn:     # the earned link turned round: its closeness is not that of the other direction, and the reading refuses or keeps it as written
+            conn.execute("UPDATE links SET a_book=?, a_version=?, a_theme=?, b_book=?, b_version=?, b_theme=? WHERE a_book=? AND a_version=? AND a_theme=? AND b_book=? "
+                         "AND b_version=? AND b_theme=?", (*b, *a, *a, *b))
+        try:
+            got = weave.read(self.fit_path(), kind=FIT)
+        except KbError:
+            return
+        self.assertIn((b, a), {(x, y) for x, y, *_ in got["links"]})
+        self.assertNotIn((a, b), {(x, y) for x, y, *_ in got["links"]})
+
+
+@needs_numpy
+class FitTogetherCheckRowsTest(unittest.TestCase):
+    """`check_rows` of the new kind, on rows made by hand: what it refuses."""
+
+    A, B, C, D = (("a", "v1", "t1"), ("b", "v1", "t1"), ("c", "v1", "t1"), ("c", "v1", "t2"))
+
+    def meta(self, **kw):
+        return {"median": 0, "edges": [-500000000, 0, 500000000], "slots": 3, "bands": 4, "least": 2, "given_cap": 3, **kw}
+
+    def check(self, links, meta=None):
+        degree = {}
+        for a, b, *_ in links:
+            for x in (a, b):
+                degree[x] = degree.get(x, 0) + 1
+        themes = [{"key": k, "links": degree.get(k, 0)} for k in (self.A, self.B, self.C, self.D)]
+        weave.check_rows(meta or self.meta(), themes, links, kind=FIT)
+
+    def test_a_good_set_is_accepted_with_both_directions_and_a_given_link_below_the_floor(self):
+        self.check([(self.B, self.A, 900000000, 900000000, 3, 0), (self.A, self.B, 800000000, 900000000, 3, 0), (self.C, self.A, -100000000, 900000000, 3, 1)])
+
+    def test_what_is_refused(self):
+        A, B, C, D = self.A, self.B, self.C, self.D
+        bad = {
+            "a mark that is not 0 or 1": [(A, B, 900000000, 900000000, 3, 2)],
+            "a mark that is not a whole number": [(A, B, 900000000, 900000000, 3, True)],
+            "an earned link at the median": [(A, B, 0, 900000000, 3, 0)],
+            "an earned link below the median": [(A, B, -5, 900000000, 3, 0)],
+            "a link in the wrong band": [(A, B, 900000000, 900000000, 2, 0)],
+            "a link within one book": [(C, D, 900000000, 900000000, 3, 0)],
+            "a link of a theme to itself": [(A, A, 900000000, 900000000, 3, 0)],
+            "a link twice": [(A, B, 900000000, 900000000, 3, 0), (A, B, 900000000, 900000000, 3, 0)],
+            "two incoming links from one book in a band": [(C, A, 900000000, 900000000, 3, 0), (D, A, 800000000, 900000000, 3, 0)],
+            "two outgoing links to one book in a band": [(A, C, 900000000, 900000000, 3, 0), (A, D, 800000000, 900000000, 3, 0)],
+            "a theme whose count of links is not the count it has": "count",
+        }
+        for what, links in bad.items():
+            with self.subTest(what=what), self.assertRaises(KbError):
+                if links == "count":
+                    weave.check_rows(self.meta(), [{"key": A, "links": 5}, {"key": B, "links": 1}], [(A, B, 900000000, 900000000, 3, 0)], kind=FIT)
+                else:
+                    self.check(links)
+        with self.subTest(what="more incoming links in a band than the slots"), self.assertRaises(KbError):
+            self.check([(B, A, 900000000, 900000000, 3, 0), (C, A, 800000000, 900000000, 3, 0)], self.meta(slots=1))
+        with self.subTest(what="more outgoing earned links in a band than the slots"), self.assertRaises(KbError):
+            self.check([(A, B, 900000000, 900000000, 3, 0), (A, C, 800000000, 900000000, 3, 0)], self.meta(slots=1))
+        with self.subTest(what="a given link on a theme that has K earned incoming links"), self.assertRaises(KbError):
+            self.check([(B, A, 900000000, 900000000, 3, 0), (C, A, 800000000, -200000000, 1, 0), (D, A, -100000000, 200000000, 2, 1)])
+        with self.subTest(what="more given links on a theme than K"), self.assertRaises(KbError):
+            self.check([(B, A, -900000000, 900000000, 3, 1), (C, A, -800000000, -200000000, 1, 1), (D, A, -100000000, 200000000, 2, 1)])
+        with self.subTest(what="a given link when K is 0"), self.assertRaises(KbError):
+            self.check([(B, A, -900000000, 900000000, 3, 1)], self.meta(least=0))
+        with self.subTest(what="more given links on a provider than the cap"), self.assertRaises(KbError):
+            self.check([(A, B, -900000000, 900000000, 3, 1), (A, C, -800000000, 900000000, 3, 1)], self.meta(given_cap=1))
+
+    def test_given_links_do_not_take_the_providers_outgoing_slots(self):
+        A, B, C = self.A, self.B, self.C
+        self.check([(A, B, 900000000, 900000000, 3, 0), (A, C, -800000000, 900000000, 3, 1)], self.meta(slots=1))
+
+    def test_a_theme_with_every_slot_and_the_cap_full_has_27_links_and_is_accepted(self):
+        # 3 earned out and 3 in per band, and 3 given out: the most the other rules allow, so the cap of 27 in all is never the first rule a file breaks
+        hub = ("h", "v1", "t1")
+        others = iter([(f"o{i:02d}", "v1", "t1") for i in range(27)])
+        wording = (-900000000, -200000000, 200000000, 900000000)
+        links = []
+        for band in range(4):
+            links += [(hub, next(others), 900000000 - i, wording[band], band, 0) for i in range(3)]
+            links += [(next(others), hub, 800000000 - i, wording[band], band, 0) for i in range(3)]
+        links += [(hub, next(others), -900000000 + i, wording[i], i, 1) for i in range(3)]
+        degree = {hub: len(links)}
+        for a, b, *_ in links:
+            degree[b if a == hub else a] = 1
+        self.assertEqual(len(links), 27)
+        weave.check_rows(self.meta(), [{"key": k, "links": v} for k, v in degree.items()], links, kind=FIT)
+
+
+@needs_numpy
+class FitTogetherShowTest(FitCase):
+    def setUp(self):
+        super().setUp()
+        self.build_fit()
+        self.rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+
+    def test_a_theme_is_shown_with_its_outgoing_and_incoming_links_and_the_provides_and_needs_texts_of_each(self):
+        links = self.read_fit()["links"]
+        keyed = self.keyed()
+        name = max(keyed, key=lambda n: sum(1 for l in links if keyed[n] in l[:2]))
+        key = keyed[name]
+        got = weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=FIT)
+        self.assertEqual(got["weave"]["kind"], FIT)
+        self.assertIn("provides", got["weave"]["about"])
+        want_out = [l for l in links if l[0] == key]
+        want_in = [l for l in links if l[1] == key]
+        self.assertGreater(len(want_out) + len(want_in), 0)
+        self.assertEqual(got["links"], len(want_out) + len(want_in))
+        text = lambda row, field: themevectors.result_of(row, None, field)["excerpt"]
+        self.assertTrue(all(set(b) == {"band", "name", "out", "in"} for b in got["bands"]))
+        self.assertTrue(all(l["direction"] == d for b in got["bands"] for d in ("out", "in") for l in b[d]))
+        shown = {(d, l["theme"]["book_id"], l["theme"]["theme_id"]): (b["band"], l) for b in got["bands"] for d in ("out", "in") for l in b[d]}
+        for direction, want in (("out", want_out), ("in", want_in)):
+            for a, b, c, w, band, given in want:
+                other = b if direction == "out" else a
+                where, link = shown[(direction, other[0], other[2])]
+                self.assertEqual(where, band)
+                self.assertEqual((link["closeness"], link["wording_closeness"], link["given"], link["kind"]), (c / SCALE, w / SCALE, bool(given), FIT))
+                self.assertEqual(link["provides"]["excerpt"], text(self.rows[a], "provides"))
+                self.assertEqual(link["needs"]["excerpt"], text(self.rows[b], "needs"))
+                self.assertIn(link["provides"]["mark"], ("stated", "inferred"))
+                self.assertEqual(link["provides"]["mark"], themevectors.result_of(self.rows[a], None, "provides")["excerpt_mark"])
+                self.assertEqual(link["needs"]["mark"], themevectors.result_of(self.rows[b], None, "needs")["excerpt_mark"])
+
+    def test_a_given_link_is_shown_as_given_at_both_ends(self):
+        links = self.read_fit()["links"]
+        given = [l for l in links if l[5]]
+        self.assertGreater(len(given), 0)
+        a, b = given[0][:2]
+        for key, direction, other in ((a, "out", b), (b, "in", a)):
+            got = weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=FIT)
+            shown = [l for bnd in got["bands"] for l in bnd[direction] if l["theme"]["book_id"] == other[0] and l["theme"]["theme_id"] == other[2]]
+            self.assertEqual([l["given"] for l in shown], [True])
+            self.assertIn("given", got["weave"]["about"])
+
+    def test_the_symmetric_weaves_are_shown_as_they_were(self):
+        self.build_weave()
+        key = self.keyed()["A0"]
+        got = weave.show(self.index_root(), self.mcfg, key[0], key[2])
+        for bnd in got["bands"]:
+            for link in bnd["links"]:
+                self.assertNotIn("direction", link)
+                self.assertNotIn("given", link)
+
+
+@needs_numpy
+class FitTogetherRepairLinksTest(unittest.TestCase):
+    """The directional repair, as a function: what a repair keeps true."""
+
+    def themes(self, seed, n=36, books=6):
+        keys, book, S, P = random_themes(seed, n=n, books=books)
+        return keys, book, S, P, needs_vectors(seed, n)
+
+    def built(self, keys, books, S, P, N, **kw):
+        got = weave.select_fit_together(keys, books, S, P, N, **kw)
+        return got, {"median": got["median"], "edges": got["edges"], "slots": got["slots"], "top": got["top"], "least": got["least"], "given_cap": got["given_cap"]}
+
+    def test_a_repair_with_nothing_added_or_removed_keeps_every_link(self):
+        keys, books, S, P, N = self.themes(1)
+        got, meta = self.built(keys, books, S, P, N, least=6)
+        again = weave.repair_fit_links(keys, books, S, P, N, got["links"], meta["edges"], meta["median"], set(), set(), least=6)
+        self.assertEqual(again["links"], got["links"])
+        self.assertEqual((again["dropped"], again["added"]), (0, 0))
+
+    def test_a_repair_that_adds_and_removes_themes_keeps_the_rules_and_the_floor_on_incoming_links(self):
+        for seed in range(5):
+            for least, cap in ((2, 3), (6, 1), (8, 3)):
+                with self.subTest(seed=seed, least=least, cap=cap):
+                    keys, books, S, P, N = self.themes(seed)
+                    first = [i for i in range(len(keys)) if i % 5]           # one theme in five comes later
+                    pick = lambda v, idx: [v[i] for i in idx]
+                    got, meta = self.built(pick(keys, first), pick(books, first), pick(S, first), pick(P, first), pick(N, first), least=least, given_cap=cap)
+                    gone = {keys[first[0]], keys[first[3]]}
+                    now = [i for i in range(len(keys)) if keys[i] not in gone]
+                    added = {keys[i] for i in now if i not in first}
+                    out = weave.repair_fit_links(pick(keys, now), pick(books, now), pick(S, now), pick(P, now), pick(N, now), got["links"], meta["edges"],
+                                                 meta["median"], gone, added, least=least, given_cap=cap)
+                    meta = {**meta, "least": least, "given_cap": cap}
+                    fit_invariants(self, out["links"], {k: k[0] for k in keys}, meta)
+                    self.assertFalse(any(k in gone for link in out["links"] for k in link[:2]))
+                    self.assertTrue(any(k in added for link in out["links"] for k in link[:2]))
+                    earned_in = {}
+                    for a, b, c, w, band, given in out["links"]:
+                        if not given:
+                            earned_in[b] = earned_in.get(b, 0) + 1
+                    for a, b, c, w, band, given in out["links"]:
+                        if given:
+                            self.assertLess(earned_in.get(b, 0), least, "a given link is kept only while its needer has fewer than K earned incoming links")
+                    no_needer_left_with_an_available_provider(self, pick(keys, now), pick(books, now), pick(S, now), pick(P, now), pick(N, now), out["links"], meta)
+                    no_earned_pair_that_fits_is_left_out(self, pick(keys, first), None, pick(S, first), pick(P, first), pick(N, first), got["links"], meta)
+                    no_earned_pair_that_fits_is_left_out(self, pick(keys, now), None, pick(S, now), pick(P, now), pick(N, now), out["links"], meta)
+                    self.assertEqual(out["no_provider"], sum(1 for k in pick(keys, now) if sum(1 for l in out["links"] if l[1] == k) < least))
+
+    def test_a_given_link_is_dropped_once_its_needer_has_K_earned_incoming_links(self):
+        # C needs what nobody provides at first and is given links; then D and E come, whose provides are what C needs: C earns two links and its given ones go
+        keys = [("a", "v1", "t"), ("b", "v1", "t"), ("c", "v1", "t")]
+        books, S = ["a", "b", "c"], [[1, 0], [1, 0], [1, 0]]
+        P, N = [[1, 0], [1, 0], [0, 1]], [[1, 0], [1, 0], [-1, 0]]
+        got = weave.select_fit_together(keys, books, S, P, N)
+        self.assertTrue(any(l[1] == keys[2] and l[5] for l in got["links"]))
+        more = keys + [("d", "v1", "t"), ("e", "v1", "t")]
+        out = weave.repair_fit_links(more, books + ["d", "e"], S + [[1, 0], [1, 0]], P + [[-1, 0], [-1, 0]], N + [[0, 1], [0, 1]], got["links"], got["edges"],
+                                     got["median"], set(), {more[3], more[4]})
+        into_c = [l for l in out["links"] if l[1] == keys[2]]
+        self.assertEqual(sorted(l[0] for l in into_c if not l[5]), [more[3], more[4]])
+        self.assertEqual([l for l in into_c if l[5]], [])
+
+    def test_the_freed_provider_case_made_by_hand(self):
+        # One band (every summary the same), K = 1 and a cap of one given link. P is the only provider from another book for X and Y (both of book q): it gives to X,
+        # its stronger needer, and Y is left with none. A newcomer Z earns X an incoming link, X's given link from P is dropped, and P, now free, must serve Y, which
+        # the repair did not touch: Y is reached only because the floor is run over every theme under K.
+        deg = lambda d: [math.cos(math.radians(d)), math.sin(math.radians(d))]
+        P_, X, Y, Z = ("p", "v1", "t"), ("q", "v1", "x"), ("q", "v1", "y"), ("z", "v1", "t")
+        provides = {P_: deg(30), X: deg(180), Y: deg(170), Z: deg(0)}
+        needs = {P_: deg(180), X: deg(0), Y: deg(90), Z: deg(270)}
+        keys = [P_, X, Y]
+        got = weave.select_fit_together(keys, [k[0] for k in keys], [[1, 0]] * 3, [provides[k] for k in keys], [needs[k] for k in keys], least=1, given_cap=1)
+        self.assertIn((P_, X), {(a, b) for a, b, *_, g in got["links"] if g})
+        self.assertNotIn(Y, {b for a, b, *_ in got["links"]})
+        self.assertEqual(got["no_provider"], 1)
+        more = keys + [Z]
+        out = weave.repair_fit_links(more, [k[0] for k in more], [[1, 0]] * 4, [provides[k] for k in more], [needs[k] for k in more], got["links"], got["edges"],
+                                     got["median"], set(), {Z}, least=1, given_cap=1)
+        by_pair = {(a, b): g for a, b, c, w, band, g in out["links"]}
+        self.assertEqual(by_pair.get((Z, X)), 0)
+        self.assertNotIn((P_, X), by_pair)
+        self.assertEqual(by_pair.get((P_, Y)), 1)
+
+    def test_a_provider_freed_elsewhere_serves_an_unchanged_theme_under_K(self):
+        # random themes with a cap of one given link: whatever the repair frees, no theme under K is left with a provider it could still have (the floor is run over all)
+        for seed in range(6):
+            with self.subTest(seed=seed):
+                keys, books, S, P, N = self.themes(seed, n=30, books=6)
+                got, meta = self.built(keys[:-3], books[:-3], S[:-3], P[:-3], N[:-3], least=8, given_cap=1)
+                out = weave.repair_fit_links(keys, books, S, P, N, got["links"], meta["edges"], meta["median"], set(), set(keys[-3:]), least=8, given_cap=1)
+                no_needer_left_with_an_available_provider(self, keys, books, S, P, N, out["links"], {**meta, "least": 8, "given_cap": 1})
+                no_earned_pair_that_fits_is_left_out(self, keys, books, S, P, N, out["links"], meta)
+
+    def test_a_theme_that_lost_links_to_removed_themes_fills_its_free_slots_again(self):
+        for seed in range(6):
+            for least in (0, 2, 8):
+                with self.subTest(seed=seed, least=least):
+                    keys, books, S, P, N = self.themes(seed, n=30, books=6)
+                    got, meta = self.built(keys, books, S, P, N, least=least)
+                    gone = {k for k in keys if k[0] == books[0]}            # a whole book goes: the links into and out of it are freed
+                    now = [i for i, k in enumerate(keys) if k not in gone]
+                    pick = lambda v: [v[i] for i in now]
+                    out = weave.repair_fit_links(pick(keys), pick(books), pick(S), pick(P), pick(N), got["links"], meta["edges"], meta["median"], gone, set(),
+                                                 least=least)
+                    self.assertGreater(out["touched"], 0)
+                    no_earned_pair_that_fits_is_left_out(self, pick(keys), None, pick(S), pick(P), pick(N), out["links"], meta)
+
+
+@needs_numpy
+class FitTogetherRepairTest(FitCase):
+    SPEC = fit_grid(5, 4)           # twenty themes in five books: one theme is exactly 5 percent of them
+
+    def setUp(self):
+        super().setUp()
+        self.build_fit()
+
+    def test_status_and_repair_follow_the_rules_of_the_other_weaves_and_name_the_kind(self):
+        got = self.status_fit()
+        self.assertEqual((got["themes_in_weave"], got["waiting"]["total"], got["repair_due"], got["full_build_needed"]), (20, 0, False, False))
+        old = self.read_fit()
+        self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
+        got = self.status_fit()
+        self.assertEqual((got["waiting"]["new"], got["repair_due"]), (2, True))
+        self.assertIn("theme-links repair --kind fit-together", got["next"])
+        counts = self.repair_fit()
+        made = self.read_fit()
+        self.assertEqual(made["meta"]["generation"], 2)
+        for key in ("edges", "median", "slots", "top", "bands", "kind", "least", "given_cap"):
+            self.assertEqual(made["meta"][key], old["meta"][key], key)
+        keys, books, S, P, N = self.inputs()
+        want = weave.repair_fit_links(keys, books, S, P, N, old["links"], old["meta"]["edges"], old["meta"]["median"], set(),
+                                      {k for k in keys if k[0] == self.keyed()["F0"][0]})
+        self.assertEqual(made["links"], want["links"])
+        self.assertEqual(made["meta"]["pairs"], len(keys) ** 2 - sum(books.count(b) ** 2 for b in set(books)))
+        self.assertEqual(made["meta"]["no_provider"], want["no_provider"])
+        self.assertTrue(os.path.lexists(weave.previous_path_of(self.index_root(), FIT)))
+        self.assertEqual(counts["generation"], 2)
+
+    def change_text(self, name, field):
+        first = self.keyed()[name]
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            made = json.loads(conn.execute("SELECT theme FROM themes WHERE book_id = ? AND theme_id = ?", (first[0], first[2])).fetchone()[0])
+            made["neutral"][field]["text"] = f"a different {field} of the same theme"
+            hashes = {n: themevectors.sha256(text) for n, text in themevectors.texts_of(made).items()}
+            conn.execute("UPDATE themes SET theme = ?, hashes = ? WHERE book_id = ? AND theme_id = ?", (json.dumps(made), json.dumps(hashes), first[0], first[2]))
+        return self.status_fit()
+
+    def test_a_theme_whose_provides_text_alone_changed_is_changed(self):
+        self.assertEqual(self.change_text("A0", "provides")["waiting"]["changed"], 1)
+
+    def test_a_theme_whose_needs_text_alone_changed_is_changed(self):
+        self.assertEqual(self.change_text("A0", "needs")["waiting"]["changed"], 1)
+
+    def test_a_theme_whose_method_text_alone_changed_is_not_changed_for_this_kind(self):
+        self.assertEqual(self.change_text("A0", "method")["waiting"]["changed"], 0)
+
+    def test_the_symmetric_weaves_are_untouched_by_a_repair_of_fit_together(self):
+        self.build_weave()
+        before = file_sha256(self.weave_path())
+        self.add_books({"F": [(20, 30, 40)]})
+        self.repair_fit(force=True)
+        self.assertEqual(file_sha256(self.weave_path()), before)
+
+
+@needs_numpy
+class FitTogetherStarvedRepairTest(FitCase):
+    """One wording band (every summary the same) and a provider links to one theme of a book in a band: the three themes of A can have at most one provider from each
+    other book, so some stay under K whatever is added, and the count of them is written by the repair."""
+
+    SPEC = {"A": [(10, 20, 30), (10, 60, 90), (10, 120, 150)], "B": [(10, 40, 70)]}
+
+    def test_the_repair_writes_the_count_of_themes_left_under_K(self):
+        self.build_fit()
+        old = self.read_fit()
+        self.assertGreater(old["meta"]["no_provider"], 0)
+        self.add_books({"C": [(10, 100, 5)]})
+        self.repair_fit(force=True)
+        made = self.read_fit()
+        keys, books, S, P, N = self.inputs()
+        want = weave.repair_fit_links(keys, books, S, P, N, old["links"], old["meta"]["edges"], old["meta"]["median"], set(), {k for k in keys if k[0] == self.keyed()["C0"][0]})
+        self.assertGreater(want["no_provider"], 0)
+        self.assertEqual(made["meta"]["no_provider"], want["no_provider"])
+        self.assertEqual(made["links"], want["links"])
+
+
+@needs_numpy
+class FitTogetherCommandTest(FitCase):
+    def setUp(self):
+        super().setUp()
+        saved = kbconfig.load()
+        saved.update(with_embedding())
+        kbconfig.save(saved)
+
+    def kb(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(models, "embed", side_effect=AssertionError("a model was called")), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = kbmain.main(list(args))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_build_status_show_and_repair_take_the_kind(self):
+        code, out, err = self.kb("theme-links", "build", "--kind", FIT)
+        self.assertEqual((code, err, json.loads(out)["generation"]), (0, "", 1))
+        self.assertTrue(os.path.isfile(self.fit_path()))
+        self.assertFalse(os.path.lexists(self.weave_path()))
+        code, out, err = self.kb("theme-links", "status", "--kind", FIT)
+        self.assertEqual((code, json.loads(out)["themes_in_weave"]), (0, 12))
+        key = self.keyed()["A0"]
+        code, out, err = self.kb("theme-links", "show", key[0], key[2], "--kind", FIT)
+        self.assertEqual((code, json.loads(out)["weave"]["kind"]), (0, FIT))
+        code, out, err = self.kb("theme-links", "repair", "--kind", FIT)
+        self.assertNotEqual(code, 0)          # nothing waits
+
+    def test_fit_together_is_one_of_the_kinds(self):
+        self.assertIn(FIT, weave.KINDS)
+        self.assertEqual(os.path.basename(weave.previous_path_of(self.index_root(), FIT)), "weave-fit-together.previous.sqlite")
 
 
 if __name__ == "__main__":
