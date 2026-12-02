@@ -1,6 +1,6 @@
 # Link themes whose problem is the same and whose method differs
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-02
 Candidate: theme-weave#theme-links-same-problem
 Specs: docs/specs/weave.md
@@ -636,6 +636,12 @@ second (the owner has read the links of some real themes and said what they make
 Progress` and not set to `Completed`. Not yet seen: the step `weave-same-problem` in a live window of the crawl (the first run under
 the new approval had not ended when this was written).
 
-**Left for the owner.** The reading of the links of 10 themes (the printout is described in the Evidence of `docs/specs/weave.md`);
-the commit of E's documents (done, as above) once the reading is in (paths: this plan, `docs/specs/weave.md`, `docs/specs/population.md`,
+**The owner's reading, given after the commit of E (2 December 2026).** The agent drafted a one-line reading and the owner answered
+"yes" to adopt it; the line is recorded in the Evidence of `docs/specs/weave.md` as the owner's reading, with the note that the agent
+drafted it and that what the owner read to adopt it is not recorded. **Completion criterion 7 is now met**, with that limit stated,
+and the plan is set to `Completed`. Not seen at that moment: the step `weave-same-problem` in a finished live window of the crawl
+(the first run under the new approval, started at 16:45Z, was still in its window at 16:55Z); this is covered by the tests of
+Increment D and is a todo item of the owner's list.
+
+**Left for the owner.** Nothing in this plan; the commit of E's documents was made as above once the reading is in (paths: this plan, `docs/specs/weave.md`, `docs/specs/population.md`,
 `README.md`, `engine/README.md`, with the trailer `Plan: ...#E`); then the plan's status can be set to `Completed`.
