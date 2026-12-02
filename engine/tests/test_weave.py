@@ -2065,5 +2065,132 @@ class WeaveKindTest(WeaveCase):
         self.assertFalse(os.path.lexists(weave.previous_path_of(self.index_root(), self.OTHER)))
 
 
+# --- the selection of the links of "same problem" (increment B)
+
+def method_vectors(seed, n, dim=3):
+    """Vectors for the methods of `n` themes, drawn apart from those of `random_themes`."""
+    rng = random.Random(seed + 7919)
+    return [[rng.gauss(0, 1) for _ in range(dim)] for _ in range(n)]
+
+
+@needs_numpy
+class SelectSameProblemTest(unittest.TestCase):
+    def themes(self, seed, n=30):
+        keys, books, S, P = random_themes(seed, n=n)
+        return keys, books, S, P, method_vectors(seed, n)
+
+    def run_select(self, keys, books, S, P, M, **kw):
+        return weave.select_same_problem(keys, books, S, P, M, **kw)
+
+    def method_closeness(self, keys, M, a, b):
+        by = {k: i for i, k in enumerate(keys)}
+        return closeness(unit(M[by[a]]), unit(M[by[b]]))
+
+    def test_the_links_are_those_of_the_plain_rule_over_the_problem_vectors_and_each_carries_the_method_closeness(self):
+        for seed in range(4):
+            with self.subTest(seed=seed):
+                keys, books, S, P, M = self.themes(seed)
+                got = self.run_select(keys, books, S, P, M)
+                edges, median, links = reference(keys, books, S, P)
+                self.assertGreater(len(links), 0)
+                self.assertEqual((got["edges"], got["median"]), (edges, median))
+                self.assertEqual(sorted(link[:5] for link in got["links"]), sorted(links))
+                for a, b, c, w, band, method in got["links"]:
+                    self.assertEqual(method, self.method_closeness(keys, M, a, b))
+
+    def test_the_method_vectors_do_not_decide_which_links_are_made_or_how_strong_they_are(self):
+        keys, books, S, P, M = self.themes(1)
+        other = method_vectors(2, len(keys))
+        first, second = self.run_select(keys, books, S, P, M), self.run_select(keys, books, S, P, other)
+        self.assertEqual([link[:5] for link in first["links"]], [link[:5] for link in second["links"]])
+        self.assertNotEqual([link[5] for link in first["links"]], [link[5] for link in second["links"]])
+        # and the problem vectors do decide: the same method vectors with other problem vectors give other links
+        _, _, _, Q = random_themes(2, n=len(keys))
+        third = self.run_select(keys, books, S, Q, M)
+        self.assertNotEqual([link[:5] for link in first["links"]], [link[:5] for link in third["links"]])
+
+    def test_a_pair_whose_methods_are_the_same_is_linked_all_the_same(self):
+        keys, books, S, P, M = self.themes(3)
+        same = [angle(30) + [0.0]] * len(keys)
+        got, other = self.run_select(keys, books, S, P, same), self.run_select(keys, books, S, P, M)
+        self.assertEqual([link[:5] for link in got["links"]], [link[:5] for link in other["links"]])
+        self.assertTrue(all(link[5] == SCALE for link in got["links"]))
+
+    def test_the_floor_is_the_median_of_the_problem_closeness_and_not_of_the_method_closeness(self):
+        keys, books, S, P, M = self.themes(5)
+        got = self.run_select(keys, books, S, P, M)
+        pairs = [(a, b) for a, b in itertools.combinations(range(len(keys)), 2) if books[a] != books[b]]
+        problem = [closeness(unit(P[a]), unit(P[b])) for a, b in pairs]
+        method = [closeness(unit(M[a]), unit(M[b])) for a, b in pairs]
+        self.assertEqual(got["median"], quantile_of(problem, 0.5))
+        self.assertNotEqual(got["median"], quantile_of(method, 0.5))
+        self.assertTrue(all(link[2] > got["median"] for link in got["links"]))
+        # a pair that is close in method and under the floor in problem is not linked, and a pair above it is, whatever the method
+        by = {k: i for i, k in enumerate(keys)}
+        linked = {(link[0], link[1]) for link in got["links"]}
+        for a, b in pairs:
+            ka, kb = sorted((keys[a], keys[b]))
+            if closeness(unit(P[by[ka]]), unit(P[by[kb]])) <= got["median"]:
+                self.assertNotIn((ka, kb), linked)
+
+    def test_the_bands_are_the_quarters_of_the_summary_closeness(self):
+        keys, books, S, P, M = self.themes(6)
+        got = self.run_select(keys, books, S, P, M)
+        pairs = [(a, b) for a, b in itertools.combinations(range(len(keys)), 2) if books[a] != books[b]]
+        values = [closeness(unit(S[a]), unit(S[b])) for a, b in pairs]
+        self.assertEqual(got["edges"], [quantile_of(values, q) for q in (0.25, 0.5, 0.75)])
+        for a, b, c, w, band, method in got["links"]:
+            self.assertEqual(band, sum(1 for e in got["edges"] if w >= e))
+
+    def test_a_theme_missing_a_summary_a_problem_or_a_method_vector_is_left_out_and_counted(self):
+        keys, books, S, P, M = self.themes(7, n=12)
+        base = self.run_select(keys, books, S, P, M)
+        for which in range(3):
+            with self.subTest(missing=("summary", "problem", "method")[which]):
+                vectors = [list(S), list(P), list(M)]
+                vectors[which][4] = None
+                got = self.run_select(keys, books, *vectors)
+                self.assertEqual(got["left_out"], [keys[4]])
+                self.assertTrue(all(keys[4] not in link[:2] for link in got["links"]))
+        none = self.run_select(keys, books, [None] * 12, [None] * 12, [None] * 12)
+        self.assertEqual((none["links"], len(none["left_out"])), ([], 12))
+        self.assertEqual(base["left_out"], [])
+
+    def test_a_theme_missing_two_or_three_vectors_is_left_out_once_and_named_once(self):
+        keys, books, S, P, M = self.themes(7, n=12)
+        for gone in itertools.chain(itertools.combinations(range(3), 2), [(0, 1, 2)]):
+            with self.subTest(missing=gone):
+                vectors = [list(S), list(P), list(M)]
+                for which in gone:
+                    vectors[which][4] = None
+                vectors[(gone[0] + 1) % 3][9] = None        # another theme, missing a different single vector
+                got = self.run_select(keys, books, *vectors)
+                self.assertEqual(got["left_out"], sorted([keys[4], keys[9]]))
+                self.assertTrue(all(keys[4] not in link[:2] and keys[9] not in link[:2] for link in got["links"]))
+
+    def test_the_same_links_whatever_the_size_of_the_blocks_and_the_order_of_the_themes(self):
+        keys, books, S, P, M = self.themes(8)
+        whole = self.run_select(keys, books, S, P, M)
+        for block in (1, 3, 7):
+            self.assertEqual(self.run_select(keys, books, S, P, M, block=block)["links"], whole["links"])
+        order = list(range(len(keys)))
+        random.Random(4).shuffle(order)
+        shuffled = self.run_select([keys[i] for i in order], [books[i] for i in order], [S[i] for i in order], [P[i] for i in order], [M[i] for i in order])
+        self.assertEqual(shuffled["links"], whole["links"])
+
+    def test_the_numbers_that_do_not_fit_are_refused(self):
+        keys, books, S, P, M = self.themes(9, n=8)
+        for call in (lambda: self.run_select(keys, books, S, P, M[:-1]), lambda: self.run_select(keys, books, S, P[:-1], M),
+                     lambda: self.run_select(keys, books, S[:-1], P, M)):
+            with self.assertRaises(KbError):
+                call()
+
+    def test_the_selection_of_the_first_weave_still_gives_rows_of_five(self):
+        keys, books, S, M = random_themes(10)
+        got = weave.select(keys, books, S, M)
+        self.assertGreater(len(got["links"]), 0)
+        self.assertTrue(all(len(link) == 5 for link in got["links"]))
+
+
 if __name__ == "__main__":
     unittest.main()

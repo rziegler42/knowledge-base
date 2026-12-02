@@ -160,9 +160,11 @@ def _whole(value, name, least=1):
     return value
 
 
-def _prepare(np, keys, books, summaries, methods):
-    """The usable themes in the order of their keys, as unit vectors, and the keys of those left out (no vector, a vector that has no length or is not finite)."""
-    if not (len(keys) == len(books) == len(summaries) == len(methods)):
+def _prepare(np, keys, books, summaries, methods, extras=None):
+    """The usable themes in the order of their keys, as unit vectors, and the keys of those left out (no vector, a vector that has no length or is not finite). With `extras`
+    (a third vector for each theme, which a link carries and which decides nothing) a theme is usable only if it has all three, and `rows_x` holds the third; without it
+    `rows_x` is empty."""
+    if not (len(keys) == len(books) == len(summaries) == len(methods)) or (extras is not None and len(extras) != len(keys)):
         raise KbError("the keys, the books and the vectors must be of the same number")
     try:
         if len(set(keys)) != len(keys):
@@ -170,10 +172,10 @@ def _prepare(np, keys, books, summaries, methods):
         order = sorted(range(len(keys)), key=lambda i: keys[i])
     except TypeError:
         raise KbError("the keys of the themes cannot be put in an order") from None
-    kept, left_out, rows_s, rows_m = [], [], [], []
+    kept, left_out, rows_s, rows_m, rows_x = [], [], [], [], []
     for i in order:
         pair = []
-        for vector in (summaries[i], methods[i]):
+        for vector in (summaries[i], methods[i]) + ((extras[i],) if extras is not None else ()):
             if vector is None:
                 pair = None
                 break
@@ -197,9 +199,11 @@ def _prepare(np, keys, books, summaries, methods):
             kept.append(i)
             rows_s.append(pair[0])
             rows_m.append(pair[1])
-    if len({len(r) for r in rows_s} | {len(r) for r in rows_m}) > 1:
+            if extras is not None:
+                rows_x.append(pair[2])
+    if len({len(r) for r in rows_s} | {len(r) for r in rows_m} | {len(r) for r in rows_x}) > 1:
         raise KbError("the vectors are not all of one length")
-    return kept, order, left_out, rows_s, rows_m
+    return kept, order, left_out, rows_s, rows_m, rows_x
 
 
 
@@ -208,10 +212,12 @@ def _closeness_of_rows(np, A, rows):
     return np.clip(np.rint((A[rows] @ A.T) * SCALE), -SCALE, SCALE).astype(np.int64)
 
 
-def _candidates(np, S, M, book, sources, edges, floor, top, block):
+def _candidates(np, S, M, book, sources, edges, floor, top, block, X=None):
     """The pairs that the themes `sources` (indexes, in order) put forward: each puts forward its `top` closest partners in each band, of other books and, if `floor` is
-    not `None`, above it, the closest first and a tie to the lower index. Returns `(a, b, closeness, wording, band)` as arrays, a pair once, a before b."""
-    found = ([], [], [], [], [])
+    not `None`, above it, the closest first and a tie to the lower index. Returns `(a, b, closeness, wording, band)` as arrays, a pair once, a before b. With `X` (the third
+    vectors) it returns a sixth array, the closeness of the third vectors of each pair, which decides nothing."""
+    found = ([], [], [], [], [], [])
+    with_x = X is not None
     n = len(book)
     sources = np.asarray(sources, dtype=np.int64)
     for start in range(0, len(sources), block):
@@ -233,24 +239,31 @@ def _candidates(np, S, M, book, sources, edges, floor, top, block):
                 found[2].append(row_cm[idx])
                 found[3].append(cs[r][idx])
                 found[4].append(np.full(len(idx), b, dtype=np.int64))
+                if with_x:
+                    found[5].append(np.clip(np.rint((X[idx] @ X[i]) * SCALE), -SCALE, SCALE).astype(np.int64))
     if not found[0]:
         empty = np.zeros(0, dtype=np.int64)
-        return empty, empty, empty, empty, empty
+        return (empty,) * (6 if with_x else 5)
     a, b = np.concatenate(found[0]), np.concatenate(found[1])
     m, s, bd = np.concatenate(found[2]), np.concatenate(found[3]), np.concatenate(found[4])
     _, first = np.unique(a * n + b, return_index=True)      # a pair put forward from both ends is one
+    if with_x:
+        return a[first], b[first], m[first], s[first], bd[first], np.concatenate(found[5])[first]
     return a[first], b[first], m[first], s[first], bd[first]
 
 
-def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, use_floor=True):
+def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, use_floor=True, extras=None):
     """The links of the weave of "same mechanism" for the themes `keys` (each theme has a key that can be put in an order, a book, a summary vector and a method vector; a
     theme with a missing, zero or not finite vector is left out and named). Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top"}`: `links` is a list of
     `(key_a, key_b, closeness, wording, band)`, key_a before key_b, strongest first and then by the keys, the closeness of the method vectors and the wording distance (the
     closeness of the summary vectors) in billionths, `edges` the three edges of the bands and `median` the floor (both `None` when no two themes of different books are left),
-    `pairs` the number of pairs of themes of different books. With `use_floor` false the floor is not applied, for the comparison of what it removes."""
+    `pairs` the number of pairs of themes of different books. With `use_floor` false the floor is not applied, for the comparison of what it removes.
+    **`methods` is the vector that decides the closeness of a link, whatever the weave calls it** (`select_same_problem` gives the problem vectors there). With `extras` (a third
+    vector for each theme) a theme with no usable third vector is left out too, and each link is a row of six: the closeness of the third vectors of its two themes, in
+    billionths, comes last, and decides nothing (not the floor, not the order, not the slots). Without `extras` the rows are of five, as they always were."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
     np = _np()
-    kept, order, left_out, rows_s, rows_m = _prepare(np, keys, books, summaries, methods)
+    kept, order, left_out, rows_s, rows_m, rows_x = _prepare(np, keys, books, summaries, methods, extras)
     n = len(kept)
     result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top}
     if n < 2:
@@ -283,14 +296,16 @@ def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, u
     median = exact_quantiles(pair_values(M), (0.5,))[0]
     result["edges"], result["median"] = edges, median
     floor = median if use_floor else None
-    a, b, m, s, bd = _candidates(np, S, M, book, np.arange(n), edges, floor, top, block)
+    found = _candidates(np, S, M, book, np.arange(n), edges, floor, top, block, X=np.stack(rows_x) if extras is not None else None)
+    a, b, m, s, bd = found[:5]
     if not len(a):
         return result
     strongest = np.lexsort((b, a, -m))
+    third = found[5][strongest].tolist() if extras is not None else [None] * len(strongest)
     count = [[0] * BANDS for _ in range(n)]
     taken = set()
     links = []
-    for x, y, closer, wording, where in zip(a[strongest].tolist(), b[strongest].tolist(), m[strongest].tolist(), s[strongest].tolist(), bd[strongest].tolist()):
+    for x, y, closer, wording, where, carried in zip(a[strongest].tolist(), b[strongest].tolist(), m[strongest].tolist(), s[strongest].tolist(), bd[strongest].tolist(), third):
         bx, by = int(book[x]), int(book[y])
         if count[x][where] >= slots or count[y][where] >= slots or (x, where, by) in taken or (y, where, bx) in taken:
             continue
@@ -298,9 +313,16 @@ def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, u
         count[y][where] += 1
         taken.add((x, where, by))
         taken.add((y, where, bx))
-        links.append((K[x], K[y], closer, wording, where))
+        links.append((K[x], K[y], closer, wording, where) + ((carried,) if extras is not None else ()))
     result["links"] = links
     return result
+
+
+def select_same_problem(keys, books, summaries, problems, methods, slots=SLOTS, top=TOP, block=BLOCK, use_floor=True):
+    """The links of the weave of "same problem": the rule of `select` with the problem vectors of the themes as the vectors that decide the closeness (and the floor), the
+    summary vectors for the bands as before, and the closeness of the method vectors of the two themes carried on each link as a number and nothing else. Rows of six:
+    `(key_a, key_b, problem closeness, wording, band, method closeness)`. A theme missing any of the three vectors is left out and named."""
+    return select(keys, books, summaries, problems, slots=slots, top=top, block=block, use_floor=use_floor, extras=methods)
 
 
 
@@ -318,7 +340,7 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
     np = _np()
     if edges is None or median is None:
         raise KbError("the weave has no edges or median to repair with: it needs a full build")
-    kept, order, left_out, rows_s, rows_m = _prepare(np, keys, books, summaries, methods)
+    kept, order, left_out, rows_s, rows_m, _ = _prepare(np, keys, books, summaries, methods)
     removed, added = set(removed), set(added)
     K = [keys[i] for i in kept]
     index = {k: i for i, k in enumerate(K)}

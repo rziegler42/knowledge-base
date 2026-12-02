@@ -414,6 +414,50 @@ covers `build` and `read` of the first weave and not `repair`, `status` or `show
 tests pass unchanged. The reviewer could not run any program, so the counts and the breaks above are mine. A security point: none
 found; the kind is a fixed list and no input reaches a path or a query.
 
-**Left for the owner.** The commit of A (paths: this plan, `engine/kb/weave.py`, `engine/tests/test_weave.py`, with the trailer
-`Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`), and the order of B after it. A security review
-of the added kind is to be asked at Increment C, once.
+**A deviation from the plan, decided by the owner (option 1, at the owner's word after the helper refused).** The plan says each of
+A to D is one local commit in the worktree. `wb run safe-git` refuses a work tree ("the repository's .git is not a directory"), so
+no commit can be made there. The owner chose to build B to D in the worktree without a commit, to keep a copy of the files of each
+increment when it is verified and reviewed (a folder outside the repository, with the hash of each file), and to replay them in the
+main tree in Increment E: the files of A copied and committed through the helper, then those of B, C and D, one commit each with its
+trailer. The work of A, B, C and D is therefore verified and reviewed in the worktree and committed in the main tree.
+
+### Increment B (the selection of links by problem closeness; implemented in the worktree, not committed; copy kept)
+
+**What was done.** `select` takes `extras`, a third vector for each theme: a theme is usable only with all three vectors, and each link
+is a row of six whose last number is the closeness of the third vectors of its two themes, in billionths, worked out in the
+candidate loop for the pair that is kept and used for nothing (not the floor, not the order, not the slots, not the choice of
+candidates). Without `extras` every row is a five-tuple and the code of the first weave is the same code. `select_same_problem(keys,
+books, summaries, problems, methods)` gives the problem vectors as the vectors that decide the closeness and the floor, the summary
+vectors for the bands as before, and the method vectors as the carried number. `_prepare` and `_candidates` gained the argument and a
+sixth value; `repair_links` only unpacks the sixth value of `_prepare` and discards it, and still calls `_candidates` without a third
+vector. `repair_links` is widened for the new kind in Increment C, where the plan puts its repair.
+
+**Verification as run.**
+- Tests first: the 9 new tests of `SelectSameProblemTest` failed (no `select_same_problem`) before the code; after it, 10 tests
+  (one added after the review, below), all OK.
+- `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk` from the worktree root: 267 tests before B,
+  277 after, OK.
+- Deliberate breaks, each restored (the file was compared by its hash afterwards) and each caught: the method vectors deciding the
+  closeness with the problem vectors carried; the method closeness used as a filter; no floor; a pair exactly at the median linked;
+  the edges of the bands taken from the deciding vector and not the summary; the carried number taken for the wrong pair; a theme
+  with no third vector not left out (the plan's "a theme without a problem vector linked from its method vector", in the position
+  of the third vector); the rows of the first weave widened too.
+- The lines that `git diff` shows removed from `weave.py` against the base are the signatures and the unpacking that the change
+  names, and the lines of Increment A; no line of the selection rule itself is removed.
+- Not run: the rest of the engine's tests (nothing outside `weave.py` changed).
+
+**Review.** The `reviewer` agent, round 1: no blocking findings, three not blocking. (1) Memory: the sixth array and the list of
+the carried numbers add some hundreds of MB to the candidate set at about 15,000 themes, over the 5.7 GB measured for the first
+weave in Increment A; the margin to the 8 GB stop is small and the same-problem build has not been measured, so nothing here calls
+it safe: Increment E measures it, and the plan stops there if it is over. Accepted. (2) The test of a missing vector covered each
+vector singly: applied, a test of two and of three missing vectors, with two themes named once each. (3) A wording difference in the
+list of breaks: noted above. The reviewer ran nothing, so the counts and the breaks are mine. A point it could not check: whether the
+products of the third vectors for a pair put forward from both ends are bit-identical (the kept pair is the first, and a difference
+would be at most one billionth, as for the other closenesses).
+
+**Copy.** The files as B leaves them are kept for the replay, outside the repository, with their hashes kept beside them (a plan cannot hold the hash of itself).
+
+**Left for the owner.** The commit of A in the main tree at the sitting of Increment E (paths: this plan, `engine/kb/weave.py`,
+`engine/tests/test_weave.py`, with the trailer
+`Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`). A security review of the added kind is to be
+asked at Increment C, once.
