@@ -354,7 +354,11 @@ themes, the whole of `test_weave.py`, and whether the idle log accepts a changed
   stop if A shows a repair too long. That also found that the earlier version's plan to put the kind in the reason would have broken
   the spec's fixed reasons, so the new kind has its own log step name.
 
-**Round 2 (codex):** not yet asked.
+**Round 2 (codex):** not asked. The owner asked for the review by the reviewer agent and then one review by codex; both were done
+before approval, and the findings of the one round of codex are decided above.
+
+**Increment A, review by the `reviewer` agent, round 1:** no blocking findings, three not blocking, all accepted (see the Result of
+Increment A).
 
 ## Deferred work
 
@@ -365,4 +369,51 @@ themes, the whole of `test_weave.py`, and whether the idle log accepts a changed
 
 ## Result
 
-Empty until work starts.
+### Increment A (a kind of weave in the module, with the first weave unchanged; implemented in the worktree, not yet committed)
+
+**What was done.**
+1. *Measurement (step 1).* Provenance: Python 3.15.0, numpy as pinned in `engine/.venv`, repository at `f6be1c4` (the code of the base
+   commit, unchanged), 2 December 2026. A copy of the owner's file of theme vectors (15,763 themes) was put under a scratch index
+   root, and `theme-links build` of the first weave ran over it under `/usr/bin/time -l` with nothing sent to a model and the
+   owner's index untouched. Result: 121 seconds, peak memory footprint 5.7 GB (maximum resident set 3.8 GB), 15,008 themes
+   processed, 14,967 with links, 755 left out (no text), 71,528 links, 111,942,861 pairs. The plan's stop (15 minutes or 8 GB) was not
+   reached. The figure is for the first weave: the same-problem build handles three vectors for each theme, so its memory is not
+   shown by this measurement, and 5.7 GB is about 71 percent of the stop, which is not large headroom. Increment E measures the
+   second weave.
+2. *Golden test.* `FirstWeaveGoldenTest` holds the counts, links, themes and meta (without `built`, `numpy` and the `vectors_*`
+   keys) of the first weave over the fixed fixture of `WeaveCase`, recorded from the code of `f6be1c4` before any change, and it
+   passes on the changed code.
+3. *The kind.* `weave.KINDS` (a fixed list of two names), `KIND` unchanged as the default, `path_of(root, kind)`, a new
+   `previous_path_of(root, kind)`, and a `kind` argument on `read`, `build`, `status`, `repair` and `show`. `read` checks the meta
+   kind against the kind it is given. `build`, `status`, `repair` and `show` refuse the second kind with "not built by this version
+   of the engine yet" before any read or write. `select`, `repair_links`, the themes table, the link table and the format are not
+   changed.
+
+**What A gives, plainly.** The name, the file names and the refusals. The code that writes a file (`_publish`, `_existing`,
+`_refuse_the_last_generation`) and the meta that `build`, `repair` and `show` write still use the first kind's names; the kind is
+threaded through them, with the themes table and the vectors a build collects, in Increments B and C, where the plan places them. The
+Outcome of A in the plan lists some of that (which vectors a build collects, the themes-table columns and hashes, which vector
+decides the closeness); those parts are done in B and C and A's evidence does not claim them.
+
+**Verification as run.**
+- Before the change: `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_walk` from the worktree root:
+  259 tests, OK.
+- Tests first: the 7 new tests of `WeaveKindTest` failed (errors for the missing names) before the code; the golden test passed on
+  the unchanged code.
+- After the change, the same command: 267 tests, OK (the 259 and the 8 new ones).
+- Deliberate breaks, each restored (the file was compared byte for byte by its hash afterwards) and each caught by the new tests:
+  the default kind changed; both kinds sharing one file; both kinds sharing the file for the generation before; the meta kind not
+  checked; `read` ignoring the kind it is given; the kind taken without the list; `read` giving a row of another length; the second
+  kind built as if it were the first.
+- Not run: the rest of the engine's tests, because nothing outside `weave.py` changed and `crawlidle` and `__main__` call the module
+  with no kind (Increment D runs the tests of the crawl).
+
+**Review.** The `reviewer` agent, round 1 of the cap: no blocking findings. Three not blocking, all accepted: (1) A does less than
+its Outcome says, recorded above; (2) the measurement's provenance, recorded above with the note on headroom; (3) the golden test
+covers `build` and `read` of the first weave and not `repair`, `status` or `show` output, which gained only the guard and whose own
+tests pass unchanged. The reviewer could not run any program, so the counts and the breaks above are mine. A security point: none
+found; the kind is a fixed list and no input reaches a path or a query.
+
+**Left for the owner.** The commit of A (paths: this plan, `engine/kb/weave.py`, `engine/tests/test_weave.py`, with the trailer
+`Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`), and the order of B after it. A security review
+of the added kind is to be asked at Increment C, once.

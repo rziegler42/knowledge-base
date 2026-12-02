@@ -1950,5 +1950,120 @@ class ThemeLinksRepairCommandTest(StatusCase):
                     self.assertEqual(self.kb("theme-links", command, option, "x")[0], 2)
 
 
+# --- the kinds of weave (plan 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs, increment A)
+
+def without_the_time_and_the_version(meta):
+    """The meta of a weave file without the two values that differ from one run to the next: when it was built and the version of numpy."""
+    return {k: v for k, v in meta.items() if k not in ("built", "numpy")}
+
+
+@needs_numpy
+class FirstWeaveGoldenTest(WeaveCase):
+    """What the weave of "same mechanism" gives over the fixed themes of `WeaveCase`, as it gave it before the kinds were added. It must not change when a kind is passed down."""
+
+    # recorded from the code at commit f6be1c4, before any change of this plan
+    GOLDEN = {
+        "counts": {"edges": [607090717.75, 902859006.0, 939692622.75], "generation": 1, "left_out": 0, "left_out_reasons": {"no_text": 0, "no_usable_vector": 0},
+                   "links": 5, "links_at_or_under_the_floor": 5, "links_without_floor": 10, "median": 886166592.0, "no_link_in_farthest_band": 6, "pairs": 12,
+                   "replaced": False, "themes_in_vectors_file": 6, "themes_processed": 6, "themes_with_links": 6, "themes_with_no_link": 0},
+        "links": [("A0", "C0", 996194698, 939692617, 2), ("B0", "C1", 939692631, 642787619, 1), ("A1", "B0", 939692620, 866025395, 1),
+                  ("B1", "C1", 939692617, 939692620, 2), ("B0", "C0", 906307784, 984807752, 3)],
+        "meta": {"bands": 4, "edges": [607090717.75, 902859006.0, 939692622.75], "format": 1, "generation": 1, "kind": "same-mechanism", "median": 886166592.0,
+                 "pairs": 12, "slots": 3, "top": 300},
+        "themes": [("A0", 1, 1), ("A1", 1, 1), ("B0", 1, 3), ("B1", 1, 1), ("C0", 1, 2), ("C1", 1, 2)],
+    }
+
+    def snapshot(self):
+        counts = self.build_weave()
+        made = weave.read(self.weave_path())
+        keyed = self.keyed()
+        names = {key: name for name, key in keyed.items()}
+        links = [(names[a], names[b], c, w, band) for a, b, c, w, band in made["links"]]
+        themes = [(names[t["key"]], t["theme_generation"], t["links"]) for t in made["themes"]]
+        meta = {k: v for k, v in without_the_time_and_the_version(made["meta"]).items() if not k.startswith("vectors_")}
+        return {"counts": counts, "links": links, "themes": themes, "meta": meta}
+
+    def test_the_first_weave_is_as_it_was(self):
+        self.assertEqual(self.snapshot(), self.GOLDEN)
+
+
+@needs_numpy
+class WeaveKindTest(WeaveCase):
+    OTHER = "same-problem"
+
+    def as_other_kind(self, source, name):
+        """A copy of the weave file at `source` whose meta says it is a weave of the other kind, next to it under `name`."""
+        target = os.path.join(os.path.dirname(source), name)
+        shutil.copyfile(source, target)
+        os.chmod(target, 0o600)
+        with contextlib.closing(sqlite3.connect(target)) as conn:
+            conn.execute("UPDATE meta SET value = ? WHERE key = 'kind'", (self.OTHER,))
+            conn.commit()
+        return target
+
+    def test_the_kinds_are_a_fixed_list_and_the_first_is_the_default(self):
+        self.assertEqual(weave.KINDS, ("same-mechanism", "same-problem"))
+        self.assertEqual(weave.KIND, "same-mechanism")
+
+    def test_the_names_that_other_code_reads_keep_their_meaning(self):
+        self.assertEqual((weave.INDEX_FILE, weave.PREVIOUS_FILE), ("weave-same-mechanism.sqlite", "weave-same-mechanism.previous.sqlite"))
+        self.assertIn("theme-links build", weave.COMMAND)
+        self.assertEqual((len(weave.BAND_NAMES), weave.SCALE), (4, 10 ** 9))
+        self.build_weave()
+        made = weave.read(self.weave_path())
+        self.assertTrue(made["links"])
+        self.assertTrue(all(len(link) == 5 for link in made["links"]))
+
+    def test_each_kind_has_a_file_and_a_file_for_the_generation_before_of_its_own(self):
+        root = self.index_root()
+        self.assertEqual(weave.path_of(root), weave.path_of(root, weave.KIND))
+        self.assertEqual(weave.path_of(root), os.path.join(root, weave.INDEX_FILE))
+        self.assertEqual(weave.previous_path_of(root), os.path.join(root, weave.PREVIOUS_FILE))
+        self.assertEqual(os.path.basename(weave.path_of(root, self.OTHER)), "weave-same-problem.sqlite")
+        self.assertEqual(os.path.basename(weave.previous_path_of(root, self.OTHER)), "weave-same-problem.previous.sqlite")
+        files = {weave.path_of(root, k) for k in weave.KINDS} | {weave.previous_path_of(root, k) for k in weave.KINDS}
+        self.assertEqual(len(files), 4)
+
+    def test_a_kind_that_is_not_on_the_list_is_refused_everywhere(self):
+        for bad in ("same-thing", "", None, "same-mechanism ", "../x", 3):
+            with self.subTest(kind=bad):
+                for call in (lambda: weave.path_of(self.index_root(), bad), lambda: weave.previous_path_of(self.index_root(), bad),
+                             lambda: weave.read(self.weave_path(), kind=bad), lambda: weave.build(self.index_root(), self.mcfg, kind=bad),
+                             lambda: weave.status(self.index_root(), self.mcfg, None, kind=bad), lambda: weave.repair(self.index_root(), self.mcfg, None, kind=bad),
+                             lambda: weave.show(self.index_root(), self.mcfg, "x", "y", kind=bad)):
+                    with self.assertRaises(KbError) as caught:
+                        call()
+                    self.assertIn("kind", str(caught.exception))
+
+    def test_a_file_of_one_kind_is_refused_when_it_is_read_as_the_other(self):
+        self.build_weave()
+        mine = self.weave_path()
+        self.assertEqual(weave.read(mine)["meta"]["kind"], "same-mechanism")
+        with self.assertRaises(KbError):
+            weave.read(mine, kind=self.OTHER)
+        theirs = self.as_other_kind(mine, "other.sqlite")
+        self.assertEqual(weave.read(theirs, kind=self.OTHER)["meta"]["kind"], self.OTHER)
+        with self.assertRaises(KbError):
+            weave.read(theirs)
+        with self.assertRaises(KbError):
+            weave.read(theirs, kind="same-mechanism")
+
+    def test_the_second_kind_is_not_built_by_this_version_and_nothing_is_written(self):
+        before = sorted(os.listdir(self.index_root()))
+        for call in (lambda: weave.build(self.index_root(), self.mcfg, kind=self.OTHER), lambda: weave.status(self.index_root(), self.mcfg, None, kind=self.OTHER),
+                     lambda: weave.repair(self.index_root(), self.mcfg, None, kind=self.OTHER), lambda: weave.show(self.index_root(), self.mcfg, "x", "y", kind=self.OTHER)):
+            with self.assertRaises(KbError) as caught:
+                call()
+            self.assertIn("not built", str(caught.exception))
+        self.assertEqual(sorted(os.listdir(self.index_root())), before)
+        self.assertFalse(os.path.lexists(weave.path_of(self.index_root(), self.OTHER)))
+
+    def test_a_build_of_the_first_kind_does_not_touch_the_file_of_the_second(self):
+        self.build_weave()
+        self.build_weave()
+        self.assertFalse(os.path.lexists(weave.path_of(self.index_root(), self.OTHER)))
+        self.assertFalse(os.path.lexists(weave.previous_path_of(self.index_root(), self.OTHER)))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,7 +43,10 @@ PREVIOUS_FILE = "weave-same-mechanism.previous.sqlite"   # the generation before
 LOCK_FILE = "weave.lock"
 BUILD_PREFIX = ".weave-build-"       # the folders in which a build is made; a killed build leaves one, and the next removes it
 FORMAT = 1
-KIND = "same-mechanism"
+KIND = "same-mechanism"          # the kind that every caller gets when it names none
+KINDS = ("same-mechanism", "same-problem")   # the kinds of weave, a fixed list: the name of a kind never comes from outside it
+_FILES = {"same-mechanism": (INDEX_FILE, PREVIOUS_FILE),
+          "same-problem": ("weave-same-problem.sqlite", "weave-same-problem.previous.sqlite")}
 COMMAND = "python3 -m kb theme-links build"
 BANDS = 4
 SLOTS = 3
@@ -408,8 +411,26 @@ _COUNT = re.compile(r"[0-9]{1,15}")   # the number of pairs of themes of differe
 _NUMPY_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]{0,31}")
 
 
-def path_of(index_root):
-    return os.path.join(index_root, INDEX_FILE)
+def _kind(kind):
+    """`kind` if it is one of `KINDS`, and a refusal otherwise: a name is taken only from the list, never from the caller."""
+    if type(kind) is not str or kind not in KINDS:
+        raise KbError("the kind of weave is one of: " + ", ".join(KINDS))
+    return kind
+
+
+def _built_here(kind):
+    """The weave of `kind` is made by this version of the engine, or a refusal that says it is not (the second kind is built by a later increment of the plan)."""
+    if _kind(kind) != KIND:
+        raise KbError(f"the weave of {kind} is not built by this version of the engine yet")
+
+
+def path_of(index_root, kind=KIND):
+    return os.path.join(index_root, _FILES[_kind(kind)][0])
+
+
+def previous_path_of(index_root, kind=KIND):
+    """The file that keeps the generation before the weave of `kind`."""
+    return os.path.join(index_root, _FILES[_kind(kind)][1])
 
 
 def _bad(what):
@@ -521,7 +542,7 @@ def _json_numbers(text, how_many):
     return value
 
 
-def _read_meta(conn):
+def _read_meta(conn, kind=KIND):
     try:
         rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
     except sqlite3.Error as e:
@@ -529,7 +550,7 @@ def _read_meta(conn):
     if set(rows) != set(_META_KEYS) or not all(isinstance(v, str) for v in rows.values()):
         raise _bad("does not say what it was made from")
     hexset = themevectors._HEX
-    if (rows["format"] != str(FORMAT) or rows["kind"] != KIND or not re.fullmatch(r"[1-9][0-9]{0,11}", rows["generation"])
+    if (rows["format"] != str(FORMAT) or rows["kind"] != kind or not re.fullmatch(r"[1-9][0-9]{0,11}", rows["generation"])
             or not models._valid_model(rows["vectors_model"]) or not models._valid_model(rows["vectors_configured"])
             or not themevectors._DIMENSION.fullmatch(rows["vectors_dimension"]) or not 1 <= int(rows["vectors_dimension"]) <= models.MAX_DIMENSION
             or not themevectors._BUILT.fullmatch(rows["vectors_built"]) or not themevectors._BUILT.fullmatch(rows["built"])
@@ -540,7 +561,7 @@ def _read_meta(conn):
     edges, median = _json_numbers(rows["edges"], 3), _json_numbers(rows["median"], 1)
     if (edges is None) != (median is None):
         raise _bad("holds edges without a median or a median without edges")
-    return {"format": FORMAT, "kind": KIND, "generation": int(rows["generation"]), "vectors_model": rows["vectors_model"],
+    return {"format": FORMAT, "kind": kind, "generation": int(rows["generation"]), "vectors_model": rows["vectors_model"],
             "vectors_configured": rows["vectors_configured"], "vectors_dimension": int(rows["vectors_dimension"]), "vectors_built": rows["vectors_built"],
             "vectors_document_prefix_sha256": rows["vectors_document_prefix_sha256"], "edges": edges, "median": median, "pairs": int(rows["pairs"]),
             "slots": int(rows["slots"]), "top": int(rows["top"]), "bands": BANDS, "built": rows["built"], "numpy": rows["numpy"]}
@@ -596,12 +617,13 @@ def check_rows(meta, themes, links):
             raise _bad("holds a theme whose number of links is not the number it has")
 
 
-def read(path):
-    """The file of the weave at `path`, every row checked as the build writes it. Returns `{"meta", "themes", "links"}`: `themes` as `[{"key": (book, version, theme),
+def read(path, kind=KIND):
+    """The file of the weave of `kind` at `path`, every row checked as the build writes it. Returns `{"meta", "themes", "links"}`: `themes` as `[{"key": (book, version, theme),
     "theme_generation", "method_sha256", "summary_sha256", "links"}]` by key, `links` as `[(key_a, key_b, closeness, wording, band)]`, strongest first. A file that is
-    missing, is a link, or is not what a build writes is a refusal that names the command to run."""
+    missing, is a link, is not what a build writes, or is a weave of another kind is a refusal that names the command to run."""
+    _kind(kind)
     with closing(_connect(path, readonly=True)) as conn:
-        meta = _read_meta(conn)
+        meta = _read_meta(conn, kind)
         try:
             theme_rows = conn.execute("SELECT book_id, version_id, theme_id, theme_generation, method_sha256, summary_sha256, links FROM themes "
                                       "ORDER BY book_id, version_id, theme_id").fetchall()
@@ -761,13 +783,14 @@ def _publish(index_root, meta, theme_rows, link_rows, expect_generation=None):
     return old_generation + 1, replaced
 
 
-def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK):
+def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
     """Build the weave of "same mechanism" from the file of the theme vectors and put it in place of the old one, keeping the generation before. Reads the file of the
     vectors read-only and nothing else, sends nothing to any model, and refuses (before it writes anything) a file for another model, dimension or document prefix than
     the config sets, or one that is missing or not the engine's (it needs the model work of the config to be on, to find the embedding entry, though nothing is sent). Returns the counts: the themes of the vectors file (`themes_in_vectors_file`), those the build processed
     (`themes_processed`, of which `themes_with_links` and `themes_with_no_link`), those left out (`left_out` and its `left_out_reasons`), the `links`, the `links_without_floor`
     (what the slot rule makes without the floor, from a second selection) of which `links_at_or_under_the_floor` are no closer than the median, the processed themes with no link in the farthest band (`no_link_in_farthest_band`), the `edges`, the `median` and the number of
     `pairs`, the `generation` and whether a file that was not a weave was `replaced`."""
+    _built_here(kind)
     np = _np()
     _refuse_the_last_generation(_existing(path_of(index_root), os.path.join(index_root, PREVIOUS_FILE))[0], path_of(index_root))
     with _vectors_file(index_root, cfg) as (conn, entry, vmeta, by_theme):
@@ -887,21 +910,23 @@ def _inspect(index_root, cfg, store, now, np=None):
             "left_out": left_out, "status": status}
 
 
-def status(index_root, cfg, store, now=None):
+def status(index_root, cfg, store, now=None, kind=KIND):
     """What is waiting to be linked, and whether a repair is due or a full build is needed. Reads the file of the vectors, the weave and (for the age of a book, which it
     asks of `store`: `read_book` only) the library, all read-only; sends nothing to any model and needs no numpy. A theme the weave processed that ended with no link is counted
     apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable summary or method vector is counted apart too (`left_out`) and never waits.
     The themes that wait are the new ones and those whose generation or text changed (a changed book is removed and added again); the themes that are gone are counted and
     alone make nothing due. A repair is due when the waiting themes are 5 percent or more of the themes of the weave, or the oldest waiting book was added 30 days ago or more;
     a full build is needed instead when more than 5 percent of the themes of the weave changed or are gone, or the vectors are of another model, dimension or prefix."""
+    _built_here(kind)
     return _inspect(index_root, cfg, store, now)["status"]
 
 
-def repair(index_root, cfg, store, now=None, force=False):
+def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
     """Add the themes that wait to the weave in place (`repair_links`: new themes and changed ones are linked, the links of changed and gone themes are dropped, the band edges
     and the median and the slots are the weave's own) and put the result in place as the next generation, keeping the generation before as it was. The new file is written and
     renamed and the old one is never written in place. Refused, with nothing written: when a full build is needed (even if `force`), when nothing is waiting and nothing is
     gone, when no repair is due unless `force`, and when the weave in place changed while the repair was worked out. Needs numpy. Returns the counts."""
+    _built_here(kind)
     np = _np()
     info = _inspect(index_root, cfg, store, now, np=np)
     state = info["status"]
@@ -978,13 +1003,14 @@ def _has_usable_vectors(conn, row, dimension):
     return have == {"summary", "method"}
 
 
-def show(index_root, cfg, book_id, theme_id, version_id=None):
+def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
     """The links of one theme in the weave, by band, each with the other theme as the search shows a theme and what the link is (its kind, the method closeness, the wording
     closeness and the texts that were matched). Reads the file of the theme vectors and the weave read-only, sends nothing to any model and needs no numpy. A theme that is not
     in the weave, or not in the file of vectors, is a refusal that says which: no such theme (the ids are those `theme-search` prints), one that came after the weave (not yet
     linked: build again), one the build left out because it has no usable summary or method vector (a build cannot help: the vectors must be made), or one that is no longer in
     the file of vectors. A weave made from an older build of the vectors is shown, with a `warning` first in what is printed and `weave.current` false. The numbers of the weave
     are not worked out again from the vectors here. The theme is named by its book and its id (and its version if the file holds more than one)."""
+    _built_here(kind)
     if (not isinstance(book_id, str) or not ids._ID.fullmatch(book_id) or not isinstance(theme_id, str) or not themevectors._THEME_ID.fullmatch(theme_id)
             or (version_id is not None and (not isinstance(version_id, str) or not themevectors._VERSION.fullmatch(version_id)))):
         raise KbError("a theme is named by the id of its book and its own id (and its version, if the book has more than one): these are not ids")
