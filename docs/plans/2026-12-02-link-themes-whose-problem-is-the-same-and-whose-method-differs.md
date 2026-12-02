@@ -509,6 +509,76 @@ network, a model, a subprocess or a path. A review runs only if the owner asks.
 **Copy.** The files as C leaves them are kept for the replay (`engine/kb/weave.py`, `engine/kb/__main__.py`,
 `engine/tests/test_weave.py`, this plan), with their hashes beside them.
 
+### Increment D (the idle window repairs both weaves; implemented in the worktree, not committed; copy kept)
+
+**What was measured, and why now.** The spec says the repair of the weave "takes seconds (a full build took 5.2 seconds)", and the
+plan says D stops and reports if a repair is too long for the idle window. A measured only a full build of the first weave. So the
+repair and the status were timed at the real size of the library before any code of D was written. Provenance: Python 3.15.0, numpy
+as pinned in `engine/.venv`, the code of the worktree after Increment C (base `f6be1c4`), 2 December 2026, on a scratch copy of the
+owner's file of theme vectors (15,763 themes), under `/usr/bin/time -l`, nothing sent to any model, the owner's index untouched, the
+machine otherwise quiet. For a repair, 21 themes (one in 750) were taken out of the copy, both weaves were built over it, the themes
+were put back, and `repair --now` was run for each kind.
+
+| step | time | peak memory footprint |
+|---|---|---|
+| build, first kind (Increment A) | 121 s | 5.7 GB |
+| build, second kind | 143 s | 7.1 GB (4.5 GB resident) |
+| `status`, first kind | 7.3 s | 0.33 GB |
+| `repair`, first kind, 21 new themes | 31 s | 2.2 GB |
+| `repair`, second kind, 21 new themes | 32 s | 2.9 GB |
+
+**What this means for D.** (1) A repair takes about 31 to 32 seconds, not seconds; the idle window enters the weave step with at
+least `WEAVE_RESERVE_S` = 30 seconds left, and a repair that has begun is not cut, so a repair that starts with 30 seconds left runs a
+little past its deadline, and the status that comes first costs another 7 seconds. (2) With two kinds, a window now pays two statuses
+(about 14 seconds in all) each time, and two repairs only when both are due, which is rare (a repair is due at 5 percent of the
+themes waiting, or 30 days). (3) The full build of the second kind is 7.1 GB at its peak against the plan's stop of 8 GB: under it,
+with a margin of about 11 percent, and a build is a command of the owner and never runs in a window. D was stopped here and the
+owner was asked how to set the reserve; **the owner chose the recommended option ("go with first option"): `WEAVE_RESERVE_S` from 30
+to 45 seconds, with an entry test for each kind**, and the build of the second kind at 7.1 GB was accepted as under the stop.
+
+**What was done.**
+- `crawlidle.py`: `WEAVE_RESERVE_S` is 45 (it is also what the batches of the vectors of the cards and of the themes leave for the
+  weave, so they have 15 seconds less, once in a window and not for each kind); `_weave` goes through `weaving.KINDS` in turn and
+  calls `_weave_kind` for each, which makes the entry test with the time left at that moment, then the same steps as before
+  (numpy, status, full build, due, repair), each logged under its kind's step (`WEAVE_STEPS`: `weave` and `weave-same-problem`) with the same
+  outcomes and fixed reasons. A refusal, a skip or a shortage of time for one kind does not stop the other. A stop file made while an
+  earlier kind was repaired keeps the next from being looked at and the window ends as `stopped` (added after the review, below).
+- `crawllog.py` and `crawlstatus.py`: the step `weave-same-problem` is one of the steps, and the repairs of both kinds are counted
+  together in the idle counts that `crawl-status` and `crawl-report` print. These two files are beyond the "affected areas" that D
+  lists, which name `crawlidle.py`; step 2 of D says the places that check or count the step names are found and kept right, and
+  the log refuses a step that its list does not hold, so the new step could not be written without them.
+- `docs/specs/population.md`: the list of log steps, the paragraph on the repair of the weave (45 seconds for each kind, the
+  measured times, the old figure marked as no longer true), the log paragraph (a step for each kind), and item 20 of the acceptance list
+  (each kind in turn, the stop). Nothing that is marked agreed was changed in meaning.
+- The name `weave-same-problem` has hyphens where the other steps have underscores; the plan names it so, and it is kept. A rename is a
+  small change if the owner prefers `weave_same_problem`.
+
+**Verification as run.**
+- Tests first: the 10 new idle tests failed before the code (the 84 old ones passed). The step of the stop file, added after the
+  review, failed first too.
+- `engine/.venv/bin/python -m unittest engine.tests.test_crawlidle test_crawllog test_crawlstatus test_crawlreport test_weave
+  test_walk` from the worktree root: 941 tests, OK. Every crawl test file (`discover -p 'test_crawl*.py'`): 2,132 tests, OK, and again
+  after the stop fix: 2,133 tests, OK.
+- Deliberate breaks, each restored byte for byte: 11 caught in the first run (the second kind never run; logged under the first's
+  step; the reserve back at 30; the entry test only for the first kind; status or repair called without the kind; the window not
+  saying a kind was short of time; a refused repair not contained; the second kind silent when short of time; the log not taking the
+  new step; the status not counting the second kind's repairs), and 2 more for the stop check (the check removed; a stopped weave part taken
+  for a normal end), all caught. A first run had one break not caught (a refusal of the first kind stopping the second, written as
+  a break on "limited"), which showed that no test asserted the second kind's own "too little time" line: the assertion was added
+  and the break replaced by sharper ones.
+- Changes to tests outside the idle window that the new step made necessary: the list of steps in `test_crawllog`, a regex in
+  `test_crawlstatus` that now allows a hyphen in a step name, two counts of lines in `test_crawlreport`, and one added line in its
+  fixture, a skipped `weave-same-problem` line.
+- Not run: any run of the loop on the real library (Increment E measures the repair at size again, on a copy, and the crawl is
+  run again only after the owner approves it).
+
+**Review.** The `reviewer` agent, round 1: no blocking findings, three not blocking. (1) The stop file was not looked at between the
+two kinds: applied (above). (2) The Result of D did not yet record the owner's choice of 45 or the work: this section. (3) A window
+with at least 45 seconds now pays two statuses (about 15 seconds); this is the plan's own consequence (2) above and is accepted.
+The reviewer ran nothing, so the counts and the breaks are mine. It also noted that D edits `engine/kb`, which the crawl approval
+hashes, so any later edit voids the approval again: the bundle is made after D, and the summary text of the approval
+(`crawlapprove.py`) is unchanged.
+
 **Left for the owner.** The commit of A in the main tree at the sitting of Increment E (paths: this plan, `engine/kb/weave.py`,
 `engine/tests/test_weave.py`, with the trailer
 `Plan: 2026-12-02-link-themes-whose-problem-is-the-same-and-whose-method-differs#A`). A security review of the added kind is to be

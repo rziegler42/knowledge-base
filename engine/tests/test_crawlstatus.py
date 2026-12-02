@@ -399,7 +399,7 @@ class ParseLineTest(unittest.TestCase):
         text = SPEC.read_text(encoding="utf-8")
         steps = re.search(r"\*\*Steps:\*\* (.*?)\.\s", text).group(1)
         outcomes = re.search(r"\*\*Outcomes:\*\* (.*?)\.\s", text).group(1)
-        spec_steps = tuple(re.findall(r"`([a-z_]+)`", steps))
+        spec_steps = tuple(re.findall(r"`([a-z_-]+)`", steps))       # the step of the weave of same problem has hyphens in its name
         spec_outcomes = tuple(re.findall(r"`([a-z_]+)`", outcomes))
         self.assertEqual(cs.STEPS, spec_steps)
         self.assertEqual(cs.OUTCOMES, spec_outcomes)
@@ -1410,6 +1410,16 @@ class IdleWindowTest(StateBase):
                      dict(ts="2026-11-16T05:05:00Z", run="r1", step="weave", outcome="failed", reason="the repair was refused"))
         got = cs.idle_counts(self.tmp, self.DAY, "UTC")
         self.assertEqual((got["vectors_failed"], got["vector_texts"], got["weave_failed"], got["weave_repairs"]), (1, 0, 1, 0))
+
+    def test_the_repairs_of_the_weave_of_both_kinds_are_counted_together_and_a_skipped_one_is_not_a_repair(self):
+        self.put_log("2026-11-16", dict(ts="2026-11-16T05:05:00Z", run="r1", step="weave", outcome="ok", n=22, seconds=6),
+                     dict(ts="2026-11-16T05:05:07Z", run="r1", step="weave-same-problem", outcome="ok", n=5, seconds=7),
+                     dict(ts="2026-11-16T06:05:00Z", run="r2", step="weave-same-problem", outcome="skipped", reason="not due", n=9),
+                     dict(ts="2026-11-16T07:05:00Z", run="r3", step="weave", outcome="failed", reason="the repair was refused"),
+                     dict(ts="2026-11-16T07:05:01Z", run="r3", step="weave-same-problem", outcome="failed", reason="the repair was refused"))
+        got = cs.idle_counts(self.tmp, self.DAY, "UTC")
+        self.assertEqual((got["weave_repairs"], got["weave_themes_added"], got["weave_failed"]), (2, 27, 2))
+        self.assertEqual(got["bad"], {})
 
     def test_the_texts_embedded_for_cards_and_the_failed_steps_of_the_cards_are_counted_apart_from_those_of_the_themes(self):
         self.put_log("2026-11-16", dict(ts="2026-11-16T05:05:00Z", run="r1", step="card_vectors", outcome="ok", n=30, seconds=12),

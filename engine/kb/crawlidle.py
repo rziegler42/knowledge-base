@@ -49,7 +49,8 @@ SECONDS_A_TEXT, SECONDS_A_CALL, BUILD_OVERHEAD_S = 0.35, 5.0, 5.0   # measured o
 MARGIN = 0.75                                 # the part of the time left that an estimate may use
 MIN_BATCH = 20                                # fewer texts than this are not begun, when the time left is what limits the batch and more are waiting
 LOCK_LOOK_S, LOCK_WRITE_S = 0.0, 5.0              # seconds to wait for the lock of the vector file: none to look at it, a few at the write (the catalog's wait is two minutes, in which no stop is looked at)
-WEAVE_RESERVE_S = 30                          # the seconds kept for the repair of the weave, which takes a few (a full build took 5.2), and the least left for it
+WEAVE_RESERVE_S = 45                          # the seconds kept for the repair of the weave of a kind, and the least left for it: a status takes about 7 and a repair about 32 at the size of the library (measured on 2026-12-02 at 15,763 themes, 21 themes waiting), and a repair that has begun is not cut
+WEAVE_STEPS = {"same-mechanism": "weave", "same-problem": "weave-same-problem"}   # the step of the log that each kind of weave is logged under
 OFF, NOTHING, STOPPED, DEADLINE, DISK, LOCKED, SETTINGS, FAILED = "off", "nothing to do", "stopped", "deadline", "disk", "locked", "settings", "failed"
 LOCK_REFUSED = "another run holds the lock of the queue"       # what `cardstate.lock` says to a second holder
 _OUTCOME = {DEADLINE: "ok", NOTHING: "skipped", STOPPED: "skipped", DISK: "skipped", LOCKED: "skipped", SETTINGS: "skipped", OFF: "skipped", FAILED: "failed"}
@@ -269,7 +270,11 @@ def make_step(open_store=None, statvfs=None, probe=None, launcher=None, root=Non
                 return
 
             # ---- 4. the weave, when a repair is due
-            if _weave(ctx, library, end, say, weaving) == "limited":
+            woven = _weave(ctx, library, end, say, weaving)
+            if woven == "stopped":
+                reason = STOPPED
+                return
+            if woven == "limited":
                 ran_out = True
             reason = DEADLINE if ran_out else NOTHING
         except crawlrun.BreakerTripped:
@@ -380,34 +385,48 @@ def _vectors(ctx, library, stop, why, end, say, probe, launcher, root):
 
 
 def _weave(ctx, library, end, say, weaving):
-    """The `weave` part of the window: the repair of the weave, only when it is due, never a full build, and only with the least time left. Returns `"limited"` when too little
-    time was left, otherwise None."""
+    """The `weave` part of the window: the repair of the weave of each kind in turn (`weaving.KINDS`, the first kind first), for each only when it is due, never a full build,
+    and only with the least time left **at the moment that kind is looked at**, so that a repair of the first kind that takes the time leaves the second for the next window.
+    A kind is logged under its own step (`WEAVE_STEPS`), with the same outcomes and the same fixed reasons; a refusal or a skip of one kind does not stop the other, but a stop
+    file made while an earlier kind was repaired keeps the next from being looked at (a repair makes no call of a model, but it is work, and the stop file ends the window).
+    Returns `"limited"` when too little time was left for any kind, `"stopped"` when a stop file ended it, otherwise None."""
+    limited = False
+    for number, kind in enumerate(weaving.KINDS):
+        if number and crawlguard.stop_requested(ctx.index_root):
+            return "stopped"
+        if _weave_kind(ctx, library, end, say, weaving, kind) == "limited":
+            limited = True
+    return "limited" if limited else None
+
+
+def _weave_kind(ctx, library, end, say, weaving, kind):
+    step_name = WEAVE_STEPS[kind]
     since = ctx.clock()
     if (end - ctx.clock()).total_seconds() < WEAVE_RESERVE_S:
-        say("weave", "skipped", "too little time")
+        say(step_name, "skipped", "too little time")
         return "limited"
     try:
         weaving._np()
     except KbError:
-        say("weave", "skipped", "numpy is not installed")
+        say(step_name, "skipped", "numpy is not installed")
         return None
     try:
-        state = weaving.status(ctx.index_root, ctx.cfg, library)
+        state = weaving.status(ctx.index_root, ctx.cfg, library, kind=kind)
     except KbError:
-        say("weave", "skipped", "no weave", since=since)
+        say(step_name, "skipped", "no weave", since=since)
         return None
     if state["full_build_needed"]:
-        say("weave", "skipped", "a full build is needed", since=since)
+        say(step_name, "skipped", "a full build is needed", since=since)
         return None
     if not state["repair_due"]:
-        say("weave", "skipped", "not due", n=state["waiting"]["total"], since=since)
+        say(step_name, "skipped", "not due", n=state["waiting"]["total"], since=since)
         return None
     try:
-        done = weaving.repair(ctx.index_root, ctx.cfg, library)
+        done = weaving.repair(ctx.index_root, ctx.cfg, library, kind=kind)
     except KbError:
-        say("weave", "failed", "the repair was refused", since=since)
+        say(step_name, "failed", "the repair was refused", since=since)
         return None
-    say("weave", "ok", n=done.get("themes_added"), since=since)
+    say(step_name, "ok", n=done.get("themes_added"), since=since)
     return None
 
 
