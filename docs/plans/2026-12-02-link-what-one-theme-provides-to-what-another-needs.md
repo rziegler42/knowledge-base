@@ -847,3 +847,8 @@ commits, so the 998 tests run on the main tree then still stand.
   follow-ups.
 
 **Unpushed.** The commits of A to D (`2604a5e` to `ae093fd`) and the earlier `c69b052` are local, and are pushed only on the owner's word.
+
+**After the plan's commit (2026-12-02).**
+- Pushed on the owner's word: `main` to `origin`, `d07ab55..682469d`, 7 commits, after a push check with no finding.
+- The owner's word on the first point left above: "leave the third weave's repait on the idle window for now". The repair stays in
+  the idle window as built. The follow-ups remain open.
