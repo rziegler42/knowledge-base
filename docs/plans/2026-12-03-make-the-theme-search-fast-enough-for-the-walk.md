@@ -249,7 +249,7 @@ The changes after Codex's round 3 are the reviewer agent's round 3 points above.
 
 ## Result
 
-**Increment A: done, not committed. It waits for the owner's word.**
+**Increment A: done, committed as `e3df960` on the owner's word; the owner approved the crawl again after it.**
 
 What it does: with numpy, the search reads the vectors through `iter_vectors` in a bytes mode and scores them a block at a time (`BLOCK_BYTES`, 256 KiB). It checks each row on its raw numbers, then rescores exactly the themes at or above the page's cut less 2·`NEAR`. Without numpy, the search runs the plain loop.
 
@@ -292,3 +292,46 @@ What it does: with numpy, the search reads the vectors through `iter_vectors` in
 - F7: each theme now holds a small dict for each query. It is larger than before, and Increment B multiplies it by the number of questions.
 - F8: the memory test has no damaged rows, so it never reaches the extra block copy that a damaged row adds.
 - F9: the thin timing margin.
+
+**Increment B: done, not committed. It waits for the owner's word.**
+
+What it does: `themevectors.search_open` searches several queries over a connection the caller holds open, using the theme rows read on that connection. Everything is checked before the first query is sent. Each query is then sent alone and in order, none after a refused reply, and all are scored in one pass. `search` is `search_open` with one query. With no stand-in, `theme_walk` keeps its connection open and calls `search_open` with its own rows, after every check of its own. The stand-in path is unchanged. The documents now say which commands use numpy, that the walk makes one pass with or without it, and the measured times.
+
+**Tests**, run at `e3df960` with numpy 2.5.4:
+
+| Python | Command | Result |
+|---|---|---|
+| `engine/.venv/bin/python` (3.15.0) | `-B -m unittest engine.tests.test_themevectors engine.tests.test_walk` | 319 tests, OK |
+| `/opt/homebrew/bin/python3` (no numpy) | the same | 319 tests, OK, 88 skipped |
+
+One existing test now stands in `search_open` instead of `search`, since the walk no longer calls `search`; its check that the launcher reaches the search is unchanged.
+
+**Deliberate breaks**, each run on both modules; all five were caught:
+
+| Break | Failures |
+|---|---|
+| Pages swapped between queries | 14 |
+| The walk passing rows of another connection | 3 |
+| The row checks moved after the queries are sent | 9 |
+| The questions checked only as they are sent | 2 |
+| The model checked only at the last query | 8 |
+
+**Timing on the library.** The model call was stubbed with stored vectors, so nothing was sent. Five-question walks, with numpy:
+
+| Kind | New code | `e3df960`, one search per question |
+|---|---|---|
+| Same mechanism | 9.6 s | 47.0 s |
+| Same problem | 10.1 s | 46.3 s |
+| Fit together | 11.0 s | 46.7 s |
+
+The gate is under 30 s. The JSON outputs of the new code and of `e3df960` were byte-identical for all three kinds.
+
+**Review by the `reviewer` agent.**
+- Round 1: the code does what the scope asks. Its findings:
+  - F1, blocking, applied: the documents called the 47 s "without numpy", but it was measured with numpy, one search per question. The wording is corrected, and says that a walk without numpy was not measured.
+  - F4, applied: `search_open` refuses a single text, and more than `MAX_QUERIES` (20).
+  - F5, applied: `search` reads the config's entry before opening the file again.
+  - F2, not applied: memory per query. The state now grows with the number of questions, at most five for the walk. This is A's F7, on the todo list.
+  - F3, kept on purpose: `search_open` checks the file itself whatever its caller checked. It costs one key scan, inside the measured time.
+  - F6, applied: this Result.
+- Round 2, converged with no blocking finding. F1, F4 and F5 were found fixed. N1 (a test for bytes given as the queries) and N2 (the README naming the limit of 20 queries) were applied. The 319 tests then passed again under the venv Python, and under `/opt/homebrew/bin/python3` with 88 skipped.

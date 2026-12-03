@@ -166,6 +166,10 @@ What is built now, from the plan `2026-11-11-run-the-theme-extraction-over-the-l
   whole neutral description as one text, and each of its five parts (the needs and the limits too, since an embedding is dropped only if a test shows that doing so loses nothing).
   A theme is ranked by its closest text, and a page holds at most 2 themes of one book unless the caller says another number or none (`--per-book`; the reply says how many themes were left out for it); a result gives the theme id, the book, the whole anchor (its headings shown as every text of the file is: cleaned, and withheld whole if they hold the words of a marker), the summary, the text that matched with its mark (`stated` or `inferred`), a citation line, the flags and the
   generations, between the untrusted-text markers. The citation shows the section and the language, and says `Language: not recorded`, because no card or theme records the language of its source yet. The file shows the themes as of its build.
+  With numpy (in the engine's environment) the search scores the vectors in blocks and scores again exactly, in plain Python, the themes at and near the cut of its page, so that its
+  page, scores and counts are the ones the search without numpy gives; without numpy it runs as before, slowly. On the owner's library on 2026-12-03 (143,524 vectors) a search took
+  7.3 to 9.8 seconds with numpy and 57 to 63 without, with the same 40 pages. The walk searches all its questions in one pass over the file, with or without numpy (the plan
+  `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`).
 - **[proposed]** Reading is layered, cheapest first: the card, a theme, the excerpt or section by anchor, the full text. Each response
   is bounded and says where the next piece is.
 - **[proposed]** Everything returned is marked as untrusted data, and an instruction found in a theme or an excerpt is ignored.

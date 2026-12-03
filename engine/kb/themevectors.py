@@ -602,17 +602,45 @@ def search(index_root, cfg, query, limit=fulltext.DEFAULT_LIMIT, launcher=None, 
     not what the engine writes. Refused after it: a reply for the query from another model than the one that made the vectors, or a vector
     for the query with no length. Reads the file read-only and writes nothing; only the query goes to the model. The file shows the themes
     as of its build."""
+    _check_limits(limit, per_book)
+    query = vectors._query(query)
+    name, _ = models.choose(cfg, "card-embed")
+    entry = models.registry(cfg)[name]   # the config is read before the file is opened, as before
+    with closing(connect(path_of(index_root), readonly=True)) as conn:   # one connection to the end, so that the themes and the vectors are of one file
+        check_entry(conn, entry)   # a file for another model is refused before its themes are read, as before
+        rows = read_themes(conn)
+        return search_open(conn, cfg, rows, [query], limit=limit, launcher=launcher, root=root, per_book=per_book)[0]
+
+
+def _check_limits(limit, per_book):
     if type(limit) is not int or not 1 <= limit <= fulltext.MAX_LIMIT:
         raise KbError(f"the limit must be a whole number from 1 to {fulltext.MAX_LIMIT}")
     if type(per_book) is not int or not 0 <= per_book <= fulltext.MAX_LIMIT:
         raise KbError(f"the limit for each book (per-book) must be a whole number from 0 (no limit) to {fulltext.MAX_LIMIT}")
-    query = vectors._query(query)
+
+
+MAX_QUERIES = 20   # the most queries of one pass: the walk asks at most five; the state of each query grows with the themes
+
+
+def search_open(conn, cfg, rows, queries, limit=fulltext.DEFAULT_LIMIT, launcher=None, root=None, per_book=DEFAULT_PER_BOOK):
+    """The search of `search` for each of `queries`, over a connection the caller holds open (`connect(..., readonly=True)`) and the theme
+    rows it read on that same connection (`read_themes(conn)`), so that the rows and the vectors are of one file and the rows are read once.
+    Returns one reply for each query, in order, each the one `search` gives for that query alone. Everything is checked before the first query is
+    sent: the limits, every query, the file's entry and its rows of vectors. Each query is then sent alone and in order, and a refused reply
+    (another model, a vector with no length) is refused before the next query is sent. All the queries are then scored in one pass over the file."""
+    _check_limits(limit, per_book)
+    if isinstance(queries, (str, bytes)):
+        raise KbError("the queries are a list of texts, not one text")
+    queries = list(queries)
+    if not 1 <= len(queries) <= MAX_QUERIES:
+        raise KbError(f"there must be from 1 to {MAX_QUERIES} queries")
+    queries = [vectors._query(q) for q in queries]
     name, _ = models.choose(cfg, "card-embed")
     entry = models.registry(cfg)[name]
-    with closing(connect(path_of(index_root), readonly=True)) as conn:   # one connection to the end, so that the themes and the vectors are of one file
-        meta = check_entry(conn, entry)
-        rows = read_themes(conn)
-        check_vector_rows(conn)   # a row that is not the engine's is refused here, before the query is sent
+    meta = check_entry(conn, entry)
+    check_vector_rows(conn)   # a row that is not the engine's is refused here, before a query is sent
+    units = []
+    for query in queries:
         got = models.embed(cfg, name, [query], launcher=launcher, root=root, kind="query")
         if got["model"] != meta["model"]:
             raise KbError(f"the model that answered for the query ({textutil.clean(got['model'], 60)}) is not the one that made the vectors; "
@@ -620,12 +648,13 @@ def search(index_root, cfg, query, limit=fulltext.DEFAULT_LIMIT, launcher=None, 
         q = vectors._unit(got["vectors"][0])
         if q is None:
             raise KbError("the vector for the query has no length")
-        by_theme = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
-        stale, searched, pages = _pages(conn, entry["dimension"], by_theme, [q], limit, per_book)
-    page, held_back = pages[0]
-    return {"meaning": True, "model": meta["model"], "query_prefix": "query_prefix" in entry, "built": meta["built"], "themes_searched": len(searched),
-            "stale": stale, "without_vector": sum(1 for key in by_theme if key not in searched), "per_book": per_book, "held_back": held_back,
-            "results": [result_of(by_theme[key], score, field) for score, key, field in page]}
+        units.append(q)
+    by_theme = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
+    stale, searched, pages = _pages(conn, entry["dimension"], by_theme, units, limit, per_book)
+    without = sum(1 for key in by_theme if key not in searched)
+    return [{"meaning": True, "model": meta["model"], "query_prefix": "query_prefix" in entry, "built": meta["built"], "themes_searched": len(searched),
+             "stale": stale, "without_vector": without, "per_book": per_book, "held_back": held_back,
+             "results": [result_of(by_theme[key], score, field) for score, key, field in page]} for page, held_back in pages]
 
 
 BLOCK_BYTES = 256 * 1024   # the 32-bit numbers of the vectors that the search scores at once with numpy: small, so that its memory stays as it was

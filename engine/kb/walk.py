@@ -437,6 +437,18 @@ def _start_shown(key, titles, kind, matched):
     return shown
 
 
+def _answers(questions, pages):
+    """A search in the shape `starting_themes` asks it of, `search(question, limit)`, that gives the pages already found for `questions` in their order."""
+    asked = iter(range(len(questions)))
+
+    def search(question, size):
+        index = next(asked)
+        if question != questions[index] or size != SEARCH_LIMIT:
+            raise KbError("the questions were asked out of the order they were searched in")
+        return pages[index]
+    return search
+
+
 def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), drop_refs=(), level=None, steps=None, limit=None, search=None, launcher=None, now=None, kind=None):
     """The walk for an agent's questions (`docs/specs/theme-walk.md`). Reads the file of theme vectors and the weave, read only, and writes nothing; the only thing sent to a model is each question,
     to the embedding model of the config, as the search sends it. `search(question, limit)` stands in for the search in tests. Everything is checked before the first question is sent: the arguments, the
@@ -463,17 +475,18 @@ def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), dr
         made = weave.read(weave.path_of(index_root, kind), kind=kind)
         by_key = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
         judged = weave.judge(conn, entry, vmeta, by_key, made, store, now, kind=kind)
-    state = judged["status"]
-    in_weave = {t["key"] for t in made["themes"]}
-    wmeta = made["meta"]
-    note = weave.warning_of(state)
+        state = judged["status"]
+        in_weave = {t["key"] for t in made["themes"]}
+        wmeta = made["meta"]
+        note = weave.warning_of(state)
 
-    def known(keys):
-        return [k for k in keys if k in by_key and k in in_weave]
-    unknown = {"from": len(from_keys) - len(known(from_keys)), "seen": len(seen_keys) - len(known(seen_keys)), "drop": len(drop_keys) - len(known(drop_keys))}
-    links = [link for link in made["links"] if link[0] in by_key and link[1] in by_key]
-    linked = set(build_graph(links, kind=kind))
-    searcher = search or (lambda question, size: themevectors.search(index_root, cfg, question, limit=size, launcher=launcher))
+        def known(keys):
+            return [k for k in keys if k in by_key and k in in_weave]
+        unknown = {"from": len(from_keys) - len(known(from_keys)), "seen": len(seen_keys) - len(known(seen_keys)), "drop": len(drop_keys) - len(known(drop_keys))}
+        links = [link for link in made["links"] if link[0] in by_key and link[1] in by_key]
+        linked = set(build_graph(links, kind=kind))
+        # with no stand-in, every question is searched in one pass over the file this connection holds, with the rows read on it above
+        searcher = search or _answers(questions, themevectors.search_open(conn, cfg, rows, questions, limit=SEARCH_LIMIT, launcher=launcher))
     found = starting_themes(searcher, questions, linked, waiting=judged["new"] + judged["changed"], left_out=judged["left_out"])
     if (found["model"], found["built"]) != (vmeta["model"], vmeta["built"]):
         raise KbError("the file of theme vectors was replaced while the walk was running: ask again")

@@ -152,7 +152,7 @@ embedding model of the config, as the search does, and calls no other model.
 
 ## Built (what exists, and the readings the owner is asked to confirm)
 
-`python3 -m kb theme-walk` is built (`engine/kb/walk.py`, `engine/README.md`; the plan `2026-11-13-let-an-agent-walk-from-themes-along-the-links`, Increments A to E-A and D). It reads only, keeps no state, needs no numpy and sends only each
+`python3 -m kb theme-walk` is built (`engine/kb/walk.py`, `engine/README.md`; the plan `2026-11-13-let-an-agent-walk-from-themes-along-the-links`, Increments A to E-A and D). It reads only, keeps no state, needs no numpy (it searches all its questions in one pass over the vectors file it holds open, reading the theme rows once, with or without numpy, and with the same output; with numpy a five-question walk took about 10 to 11 seconds on the owner's library against about 47 when each question was searched on its own, also with numpy, and a walk without numpy was not measured; the plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`; the `kb` helper's limit is 60 seconds, so the helper must run a Python that has numpy) and sends only each
 question to the embedding model, as `theme-search` does. It is also offered to an agent in another project through the `kb` helper (`wb run kb theme-walk`, which the owner allowed on 2026-11-14 to send an agent's questions out, as `problem-search`
 does) and by the skill `walk-from-themes`. It is a Draft still: the owner has run it on the library (Increment E, 2026-11-14: three questions at the three levels, read only, the weave and the vectors unchanged); the agent trial `extrapolation-trial` was
 then run on five problems (see the last bullet below), and the owner decided on 2026-11-14 to leave the numbers as they are on that evidence. Where this spec was open or silent, the code reads it as follows. **These readings decide which leads exist. The owner confirmed them as they stand on 2026-11-14, after the run on the library;
@@ -260,6 +260,6 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
 
 ## Governing decisions and references
 
-- Decisions: `docs/decisions/2026-11-13-the-engine-may-use-numpy.md` (the walk itself needs no numpy).
+- Decisions: `docs/decisions/2026-11-13-the-engine-may-use-numpy.md` (the walk runs without numpy, and with it its search is fast).
 - Specs: `weave.md` (the links, the slot rule, the floor, the evidence), `theme.md` (themes), `library.md` (where files live), `models.md` (the embedding model of the search).
 - Roadmap: `docs/roadmaps/theme-weave.md`, the candidates `theme-walk` and `extrapolation-trial`.

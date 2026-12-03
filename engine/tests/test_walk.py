@@ -1536,6 +1536,92 @@ class WalkHostileTest(WalkCase):
 
 
 @needs_numpy
+@needs_numpy
+class WalkOnePassTest(WalkCase):
+    """The plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`, Increment B: with no stand-in, the walk reads the theme rows once and
+    scores all its questions in one pass over the file it already holds open, and its output is what a search of each question alone gives."""
+
+    ANGLES = {WalkCase.QUESTION: 0, "another way to say it": 30, "a third way": 60, "a fourth way": 90, "a fifth way": 45}
+
+    def embedding(self, refuse_at=None):
+        sent, meta = [], self.meta()
+
+        def embed(cfg, name, texts, launcher=None, root=None, kind="document"):
+            sent.append((kind, list(texts)))
+            other = refuse_at is not None and len(sent) - 1 == refuse_at
+            return {"model": "another-model:1" if other else meta["model"], "dimension": 4, "vectors": [deg4(self.ANGLES[t]) for t in texts]}
+        return sent, unittest.mock.patch.object(models, "embed", embed)
+
+    def walked(self, questions, search=None, **kw):
+        return walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), questions, search=search, **kw)
+
+    def each_alone(self, question, size):
+        return themevectors.search(self.index_root(), self.mcfg, question, limit=size)
+
+    def test_the_output_is_the_one_of_a_search_of_each_question_alone_for_one_and_five_questions(self):
+        for questions in ([self.QUESTION], list(self.ANGLES)):
+            for no_numpy in (False, True):
+                for kw in ({}, {"level": "medium", "limit": 7}, {"level": "narrow"}):
+                    with self.subTest(questions=len(questions), no_numpy=no_numpy, kw=kw), \
+                            (unittest.mock.patch.dict(sys.modules, {"numpy": None}) if no_numpy else contextlib.nullcontext()):
+                        _, patch = self.embedding()
+                        with patch:
+                            self.assertEqual(self.walked(questions, **kw), self.walked(questions, search=self.each_alone, **kw))
+
+    def test_the_output_is_the_one_with_the_stand_in_of_the_tests(self):
+        _, patch = self.embedding()
+        with patch:
+            got = self.walked([self.QUESTION])
+        self.assertEqual(got, self.walk())   # the stand-in asks the fake bridge, which answers the question with the same vector
+
+    def test_each_question_is_sent_alone_and_in_order(self):
+        sent, patch = self.embedding()
+        questions = ["a fifth way", self.QUESTION, "a third way", "another way to say it", "a fourth way"]
+        with patch:
+            self.walked(questions)
+        self.assertEqual(sent, [("query", [q]) for q in questions])
+
+    def test_a_refused_reply_sends_no_question_after_it(self):
+        questions = list(self.ANGLES)
+        for k in range(len(questions)):
+            with self.subTest(refused=k):
+                sent, patch = self.embedding(refuse_at=k)
+                with patch, self.assertRaises(KbError):
+                    self.walked(questions)
+                self.assertEqual(sent, [("query", [q]) for q in questions[:k + 1]])
+
+    def test_the_theme_rows_are_read_once_and_the_rows_and_the_vectors_come_from_one_connection(self):
+        opened, read = [], []
+        real_connect, real_read, real_open = themevectors.connect, themevectors.read_themes, themevectors.search_open
+
+        def connect(*a, **kw):
+            conn = real_connect(*a, **kw)
+            opened.append(conn)
+            return conn
+
+        def read_themes(conn):
+            read.append(conn)
+            return real_read(conn)
+
+        def search_open(conn, cfg, rows, *a, **kw):
+            self.assertIs(conn, read[0])          # the vectors are read on the connection the rows came from
+            self.assertIs(rows, rows_given[0])    # and the rows are the walk's own
+            return real_open(conn, cfg, rows, *a, **kw)
+        rows_given = []
+
+        def read_and_keep(conn):
+            rows = read_themes(conn)
+            rows_given.append(rows)
+            return rows
+        _, patch = self.embedding()
+        with patch, unittest.mock.patch.object(themevectors, "connect", connect), \
+                unittest.mock.patch.object(themevectors, "read_themes", read_and_keep), \
+                unittest.mock.patch.object(themevectors, "search_open", search_open):
+            self.walked(list(self.ANGLES))
+        self.assertEqual(len(read), 1)
+        self.assertEqual(len(opened), 1)
+
+
 class WalkCommandTest(WalkCase):
     def setUp(self):
         super().setUp()
@@ -1642,10 +1728,10 @@ class WalkCommandTest(WalkCase):
         path = self.make_launcher()
         seen = []
 
-        def fake_search(index_root, cfg, query, limit=None, launcher=None, root=None, per_book=None):
-            seen.append((query, launcher))
+        def fake_search(conn, cfg, rows, queries, limit=None, launcher=None, root=None, per_book=None):   # the walk searches all its questions in one pass
+            seen.extend((query, launcher) for query in queries)
             raise KbError("stop here")
-        with unittest.mock.patch.object(themevectors, "search", fake_search):
+        with unittest.mock.patch.object(themevectors, "search_open", fake_search):
             with self.assertRaises(KbError):
                 walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], launcher=path)
             with self.assertRaises(KbError):

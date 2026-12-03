@@ -1878,6 +1878,95 @@ class BlockSearchTest(ReferenceCase):
                     self.assertEqual(got["stale"], plain["stale"])
 
 
+class SearchOpenTest(ReferenceCase):
+    """The plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`, Increment B: several queries over an open connection and its theme rows,
+    scored in one pass, each with the page a search of it alone gives; each query is still sent alone and in order."""
+
+    VECS = {"first question": [1, 0, 0, 0], "second question": [0.3, 0.9, 0.1, 0], "third question": [-1, 0.2, 0, 0.1],
+            "fourth question": [0, 0, 0, 1], "fifth question": [0.5, 0.5, 0.5, 0.5]}
+
+    def embed_by_text(self, refuse_at=None, model=None):
+        """An embedding call that answers each query with its vector in VECS and records what it was sent; at `refuse_at` (a 0-based
+        position) it answers for another model."""
+        sent, meta = [], self.meta()
+
+        def embed(cfg, name, texts, launcher=None, root=None, kind="document"):
+            sent.append((kind, list(texts)))
+            other = refuse_at is not None and len(sent) - 1 == refuse_at
+            return {"model": "another-model:1" if other else (model or meta["model"]), "dimension": 4, "vectors": [self.VECS[t] for t in texts]}
+        return sent, unittest.mock.patch.object(models, "embed", embed)
+
+    def open_search(self, queries, **kw):
+        with closing(themevectors.connect(self.path(), readonly=True)) as conn:
+            rows = themevectors.read_themes(conn)
+            return themevectors.search_open(conn, self.mcfg, rows, queries, launcher=self.launcher, **kw)
+
+    def alone(self, query, **kw):
+        _, patch = self.embed_by_text()
+        with patch:
+            return self.search(query, **kw)
+
+    def test_each_query_gets_the_page_a_search_of_it_alone_gives_with_and_without_numpy(self):
+        self.build(again=True)
+        queries = list(self.VECS)
+        for no_numpy in (False, True):
+            for per_book, limit in ((2, 50), (0, 50), (1, 2), (1, 1)):
+                with self.subTest(no_numpy=no_numpy, per_book=per_book, limit=limit), \
+                        (without_numpy() if no_numpy else contextlib.nullcontext()):
+                    sent, patch = self.embed_by_text()
+                    with patch:
+                        got = self.open_search(queries, limit=limit, per_book=per_book)
+                    self.assertEqual(len(got), len(queries))
+                    for query, page in zip(queries, got):
+                        self.assertEqual(page, self.alone(query, limit=limit, per_book=per_book))
+
+    def test_each_query_is_sent_alone_and_in_order(self):
+        self.build(again=True)
+        queries = ["third question", "first question", "fifth question", "first question"]
+        sent, patch = self.embed_by_text()
+        with patch:
+            self.open_search(queries, limit=5)
+        self.assertEqual(sent, [("query", [q]) for q in queries])
+
+    def test_a_refusal_before_the_first_query_sends_nothing(self):
+        self.build(again=True)
+        for queries, kw in ((["first question", "   "], {}), (["first question", 7], {}), (["first question"], {"limit": 0}),
+                            (["first question"], {"per_book": -1}), ([], {}), ("first question", {}), (b"first question", {}),
+                            (["first question"] * (themevectors.MAX_QUERIES + 1), {})):
+            with self.subTest(queries=queries, kw=kw):
+                sent, patch = self.embed_by_text()
+                with patch, self.assertRaises(KbError):
+                    self.open_search(queries, **kw)
+                self.assertEqual(sent, [])
+        sent, patch = self.embed_by_text()
+        with closing(sqlite3.connect(self.path())) as conn:   # a row that is not what the engine writes
+            conn.execute("UPDATE vectors SET text_sha256 = 'abc' WHERE rowid = (SELECT MAX(rowid) FROM vectors)")
+            conn.commit()
+        with patch, self.assertRaises(KbError):
+            self.open_search(["first question"])
+        self.assertEqual(sent, [])
+
+    def test_a_refused_reply_sends_no_query_after_it(self):
+        self.build(again=True)
+        queries = list(self.VECS)
+        for k in range(len(queries)):
+            with self.subTest(refused=k):
+                sent, patch = self.embed_by_text(refuse_at=k)
+                with patch, self.assertRaises(KbError):
+                    self.open_search(queries)
+                self.assertEqual(sent, [("query", [q]) for q in queries[:k + 1]])
+        with unittest.mock.patch.object(models, "embed", return_value={"model": self.meta()["model"], "dimension": 4, "vectors": [[0, 0, 0, 0]]}), \
+                self.assertRaises(KbError):   # a vector with no length is refused too
+            self.open_search(queries)
+
+    def test_the_search_of_one_query_is_the_search_of_several_given_one(self):
+        self.build(again=True)
+        sent, patch = self.embed_by_text()
+        for per_book in (0, 1, 2):   # given to both, since this case's own `search` has a default of its own
+            with self.subTest(per_book=per_book), patch:
+                self.assertEqual(self.search("second question", limit=7, per_book=per_book), self.open_search(["second question"], limit=7, per_book=per_book)[0])
+
+
 class CommandTest(SearchCase):
     """`python3 -m kb theme-vectors` and `theme-search`, in this process against the temporary library, with the embedding call replaced."""
 
