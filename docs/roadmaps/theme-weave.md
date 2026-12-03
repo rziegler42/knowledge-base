@@ -128,6 +128,18 @@ not measure extrapolation. The weave spec (`docs/specs/weave.md`) is a draft tha
   result suggests.
 - Trigger: theme-walk is done and the owner asks for a plan.
 
+### walk-other-kinds: Let an agent walk the weaves of same problem and fit together
+
+- ID: walk-other-kinds
+- Outcome: an agent asks the walk for the kind of link that fits its question: same mechanism, for other fields that work the same way
+  (as now); same problem, for other fields' methods for its problem; fit together, for what supplies what its problem needs. The skill
+  `walk-from-themes` says when to use each, how to read a fit-together route, which runs one way from provider to need, and that the
+  alike weave is not walked.
+- Dependencies: theme-walk, theme-links-same-problem, theme-links-fit-together.
+- Boundary: in, a kind option for `theme-walk` and the helper, the output naming the kind, and the skill's text. Out, a walk that mixes
+  kinds in one route, and judging links by a model.
+- Trigger: the owner asks for a plan.
+
 ## Deferred work
 
 - Which stage of judged threads to build, stored or made at the time of the query: open until a measure of extrapolation exists
