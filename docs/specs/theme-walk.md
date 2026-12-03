@@ -35,6 +35,8 @@ into sub-problems and restates it in other words); and output not shaped for a p
 - The weave of same mechanism exists and is read as `theme-links show` reads it (`weave.read`, every row checked); a weave that is missing or not the engine's is refused. Where it stands is the rule of
   `theme-links status` (`weave.md`, "Built"): themes made since it was built wait to be linked, and the walk warns only when a repair is due or a full build is needed (plan
   `2026-12-03-warn-from-the-walk-only-when-the-weave-is-due`; before it, any build of the vectors after the weave was a warning, and the crawl rebuilds them whenever themes get vectors).
+  Measured on the owner's library on 2026-12-03 (`weave.md`, the `[measured]` entry on the warning): the rule costs the walk about a quarter of a second for
+  same mechanism, the walk's leads for three questions were the same before and after, and no warning was due.
 - A link joins two themes of different books and carries its closeness, its wording closeness, its band (0, the farthest in wording, to 3, the nearest) and the matched texts. A theme has at most 12 links, at most 3
   in a band and at most one to a book in a band (`weave.md`, "The slot rule"). 52 of the 1,805 themes of the owner's library have none.
 - The owner's reading of the first weave (2026-11-13): keep the farthest band sparse; keep weak links available for exploration; treat the median floor as a provisional filter (`weave.md`, "The floor of strength").

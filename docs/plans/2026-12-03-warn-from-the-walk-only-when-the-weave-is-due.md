@@ -1,6 +1,6 @@
 # Warn from the walk only when the weave is due
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-03
 Candidate: none (a correction that follows from a finding: the walk's warning is on almost every call, so it no longer tells a reader anything)
 Specs: docs/specs/theme-walk.md, docs/specs/weave.md
@@ -293,4 +293,45 @@ the review's fixes changed `walk.py` on the line F4 names and in one hint, and t
 **Step 8, the copy (2026-12-03), on the owner's word "yes".** The nine files were copied from the worktree into the main tree, byte for
 byte, and committed through the git helper. **Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_walk
 engine.tests.test_weave engine.tests.test_crawlidle` in the main tree, before the commit: 500 tests, OK. **Left for the owner:** the
-approval of the crawl in a terminal, which the changed engine needs before the next run begins.
+approval of the crawl in a terminal, which the changed engine needs before the next run begins. The owner approved it afterwards
+(`crawl-status`: approved).
+
+### Increment B
+
+Started on the owner's word "yes", after the crawl was approved.
+
+**Step 1.** `wb run ask-ollama check`: the embedding model on `ned` answered (plain HTTP on the owner's network). A worktree at `f71457d`
+(inside the project, since the bridge to the model runs only there) and the main tree at `fef8f6d`, both run with the main tree's Python
+3.15.0 and numpy 2.5.4, read only, the crawl running; by a script outside the repository (sha256
+d2fa3c69ab5a83f584b2ca703c92406550a5efd2b5e8a5d0233ada8c3563d69b). Three questions in general terms, one for each of the owner's problems
+1, 2 and 5 of 2026-11-14 (plan `2026-11-14-try-the-walk-on-the-owners-problems`), fixed before any call and hashed together (sha256
+0d642e643839dc52a7222cfd8e481733d8860dbabf2990f1daf7cb143d31a723): six walks, so six questions sent to `qwen3-embedding:4b` in the clear.
+`show` for the first linked theme of each kind. The hashes of the file of vectors and the three weaves did not change around any pair, so
+no pair was run again; the file of vectors was cf5e29d9887dbbd0718e7ecbba0ca5a8cfac209d7d3d7465e50970dd8cde9113 throughout.
+- The walk, three questions: no warning before or after (the weave of same mechanism, which the walk reads, was repaired at 00:11:57Z
+  from the build of the vectors of 00:10:08Z, so the stamps agreed). After: the `weave` block gives 0 waiting, 1,043 left out, no repair
+  due, no full build needed. Each question found 50 themes and passed over none, so the new counts are all 0 and no
+  `found_not_yet_linked` note was given. The 12 leads of each question were the same, by ref and in order, before and after.
+  Whole times 66.8 to 70.1 seconds, most of it the call to the model.
+- `show`, same mechanism: no warning before or after; 0 waiting. Same problem and fit together: before, "out of date", the vectors built
+  at 00:10:08Z after the weaves were made from the build of 23:54:05Z; after, no warning, 283 and 276 waiting, no repair due. The output
+  apart from `warning` and `weave` was identical (10, 10 and 17 links). Whole times 6.8 to 7.9 seconds.
+- Each call ran under `/usr/bin/time -l`; only its whole time was kept, not the memory footprint. Whole times before then after: walks
+  68.92/67.78, 68.12/66.81, 67.09/70.08 seconds; `show` 7.16/6.89, 6.75/7.21, 7.35/7.86. The weaves throughout, sha256 by their first 16
+  characters as the script printed them: same mechanism 30e2a2b6ab056ef6, same problem 86ab5affaf6304c9, fit together 6759b9cc582b1e6a.
+- **Departure from the step:** the step names questions from the owner's earlier walks recorded in the plans. The questions of the trial
+  of 2026-11-14 are held only outside the repository, so three were written anew for this run from the owner's problems as that plan
+  records them. They were fixed and hashed before any call.
+
+**Step 2.** A `[measured]` entry in `docs/specs/weave.md` with step 6 of A and step 1 of B, and a sentence in `docs/specs/theme-walk.md`
+under the assumption on the weave. The sentence points to the entry for the versions, commits and hashes rather than repeating them.
+
+**Step 3, the review.** The `reviewer` agent, 1 round of 3. Recommendation: no blocking findings. It found the numbers of the entry, the
+sentence and the Result in agreement, and the text in agreement with the code of `fef8f6d`. Applied:
+- F1: the entry gave a time for reading the two files that neither measurement here records; the sentence is removed.
+- F2: "about the same time before and after" was not traceable; the times are now given before and after, here and in the entry.
+- F3: the hashes of the weaves were not recorded and the model was not named in the entry; both are now given.
+- F4: the use of `/usr/bin/time -l` and the questions written anew were not named; both are named above.
+- F5: the sentence of the walk spec carries no provenance of its own; named under step 2.
+
+**Verification:** the measurement as recorded above; `wb run code-work check`.

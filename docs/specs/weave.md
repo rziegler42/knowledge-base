@@ -467,6 +467,27 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - The saving expected from the split was about 19 and 20 seconds; the measured differences, 9.4 and 29.4 seconds, are single runs,
     and repeated runs of one code were not made. Runs do vary: an instrumented copy of the same problem repair took 107.9 seconds
     against 116.9 for the code itself, and the unchanged status of same mechanism took 6.6 and 11.9 seconds in two runs.
+- **[measured]** The warning of `show` and of the walk taken from the rule of `status`, on 2026-12-03 UTC (Python 3.15.0, numpy 2.5.4;
+  plan `2026-12-03-warn-from-the-walk-only-when-the-weave-is-due`; read only, the crawl running, nothing sent but the walk's questions to
+  the embedding model on the owner's network). The file of vectors throughout sha256
+  cf5e29d9887dbbd0718e7ecbba0ca5a8cfac209d7d3d7465e50970dd8cde9113 (it did not change during any run).
+  - *The cost of the rule,* at the code of that plan's Increment A (`engine/kb/weave.py` sha256
+    81ccb849aa7883d052a18139648347bf711f1a681df8a060db1958d354c65a77), `weave.judge` timed alone after the two files were read, five times
+    for each kind: median 0.245 seconds for same mechanism (21,889 themes in the weave, 0 waiting, 1,043 left out), 0.721 for same problem
+    (20,984; 283 waiting; 1,665 left out) and 0.718 for fit together (21,098; 276 waiting; 1,558 left out). Every run gave the numbers and
+    reasons of `status`.
+  - *What a reader is given,* before (commit `f71457d`) and after (commit `fef8f6d`), in pairs with the hashes of the vectors file and the
+    three weaves read around each pair (no pair had to be run again): `theme-links show` for one linked theme of each kind, and the walk
+    for three questions in general terms (one for each of the owner's problems 1, 2 and 5 of 2026-11-14; the questions hashed together,
+    sha256 0d642e643839dc52a7222cfd8e481733d8860dbabf2990f1daf7cb143d31a723). Before, `show` warned that the weaves of same problem and
+    fit together were out of date, the file of vectors having been built at 00:10:08Z after they were made from the build of 23:54:05Z;
+    after, it gives no warning and says 283 and 276 themes waiting, no repair due. The weave of same mechanism had been repaired at
+    00:11:57Z from the build of 00:10:08Z, so neither rule warned for it, nor for the walk, which reads that weave. The links shown and the
+    walk's leads (12 for each question) were identical before and after; the walk's questions found no result passed over. Whole times,
+    before then after: `show` 7.16 and 6.89, 6.75 and 7.21, 7.35 and 7.86 seconds; the walk 68.92 and 67.78, 68.12 and 66.81, 67.09 and
+    70.08, most of it the call to `qwen3-embedding:4b`. The weaves throughout, sha256 by their first 16 characters: same mechanism
+    30e2a2b6ab056ef6, same problem 86ab5affaf6304c9, fit together 6759b9cc582b1e6a.
+  - **Conclusion:** the warning is no longer given for a weave whose waiting themes are below the rule; the rule costs under a second.
 - **[measured]** The weave of *fit together* over the real library, on 2026-12-02 (Python 3.15.0, numpy 2.5.4, repository at
   `ae093fd`, a 16 GB machine; the library is the owner's and is not in this repository; no call to any model; plan
   `2026-12-02-link-what-one-theme-provides-to-what-another-needs`).
