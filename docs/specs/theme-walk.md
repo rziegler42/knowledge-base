@@ -263,6 +263,19 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
     though for the first question it gave 10 of 12 leads in the ordinary set against 6 at `wide`; or
     whether its exploration lane should leave the third band out, or reach it only after the nearest band; and whether the cap of one start
     in a lane should differ for a walk of one step.
+- **Reported, not measured:** a first use of the kind alike by an agent in another of the owner's projects, 2026-12-03, through the
+  `kb` helper of the package at `2909062`. The owner pasted the agent's own report; nothing in it was checked here, and the level the agent
+  walked at is not stated (the default is `wide`).
+  - *The weave* came back with no warning, every theme linked, none waiting and none left out, and one step.
+  - *Two ideas the project had not considered,* each said by the agent to be checked against a passage of its book: predicting the whole
+    spread of an outcome rather than one number (the value distribution of the Rainbow agent, in *The Hanabi Challenge*, Bard et al. 2019),
+    and searching old games again with each new model instead of playing fresh ones (Reanalyze, in EfficientZero and LightZero). The
+    agent marks the application of each to its own problem as its own idea.
+  - *The rest of the alike leads* were general pages of the agent's field with nothing specific to add, or already in its references.
+  - *The exploration lane was all noise* in the agent's words (steel manufacturing, compiler loops, electromagnetic interference), as the
+    measured entry above expects of `wide`, where that lane is nearly always the third band.
+  - *The same walk at same mechanism,* the agent's comparison, gave mostly leads it already had and one partial one it did not add.
+  - This is one agent's reading of one session; it bears on the questions for the owner above and decides none of them.
 
 ## Acceptance criteria
 
