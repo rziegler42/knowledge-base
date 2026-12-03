@@ -340,6 +340,24 @@ reload in the test leaves the walk usable, and that no reader of the walk's kind
 - **F2 (not blocking): `walk.KINDS == weave.KINDS` in the new test fails once B adds the kind.** Not a defect: the plan's B updates the
   walk's tests among the readers of the list; B changes that line to a check that the walk's kinds are the weave's first three.
 
+### Increment B, review round 1 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: no blocking findings. The reviewer read the following and found them sound:
+- the three built kinds are unchanged, including the `show` branches that went from `!= KIND` to `== PROBLEM` and the wording of the
+  left-out refusal;
+- every place that chooses by kind handles alike;
+- the idle window, the log and the status agree;
+- nothing reads the list of kinds unguarded.
+
+- **F1 (not blocking): the population spec still gave the order of repairs as three kinds** (two places). Applied.
+- **F2 (not blocking): the plan's repair test for a gone theme was missing.** Applied: a test removes a linked theme, repairs, and
+  compares with the shared repair. A break that passes no removed themes to the alike repair was **not** caught by it. A gone theme's
+  links are dropped because the theme is no longer among the repair's keys, so the removed set matters only for a changed theme, which
+  the shared repair's own tests cover for the other kinds. Recorded, not extended.
+- **F3 (not blocking): reading an alike file does not check that closeness equals wording and that the median is the second edge.**
+  Deferred: the plan does not ask for it. It is on the owner's todo list as hardening.
+- **F4 (not blocking): three docstrings and comments in `weave.py` named only the summary and the method.** Applied.
+
 ## Deferred work
 
 - **Marking near-duplicates and books of the same work**, so that they do not make strong, useless alike links (`docs/specs/weave.md`).
@@ -350,7 +368,7 @@ reload in the test leaves the walk usable, and that no reader of the walk's kind
 
 ## Result
 
-### Increment A (the walk's own list of kinds; built in a worktree, not yet committed)
+### Increment A (the walk's own list of kinds; committed as 84b1e53)
 
 - **What was done:**
   - `engine/kb/walk.py` has `KINDS`, the three kinds as a tuple of its own, and `_kind`. `_kind` refuses a kind outside that list in
@@ -380,3 +398,68 @@ reload in the test leaves the walk usable, and that no reader of the walk's kind
 - **Review:** one round, no blocking findings (see the review record).
 - **Not run:** the rest of the engine's suite, which A does not touch. The crawl approval is voided only when A and B are copied to the
   main tree together.
+
+### Increment B (the alike kind: the weave, the commands and the idle window; committed with this record, after A)
+
+- **What was done:**
+  - **`engine/kb/weave.py`:**
+    - `KINDS` gains `alike`, last. `PROBLEM` and `ALIKE` are named.
+    - The new files are `weave-alike.sqlite` and `weave-alike.previous.sqlite`.
+    - `_SPECS["alike"]` has the summary as its only field and its only hash.
+    - The build and the repair pass the summary vectors as both vector sets to `select` and `repair_links`. The shared selection code is
+      unchanged.
+    - `show`: the summary is the matched text; the two branches that sent any other kind down *same problem* now test `== PROBLEM`; and
+      there is a new text, `ABOUT_ALIKE`.
+    - The left-out refusal names exactly the kind's vectors.
+  - **`engine/kb/__main__.py`:** the `theme-links` help names the fourth kind and says it is not walked.
+  - **The idle window, the log and the status:** `WEAVE_STEPS`, `crawllog.STEPS`, and `crawlstatus.STEPS` and its count of weave repairs
+    take `weave-alike`.
+  - **`docs/specs/population.md`:** its lists of steps and its order of repairs include alike.
+- **Tests:**
+  - **`engine/tests/test_weave.py`:**
+    - `FitFilesGoldenTest`: a build and a repair of *fit together*, recorded by running it on the code before `weave.py` changed
+      (digest `1cc89385…`). With the existing golden tests of the other two kinds, it shows that the three built weaves are unchanged.
+    - `AlikeBuildTest` checks:
+      - the links of the selection over the summaries;
+      - per link: different books, closeness equal to wording and to the summary closeness, above the median, in band 2 or 3, at most
+        3 a band and one book a band;
+      - that the median is the second edge;
+      - that the farthest band is empty by construction;
+      - the summary-only columns;
+      - the left-out theme and the refusal's words;
+      - that the file is read only as alike.
+    - `AlikeRepairTest`: a new book added by the rule; a gone theme dropped; a changed method text not counted as a change.
+    - `AlikeShowTest`: the summaries as the matched texts, `ABOUT_ALIKE`, and no number of another kind.
+    - `AlikeCommandTest`: the four commands with `--kind alike`, and the help.
+    - `WeaveKindTest`: four kinds and eight files.
+  - **`engine/tests/test_walk.py`:** the walk's kinds are the weave's first three, and the real `alike` is refused by the three
+    functions and by the parser.
+  - **`engine/tests/test_crawlidle.py`:** the four kinds are repaired in order with alike last under `weave-alike`, and with no alike
+    weave it is passed over and the others are repaired.
+  - **`engine/tests/test_crawllog.py` and `engine/tests/test_crawlstatus.py`:** the step, and its count with the other repairs.
+- **Verification as run** (from the worktree root, the engine venv's Python 3.15, on the final code):
+  - `python -B -m unittest engine.tests.test_weave engine.tests.test_walk engine.tests.test_crawlidle engine.tests.test_crawllog engine.tests.test_crawlstatus`:
+    947 tests, OK.
+  - `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench python -B -m unittest engine.tests.test_package`: 171 tests, OK.
+- **Deliberate breaks:** each was made, tested and restored, and all 15 the plan names, or that stand for them, were caught:
+  - the floor dropped for alike;
+  - the closeness from another vector than the bands;
+  - pairs of one book allowed;
+  - three slots made four;
+  - same mechanism reading the alike entry;
+  - alike sent down the *same problem* branch of the build, of the repair, and of `show`;
+  - `show` with the method texts;
+  - `show` with the text about the problem;
+  - alike first in the list;
+  - no step for alike in the idle window;
+  - the idle window not catching the refusal of a missing alike weave;
+  - `weave-alike` left out of the status count;
+  - the walk's list bound to the weave's.
+
+  One break after the review was not caught: the alike repair given no removed themes (see the review record).
+- **Review:** one round, no blocking findings (see the review record).
+- **Not run:** the rest of the engine's suite, which B does not touch beyond the modules named.
+- **Committed:** on the owner's word, A and B were copied to the main tree and committed there, A first and then B, because the commit
+  helper does not work in a worktree. On the main tree, before each commit, the increment's named runs were run again: for A,
+  `test_walk` (180 tests) and `test_package` (171), OK; for B, the five modules (947) and `test_package` (171), OK. The crawl approval is
+  void until the owner approves the crawl again.

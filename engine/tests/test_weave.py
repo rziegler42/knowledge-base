@@ -2165,7 +2165,7 @@ class WeaveKindTest(WeaveCase):
         return target
 
     def test_the_kinds_are_a_fixed_list_and_the_first_is_the_default(self):
-        self.assertEqual(weave.KINDS, ("same-mechanism", "same-problem", "fit-together"))
+        self.assertEqual(weave.KINDS, ("same-mechanism", "same-problem", "fit-together", "alike"))   # alike last: the idle window repairs the walked weaves first
         self.assertEqual(weave.KIND, "same-mechanism")
 
     def test_the_names_that_other_code_reads_keep_their_meaning(self):
@@ -2184,8 +2184,10 @@ class WeaveKindTest(WeaveCase):
         self.assertEqual(weave.previous_path_of(root), os.path.join(root, weave.PREVIOUS_FILE))
         self.assertEqual(os.path.basename(weave.path_of(root, self.OTHER)), "weave-same-problem.sqlite")
         self.assertEqual(os.path.basename(weave.previous_path_of(root, self.OTHER)), "weave-same-problem.previous.sqlite")
+        self.assertEqual(os.path.basename(weave.path_of(root, "alike")), "weave-alike.sqlite")
+        self.assertEqual(os.path.basename(weave.previous_path_of(root, "alike")), "weave-alike.previous.sqlite")
         files = {weave.path_of(root, k) for k in weave.KINDS} | {weave.previous_path_of(root, k) for k in weave.KINDS}
-        self.assertEqual(len(files), 6)
+        self.assertEqual(len(files), 8)
 
     def test_a_kind_that_is_not_on_the_list_is_refused_everywhere(self):
         for bad in ("same-thing", "", None, "same-mechanism ", "../x", 3):
@@ -4075,6 +4077,277 @@ class FitShowWarnsOnlyWhenDueTest(OtherKindsWarnOnlyWhenDueMixin, FitCase):
     def test_a_waiting_theme_of_fit_together(self):
         self.build_fit()
         self.check_waiting(FIT)
+
+
+@needs_numpy
+class FitFilesGoldenTest(FitCase):
+    """The file of "fit together", built and then repaired after a book is added, as the code made it before the alike kind was added (plan
+    `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment B; recorded at commit aaca92c with Increment A's walk change, which does not touch the weave). The keys
+    are named by the themes' titles; the time, the version of numpy and what the vectors file was built from are left out."""
+
+    SPEC = fit_grid(5, 4)
+    GOLDEN = "1cc89385511f9b9bd1529727f00831462f84fd34decc09ff34c101c83ea95aa8"
+
+    def snapshot(self):
+        made = self.read_fit()
+        names = {key: name for name, key in self.keyed().items()}
+        links = [(names[a], names[b], *rest) for a, b, *rest in made["links"]]
+        themes = [(names[t["key"]], t["theme_generation"], t["links"]) for t in made["themes"]]
+        meta = {k: v for k, v in made["meta"].items() if k not in ("built", "numpy") and not k.startswith("vectors_")}
+        return {"links": links, "themes": themes, "meta": meta}
+
+    def test_the_file_of_fit_together_is_as_it_was(self):
+        out = {"counts": self.build_fit(), "built": self.snapshot()}
+        self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
+        out["repair"] = weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=FIT)
+        out["repaired"] = self.snapshot()
+        self.assertEqual((out["repair"]["generation"], out["repair"]["themes_added"]), (2, 2))
+        self.assertGreater(len(out["built"]["links"]), 0)
+        text = json.dumps(out, sort_keys=True, default=str)
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), self.GOLDEN, text[:400])
+
+
+# --- the weave of "alike" (plan 2026-12-03-link-themes-of-similar-subject-as-a-reference, Increment B)
+
+ALIKE = "alike"
+
+
+class AlikeCase(WeaveCase):
+    """As `WeaveCase`, over twenty themes in five books; the weave of alike reads only their summary vectors."""
+
+    SPEC = grid(5, 4)
+
+    def build_alike(self, **kw):
+        return weave.build(self.index_root(), self.mcfg, kind=ALIKE, **kw)
+
+    def alike_path(self):
+        return weave.path_of(self.index_root(), ALIKE)
+
+    def read_alike(self):
+        return weave.read(self.alike_path(), kind=ALIKE)
+
+    def inputs(self):
+        keyed = self.keyed()
+        spec = {f"{b}{i}": pair for b, themes in self.SPEC.items() for i, pair in enumerate(themes)}
+        by_key = {k: n for n, k in keyed.items()}
+        keys = sorted(keyed.values())
+        return keys, [k[0] for k in keys], [as_stored(deg4(spec[by_key[k]][0])) for k in keys]
+
+    def expected_alike(self, **kw):
+        keys, books, summaries = self.inputs()
+        return weave.select(keys, books, summaries, summaries, **kw)
+
+    def status(self, **kw):
+        return weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=ALIKE, **kw)
+
+    def repair(self, **kw):
+        return weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=ALIKE, **kw)
+
+    def show(self, name, **kw):
+        book, version, theme_id = self.keyed()[name]
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, kind=ALIKE, **kw)
+
+
+@needs_numpy
+class AlikeBuildTest(AlikeCase):
+    def test_a_build_makes_the_file_of_the_kind_with_the_links_of_the_selection_over_the_summaries(self):
+        counts = self.build_alike()
+        want = self.expected_alike()
+        self.assertGreater(len(want["links"]), 0)
+        got = self.read_alike()
+        self.assertEqual(got["links"], want["links"])
+        self.assertTrue(all(len(link) == 5 for link in got["links"]))
+        meta = got["meta"]
+        self.assertEqual((meta["kind"], meta["generation"], meta["slots"], meta["top"], meta["bands"]), (ALIKE, 1, 3, 300, 4))
+        self.assertEqual((meta["edges"], meta["median"], meta["pairs"]), (want["edges"], want["median"], want["pairs"]))
+        self.assertEqual((counts["links"], counts["themes_in_vectors_file"], counts["themes_processed"], counts["left_out"]), (len(want["links"]), 20, 20, 0))
+        self.assertEqual(os.path.basename(self.alike_path()), "weave-alike.sqlite")
+        for kind in ("same-mechanism", "same-problem", "fit-together"):
+            self.assertFalse(os.path.lexists(weave.path_of(self.index_root(), kind)), kind)
+
+    def test_every_link_is_above_the_median_in_one_of_the_two_nearest_bands_and_its_closeness_is_its_wording(self):
+        self.build_alike()
+        made = self.read_alike()
+        edges, median = made["meta"]["edges"], made["meta"]["median"]
+        self.assertEqual(median, edges[1])                                       # the floor is the edge between the second and the third band
+        keys, books, summaries = self.inputs()
+        by = {k: i for i, k in enumerate(keys)}
+        per_band, books_in_band = {}, set()
+        for a, b, c, w, band in made["links"]:
+            self.assertNotEqual(a[0], b[0])
+            self.assertEqual(c, w)
+            self.assertEqual(c, closeness(unit(summaries[by[a]]), unit(summaries[by[b]])))
+            self.assertGreater(c, median)
+            self.assertIn(band, (2, 3))
+            self.assertEqual(band, sum(1 for e in edges if w >= e))
+            for x, y in ((a, b), (b, a)):
+                per_band[(x, band)] = per_band.get((x, band), 0) + 1
+                self.assertLessEqual(per_band[(x, band)], 3)
+                self.assertNotIn((x, band, y[0]), books_in_band)
+                books_in_band.add((x, band, y[0]))
+
+    def test_the_counts_say_the_farthest_band_is_empty_for_every_theme_and_the_selection_without_the_floor_still_runs(self):
+        counts = self.build_alike()
+        self.assertEqual(counts["no_link_in_farthest_band"], counts["themes_processed"])
+        self.assertEqual(counts["links_without_floor"], len(self.expected_alike(use_floor=False)["links"]))
+        self.assertGreater(counts["links_without_floor"], counts["links"])
+
+    def test_the_file_records_only_the_hash_of_the_summary(self):
+        self.assertEqual(weave._theme_columns(ALIKE), ["book_id", "version_id", "theme_id", "theme_generation", "summary_sha256", "links"])
+        self.assertEqual(weave._link_columns(ALIKE), ["a_book", "a_version", "a_theme", "b_book", "b_version", "b_theme", "closeness", "wording", "band"])
+        self.build_alike()
+        rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+        for t in self.read_alike()["themes"]:
+            self.assertEqual(t["summary_sha256"], rows[t["key"]]["hashes"]["summary"])
+
+    def test_a_theme_with_no_usable_summary_vector_is_left_out_and_counted_and_a_blank_method_does_not_matter(self):
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            conn.execute("UPDATE vectors SET text_sha256 = ? WHERE rowid = (SELECT rowid FROM vectors WHERE field = 'summary' LIMIT 1)", ("0" * 64,))
+            conn.execute("DELETE FROM vectors WHERE rowid IN (SELECT rowid FROM vectors WHERE field = 'method' LIMIT 3)")
+        counts = self.build_alike()
+        self.assertEqual((counts["left_out"], counts["left_out_reasons"], counts["themes_processed"]), (1, {"no_text": 0, "no_usable_vector": 1}, 19))
+        in_weave = {t["key"] for t in self.read_alike()["themes"]}
+        left = [k for k in self.keyed().values() if k not in in_weave]
+        with self.assertRaises(KbError) as caught:
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), left[0][0], left[0][2], kind=ALIKE)
+        message = str(caught.exception)
+        self.assertIn("it has no usable summary vector (", message)
+        self.assertNotIn("method", message)
+
+    def test_a_file_of_alike_is_read_only_as_alike(self):
+        self.build_alike()
+        self.assertEqual(self.read_alike()["meta"]["kind"], ALIKE)
+        for kind in ("same-mechanism", "same-problem", "fit-together"):
+            with self.subTest(read_as=kind), self.assertRaises(KbError):
+                weave.read(self.alike_path(), kind=kind)
+        self.build_weave()
+        with self.assertRaises(KbError):
+            weave.read(self.weave_path(), kind=ALIKE)
+
+
+@needs_numpy
+class AlikeRepairTest(AlikeCase):
+    def setUp(self):
+        super().setUp()
+        self.build_alike()
+
+    def test_a_book_that_came_after_the_weave_is_added_by_the_rule_of_the_symmetric_weaves(self):
+        old, before = self.read_alike(), file_sha256(self.alike_path())
+        old_names = set(self.keyed())
+        self.add_books({"F": [(20, 30), (100, 110)]})
+        state = self.status()
+        self.assertEqual((state["waiting"]["new"], state["repair_due"]), (2, True))
+        self.assertIn("theme-links repair --kind alike", state["next"])
+        counts = self.repair()
+        got = self.read_alike()
+        keys, books, summaries = self.inputs()
+        keyed = self.keyed()
+        want = weave.repair_links(keys, books, summaries, summaries, old["links"], old["meta"]["edges"], old["meta"]["median"], set(),
+                                  {keyed[n] for n in set(keyed) - old_names}, slots=old["meta"]["slots"], top=old["meta"]["top"])
+        self.assertEqual(got["links"], want["links"])
+        self.assertTrue(all(len(link) == 5 and link[2] == link[3] for link in got["links"]))
+        for key in ("edges", "median", "slots", "top", "bands", "kind"):
+            self.assertEqual(got["meta"][key], old["meta"][key], key)
+        self.assertEqual((counts["generation"], counts["themes_added"], counts["themes_in_weave"]), (2, 2, 22))
+        self.assertEqual(file_sha256(weave.previous_path_of(self.index_root(), ALIKE)), before)
+        self.assertEqual(self.status()["waiting"]["total"], 0)
+
+    def test_a_theme_that_is_gone_is_dropped_with_its_links_by_the_rule_of_the_symmetric_weaves(self):
+        old = self.read_alike()
+        linked = [a for a, b, *_ in old["links"]]
+        gone = linked[0]                                                          # one theme with a link: 5 percent of the weave, so a repair and not a full build
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            conn.execute("DELETE FROM vectors WHERE book_id = ? AND version_id = ? AND theme_id = ?", gone)
+            conn.execute("DELETE FROM themes WHERE book_id = ? AND version_id = ? AND theme_id = ?", gone)
+        state = self.status()
+        self.assertEqual((state["gone"], state["full_build_needed"]), (1, False))
+        counts = self.repair(force=True)
+        got = self.read_alike()
+        keys, books, summaries = self.inputs()
+        idx = [i for i, k in enumerate(keys) if k != gone]
+        want = weave.repair_links([keys[i] for i in idx], [books[i] for i in idx], [summaries[i] for i in idx], [summaries[i] for i in idx], old["links"],
+                                  old["meta"]["edges"], old["meta"]["median"], {gone}, set(), slots=old["meta"]["slots"], top=old["meta"]["top"])
+        self.assertEqual(got["links"], want["links"])
+        self.assertFalse(any(gone in (a, b) for a, b, *_ in got["links"]))
+        self.assertEqual((counts["themes_gone"], counts["themes_in_weave"]), (1, 19))
+        self.assertNotIn(gone, {t["key"] for t in got["themes"]})
+
+    def test_a_changed_method_text_is_not_a_change_of_a_theme_of_alike(self):
+        first = self.keyed()["A0"]
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            made = json.loads(conn.execute("SELECT theme FROM themes WHERE book_id = ? AND theme_id = ?", (first[0], first[2])).fetchone()[0])
+            made["neutral"]["method"]["text"] = "a different method of the same theme"
+            hashes = {name: themevectors.sha256(text) for name, text in themevectors.texts_of(made).items()}
+            conn.execute("UPDATE themes SET theme = ?, hashes = ? WHERE book_id = ? AND theme_id = ?", (json.dumps(made), json.dumps(hashes), first[0], first[2]))
+        self.assertEqual(self.status()["waiting"]["changed"], 0)
+
+
+@needs_numpy
+class AlikeShowTest(AlikeCase):
+    def setUp(self):
+        super().setUp()
+        self.build_alike()
+
+    def test_the_links_of_a_theme_are_shown_with_the_summaries_of_both_themes_and_what_alike_means(self):
+        links = self.read_alike()["links"]
+        keyed = self.keyed()
+        name = max(keyed, key=lambda n: sum(1 for l in links if keyed[n] in l[:2]))
+        want = [l for l in links if keyed[name] in l[:2]]
+        self.assertGreater(len(want), 0)
+        got = self.show(name)
+        self.assertEqual((got["weave"]["kind"], got["weave"]["about"], got["links"]), (ALIKE, weave.ABOUT_ALIKE, len(want)))
+        self.assertIn("summar", got["weave"]["about"])
+        self.assertNotIn("method", got["weave"]["about"])
+        self.assertEqual(got["theme"]["excerpt_field"], "summary")
+        self.assertNotIn("method", got["theme"])
+        shown = [link for band in got["bands"] for link in band["links"]]
+        self.assertEqual(len(shown), len(want))
+        self.assertEqual({band["band"] for band in got["bands"] if band["links"]} - {2, 3}, set())
+        for link in shown:
+            self.assertEqual(link["matched"], {"this": "summary", "other": "summary"})
+            self.assertEqual(link["theme"]["excerpt_field"], "summary")
+            self.assertEqual(link["closeness"], link["wording_closeness"])
+            self.assertEqual(link["kind"], ALIKE)
+            for key in ("method", "method_closeness", "direction", "given", "provides", "needs"):
+                self.assertNotIn(key, link)
+
+
+@needs_numpy
+class AlikeCommandTest(AlikeCase):
+    def setUp(self):
+        super().setUp()
+        saved = kbconfig.load()
+        saved.update(with_embedding())
+        kbconfig.save(saved)
+
+    def kb(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(models, "embed", side_effect=AssertionError("a model was called")), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = kbmain.main(list(args))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_build_status_show_and_repair_take_the_kind_and_write_only_its_file(self):
+        code, out, err = self.kb("theme-links", "build", "--kind", ALIKE)
+        self.assertEqual((code, err, json.loads(out)["generation"]), (0, "", 1))
+        self.assertFalse(os.path.lexists(self.weave_path()))
+        code, out, err = self.kb("theme-links", "status", "--kind", ALIKE)
+        self.assertEqual((code, json.loads(out)["themes_in_weave"]), (0, 20))
+        key = self.keyed()["A0"]
+        code, out, err = self.kb("theme-links", "show", key[0], key[2], "--kind", ALIKE)
+        self.assertEqual((code, json.loads(out)["weave"]["kind"]), (0, ALIKE))
+        self.add_books({"F": [(20, 30), (100, 110)]})
+        code, out, err = self.kb("theme-links", "repair", "--kind", ALIKE)
+        self.assertEqual((code, json.loads(out)["generation"]), (0, 2))
+
+    def test_the_help_names_the_fourth_kind(self):
+        code, out, err = self.kb("--help")                                    # the help of the theme-links command shows in the list of commands
+        self.assertEqual(code, 0)
+        flat = " ".join(out.split())
+        self.assertIn("alike", flat)
+        self.assertIn("not walked", flat)
 
 
 if __name__ == "__main__":

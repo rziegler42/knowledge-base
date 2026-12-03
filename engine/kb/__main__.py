@@ -153,8 +153,9 @@ def main(argv=None):
                                               "whose text has not changed is kept; those texts go to that model")
     tv.add_argument("--again", action="store_true", help="make every vector again")
     tl = sub.add_parser("theme-links", help="the links between the themes: a weave is a set of links of one kind (the weave of same mechanism is the first, same problem "
-                                            "the second, and fit together, whose links run from a theme that provides to one that needs, the third: every command takes "
-                                            "--kind and acts on same mechanism when it is not given); "
+                                            "the second, fit together, whose links run from a theme that provides to one that needs, the third, and alike, themes of a "
+                                            "similar subject kept as a reference and not walked, the fourth: every command takes --kind and acts on same mechanism when it "
+                                            "is not given); "
                                             "`build` and `repair` need numpy, so run them with engine/.venv/bin/python")
     tls = tl.add_subparsers(dest="links_command", required=True)
     kind_help = f"the kind of weave: one of {', '.join(weave.KINDS)} (default {weave.KIND})"

@@ -1891,7 +1891,9 @@ class WalkKindsOfItsOwnTest(unittest.TestCase):
 
     def test_the_walk_has_the_three_kinds_in_the_order_of_the_weave(self):
         self.assertEqual(walk.KINDS, self.THREE)
-        self.assertEqual(walk.KINDS, weave.KINDS)
+        self.assertEqual(walk.KINDS, weave.KINDS[:3])                        # the weave's first three; alike, the fourth, is not walked
+        self.assertNotIn("alike", walk.KINDS)
+        self.assertIn("alike", weave.KINDS)
 
     def test_the_list_is_its_own_and_does_not_follow_the_weave_when_the_walk_is_loaded_again(self):
         import importlib
@@ -1929,6 +1931,19 @@ class WalkKindsOfItsOwnTest(unittest.TestCase):
         with unittest.mock.patch.object(weave, "KINDS", self.FOUR), contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
             kbmain.main(["theme-walk", "--help"])
         self.assertIn("--kind {same-mechanism,same-problem,fit-together}", " ".join(out.getvalue().split()))
+
+    def test_the_real_alike_kind_is_refused_by_the_walk_and_its_parser(self):
+        self.assertEqual(weave._kind("alike"), "alike")
+        for call in (lambda: walk.build_graph([], kind="alike"), lambda: walk.select([], [], kind="alike"),
+                     lambda: walk.theme_walk("/nowhere", {}, None, ["a question"], kind="alike")):
+            with self.assertRaises(KbError) as caught:
+                call()
+            self.assertEqual(str(caught.exception), "the kind of weave is one of: same-mechanism, same-problem, fit-together")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            kbmain.main(["theme-walk", "--kind", "alike", "--question", "x"])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("invalid choice", err.getvalue())
 
     def test_a_refusal_of_a_kind_outside_both_lists_reads_as_before(self):
         for kind in ("alike", "same_problem", "", None, 3):

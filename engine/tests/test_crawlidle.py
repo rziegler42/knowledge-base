@@ -876,6 +876,8 @@ class WeaveTest(IdleCase):
 
 THREE = ("same-mechanism", "same-problem", "fit-together")      # the kinds of weave as `kb.weave.KINDS` has them since the weave of "fit together"
 THIRD = "weave-fit-together"
+FOUR = THREE + ("alike",)    # since the weave of "alike" (plan 2026-12-03-link-themes-of-similar-subject-as-a-reference): last, so the walked weaves are repaired first
+FOURTH = "weave-alike"
 
 
 class ThirdKindTest(IdleCase):
@@ -910,9 +912,9 @@ class ThirdKindTest(IdleCase):
     def outcomes(self, step):
         return [(x["outcome"], x["reason"], x["n"]) for x in self.lines(step)]
 
-    def test_the_real_list_of_kinds_is_the_three_in_this_order(self):
+    def test_the_real_list_of_kinds_is_the_three_in_this_order_then_alike(self):
         from kb import weave
-        self.assertEqual(weave.KINDS, THREE)
+        self.assertEqual(weave.KINDS, FOUR)
 
     def test_the_three_kinds_are_repaired_in_order_and_the_third_is_logged_under_its_own_step(self):
         weave, calls = self.weave_of({k: (self.state(), {"themes_added": n}) for k, n in zip(THREE, (7, 3, 2))})
@@ -1211,9 +1213,28 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(set(crawlidle.WEAVE_STEPS), set(weave.KINDS))
         self.assertEqual(len(set(crawlidle.WEAVE_STEPS.values())), len(weave.KINDS))
         self.assertEqual(crawlidle.WEAVE_STEPS["fit-together"], "weave-fit-together")
+        self.assertEqual(crawlidle.WEAVE_STEPS["alike"], "weave-alike")
         for step in crawlidle.WEAVE_STEPS.values():
             self.assertIn(step, crawllog.STEPS)
             self.assertIn(step, crawlstatus.STEPS)
+
+
+class AlikeKindTest(ThirdKindTest):
+    """The weave of "alike", the fourth kind, in the window: plan 2026-12-03-link-themes-of-similar-subject-as-a-reference, Increment B."""
+
+    def test_the_four_kinds_are_repaired_in_order_and_alike_last_under_its_own_step(self):
+        weave, calls = self.weave_of({k: (self.state(), {"themes_added": n}) for k, n in zip(FOUR, (7, 3, 2, 4))}, kinds=FOUR)
+        self.idle(weave=weave)
+        self.assertEqual(calls, [(what, k) for k in FOUR for what in ("status", "repair")])
+        self.assertEqual((self.outcomes("weave"), self.outcomes(SECOND), self.outcomes(THIRD), self.outcomes(FOURTH)),
+                         ([("ok", None, 7)], [("ok", None, 3)], [("ok", None, 2)], [("ok", None, 4)]))
+
+    def test_with_no_alike_weave_it_is_passed_over_and_the_others_are_repaired_as_before(self):
+        weave, calls = self.weave_of({k: (self.state(), {"themes_added": n}) for k, n in zip(THREE, (7, 3, 2))}, kinds=FOUR)
+        self.idle(weave=weave)
+        self.assertEqual(calls, [(what, k) for k in THREE for what in ("status", "repair")] + [("status", "alike")])
+        self.assertEqual((self.outcomes("weave"), self.outcomes(SECOND), self.outcomes(THIRD)), ([("ok", None, 7)], [("ok", None, 3)], [("ok", None, 2)]))
+        self.assertEqual([(o, r) for o, r, n in self.outcomes(FOURTH)], [("skipped", "no weave")])
 
 
 if __name__ == "__main__":

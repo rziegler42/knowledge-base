@@ -44,11 +44,15 @@ LOCK_FILE = "weave.lock"
 BUILD_PREFIX = ".weave-build-"       # the folders in which a build is made; a killed build leaves one, and the next removes it
 FORMAT = 1
 KIND = "same-mechanism"          # the kind that every caller gets when it names none
-KINDS = ("same-mechanism", "same-problem", "fit-together")   # the kinds of weave, a fixed list: the name of a kind never comes from outside it
+KINDS = ("same-mechanism", "same-problem", "fit-together", "alike")   # the kinds of weave, a fixed list: the name of a kind never comes from outside it. Alike is last,
+                                 # so that the idle window, which repairs the kinds in this order, repairs the walked weaves first
+PROBLEM = "same-problem"
 FIT = "fit-together"             # the one kind whose links have a direction: from the theme that provides to the theme that needs
+ALIKE = "alike"                  # the reference weave of similar subject: its closeness is the summary closeness, which is also the wording that cuts the bands; not walked
 _FILES = {"same-mechanism": (INDEX_FILE, PREVIOUS_FILE),
           "same-problem": ("weave-same-problem.sqlite", "weave-same-problem.previous.sqlite"),
-          "fit-together": ("weave-fit-together.sqlite", "weave-fit-together.previous.sqlite")}
+          "fit-together": ("weave-fit-together.sqlite", "weave-fit-together.previous.sqlite"),
+          "alike": ("weave-alike.sqlite", "weave-alike.previous.sqlite")}
 COMMAND = "python3 -m kb theme-links build"
 BANDS = 4
 SLOTS = 3
@@ -805,7 +809,9 @@ def _retarget(error, kind):
 _SPECS = {"same-mechanism": {"fields": ("summary", "method"), "hashes": ("method", "summary"), "carries_method": False},
           "same-problem": {"fields": ("summary", "problem", "method"), "hashes": ("problem", "summary", "method"), "carries_method": True},
           # a link of "fit together" runs from a (provides) to b (needs) and carries the mark `given` (1 for a link the floor on incoming links gave, 0 for an earned one)
-          "fit-together": {"fields": ("summary", "provides", "needs"), "hashes": ("provides", "needs", "summary"), "carries_method": False}}
+          "fit-together": {"fields": ("summary", "provides", "needs"), "hashes": ("provides", "needs", "summary"), "carries_method": False},
+          # a link of "alike" is decided by the summary vectors, which also cut the bands: one vector set for both, so the floor at the median is the second edge
+          "alike": {"fields": ("summary",), "hashes": ("summary",), "carries_method": False}}
 
 
 def _theme_columns(kind=KIND):
@@ -1314,6 +1320,8 @@ def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
     def choose(**kw):
         if kind == KIND:
             return select(keys, books, vectors_of["summary"], vectors_of["method"], slots=slots, top=top, block=block, **kw)
+        if kind == ALIKE:
+            return select(keys, books, vectors_of["summary"], vectors_of["summary"], slots=slots, top=top, block=block, **kw)
         return select_same_problem(keys, books, vectors_of["summary"], vectors_of["problem"], vectors_of["method"], slots=slots, top=top, block=block, **kw)
 
     chosen = choose()
@@ -1408,7 +1416,7 @@ def _age_in_days(store, books, now):
 
 def _inspect(index_root, cfg, store, now, np=None, kind=KIND):
     """What the weave in place and the file of vectors say about each other: `{"made", "vmeta", "entry", "by_theme", "wanted", "new", "changed", "gone", "left_out", "status"}`.
-    `new` are the themes of the vectors file that the weave did not process and that have a summary vector and a method vector that count, `left_out` those it did not process and
+    `new` are the themes of the vectors file that the weave did not process and that have a vector of each of the kind's texts that counts, `left_out` those it did not process and
     that have not, `changed` those it processed whose generation or text is not what it recorded, `gone` those it processed that are no longer in the file. `wanted` is the
     vectors, only if `np` is given (for a repair). The numbers of the status are worked out from these."""
     fields = _SPECS[_kind(kind)]["fields"]
@@ -1491,7 +1499,7 @@ def link_hint(state, kind=KIND):
 def status(index_root, cfg, store, now=None, kind=KIND):
     """What is waiting to be linked, and whether a repair is due or a full build is needed. Reads the file of the vectors, the weave and (for the age of a book, which it
     asks of `store`: `read_book` only) the library, all read-only; sends nothing to any model and needs no numpy. A theme the weave processed that ended with no link is counted
-    apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable vector of each of the kind's texts (the summary and the method; for "same problem" the problem too) is counted apart too (`left_out`) and never waits.
+    apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable vector of each of the kind's texts (`_SPECS`: the summary and the method; for "same problem" the problem too; for "fit together" the summary, provides and needs; for "alike" the summary alone) is counted apart too (`left_out`) and never waits.
     The themes that wait are the new ones and those whose generation or text changed (a changed book is removed and added again); the themes that are gone are counted and
     alone make nothing due. A repair is due when the waiting themes are 5 percent or more of the themes of the weave, or the oldest waiting book was added 30 days ago or more;
     a full build is needed instead when more than 5 percent of the themes of the weave changed or are gone, or the vectors are of another model, dimension or prefix."""
@@ -1522,7 +1530,7 @@ def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
     keys = [k for k in sorted(by_theme) if all((k, f) in wanted for f in fields)]
     unusable_changed = [k for k in info["changed"] if k not in set(keys)]
     old_keys = {t["key"] for t in made["themes"]}
-    lost_vectors = [k for k in sorted(old_keys) if k in by_theme and k not in set(keys) and k not in set(info["changed"])]   # unchanged, but no summary or method vector counts now
+    lost_vectors = [k for k in sorted(old_keys) if k in by_theme and k not in set(keys) and k not in set(info["changed"])]   # unchanged, but a vector of one of the kind's texts no longer counts
     removed = set(info["changed"]) | set(info["gone"])      # a theme that lost its vectors is not in `keys`, so its links are dropped with the others
     added = set(info["new"]) | {k for k in info["changed"] if k in set(keys)}
     vectors_of = {f: [wanted[(k, f)] for k in keys] for f in fields}
@@ -1545,6 +1553,9 @@ def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
                 "repair_due_because": state["repair_due_because"] or ["told to go on"]}
     if kind == KIND:
         result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["method"], made["links"],
+                              meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"])
+    elif kind == ALIKE:
+        result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["summary"], made["links"],
                               meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"])
     else:
         result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["problem"], made["links"],
@@ -1601,6 +1612,12 @@ ABOUT_FIT = ("a link runs from the theme that provides to the theme that needs: 
              "of strength, and is the best that was free, not necessarily a strong match. A link is a lead, not a finding; the numbers say how the pair was found and are not a judgement of whether it is useful.")
 
 
+ABOUT_ALIKE = ("closeness is how close the summaries of the two themes are, the book's own words (1 is the same direction), so a link says the two themes are about a similar "
+               "subject; wording_closeness is the same number, because the bands are cut by it, so every link is in one of the two wording-nearest bands. This weave is a "
+               "reference for the neighbourhood of a theme in its own field and is not walked. A link is a lead, not a finding; the numbers say how the pair was found and are "
+               "not a judgement of whether it is useful.")
+
+
 def _text_of(row, field):
     """The `field` text of a theme as the search shows it (cleaned, with its mark), or `None` if the theme has none."""
     if row is None or field not in themevectors.texts_of(row["theme"]):
@@ -1642,7 +1659,7 @@ def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, 
     build is needed, with the reasons and the command (`now` stands for the time in tests). The numbers of the weave are not worked out again from the vectors here. The theme is
     named by its book and its id (and its version if the file holds more than one)."""
     _kind(kind)
-    fields, first = _SPECS[kind]["fields"], {KIND: "method", FIT: "summary"}.get(kind, "problem")
+    fields, first = _SPECS[kind]["fields"], {KIND: "method", PROBLEM: "problem", FIT: "summary", ALIKE: "summary"}[kind]
     again = _again(kind)
     if (not isinstance(book_id, str) or not ids._ID.fullmatch(book_id) or not isinstance(theme_id, str) or not themevectors._THEME_ID.fullmatch(theme_id)
             or (version_id is not None and (not isinstance(version_id, str) or not themevectors._VERSION.fullmatch(version_id)))):
@@ -1670,7 +1687,7 @@ def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, 
             raise KbError(f"the theme is in the weave but no longer in the file of theme vectors: {again}")
         if key not in in_weave:
             if not _has_usable_vectors(conn, by_key[key], entry["dimension"], fields):
-                names = " vector or ".join(fields[:-1]) + f" vector or {fields[-1]} vector" if len(fields) > 2 else "summary vector or method vector"
+                names = " vector or ".join(fields) + " vector"
                 raise KbError(f"the theme was left out of the weave: it has no usable {names} (its text is missing, or its vector is stale or not "
                               "usable), and building the weave again does not change that; the vectors are made by `python3 -m kb theme-vectors`")
             raise KbError(f"the theme is not yet linked: the weave was made before it was in the file of theme vectors: {again}")
@@ -1680,7 +1697,7 @@ def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, 
     centre = _theme_result(by_key[key], None, first)
     if kind == FIT:
         centre["provides"], centre["needs"] = _text_of(by_key[key], "provides"), _text_of(by_key[key], "needs")
-    elif kind != KIND:
+    elif kind == PROBLEM:
         centre["method"] = _method_of(by_key[key])
     bands = [({"band": b, "name": BAND_NAMES[b], "out": [], "in": []} if kind == FIT else {"band": b, "name": BAND_NAMES[b], "links": []}) for b in range(BANDS)]
     # the links of "fit together" are kept apart by direction (choice 7): those this theme provides to, and those that provide to it
@@ -1699,10 +1716,10 @@ def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, 
             link["given"] = bool(more[0])
             link["matched"] = {"this": "provides" if a == key else "needs", "other": "needs" if a == key else "provides"}
             link["provides"], link["needs"] = _text_of(by_key.get(a), "provides"), _text_of(by_key.get(b), "needs")
-        elif kind != KIND:
+        elif kind == PROBLEM:
             link["method_closeness"] = more[0] / SCALE
             link["method"] = {"this": _method_of(by_key[key]), "other": _method_of(row) if row is not None else None}
         bands[band][link["direction"] if kind == FIT else "links"].append(link)
         total += 1
     return {"warning": note, "weave": {"kind": kind, "generation": wmeta["generation"], "built": wmeta["built"], "vectors_built": wmeta["vectors_built"],
-                                       **standing(state), "note": note, "about": {KIND: ABOUT, FIT: ABOUT_FIT}.get(kind, ABOUT_PROBLEM)}, "theme": centre, "links": total, "bands": bands}
+                                       **standing(state), "note": note, "about": {KIND: ABOUT, PROBLEM: ABOUT_PROBLEM, FIT: ABOUT_FIT, ALIKE: ABOUT_ALIKE}[kind]}, "theme": centre, "links": total, "bands": bands}
