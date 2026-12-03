@@ -1,6 +1,6 @@
 # Warn from the walk only when the weave is due
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-03
 Candidate: none (a correction that follows from a finding: the walk's warning is on almost every call, so it no longer tells a reader anything)
 Specs: docs/specs/theme-walk.md, docs/specs/weave.md
@@ -209,4 +209,88 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Approved on 2026-12-03 (digest 3c8bb9554dd2cdd2b6b8bc49a2b8f6c9), on the owner's word "commit, approve, implement". Built in a worktree from `f71457d`.
+
+**Step 1, the tests,** each seen to fail on the code of `f71457d` (19 new tests; on that code 12 of `test_weave` and 7 of `test_walk` failed or
+erred):
+- `engine/tests/test_weave.py`: `ShowWarnsOnlyWhenDueTest` (nothing waiting; a repair due by the share; a changed theme waiting; more than
+  5 percent changed; vectors of another model; a weave with no edges or median), `ShowBelowTheShareTest` (one theme waiting below the share
+  with the stamps differing is no warning; 29 days 23 hours is none and 30 days is one), `ShowLeftOutTest` (two left-out themes, 11 percent,
+  never make a repair due, checked with the share set to 10 percent), `TheRuleIsTheRuleOfStatusTest` (new, changed, gone and left-out
+  themes at once, `show` against `status`), and `ProblemShowWarnsOnlyWhenDueTest` and `FitShowWarnsOnlyWhenDueTest` (the other two kinds:
+  the stamps differing with nothing waiting is no warning; vectors of another model name the build command of the kind). The helper
+  `stamps_differ` sets the weave's stamp back, since the builds of a test fall in one second, the stamp's grain.
+- `engine/tests/test_walk.py`: two tests of `starting_themes` (a result passed over counted by why when the sets are given; the waiting
+  results named at most five, the best ranked first), and `WalkWarnsOnlyWhenDueTest` over two books added after the weave, one waiting and
+  one left out (a repair due by the share; below the share no warning, and 30 days a warning; the counts by why, the waiting one named, and
+  the hint naming `repair --now`; with a full build needed, the warning and the hint naming the build; the numbers those of `status`).
+
+**Step 2.** `weave.judge` holds the rule of `_inspect`, worked out from what a caller has read; `_inspect` calls it. `warning_of`,
+`standing` and `link_hint` give the warning, the numbers and the command. The tests of `status` and `repair` passed as they were.
+
+**Step 3.** `show` takes the library as its third argument (as `status` does) and `now`; `theme_walk` takes it as its third and `now`, keeps
+the file of vectors open until the rule is worked out, and gives `starting_themes` the new and left-out themes. `starting_themes` gains
+`waiting` and `left_out`, optional, and without them counts as before. The hint `no_starting_theme_has_a_link` is reworded and a note
+`found_not_yet_linked` added, whose hint follows the rule. `__main__.py` opens the library read only for `theme-links show` and
+`theme-walk`. Every test call of `show` and `theme_walk` passes the library (`OnlyReads` around the test's store). The assertions changed to
+the new rule: in `test_weave.py`, `test_the_weave_says_what_it_is_and_that_it_is_current` (now `..._and_that_nothing_is_waiting`) and
+`test_a_weave_made_from_an_older_build_of_the_vectors_is_said_to_be_out_of_date_with_the_command_to_run` (now `..._with_nothing_waiting_is_no_warning`);
+in `test_walk.py`, the `current` assertion of `test_the_output_has_a_warning_first_the_header_and_the_two_lanes` and
+`test_a_weave_made_from_an_older_build_is_said_to_be_out_of_date_first` (now `..._with_nothing_waiting_is_no_warning`). Not changed: `show`'s
+refusal of a theme not yet linked still says to build again, which links it too.
+
+**Verification:** `engine/.venv/bin/python -B -m unittest engine.tests.test_walk engine.tests.test_weave engine.tests.test_crawlidle` in the
+worktree, the cached bytecode deleted first: 495 tests, OK.
+
+**Step 4, the breaks,** by a script outside the repository (sha256 2ef43ae89c61bf1c7e2cdd565aeef14271b32f8faca6aea440fdea8b37922a9e), over 18 test classes of `show`, `status`, the rule and the walk; each one line,
+the bytecode deleted, `-B`, the file restored and checked by hash. **All 11 caught:** the walk's warning back on the stamps (5 tests);
+`show`'s (11); the share part left out (6); the age part left out (3); the full-build reasons left out of the warning (5); left-out themes
+counted as new (6); changed themes left out of waiting (3); a waiting result counted as without a link (4); a left-out result counted as
+waiting (2); the hint fixed on `repair --now` (1); the named refs not cut at five (1).
+
+**Step 5, the texts:** `docs/specs/theme-walk.md` (the assumption on the weave, the header, the output, criterion 10), the sentence on
+`show` in "Built" of `docs/specs/weave.md`, and the paragraphs of `engine/README.md` on `show` and on the walk (and what the walk reads).
+
+**Step 6, the cost,** on 2026-12-03 with the worktree's code (base `f71457d`, `engine/kb/weave.py` sha256
+81ccb849aa7883d052a18139648347bf711f1a681df8a060db1958d354c65a77, unchanged by the review's fixes), Python 3.15.0, numpy 2.5.4, read only,
+the crawl running; by a script outside the repository (sha256 b10af5918f4753e4262d30fd53cfd3ee28ea18e77a691b9bba7b4cbfac3e99e4): `weave.judge` timed alone in one process, five times for
+each kind, after the two files were read, the sha256 of the file of vectors read before and after each run (no run had to be repeated:
+cf5e29d9887dbbd0718e7ecbba0ca5a8cfac209d7d3d7465e50970dd8cde9113 throughout), then `weave.status` on the same file:
+- same mechanism: 0.241 to 0.250 s, **median 0.245 s**; 21,889 themes in the weave, 0 waiting, 1,043 left out, no warning;
+- same problem: 0.700 to 0.797 s, **median 0.721 s**; 20,984 in the weave, 283 waiting, 1,665 left out, no warning;
+- fit together: 0.701 to 0.745 s, **median 0.718 s**; 21,098 in the weave, 276 waiting, 1,558 left out, no warning.
+- Every run gave the numbers, reasons and `next` of `status`. All three medians are under the 3-second stop.
+
+**Step 7, the review.** The `reviewer` agent, 1 round of 3. Recommendation: no blocking findings. It found the rule of `judge` to be the
+body of `_inspect` unchanged, `status` and `repair` unchanged, the library only read, and the walk's leads and old counts unchanged without
+the new sets. Applied:
+- F2: the walk was compared with `status` only on new and left-out themes: a test now compares it with changed, gone, new and left-out
+  themes at once.
+- F3: the other two kinds were tested only with nothing waiting and with a full build: each now has a theme waiting below the share with
+  no warning, 30 days a warning, and the real share a warning, each naming `theme-links repair --kind <kind>`.
+- F4: a changed theme with no link, which a repair links again, was counted as without a link: the walk now gives the changed themes to
+  `starting_themes` with the new ones (`walk.py`), with a test that the walk passes them and a unit test of the count. Putting the old line
+  back fails the first test.
+- F5: the reworded hint promised that `questions_found` says what links the themes; it now says a hint of their own names the command.
+- F7: three test classes came after the main guard of `test_weave.py`, and a decorator was doubled in `test_walk.py`: both put right.
+- F8: the hash of the measured code was cut and the scripts had none: the full hash and the scripts' hashes are now given.
+Deferred, with an item on the owner's list each:
+- F1: the `walk-from-themes` skill, which an agent reads, still describes the old warning and counts; it is outside the plan's scope, and a
+  test pins its phrase and the package must be installed again.
+- The reviewer's security note: the header's `waiting` and `left_out` count the whole library, not the visible set that the walk spec asks
+  every header number to be over; the visible set is the whole library today, so nothing is exposed until guests exist.
+Answered:
+- F6: the edited bullet of `docs/specs/theme-walk.md` sits under the owner's confirmation of 2026-11-14; the approved plan names the edit
+  (step 5), and the spec is `Draft`.
+- The age read from the library: a book that cannot be read has no age, so the 30-day trigger is then not seen. That is the behaviour of
+  `status`, unchanged and tested (`test_a_book_that_cannot_be_read_has_no_age_and_does_not_stop_the_status`).
+
+**Verification after the review:** the same line in the worktree, the bytecode deleted first: 500 tests, OK. The breaks were not run again:
+the review's fixes changed `walk.py` on the line F4 names and in one hint, and tests; the F4 line was broken once, as above.
+
+**Step 8, the copy (2026-12-03), on the owner's word "yes".** The nine files were copied from the worktree into the main tree, byte for
+byte, and committed through the git helper. **Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_walk
+engine.tests.test_weave engine.tests.test_crawlidle` in the main tree, before the commit: 500 tests, OK. **Left for the owner:** the
+approval of the crawl in a terminal, which the changed engine needs before the next run begins.

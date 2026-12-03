@@ -1411,18 +1411,28 @@ def _inspect(index_root, cfg, store, now, np=None, kind=KIND):
     `new` are the themes of the vectors file that the weave did not process and that have a summary vector and a method vector that count, `left_out` those it did not process and
     that have not, `changed` those it processed whose generation or text is not what it recorded, `gone` those it processed that are no longer in the file. `wanted` is the
     vectors, only if `np` is given (for a repair). The numbers of the status are worked out from these."""
-    now = now if now is not None else datetime.now(timezone.utc)
     fields = _SPECS[_kind(kind)]["fields"]
     with _vectors_file(index_root, cfg) as (conn, entry, vmeta, by_theme):
         made = read(path_of(index_root, kind), kind)
-        in_weave = {t["key"]: t for t in made["themes"]}
         wanted = _usable_vectors(np, conn, entry, by_theme, fields) if np is not None else None
-        new, left_out = [], []
-        for key in sorted(by_theme):
-            if key in in_weave:
-                continue
-            usable = all((key, f) in wanted for f in fields) if wanted is not None else _has_usable_vectors(conn, by_theme[key], entry["dimension"], fields)
-            (new if usable else left_out).append(key)
+        judged = judge(conn, entry, vmeta, by_theme, made, store, now, kind=kind, wanted=wanted)
+    return {"made": made, "vmeta": vmeta, "entry": entry, "by_theme": by_theme, "wanted": wanted, **judged}
+
+
+def judge(conn, entry, vmeta, by_theme, made, store, now=None, kind=KIND, wanted=None):
+    """The rule of `status`, worked out from what a caller has already read: the file of vectors open as `conn` (with its checked `entry` and `vmeta`, and its themes as
+    `by_theme`, `{key: row}`), the weave of `kind` as `read` gives it, and the library `store`, asked only for the date a waiting book was added. `wanted` is the usable vectors
+    when a repair has them; without it each theme not in the weave is looked up in the file, one query each. Sends nothing and needs no numpy. Returns `{"new", "changed",
+    "gone", "left_out", "status"}`, the status being what `status` prints. `show` and the walk take their warning from it (`warning_of`)."""
+    now = now if now is not None else datetime.now(timezone.utc)
+    fields = _SPECS[_kind(kind)]["fields"]
+    in_weave = {t["key"]: t for t in made["themes"]}
+    new, left_out = [], []
+    for key in sorted(by_theme):
+        if key in in_weave:
+            continue
+        usable = all((key, f) in wanted for f in fields) if wanted is not None else _has_usable_vectors(conn, by_theme[key], entry["dimension"], fields)
+        (new if usable else left_out).append(key)
     changed = [k for k, t in sorted(in_weave.items()) if k in by_theme and not _same_theme(by_theme[k], t, kind)]
     gone = [k for k in sorted(in_weave) if k not in by_theme]
     wmeta = made["meta"]
@@ -1454,8 +1464,28 @@ def _inspect(index_root, cfg, store, now, np=None, kind=KIND):
               "next": (f"a full build is needed: run `{_command(kind)}`" if full else
                        f"a repair is due: run `{_command(kind, 'repair')}`" if due else
                        "nothing is due" if not waiting else "themes are waiting, but a repair is not due yet (`repair --now` goes on)")}
-    return {"made": made, "vmeta": vmeta, "entry": entry, "by_theme": by_theme, "wanted": wanted, "new": new, "changed": changed, "gone": gone,
-            "left_out": left_out, "status": status}
+    return {"new": new, "changed": changed, "gone": gone, "left_out": left_out, "status": status}
+
+
+def warning_of(state):
+    """The warning a reader of the weave is given, from what `judge` (or `status`) says: none unless a full build is needed or a repair is due, and then the reasons and the
+    command to run. Themes that wait below the share and the age are not a warning: the weave is mended when the rule says so."""
+    if state["full_build_needed"]:
+        return "the weave needs a full build: " + "; ".join(state["full_build_because"]) + "; " + state["next"]
+    if state["repair_due"]:
+        return "the weave is behind: " + "; ".join(state["repair_due_because"]) + "; " + state["next"]
+    return None
+
+
+def standing(state):
+    """What a reader is told of where the weave stands, from what `judge` says: the themes waiting to be linked (new and changed), those left out for having no usable
+    vectors (no repair links them), and whether a repair is due or a full build is needed."""
+    return {"waiting": state["waiting"]["total"], "left_out": state["left_out"], "repair_due": state["repair_due"], "full_build_needed": state["full_build_needed"]}
+
+
+def link_hint(state, kind=KIND):
+    """The command that links the themes that wait: the build when a full build is needed (a repair is then refused), else the repair, which `--now` runs before it is due."""
+    return f"run `{_command(kind)}`, since a full build is needed" if state["full_build_needed"] else f"run `{_command(kind, 'repair')} --now`"
 
 
 def status(index_root, cfg, store, now=None, kind=KIND):
@@ -1602,13 +1632,15 @@ def _has_usable_vectors(conn, row, dimension, fields=("summary", "method")):
     return have == set(fields)
 
 
-def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
+def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, now=None):
     """The links of one theme in the weave, by band, each with the other theme as the search shows a theme and what the link is (its kind, the method closeness, the wording
     closeness and the texts that were matched). Reads the file of the theme vectors and the weave read-only, sends nothing to any model and needs no numpy. A theme that is not
     in the weave, or not in the file of vectors, is a refusal that says which: no such theme (the ids are those `theme-search` prints), one that came after the weave (not yet
     linked: build again), one the build left out because it has no usable summary or method vector (a build cannot help: the vectors must be made), or one that is no longer in
-    the file of vectors. A weave made from an older build of the vectors is shown, with a `warning` first in what is printed and `weave.current` false. The numbers of the weave
-    are not worked out again from the vectors here. The theme is named by its book and its id (and its version if the file holds more than one)."""
+    the file of vectors. Where the weave stands is the rule of `status` (`judge`), worked out from what is read here and from the library `store`, asked only for the date a
+    waiting book was added: `weave` says how many themes wait and how many are left out, and a `warning`, first in what is printed, is given only when a repair is due or a full
+    build is needed, with the reasons and the command (`now` stands for the time in tests). The numbers of the weave are not worked out again from the vectors here. The theme is
+    named by its book and its id (and its version if the file holds more than one)."""
     _kind(kind)
     fields, first = _SPECS[kind]["fields"], {KIND: "method", FIT: "summary"}.get(kind, "problem")
     again = _again(kind)
@@ -1642,10 +1674,9 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
                 raise KbError(f"the theme was left out of the weave: it has no usable {names} (its text is missing, or its vector is stale or not "
                               "usable), and building the weave again does not change that; the vectors are made by `python3 -m kb theme-vectors`")
             raise KbError(f"the theme is not yet linked: the weave was made before it was in the file of theme vectors: {again}")
+        state = judge(conn, entry, vmeta, by_key, made, store, now, kind=kind)["status"]
     wmeta = made["meta"]
-    current = (wmeta["vectors_built"], wmeta["vectors_model"]) == (vmeta["built"], vmeta["model"])
-    note = None if current else (f"out of date: the file of theme vectors was built on {vmeta['built']}, after this weave was made from the build of "
-                                 f"{wmeta['vectors_built']}; {again}")
+    note = warning_of(state)
     centre = _theme_result(by_key[key], None, first)
     if kind == FIT:
         centre["provides"], centre["needs"] = _text_of(by_key[key], "provides"), _text_of(by_key[key], "needs")
@@ -1674,4 +1705,4 @@ def show(index_root, cfg, book_id, theme_id, version_id=None, kind=KIND):
         bands[band][link["direction"] if kind == FIT else "links"].append(link)
         total += 1
     return {"warning": note, "weave": {"kind": kind, "generation": wmeta["generation"], "built": wmeta["built"], "vectors_built": wmeta["vectors_built"],
-                                       "current": current, "note": note, "about": {KIND: ABOUT, FIT: ABOUT_FIT}.get(kind, ABOUT_PROBLEM)}, "theme": centre, "links": total, "bands": bands}
+                                       **standing(state), "note": note, "about": {KIND: ABOUT, FIT: ABOUT_FIT}.get(kind, ABOUT_PROBLEM)}, "theme": centre, "links": total, "bands": bands}

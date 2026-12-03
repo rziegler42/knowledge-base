@@ -420,7 +420,8 @@ def main(argv=None):
                 else:
                     print(json.dumps(weave.repair(cfg["index_root"], cfg, store, force=args.go_on, kind=args.kind)))
             elif args.links_command == "show":
-                print(json.dumps(weave.show(cfg["index_root"], cfg, args.book_id, args.theme_id, version_id=args.version_id, kind=args.kind), indent=1))
+                print(json.dumps(weave.show(cfg["index_root"], cfg, Store.open(write=False), args.book_id, args.theme_id, version_id=args.version_id, kind=args.kind),
+                                 indent=1))                # the library is asked only for the date a waiting book was added
             else:
                 print(json.dumps(weave.build(cfg["index_root"], cfg, kind=args.kind)))
             return 0
@@ -433,7 +434,7 @@ def main(argv=None):
             return 0
         if args.command == "theme-walk":
             cfg = config.load()
-            print(json.dumps(walk.theme_walk(cfg["index_root"], cfg, args.questions, args.from_refs, args.seen, args.drop, level=args.level, steps=args.steps, limit=args.limit,
+            print(json.dumps(walk.theme_walk(cfg["index_root"], cfg, Store.open(write=False), args.questions, args.from_refs, args.seen, args.drop, level=args.level, steps=args.steps, limit=args.limit,
                                           launcher=args.launcher), indent=1))
             return 0
         if args.command == "theme-search":

@@ -32,8 +32,9 @@ into sub-problems and restates it in other words); and output not shaped for a p
 
 ## Assumptions and constraints
 
-- The weave of same mechanism exists, is current, and is read as `theme-links show` reads it (`weave.read`, every row checked); a weave that is missing or not the engine's is refused, and one that is out of date is
-  said to be (`weave.md`, "Built").
+- The weave of same mechanism exists and is read as `theme-links show` reads it (`weave.read`, every row checked); a weave that is missing or not the engine's is refused. Where it stands is the rule of
+  `theme-links status` (`weave.md`, "Built"): themes made since it was built wait to be linked, and the walk warns only when a repair is due or a full build is needed (plan
+  `2026-12-03-warn-from-the-walk-only-when-the-weave-is-due`; before it, any build of the vectors after the weave was a warning, and the crawl rebuilds them whenever themes get vectors).
 - A link joins two themes of different books and carries its closeness, its wording closeness, its band (0, the farthest in wording, to 3, the nearest) and the matched texts. A theme has at most 12 links, at most 3
   in a band and at most one to a book in a band (`weave.md`, "The slot rule"). 52 of the 1,805 themes of the owner's library have none.
 - The owner's reading of the first weave (2026-11-13): keep the farthest band sparse; keep weak links available for exploration; treat the median floor as a provisional filter (`weave.md`, "The floor of strength").
@@ -117,8 +118,8 @@ blended into one ranking:
 
 ### The header, and what it says when little is found (**[my call]**)
 
-The questions; the level, steps and limit used; the embedding model and whether a query prefix is used, and when the vectors were built (as the search reports them); the starting themes and the ones skipped for having no link; how many themes were reached in all, by level, so that the agent knows what widening would add; how many
-are in the ordinary set; the leads in each lane and how many were held back and why (the book limit, the starting-theme limit, `--limit`, `--seen`, `--drop`); the weave's generation and whether it is out of date;
+The questions; the level, steps and limit used; the embedding model and whether a query prefix is used, and when the vectors were built (as the search reports them); the starting themes and the results passed over, by why (in the weave with no link; waiting to be linked, the best five named, with the command that links them; left out of the weave for having no usable vectors); how many themes were reached in all, by level, so that the agent knows what widening would add; how many
+are in the ordinary set; the leads in each lane and how many were held back and why (the book limit, the starting-theme limit, `--limit`, `--seen`, `--drop`); the weave's generation, how many themes wait to be linked and how many are left out, and whether a repair is due or a full build needed;
 and that the leads are leads and not findings. When a start has no links, or everything reached is in the ordinary set or `--seen`, it says so and says what would widen it (a higher level, other questions,
 `--drop` removed), and never returns an empty answer without a reason.
 
@@ -158,7 +159,7 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
 - **The questions are not shown exactly as given:** the header shows each cleaned and cut to 300 characters, and a question that holds the words of a marker is withheld whole (the spec said "as given, cleaned").
 - **Names that differ from the spec's words.** `novelty` has `ordinary_rank` (the rank, or null when the theme is not among the first 30) and `book_in_ordinary_results`; the header's `defaults_used` lists only what the agent did not
   give; when `--from` gives no theme of the weave the note is `from_refs_unknown` and not `no_starting_theme`, with its own hint.
-- **The output.** One JSON object: `warning` (first; null unless the weave is out of date), `header`, `follow_through` and `exploration`. A lead carries its `ref`, its `lane`, titles, `citation`, a marked `text` (title, summary and the
+- **The output.** One JSON object: `warning` (first; null unless a repair of the weave is due or a full build is needed, and then the reasons and the command), `header`, `follow_through` and `exploration`. A lead carries its `ref`, its `lane`, titles, `citation`, a marked `text` (title, summary and the
   four neutral parts, each part with its `stated` or `inferred` mark taken from the file), the `route`, `why` (the methods of the theme before it and of itself, marked), `explain`, `novelty`, `reached_by` and `weak_link`.
   `lane_shares` (the places a lane is given) and `lane_counts` (what it shows) are different numbers, and `held_back` says how many leads were left out for a book, a starting theme, the limit, and how many themes were left out
   for being `--seen` or `--drop`.
@@ -195,7 +196,8 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
    that is not an identifier is refused.
 9. **Visibility:** with a visible set that leaves out some themes (a test fixture; the engine has no guests yet), no starting theme, route, lead, count, `reached_by`, flag or ordinary-set rank depends on a theme
    outside it, and a link with a hidden theme at either end is never followed; a deliberate break that computes any of them over all themes is caught.
-10. A weave that is missing or not the engine's is refused with the command to run; one that is out of date is said to be; the command needs no numpy.
+10. A weave that is missing or not the engine's is refused with the command to run; one whose repair is due or that needs a full build is said to be, with the reasons and the command, by the
+    rule of `theme-links status`, and themes waiting below that rule are counted and are no warning; the command needs no numpy.
 11. **An agent trial (the roadmap's `extrapolation-trial`, run with this session's agent standing in for the research agent and the owner reading):** for two or three problems the owner chooses, an agent runs the
     walk for several rounds, passing back `--seen` and `--from`, and the owner reads what it did. The written result **reports, for each level and each step distance used, the share of offered leads that an ordinary
     search of the agent's own question would already have returned** (the roadmap's finish line for `extrapolation-trial`), and may add how many leads were new to the agent (not in the ordinary set of any of its

@@ -21,6 +21,7 @@ import sys
 import tracemalloc
 import unittest
 import unittest.mock
+from fractions import Fraction
 
 try:
     import numpy as np
@@ -1003,7 +1004,7 @@ class ShowTest(WeaveCase):
 
     def show(self, name, **kw):
         book, version, theme_id = self.keyed()[name]
-        return weave.show(self.index_root(), self.mcfg, book, theme_id, **kw)
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, **kw)
 
     def links_of(self, name):
         key = self.keyed()[name]
@@ -1041,25 +1042,25 @@ class ShowTest(WeaveCase):
                 links = [l for bnd in self.show(name)["bands"] if bnd["band"] == band for l in bnd["links"]]
                 self.assertIn((there[0], there[2]), [(l["theme"]["book_id"], l["theme"]["theme_id"]) for l in links])
 
-    def test_the_weave_says_what_it_is_and_that_it_is_current(self):
+    def test_the_weave_says_what_it_is_and_that_nothing_is_waiting(self):
         name = next(iter(self.keyed()))
         weave_says = self.show(name)["weave"]
         meta = weave.read(self.weave_path())["meta"]
-        self.assertEqual((weave_says["kind"], weave_says["generation"], weave_says["built"], weave_says["vectors_built"], weave_says["current"], weave_says["note"]),
-                         ("same-mechanism", 1, meta["built"], meta["vectors_built"], True, None))
+        self.assertEqual((weave_says["kind"], weave_says["generation"], weave_says["built"], weave_says["vectors_built"], weave_says["waiting"], weave_says["left_out"],
+                          weave_says["repair_due"], weave_says["full_build_needed"], weave_says["note"]),
+                         ("same-mechanism", 1, meta["built"], meta["vectors_built"], 0, 0, False, False, None))
         self.assertIn("wording", weave_says["about"])
         self.assertIsNone(self.show(name)["warning"])
 
-    def test_a_weave_made_from_an_older_build_of_the_vectors_is_said_to_be_out_of_date_with_the_command_to_run(self):
+    def test_a_weave_made_from_an_older_build_of_the_vectors_with_nothing_waiting_is_no_warning(self):
+        # the old rule called it out of date; the vectors are rebuilt whenever themes get vectors, so the rule is now the weave's own
         with closing_sqlite(self.weave_path()) as conn:
             conn.execute("UPDATE meta SET value = '2020-01-01T00:00:00+00:00' WHERE key = 'vectors_built'")
-        says = self.show(next(iter(self.keyed())))["weave"]
-        self.assertIs(says["current"], False)
-        self.assertIn("2020-01-01T00:00:00+00:00", says["note"])
-        self.assertIn(weave.COMMAND, says["note"])
         got = self.show(next(iter(self.keyed())))
-        self.assertEqual(got["warning"], says["note"])
-        self.assertEqual(next(iter(got)), "warning")         # the first thing in what is printed
+        self.assertEqual(next(iter(got)), "warning")         # the first thing in what is printed, a warning or none
+        self.assertIsNone(got["warning"])
+        self.assertIsNone(got["weave"]["note"])
+        self.assertEqual(got["weave"]["vectors_built"], "2020-01-01T00:00:00+00:00")
 
     def test_a_theme_in_more_than_one_version_of_its_book_is_shown_only_when_the_version_is_named(self):
         # the build writes the current version of a book only, so a second version is put in the file of vectors by hand: the same themes under "v2"
@@ -1072,11 +1073,11 @@ class ShowTest(WeaveCase):
             for v in conn.execute("SELECT * FROM vectors WHERE book_id = ?", (book,)).fetchall():
                 conn.execute("INSERT INTO vectors VALUES (?, 'v2', ?, ?, ?, ?)", (v[0], v[2], v[3], v[4], v[5]))
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, book, theme_id)
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id)
         self.assertIn("name the version", str(cm.exception))
-        self.assertEqual(weave.show(self.index_root(), self.mcfg, book, theme_id, version_id="v1")["theme"]["version_id"], "v1")
+        self.assertEqual(weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, version_id="v1")["theme"]["version_id"], "v1")
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, book, theme_id, version_id="v2")
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, version_id="v2")
         self.assertIn("not yet linked", str(cm.exception))
 
     def test_a_book_whose_version_changed_since_the_weave_is_not_taken_for_two_versions(self):
@@ -1090,7 +1091,7 @@ class ShowTest(WeaveCase):
         with closing_sqlite(self.weave_path()) as conn:
             conn.execute("UPDATE meta SET value = '2020-01-01T00:00:00+00:00' WHERE key = 'vectors_built'")
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, book, theme_id)
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id)
         self.assertIn("not yet linked", str(cm.exception))
         self.assertNotIn("name the version", str(cm.exception))
 
@@ -1099,11 +1100,11 @@ class ShowTest(WeaveCase):
         self.build()
         new = next(r for r in self.themes_read() if r["theme"]["title"].endswith("D0"))
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, new["book_id"], new["theme_id"])
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), new["book_id"], new["theme_id"])
         self.assertIn("not yet linked", str(cm.exception))
         self.assertIn(weave.COMMAND, str(cm.exception))
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, self.keyed()["A0"][0], "t99")
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), self.keyed()["A0"][0], "t99")
         self.assertIn("no such theme", str(cm.exception))
         self.assertIn("theme-search", str(cm.exception))      # which prints the ids
 
@@ -1138,22 +1139,22 @@ class ShowTest(WeaveCase):
         book, version, theme_id = self.keyed()["A0"]
         for cfg in (with_embedding(model="other:1"), with_embedding(dimension=5), with_embedding(document_prefix="x")):
             with self.subTest(cfg=cfg["models"]["emb"]), self.assertRaises(KbError):
-                weave.show(self.index_root(), cfg, book, theme_id)
+                weave.show(self.index_root(), cfg, OnlyReads(self.store), book, theme_id)
         os.remove(self.weave_path())
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, book, theme_id)
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id)
         self.assertIn("theme-links build", str(cm.exception))
         self.build_weave()
         with open(self.weave_path(), "wb") as f:
             f.write(b"damaged")
         with self.assertRaises(KbError):
-            weave.show(self.index_root(), self.mcfg, book, theme_id)
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id)
 
     def test_an_id_that_is_not_one_is_refused_before_a_file_is_read(self):
         for book, theme_id, version in (("../x", "t1", None), ("a b", "t1", None), (self.keyed()["A0"][0], "t 1", None), (self.keyed()["A0"][0], "t1", "x1"),
                                         ("", "t1", None), (5, "t1", None)):
             with self.subTest(book=book, theme=theme_id, version=version), self.assertRaises(KbError):
-                weave.show(self.index_root(), self.mcfg, book, theme_id, version_id=version)
+                weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, version_id=version)
 
 
 @needs_numpy
@@ -1169,7 +1170,7 @@ class LeftOutShowTest(WeaveCase):
         left_out = [k for k in self.keyed().values() if k not in in_weave]
         self.assertEqual(len(left_out), 1)
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, left_out[0][0], left_out[0][2])
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), left_out[0][0], left_out[0][2])
         message = str(cm.exception)
         self.assertIn("left out of the weave", message)
         self.assertIn("theme-vectors", message)
@@ -1208,7 +1209,7 @@ class HostileShowTest(WeaveCase):
     def test_no_string_of_what_is_shown_outside_the_two_marked_fields_holds_the_words_of_a_marker(self):
         seen = []
         for name, key in self.keyed().items():
-            got = weave.show(self.index_root(), self.mcfg, key[0], key[2])
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2])
             seen.extend(strings_of(got))
             self.assertEqual((got["theme"]["untrusted"], got["theme"]["text"].count(reading.END_MARKER), got["theme"]["text"].count(fulltext.MARKER)), (True, 1, 1))
             for bnd in got["bands"]:
@@ -1222,7 +1223,7 @@ class HostileShowTest(WeaveCase):
 
     def test_a_heading_a_summary_and_a_part_that_hold_the_words_of_a_marker_are_withheld_or_made_round(self):
         key = self.keyed()["A0"]
-        got = weave.show(self.index_root(), self.mcfg, key[0], key[2])
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2])
         self.assertEqual(got["theme"]["summary"], card.WITHHELD)
         self.assertEqual(got["theme"]["anchor"]["path"], [card.WITHHELD])
         self.assertEqual(got["theme"]["excerpt"], f"{fulltext.MARKER}\n{card.WITHHELD}")
@@ -1620,6 +1621,168 @@ class StatusLeftOutTest(WeaveCase):
         self.assertEqual((got["left_out"], got["waiting"]["total"], got["repair_due"]), (1, 0, False))
 
 
+def stamps_differ(case, kind=None):
+    """The weave of `kind` made to say it was made from an older build of the file of vectors, as it is whenever the crawl has made vectors since (the builds of a test fall in
+    one second, which is the stamp's grain): the old rule of `show` and of the walk called such a weave out of date. True once the stamps differ."""
+    path = weave.path_of(case.index_root(), kind or weave.KIND)
+    with closing_sqlite(path) as conn:
+        conn.execute("UPDATE meta SET value = '2020-01-01T00:00:00+00:00' WHERE key = 'vectors_built'")
+    with closing_sqlite(themevectors.path_of(case.index_root())) as conn:
+        built = dict(conn.execute("SELECT key, value FROM meta").fetchall())["built"]
+    return weave.read(path, kind or weave.KIND)["meta"]["vectors_built"] != built
+
+
+@needs_numpy
+class ShowWarnsOnlyWhenDueTest(StatusCase):
+    """`show` warns only when the weave's own rule says a repair is due or a full build is needed, as `status` says it, and gives the numbers waiting and left out."""
+
+    def show(self, name, **kw):
+        book, version, theme_id = self.first_keys[name]
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, **kw)
+
+    def same_as_status(self, got, **kw):
+        state = self.status(**kw)
+        self.assertEqual((got["weave"]["waiting"], got["weave"]["left_out"], got["weave"]["repair_due"], got["weave"]["full_build_needed"]),
+                         (state["waiting"]["total"], state["left_out"], state["repair_due"], state["full_build_needed"]))
+        return state
+
+    def test_nothing_waiting_is_no_warning(self):
+        got = self.show("A0")
+        self.assertIsNone(got["warning"])
+        self.assertEqual((got["weave"]["waiting"], got["weave"]["left_out"], got["weave"]["repair_due"], got["weave"]["full_build_needed"]), (0, 0, False, False))
+        self.assertNotIn("current", got["weave"])
+        self.same_as_status(got)
+
+    def test_a_repair_due_by_the_share_is_a_warning_with_its_reason_and_the_repair_command_first(self):
+        self.add_books({"F": [(10, 20)]})                    # one new theme of twenty: 5 percent
+        self.assertTrue(stamps_differ(self))
+        got = self.show("A0")
+        self.assertEqual(next(iter(got)), "warning")
+        self.assertIn("5 percent", got["warning"])
+        self.assertIn("theme-links repair", got["warning"])
+        self.assertEqual(got["weave"]["note"], got["warning"])
+        self.assertEqual((got["weave"]["waiting"], got["weave"]["repair_due"]), (1, True))
+        self.same_as_status(got)
+
+    def test_a_changed_theme_is_waiting(self):
+        first = self.first_keys["A0"]
+        self.vectors_sql(f"UPDATE themes SET theme_generation = 2 WHERE book_id = '{first[0]}' AND theme_id = '{first[2]}'")
+        got = self.show("B0")
+        self.assertEqual((got["weave"]["waiting"], got["weave"]["repair_due"]), (1, True))
+        self.assertIn("theme-links repair", got["warning"])
+
+    def test_more_than_five_percent_changed_is_a_warning_with_the_build_command(self):
+        for name in ("A0", "B0"):
+            key = self.first_keys[name]
+            self.vectors_sql(f"UPDATE themes SET theme_generation = 2 WHERE book_id = '{key[0]}' AND theme_id = '{key[2]}'")
+        got = self.show("C0")
+        self.assertEqual((got["weave"]["full_build_needed"], got["weave"]["repair_due"]), (True, False))
+        self.assertIn("5 percent", got["warning"])
+        self.assertIn("theme-links build", got["warning"])
+        self.same_as_status(got)
+
+    def test_a_weave_of_vectors_of_another_model_is_a_warning_with_the_build_command(self):
+        with closing_sqlite(self.weave_path()) as conn:
+            conn.execute("UPDATE meta SET value = 'another-model:1' WHERE key = 'vectors_model'")
+        got = self.show("A0")
+        self.assertIn("model", got["warning"])
+        self.assertIn("theme-links build", got["warning"])
+        self.assertTrue(got["weave"]["full_build_needed"])
+
+    def test_a_weave_with_no_edges_or_median_is_a_warning_with_the_build_command(self):
+        real = weave.read
+
+        def without(path, kind=weave.KIND):
+            made = real(path, kind)
+            return {**made, "meta": {**made["meta"], "edges": None, "median": None}}
+        with unittest.mock.patch.object(weave, "read", without):
+            got = self.show("A0")
+        self.assertIn("no edges or median", got["warning"])
+        self.assertIn("theme-links build", got["warning"])
+        self.assertTrue(got["weave"]["full_build_needed"])
+
+
+@needs_numpy
+class ShowBelowTheShareTest(StatusCase):
+    SPEC = {**grid(5, 4), "F": [(30, 40)]}     # twenty-one themes: one theme is less than 5 percent
+
+    def setUp(self):
+        super().setUp()
+        self.add_books({"G": [(10, 20)]})
+        self.added = datetime.datetime.fromisoformat(self.store.read_book(self.books["G"])["added"])
+
+    def show(self, name, **kw):
+        book, version, theme_id = self.first_keys[name]
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, **kw)
+
+    def test_a_theme_waiting_below_the_share_is_no_warning_though_the_vectors_were_built_after_the_weave(self):
+        self.assertTrue(stamps_differ(self))
+        got = self.show("A0", now=self.added + datetime.timedelta(days=1))
+        self.assertIsNone(got["warning"])
+        self.assertIsNone(got["weave"]["note"])
+        self.assertEqual((got["weave"]["waiting"], got["weave"]["repair_due"], got["weave"]["full_build_needed"]), (1, False, False))
+
+    def test_the_thirty_days_of_the_oldest_waiting_book_are_a_warning(self):
+        self.assertIsNone(self.show("A0", now=self.added + datetime.timedelta(days=29, hours=23))["warning"])
+        got = self.show("A0", now=self.added + datetime.timedelta(days=30))
+        self.assertIn("30 days", got["warning"])
+        self.assertIn("theme-links repair", got["warning"])
+
+
+@needs_numpy
+class ShowLeftOutTest(WeaveCase):
+    SPEC = grid(5, 4)
+
+    def setUp(self):
+        super().setUp()
+        self.spoilt = sorted(self.keyed().values())[:2]                    # two themes of twenty, 10 percent, have no usable method vector
+        self.spoil()
+        self.build_weave()
+        self.add_books({"F": [(10, 20)]})
+        self.spoil()                                                      # the file of vectors was made again with the new book
+
+    def spoil(self):
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:
+            for book, version, theme_id in self.spoilt:
+                conn.execute("UPDATE vectors SET text_sha256 = ? WHERE book_id = ? AND theme_id = ? AND field = 'method'", ("0" * 64, book, theme_id))
+
+    def test_left_out_themes_above_the_share_never_make_a_repair_due_and_a_new_theme_is_waiting(self):
+        in_weave = {t["key"] for t in weave.read(self.weave_path())["themes"]}
+        name = next(n for n, k in self.keyed().items() if k in in_weave)
+        book, version, theme_id = self.keyed()[name]
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id)
+        state = weave.status(self.index_root(), self.mcfg, OnlyReads(self.store))
+        self.assertEqual((got["weave"]["left_out"], got["weave"]["waiting"]), (state["left_out"], state["waiting"]["total"]))
+        self.assertEqual((state["left_out"], state["waiting"], state["themes_in_weave"]), (2, {"new": 1, "changed": 0, "total": 1}, 18))
+        self.assertTrue(state["repair_due"])                 # the one new theme is 5 percent or more of 18; the two left out are not counted
+        with unittest.mock.patch.object(weave, "REPAIR_SHARE", Fraction(1, 10)):
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id)
+        self.assertIsNone(got["warning"])                    # the two left out (11 percent) would make it due if they were counted as waiting
+        self.assertEqual((got["weave"]["left_out"], got["weave"]["waiting"], got["weave"]["repair_due"]), (2, 1, False))
+
+
+@needs_numpy
+class TheRuleIsTheRuleOfStatusTest(StatusCase):
+    """The rule as `show` works it out from what it has read gives the numbers and reasons of `status`, with new, changed, gone and left-out themes all present."""
+
+    def test_new_changed_gone_and_left_out_themes(self):
+        a, b, c = self.first_keys["A0"], self.first_keys["B1"], self.first_keys["C2"]
+        self.add_books({"F": [(10, 20), (15, 25)]})
+        self.vectors_sql(f"UPDATE themes SET theme_generation = 2 WHERE book_id = '{a[0]}' AND theme_id = '{a[2]}'",
+                         f"DELETE FROM vectors WHERE book_id = '{b[0]}' AND theme_id = '{b[2]}'",
+                         f"DELETE FROM themes WHERE book_id = '{b[0]}' AND theme_id = '{b[2]}'")
+        f1 = self.keyed()["F1"]
+        self.vectors_sql(f"UPDATE vectors SET text_sha256 = '{'0' * 64}' WHERE book_id = '{f1[0]}' AND theme_id = '{f1[2]}' AND field = 'method'")
+        state = self.status()
+        self.assertEqual((state["waiting"], state["gone"], state["left_out"]), ({"new": 1, "changed": 1, "total": 2}, 1, 1))
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), c[0], c[2])
+        self.assertEqual((got["weave"]["waiting"], got["weave"]["left_out"], got["weave"]["repair_due"], got["weave"]["full_build_needed"]),
+                         (2, 1, state["repair_due"], state["full_build_needed"]))
+        why = state["full_build_because"] if state["full_build_needed"] else state["repair_due_because"]
+        for reason in why:
+            self.assertIn(reason, got["warning"])
+
+
 @needs_numpy
 class RepairCase(StatusCase):
     """The repair of the file, against the same rule given to `weave.repair_links` with the inputs the test knows."""
@@ -1833,7 +1996,7 @@ class ForgedWeaveTest(RepairCase):
             conn.execute("UPDATE meta SET value = '[5]' WHERE key = 'median'")
         before = file_sha256(self.weave_path())
         book, version, theme_id = self.keyed()["A0"]
-        for call in (lambda: self.status(), lambda: weave.show(self.index_root(), self.mcfg, book, theme_id), lambda: self.repair(force=True)):
+        for call in (lambda: self.status(), lambda: weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id), lambda: self.repair(force=True)):
             with self.assertRaises(KbError) as cm:
                 call()
             self.assertIn("theme-links build", str(cm.exception))
@@ -2030,7 +2193,7 @@ class WeaveKindTest(WeaveCase):
                 for call in (lambda: weave.path_of(self.index_root(), bad), lambda: weave.previous_path_of(self.index_root(), bad),
                              lambda: weave.read(self.weave_path(), kind=bad), lambda: weave.build(self.index_root(), self.mcfg, kind=bad),
                              lambda: weave.status(self.index_root(), self.mcfg, None, kind=bad), lambda: weave.repair(self.index_root(), self.mcfg, None, kind=bad),
-                             lambda: weave.show(self.index_root(), self.mcfg, "x", "y", kind=bad)):
+                             lambda: weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), "x", "y", kind=bad)):
                     with self.assertRaises(KbError) as caught:
                         call()
                     self.assertIn("kind", str(caught.exception))
@@ -2353,7 +2516,7 @@ class SameProblemShowTest(ProblemCase):
 
     def show(self, name, **kw):
         book, version, theme_id = self.keyed()[name]
-        return weave.show(self.index_root(), self.mcfg, book, theme_id, kind=self.OTHER, **kw)
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, kind=self.OTHER, **kw)
 
     def test_the_links_of_a_theme_are_shown_with_the_problem_and_the_method_of_both_themes_and_the_three_numbers(self):
         links = self.read_other()["links"]
@@ -2382,7 +2545,7 @@ class SameProblemShowTest(ProblemCase):
     def test_the_first_weave_is_shown_as_it_was_and_has_no_method_closeness(self):
         self.build_weave()
         key = self.keyed()["A0"]
-        got = weave.show(self.index_root(), self.mcfg, key[0], key[2])
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2])
         self.assertEqual(got["weave"]["kind"], "same-mechanism")
         for bnd in got["bands"]:
             for link in bnd["links"]:
@@ -2393,7 +2556,7 @@ class SameProblemShowTest(ProblemCase):
         self.add_books({"F": [(20, 30, 40)]})
         key = self.keyed()["F0"]
         with self.assertRaises(KbError) as cm:
-            weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=self.OTHER)
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2], kind=self.OTHER)
         self.assertIn("--kind same-problem", str(cm.exception))
 
 
@@ -2413,7 +2576,7 @@ class SameProblemHostileShowTest(ProblemCase):
         self.build_other()
         seen = []
         for name, key in self.keyed().items():
-            got = weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=self.OTHER)
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2], kind=self.OTHER)
             seen.extend(strings_of(got))
         self.assertGreater(len(seen), 100)
         for s in seen:
@@ -3417,7 +3580,7 @@ class FitTogetherShowTest(FitCase):
         keyed = self.keyed()
         name = max(keyed, key=lambda n: sum(1 for l in links if keyed[n] in l[:2]))
         key = keyed[name]
-        got = weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=FIT)
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2], kind=FIT)
         self.assertEqual(got["weave"]["kind"], FIT)
         self.assertIn("provides", got["weave"]["about"])
         want_out = [l for l in links if l[0] == key]
@@ -3446,7 +3609,7 @@ class FitTogetherShowTest(FitCase):
         self.assertGreater(len(given), 0)
         a, b = given[0][:2]
         for key, direction, other in ((a, "out", b), (b, "in", a)):
-            got = weave.show(self.index_root(), self.mcfg, key[0], key[2], kind=FIT)
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2], kind=FIT)
             shown = [l for bnd in got["bands"] for l in bnd[direction] if l["theme"]["book_id"] == other[0] and l["theme"]["theme_id"] == other[2]]
             self.assertEqual([l["given"] for l in shown], [True])
             self.assertIn("given", got["weave"]["about"])
@@ -3454,7 +3617,7 @@ class FitTogetherShowTest(FitCase):
     def test_the_symmetric_weaves_are_shown_as_they_were(self):
         self.build_weave()
         key = self.keyed()["A0"]
-        got = weave.show(self.index_root(), self.mcfg, key[0], key[2])
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2])
         for bnd in got["bands"]:
             for link in bnd["links"]:
                 self.assertNotIn("direction", link)
@@ -3845,6 +4008,73 @@ class FitTogetherCommandTest(FitCase):
     def test_fit_together_is_one_of_the_kinds(self):
         self.assertIn(FIT, weave.KINDS)
         self.assertEqual(os.path.basename(weave.previous_path_of(self.index_root(), FIT)), "weave-fit-together.previous.sqlite")
+
+
+
+
+class OtherKindsWarnOnlyWhenDueMixin:
+    """For a weave of another kind than the first: a file of vectors built after it with nothing waiting is no warning; vectors of another model are a warning that names the
+    build command of the kind."""
+
+    def show_kind(self, kind):
+        key = sorted(weave.read(weave.path_of(self.index_root(), kind), kind)["themes"], key=lambda t: t["key"])[0]["key"]
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), key[0], key[2], kind=kind)
+
+    def check_kind(self, kind):
+        self.assertTrue(stamps_differ(self, kind))
+        got = self.show_kind(kind)
+        self.assertIsNone(got["warning"])
+        self.assertEqual((got["weave"]["kind"], got["weave"]["waiting"], got["weave"]["repair_due"], got["weave"]["full_build_needed"]), (kind, 0, False, False))
+        self.assertNotIn("current", got["weave"])
+        with closing_sqlite(weave.path_of(self.index_root(), kind)) as conn:
+            conn.execute("UPDATE meta SET value = 'another-model:1' WHERE key = 'vectors_model'")
+        got = self.show_kind(kind)
+        self.assertIn(f"theme-links build --kind {kind}", got["warning"])
+        self.assertTrue(got["weave"]["full_build_needed"])
+
+    def check_waiting(self, kind):
+        """One book added after the weave: below the share (set to a half) it waits with no warning; at 30 days, and by the real share, a repair of the kind is due."""
+        self.add_books({"G": [(5, 5, 5)]})
+        added = datetime.datetime.fromisoformat(self.store.read_book(self.books["G"])["added"])
+        state = weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=kind)
+        self.assertEqual(state["waiting"]["total"], 1)
+        with unittest.mock.patch.object(weave, "REPAIR_SHARE", Fraction(1, 2)):
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), *self.first_of(kind), kind=kind, now=added + datetime.timedelta(days=1))
+            self.assertIsNone(got["warning"])
+            self.assertEqual((got["weave"]["waiting"], got["weave"]["repair_due"]), (1, False))
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), *self.first_of(kind), kind=kind, now=added + datetime.timedelta(days=30))
+            self.assertIn("30 days", got["warning"])
+            self.assertIn(f"theme-links repair --kind {kind}", got["warning"])
+        got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), *self.first_of(kind), kind=kind, now=added + datetime.timedelta(days=1))
+        self.assertIn("5 percent", got["warning"])
+        self.assertIn(f"theme-links repair --kind {kind}", got["warning"])
+        self.assertTrue(got["weave"]["repair_due"])
+
+    def first_of(self, kind):
+        key = sorted(weave.read(weave.path_of(self.index_root(), kind), kind)["themes"], key=lambda t: t["key"])[0]["key"]
+        return key[0], key[2]
+
+
+@needs_numpy
+class ProblemShowWarnsOnlyWhenDueTest(OtherKindsWarnOnlyWhenDueMixin, ProblemCase):
+    def test_the_weave_of_same_problem(self):
+        self.build_other()
+        self.check_kind(self.OTHER)
+
+    def test_a_waiting_theme_of_same_problem(self):
+        self.build_other()
+        self.check_waiting(self.OTHER)
+
+
+@needs_numpy
+class FitShowWarnsOnlyWhenDueTest(OtherKindsWarnOnlyWhenDueMixin, FitCase):
+    def test_the_weave_of_fit_together(self):
+        self.build_fit()
+        self.check_kind(FIT)
+
+    def test_a_waiting_theme_of_fit_together(self):
+        self.build_fit()
+        self.check_waiting(FIT)
 
 
 if __name__ == "__main__":
