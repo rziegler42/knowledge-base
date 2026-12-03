@@ -1,6 +1,6 @@
 # Let an agent walk the alike weave on request
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-03
 Candidate: theme-weave#walk-alike
 Specs: docs/specs/theme-walk.md, docs/specs/weave.md
@@ -247,6 +247,26 @@ Outcome: no blocking findings; every finding of round 1 resolved, checked agains
 - **R2-2 (not blocking): a test of `test_weave` asserts that the `about` of alike names the summaries and does not hold "method".**
   Applied: A's step 2 says so.
 
+### Increment A, review round 1 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: no blocking findings. The reviewer found choices 1 to 7 met in the code, the default kind unchanged (the test against an
+independent reference walk is the same in both trees), and only A's twelve paths changed.
+- **F1 (not blocking): the cap of 3 leads of one start in a lane holds alike's nearest-band leads under 0.66 back, not only after the
+  third band's.** Applied as text: the walk spec, the skill and this Result say so, and B counts `held_back.start`. The cap and the lane
+  order are not changed (non-goals); the owner decides after B.
+- **F2 (not blocking): `AlikeWalkTest` stood after the module's `unittest.main()`.** Applied: moved above it.
+- **F3 (not blocking): the test of the default kind beside an alike weave checked only the header.** Applied: it now compares a whole
+  walk with and without the alike weave file.
+- **F4 (not blocking): the skill's description, its reading of `why`, of a null `ordinary_rank` and its advice to widen did not fit
+  alike.** Applied.
+- **F5 (not blocking): the engine README's walk paragraph listed three kinds, three levels' steps for every kind and no `why` of alike.**
+  Applied.
+- **F6 (not blocking): two phrases of the walk spec.** Applied.
+- **F7 (not blocking): a comment in `weave.py` on repairing "the walked weaves" first.** Deferred: outside A's two texts of `weave.py`;
+  on the owner's todo list.
+- **F8 (not blocking): a test tied `walk.KINDS` to `weave.KINDS`, against choice 7.** Applied: it checks the order and membership only.
+- **F9 (not blocking): a doubled "or" in the `--kind` help.** Applied.
+
 ### Codex review (the review engine, `wb run review-engine`; its own record is kept beside this plan)
 
 - Round 1 of 3 (gpt-5.6-terra, profile standard; 2026-12-03): converged with no findings: "No material issues found. The plan aligns
@@ -261,4 +281,24 @@ Outcome: no blocking findings; every finding of round 1 resolved, checked agains
 
 ## Result
 
-Empty until work starts.
+### Increment A (the walk, the helper and the skill take alike, one step; built in a worktree on 2026-12-03, committed from the main tree)
+
+- **Tests first.** The new and changed tests were run before the code and failed: `test_walk` 21 failures and errors, `test_package` 6,
+  `test_weave` 1.
+- **The code.** `walk.KINDS` holds alike, and `ONE_STEP` names it. `_most_steps(level, kind)` gives `_check` and `reached_by_level`
+  their most steps, so a walk of alike takes one step at every level and refuses more with "a walk of alike takes one step at every
+  level: the steps are 1". `_why` has an alike branch with the two summaries. The help texts, `ABOUT_ALIKE`, the comment on `ALIKE`, the
+  helper's `WALK_KINDS` and two usage texts, and the skill follow.
+- **Found while testing:** at one step a start shows at most 3 leads in each lane (`PER_START`). The exploration lane sorts the third band
+  first, so a start with three third-band links holds its nearest-band leads under 0.66 back (`held_back.start`), unless they are in the
+  ordinary set. The test of the levels counts it; the walk spec and the skill say it; B measures it.
+- **Verification**, in the worktree with the main tree's `engine/.venv/bin/python` (Python 3.15.0, numpy 2.5.4), after the review's
+  fixes: `-B -m unittest engine.tests.test_walk engine.tests.test_weave` 462 tests OK; `engine.tests.test_package` with
+  `KB_WORKBENCH_CHECKOUT` set, 171 OK.
+- **Deliberate breaks:** 15 single changes of the new code (the list of kinds, `ONE_STEP`, `_most_steps` twice, the kind passed to
+  `_check` by `select` and by `theme_walk`, the reach, the refusal's words, three of `_why`'s alike branch, `ABOUT_ALIKE`, the help, the
+  helper's list, the skill's line), each made, the walk, weave and package classes that bear on it run, and the file restored and checked
+  by sha256: **15 caught**.
+- **In the main tree**, on the owner's word: the 13 files copied and each compared with the worktree's byte for byte; the same
+  verification run again there, 462 and 171 tests OK; `wb run code-work check` found no problems. The crawl approval is void until the
+  owner approves it again.

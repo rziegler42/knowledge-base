@@ -154,7 +154,7 @@ def main(argv=None):
     tv.add_argument("--again", action="store_true", help="make every vector again")
     tl = sub.add_parser("theme-links", help="the links between the themes: a weave is a set of links of one kind (the weave of same mechanism is the first, same problem "
                                             "the second, fit together, whose links run from a theme that provides to one that needs, the third, and alike, themes of a "
-                                            "similar subject kept as a reference and not walked, the fourth: every command takes --kind and acts on same mechanism when it "
+                                            "similar subject, a reference walked only on request and one step, the fourth: every command takes --kind and acts on same mechanism when it "
                                             "is not given); "
                                             "`build` and `repair` need numpy, so run them with engine/.venv/bin/python")
     tls = tl.add_subparsers(dest="links_command", required=True)
@@ -194,10 +194,10 @@ def main(argv=None):
     tw.add_argument("--drop", action="append", default=[], metavar="REF", help=f"a dead end: neither offered nor walked through (at most {walk.MAX_REFS})")
     tw.add_argument("--launcher", metavar="PATH", help="the absolute path of the workbench launcher (wb), for a caller whose PATH does not hold it; only the helper of the package gives it")
     tw.add_argument("--kind", choices=walk.KINDS, default=None,
-                    help=f"the weave to walk: {weave.KIND} (the default: themes that work the same way), same-problem (other methods for the same problem) or "
-                         f"{weave.FIT} (from each theme to the themes that provide what it needs)")
-    tw.add_argument("--level", choices=list(walk.LEVELS), default=None, help="how far to go: narrow (1 step), medium (2), wide (3, the default)")
-    tw.add_argument("--steps", type=int, default=None, help="fewer steps than the level's, never more")
+                    help=f"the weave to walk: {weave.KIND} (the default: themes that work the same way), same-problem (other methods for the same problem), "
+                         f"{weave.FIT} (from each theme to the themes that provide what it needs) or {weave.ALIKE} (themes of a similar subject, in your own field; one step)")
+    tw.add_argument("--level", choices=list(walk.LEVELS), default=None, help="how far to go: narrow (1 step), medium (2), wide (3, the default); a walk of alike takes 1 step at every level")
+    tw.add_argument("--steps", type=int, default=None, help="fewer steps than the level's, never more (1 for alike)")
     tw.add_argument("--limit", type=int, default=None, help=f"at most this many leads (1 to {walk.MAX_LIMIT}; default {walk.DEFAULT_LIMIT})")
     sc = sub.add_parser("shelf-schema-check", help="check a shelf schema file (or, with --custom, a file of custom shelves) as data: the format, the slugs, the parents and "
                         "levels, cycles, and any field the file should not hold (a state, a priority or a count); prints the counts and the problems and exits 1 if there is a problem; "

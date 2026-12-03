@@ -365,12 +365,13 @@ class ThemeWalkTests(LauncherCase):
         for bad in ("", "Narrow", "wider", "narrow ", "wide\n", "1", "medium,wide"):
             self.refused("theme-walk", "--level", bad, "--", "x", words="--level")
 
-    def test_the_kind_is_one_of_three_words_and_comes_before_the_level(self):
-        """Plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, Increment B."""
-        for good in ("same-mechanism", "same-problem", "fit-together"):
+    def test_the_kind_is_one_of_four_words_and_comes_before_the_level(self):
+        """Plans `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, Increment B, and `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, Increment A."""
+        four = ("same-mechanism", "same-problem", "fit-together", "alike")
+        for good in four:
             self.run_helper("theme-walk", "--level", "narrow", "--kind", good, "--", "x")
-        self.assertEqual([c["argv"][1:5] for c in self.calls()], [["--kind", k, "--level", "narrow"] for k in ("same-mechanism", "same-problem", "fit-together")])
-        for bad in ("", "alike", "same_problem", "Same-problem", "fit-together ", "fit-together\n", "same-mechanism,fit-together", "../x", "--level"):
+        self.assertEqual([c["argv"][1:5] for c in self.calls()], [["--kind", k, "--level", "narrow"] for k in four])
+        for bad in ("", "Alike", "alike ", "builds-on", "same_problem", "Same-problem", "fit-together ", "fit-together\n", "same-mechanism,fit-together", "../x", "--level"):
             self.refused("theme-walk", "--kind", bad, "--", "x", words="--kind")
 
     def test_the_steps_are_one_to_three_and_the_limit_one_to_twenty(self):
@@ -539,7 +540,7 @@ class ThemeWalkTests(LauncherCase):
         self.assertEqual(before[:2], after[:2])
         self.assertEqual(sorted(set(after[2]) - set(before[2])), ["calls.jsonl"])
         self.assertIn("theme-walk", self.helper.USAGE)
-        self.assertIn("[--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide]", self.helper.USAGE)
+        self.assertIn("[--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide]", self.helper.USAGE)
         self.refused("theme-walks", "x", words="usage")
 
 
@@ -1330,7 +1331,7 @@ class WalkSkillTests(unittest.TestCase):
         self.assertEqual(os.path.basename(os.path.dirname(WALK_SKILL)), fields["name"])
 
     def test_it_names_the_call_with_every_option_and_the_double_dash_in_single_quotes(self):
-        self.assertIn("wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from REF]... [--seen REF]... "
+        self.assertIn("wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from REF]... [--seen REF]... "
                       "[--drop REF]... -- '", self.body)
         self.assertNotIn('--drop REF]... -- "', self.body)
         for phrase in ("single quotes", "apostrophe", "double dash"):
@@ -1482,8 +1483,11 @@ class WalkSkillTests(unittest.TestCase):
         for phrase in ("choose the kind of link", "`same-mechanism` (the default): themes from other fields that work the same way",
                        "`same-problem`: themes from other fields that face the same problem by another method", "when you want other methods for your problem",
                        "`fit-together`: themes that provide what a theme needs", "when your problem needs something and you want what could supply it",
-                       "say in your answer which kind you walked", "the alike kind", "is not walked"):
+                       "say in your answer which kind you walked",
+                       "`alike`: themes of a similar subject, in your own field", "when you want what your own field already says about it",
+                       "not for leads from other fields", "one step at every level"):
             self.assertIn(phrase, step2)
+        self.assertNotIn("is not walked", step2)
 
     def test_it_says_to_keep_one_kind_across_the_rounds(self):
         for phrase in ("keep the same `--kind` across the rounds of one walk", "unknown in the weave of another"):

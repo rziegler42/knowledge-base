@@ -235,8 +235,8 @@ tested. It does not cover how themes are made or how the agent searches, which h
 - **[proposed]** Built, the weave of *alike* (plan `2026-12-03-link-themes-of-similar-subject-as-a-reference`; the rules below are the
   agreed rules of every symmetric weave, applied to this kind, and the plan's choices approved with it):
   - *What it is.* A link joins two themes of different books whose **summaries** are close: the same subject in nearby words. It is a
-    reference for the neighbourhood of a theme in its own field, and it is **not walked**: the walk refuses the kind (the owner widened
-    the roadmap candidate to that on 2026-12-03).
+    reference for the neighbourhood of a theme in its own field. It is walked only on request (`theme-walk --kind alike`), one step at
+    every level (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`); the walk refused it until then.
   - *Summary closeness, at most 6 links a theme* (the owner, 2026-12-03, answering the plan's choice 1). The closeness of a link is the
     closeness of the summary vectors, which is also the wording closeness that cuts the bands. So the floor at the median is the edge
     between the second and the third band, every link is in one of the two wording-nearest bands, and a theme keeps at most 6 links.
@@ -245,7 +245,7 @@ tested. It does not cover how themes are made or how the agent searches, which h
     `weave-alike.previous.sqlite` for the generation before, under the same lock. Its themes table records the hash of the summary
     alone, so a change of another text is not a change of the theme for this weave. `show --kind alike` prints the summaries of both
     themes of a link.
-  - *The idle window* repairs it last, after the three walked weaves, under the step `weave-alike`.
+  - *The idle window* repairs it last, after the other three weaves, under the step `weave-alike`.
   - *Limits.* A build peaks at about 7.6 GB at 22,932 themes (see "Evidence"). About half of its links are in the third band, and 97
     percent of those sit within 0.01 of the nearest band's edge. In the owner's reading of five themes, the nearest links usually locate
     a broad neighbourhood, some by shared words only; the third-band links are mostly unhelpful, with an occasional useful one.

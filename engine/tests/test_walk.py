@@ -1665,7 +1665,11 @@ class WalkCommandTest(WalkCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(json.loads(out)["header"]["weave"]["kind"], "same-mechanism")
         self.embedded.clear()
-        for word in ("alike", "same_problem", "x"):
+        code, out, err = self.kb("theme-walk", "--question", self.QUESTION, "--kind", "alike")
+        self.assertEqual(code, 2)                                                 # alike is a kind of the walk; its weave is not built here: refused with its own command
+        self.assertIn("theme-links build --kind alike", err)
+        self.assertEqual(self.embedded, [])
+        for word in ("builds-on", "same_problem", "x"):
             with self.subTest(word=word):
                 code, out, err = self.kb("theme-walk", "--question", self.QUESTION, "--kind", word)
                 self.assertEqual((code, out), (2, ""))
@@ -1876,80 +1880,152 @@ class KindGraphTest(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(KbError):
                 walk.build_graph(rows, kind=kind)
 
-    def test_a_kind_outside_the_three_is_refused(self):
-        for kind in ("alike", "same_problem", "", None, 3):
+    def test_a_kind_outside_the_four_is_refused(self):
+        for kind in ("builds-on", "same_problem", "", None, 3):
             with self.subTest(kind=kind), self.assertRaises(KbError):
                 walk.build_graph([], kind=kind)
 
 
 class WalkKindsOfItsOwnTest(unittest.TestCase):
     """The walk takes its kinds from a list of its own (plan `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment A): a kind that the weave
-    module learns later is not walked. A stand-in list of the weave module with a fourth kind shows that the walk's list does not follow it."""
+    module learns later is not walked. Since plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request` the list holds alike as well; a stand-in list of the
+    weave module with a fifth kind shows that the walk's list does not follow it."""
 
-    THREE = ("same-mechanism", "same-problem", "fit-together")
-    FOUR = THREE + ("alike",)
+    FOUR = ("same-mechanism", "same-problem", "fit-together", "alike")
+    FIVE = FOUR + ("builds-on",)
+    REFUSAL = "the kind of weave is one of: same-mechanism, same-problem, fit-together, alike"
 
-    def test_the_walk_has_the_three_kinds_in_the_order_of_the_weave(self):
-        self.assertEqual(walk.KINDS, self.THREE)
-        self.assertEqual(walk.KINDS, weave.KINDS[:3])                        # the weave's first three; alike, the fourth, is not walked
-        self.assertNotIn("alike", walk.KINDS)
-        self.assertIn("alike", weave.KINDS)
+    def test_the_walk_has_the_four_kinds_in_the_order_of_the_weave(self):
+        self.assertEqual(walk.KINDS, self.FOUR)
+        self.assertEqual(walk.KINDS, tuple(k for k in weave.KINDS if k in walk.KINDS))      # in the weave's order, and every one a kind of the weave
 
     def test_the_list_is_its_own_and_does_not_follow_the_weave_when_the_walk_is_loaded_again(self):
         import importlib
         try:
-            with unittest.mock.patch.object(weave, "KINDS", self.FOUR):
+            with unittest.mock.patch.object(weave, "KINDS", self.FIVE):
                 importlib.reload(walk)
-                self.assertEqual(walk.KINDS, self.THREE)
+                self.assertEqual(walk.KINDS, self.FOUR)
         finally:
             importlib.reload(walk)
-        self.assertEqual(walk.KINDS, self.THREE)
+        self.assertEqual(walk.KINDS, self.FOUR)
 
     def test_a_kind_the_weave_knows_and_the_walk_does_not_is_refused_with_the_same_words(self):
-        with unittest.mock.patch.object(weave, "KINDS", self.FOUR):
-            self.assertEqual(weave._kind("alike"), "alike")                      # the stand-in weave accepts it
-            calls = (("build_graph", lambda: walk.build_graph([], kind="alike")),
-                     ("select", lambda: walk.select([], [], kind="alike")),
-                     ("theme_walk", lambda: walk.theme_walk("/nowhere", {}, None, ["a question"], kind="alike")))
+        with unittest.mock.patch.object(weave, "KINDS", self.FIVE):
+            self.assertEqual(weave._kind("builds-on"), "builds-on")              # the stand-in weave accepts it
+            calls = (("build_graph", lambda: walk.build_graph([], kind="builds-on")),
+                     ("select", lambda: walk.select([], [], kind="builds-on")),
+                     ("theme_walk", lambda: walk.theme_walk("/nowhere", {}, None, ["a question"], kind="builds-on")))
             for name, call in calls:
                 with self.subTest(function=name), self.assertRaises(KbError) as caught:
                     call()
-                self.assertEqual(str(caught.exception), "the kind of weave is one of: same-mechanism, same-problem, fit-together")
+                self.assertEqual(str(caught.exception), self.REFUSAL)
 
     def test_select_refuses_the_kind_before_it_reads_anything_else(self):
-        with unittest.mock.patch.object(weave, "KINDS", self.FOUR), self.assertRaises(KbError) as caught:
-            walk.select([], [], level="no such level", kind="alike")
-        self.assertEqual(str(caught.exception), "the kind of weave is one of: same-mechanism, same-problem, fit-together")
+        with unittest.mock.patch.object(weave, "KINDS", self.FIVE), self.assertRaises(KbError) as caught:
+            walk.select([], [], level="no such level", kind="builds-on")
+        self.assertEqual(str(caught.exception), self.REFUSAL)
 
     def test_the_parser_offers_the_walk_kinds_even_when_the_weave_knows_more(self):
         err = io.StringIO()
-        with unittest.mock.patch.object(weave, "KINDS", self.FOUR), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
-            kbmain.main(["theme-walk", "--kind", "alike", "--question", "x"])
+        with unittest.mock.patch.object(weave, "KINDS", self.FIVE), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            kbmain.main(["theme-walk", "--kind", "builds-on", "--question", "x"])
         self.assertEqual(caught.exception.code, 2)
         self.assertIn("invalid choice", err.getvalue())
-        out = io.StringIO()                                                       # the choices the help offers are exactly the walk's three
-        with unittest.mock.patch.object(weave, "KINDS", self.FOUR), contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+        out = io.StringIO()                                                       # the choices the help offers are exactly the walk's four
+        with unittest.mock.patch.object(weave, "KINDS", self.FIVE), contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
             kbmain.main(["theme-walk", "--help"])
-        self.assertIn("--kind {same-mechanism,same-problem,fit-together}", " ".join(out.getvalue().split()))
+        self.assertIn("--kind {same-mechanism,same-problem,fit-together,alike}", " ".join(out.getvalue().split()))
 
-    def test_the_real_alike_kind_is_refused_by_the_walk_and_its_parser(self):
-        self.assertEqual(weave._kind("alike"), "alike")
-        for call in (lambda: walk.build_graph([], kind="alike"), lambda: walk.select([], [], kind="alike"),
-                     lambda: walk.theme_walk("/nowhere", {}, None, ["a question"], kind="alike")):
-            with self.assertRaises(KbError) as caught:
-                call()
-            self.assertEqual(str(caught.exception), "the kind of weave is one of: same-mechanism, same-problem, fit-together")
+    def test_the_real_alike_kind_is_taken_by_the_walk_and_its_parser(self):
+        self.assertEqual(walk.build_graph([], kind="alike"), {})
+        self.assertEqual(walk.select([], [], kind="alike")["steps"], 1)
         err = io.StringIO()
-        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
-            kbmain.main(["theme-walk", "--kind", "alike", "--question", "x"])
-        self.assertEqual(caught.exception.code, 2)
-        self.assertIn("invalid choice", err.getvalue())
+        with contextlib.redirect_stderr(err):
+            code = kbmain.main(["theme-walk", "--kind", "alike", "--steps", "2", "--question", "x"])   # past the parser: refused by the engine for its steps, not as an unknown kind
+        self.assertEqual(code, 2)
+        self.assertNotIn("invalid choice", err.getvalue())
+        self.assertIn("a walk of alike takes one step", err.getvalue())
 
     def test_a_refusal_of_a_kind_outside_both_lists_reads_as_before(self):
-        for kind in ("alike", "same_problem", "", None, 3):
+        for kind in ("builds-on", "same_problem", "", None, 3):
             with self.subTest(kind=kind), self.assertRaises(KbError) as caught:
                 walk.build_graph([], kind=kind)
-            self.assertEqual(str(caught.exception), "the kind of weave is one of: same-mechanism, same-problem, fit-together")
+            self.assertEqual(str(caught.exception), self.REFUSAL)
+
+
+ALIKE = "alike"
+
+
+def alike_star():
+    """A starting theme `s` with six alike links to six themes of six other books: three in the nearest band (0.8, 0.7, 0.62) and three in the third (0.42, 0.41, 0.40),
+    and one link on from the strongest partner to a theme `far`, which a second step would reach."""
+    s = K("s")
+    near = [K("n%d" % i) for i in range(3)]
+    third = [K("t%d" % i) for i in range(3)]
+    rows = [link(s, k, c, 3) for k, c in zip(near, (0.8, 0.7, 0.62))] + [link(s, k, c, 2) for k, c in zip(third, (0.42, 0.41, 0.40))]
+    rows.append(link(near[0], K("far"), 0.9, 3))
+    return s, rows, near, third
+
+
+class AlikeSelectTest(unittest.TestCase):
+    """The walk of alike takes one step at every level (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, choices 2 and 3)."""
+
+    def leads(self, result):
+        return result["follow_through"] + result["exploration"]
+
+    def test_without_steps_the_walk_of_alike_takes_one_at_every_level(self):
+        s, rows, near, third = alike_star()
+        for level in walk.LEVELS:
+            with self.subTest(level=level):
+                result = walk.select(rows, [s], level=level, kind=ALIKE, limit=20)
+                self.assertEqual(result["steps"], 1)
+                self.assertTrue(all(lead["steps"] == 1 for lead in self.leads(result)))
+                self.assertNotIn(walk.ref_of(K("far")), refs(self.leads(result)))
+
+    def test_more_than_one_step_is_refused_and_the_refusal_names_the_kind(self):
+        s, rows, near, third = alike_star()
+        for level in walk.LEVELS:
+            for steps in (2, 3):
+                with self.subTest(level=level, steps=steps), self.assertRaises(KbError) as caught:
+                    walk.select(rows, [s], level=level, steps=steps, kind=ALIKE)
+                self.assertIn("alike", str(caught.exception))
+                self.assertIn("one step", str(caught.exception))
+
+    def test_one_step_given_is_taken(self):
+        s, rows, near, third = alike_star()
+        self.assertEqual(walk.select(rows, [s], level="wide", steps=1, kind=ALIKE)["steps"], 1)
+
+    def test_the_reach_of_every_level_is_counted_at_one_step(self):
+        s, rows, near, third = alike_star()
+        result = walk.select(rows, [s], level="wide", kind=ALIKE, limit=20)
+        self.assertEqual(result["reached_by_level"], {"narrow": 3, "medium": 3, "wide": 6})
+        same = walk.select(rows, [s], level="wide", kind=weave.KIND, limit=20)            # the other kinds keep their levels' steps
+        self.assertEqual(same["reached_by_level"]["wide"], 7)
+
+    def test_narrow_and_medium_give_the_same_leads_and_wide_all_of_the_links(self):
+        s, rows, near, third = alike_star()
+        narrow, medium, wide = (walk.select(rows, [s], level=level, kind=ALIKE, limit=20) for level in ("narrow", "medium", "wide"))
+        shown = lambda result: (refs(result["follow_through"]), refs(result["exploration"]))
+        self.assertEqual(shown(narrow), shown(medium))
+        self.assertEqual(sorted(refs(self.leads(narrow))), sorted(walk.ref_of(k) for k in near))
+        shown_wide = refs(self.leads(wide))                                       # all six are reached; the cap of 3 leads of one start in a lane holds the rest back
+        self.assertEqual(wide["reached_by_level"]["wide"], 6)
+        self.assertEqual(len(shown_wide) + wide["held_back"]["start"], 6)
+        self.assertLessEqual(set(shown_wide), {walk.ref_of(k) for k in near + third})
+        self.assertTrue(set(shown_wide) & {walk.ref_of(k) for k in third})
+
+    def test_a_step_of_alike_carries_no_number_of_another_kind(self):
+        s, rows, near, third = alike_star()
+        for lead in self.leads(walk.select(rows, [s], level="wide", kind=ALIKE, limit=20)):
+            for step in lead["route"]:
+                self.assertNotIn("method_closeness", step)
+                self.assertNotIn("given", step)
+            self.assertNotIn("weakest_given", lead)
+
+    def test_the_other_kinds_still_take_their_levels_steps(self):
+        s, rows, near, third = alike_star()
+        self.assertEqual(walk.select(rows, [s], level="wide", kind=weave.KIND)["steps"], 3)
+        self.assertEqual(walk.select(rows, [s], level="wide", steps=2, kind=weave.KIND)["steps"], 2)
 
 
 class KindSelectTest(unittest.TestCase):
@@ -2167,10 +2243,12 @@ class FitWalkTest(FitWalkCase):
             self.walk(kind=FIT)
         self.assertEqual(self.searched, [])
 
-    def test_a_kind_outside_the_three_is_refused_before_anything_is_sent(self):
-        for kind in ("alike", "same_problem", "Fit-together", "", 3):
-            with self.subTest(kind=kind), self.assertRaises(KbError):
-                self.walk(kind=kind)
+    def test_a_kind_outside_the_walks_list_is_refused_before_anything_is_sent(self):
+        with unittest.mock.patch.object(weave, "KINDS", weave.KINDS + ("builds-on",)):           # a kind the weave knows and the walk does not, as well as words that are no kind
+            for kind in ("builds-on", "same_problem", "Fit-together", "", 3):
+                with self.subTest(kind=kind), self.assertRaises(KbError) as caught:
+                    self.walk(kind=kind)
+                self.assertEqual(str(caught.exception), WalkKindsOfItsOwnTest.REFUSAL)
         self.assertEqual(self.searched, [])
 
 
@@ -2197,6 +2275,62 @@ class DefaultKindTest(WalkCase):
             self.assertEqual([line.split(":")[0] for line in lead["why"].split("\n")[1:-1]], ["the theme before it on the route", "this theme"])
         for start in out["header"]["starts"]:
             self.assertEqual(set(start), {"ref", "title"})
+
+
+
+@needs_numpy
+class AlikeWalkTest(WalkCase):
+    """The walk of alike over a built weave of alike (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, choices 2 and 4)."""
+
+    def setUp(self):
+        super().setUp()
+        weave.build(self.index_root(), self.mcfg, kind=ALIKE)
+
+    def test_a_walk_of_alike_goes_one_step_along_the_links_of_the_weave_and_says_its_kind(self):
+        out = self.walk(kind=ALIKE, limit=20)
+        self.assertEqual(out["header"]["weave"]["kind"], ALIKE)
+        self.assertEqual(out["header"]["steps"], 1)
+        self.assertIn("steps", out["header"]["defaults_used"])
+        links = {frozenset((a, b)): c for a, b, c, w, band in weave.read(weave.path_of(self.index_root(), ALIKE), kind=ALIKE)["links"]}
+        leads = self.leads(out)
+        self.assertTrue(leads)
+        for lead in leads:
+            self.assertEqual(lead["steps"], 1)
+            self.assertEqual(len(lead["route"]), 2)
+            start, step = lead["route"]
+            self.assertEqual(step["closeness"], round(links[frozenset((walk.key_of(start["ref"]), walk.key_of(step["ref"])))] / SCALE, 2))
+            for shown in lead["route"]:
+                self.assertEqual(set(shown) - {"ref", "title", "closeness", "band", "band_name"}, set())
+            self.assertTrue(lead["explain"].endswith(" --kind alike"))
+            self.assertNotIn("given", lead["weak_link"])
+
+    def test_why_shows_the_summaries_of_both_themes_and_no_method(self):
+        out = self.walk(kind=ALIKE, limit=20)
+        self.assertTrue(self.leads(out))
+        for lead in self.leads(out):
+            why = " ".join(lead["why"]) if isinstance(lead["why"], list) else str(lead["why"])
+            self.assertIn("the summary of the theme before it on the route", why)
+            self.assertIn("the summary of this theme", why)
+            self.assertNotIn("method", why)
+
+    def test_the_starts_carry_no_matched(self):
+        out = self.walk(kind=ALIKE)
+        for start in out["header"]["starts"]:
+            self.assertNotIn("matched", start)
+
+    def test_more_than_one_step_is_refused_before_anything_is_sent(self):
+        for steps in (2, 3):
+            with self.subTest(steps=steps), self.assertRaises(KbError) as caught:
+                self.walk(kind=ALIKE, steps=steps)
+            self.assertIn("alike", str(caught.exception))
+        self.assertEqual(self.searched, [])
+
+    def test_a_weave_of_alike_beside_it_changes_nothing_in_a_walk_of_the_default_kind(self):
+        before = self.walk(limit=20)
+        os.remove(weave.path_of(self.index_root(), ALIKE))                       # the same walk with no weave of alike in the index root
+        after = self.walk(limit=20)
+        self.assertEqual(before, after)
+        self.assertEqual((before["header"]["weave"]["kind"], before["header"]["steps"]), (weave.KIND, 3))
 
 
 if __name__ == "__main__":

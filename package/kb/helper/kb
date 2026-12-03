@@ -8,7 +8,7 @@ private copy of it through the kit runner with nothing beside it.
     kb search [--limit <1-20>] [--] <query>
     kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json>
     kb problem-search [--limit <1-10>] [--] <sub-problem> ... (one to five)
-    kb theme-walk [--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
+    kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
                   [--] <question> ... (one to five)
 
 ``search`` and ``read`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
@@ -61,7 +61,7 @@ MAX_WALK_STEPS = 3
 MAX_FROM = 20
 MAX_REFS = 200
 WALK_LEVELS = ("narrow", "medium", "wide")
-WALK_KINDS = ("same-mechanism", "same-problem", "fit-together")
+WALK_KINDS = ("same-mechanism", "same-problem", "fit-together", "alike")
 DEFAULT_CHARS = 4000
 SETTINGS = (".config", "knowledge-base", "helper.json")
 SETTINGS_FORM = ('{"engine": "<absolute path of the engine folder>", "python": "<absolute path of python3>"} and, only for '
@@ -72,7 +72,7 @@ NUMBER = re.compile(r"^[1-9][0-9]{0,4}$")
 REF = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}/v[1-9][0-9]{0,5}/[a-z0-9][a-z0-9_-]{0,31}")   # book / version / theme id, as the engine's ids are, matched whole
 USAGE = ("usage: wb run kb search [--limit <1-%d>] [--] <query> | wb run kb read [--version v<N>] [--chars <100-20000>] "
          "<book> <locator-json> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
-         "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--from <ref>]... [--seen <ref>]... "
+         "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d)"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_QUESTIONS))
 

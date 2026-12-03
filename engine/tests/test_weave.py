@@ -4298,6 +4298,8 @@ class AlikeShowTest(AlikeCase):
         self.assertEqual((got["weave"]["kind"], got["weave"]["about"], got["links"]), (ALIKE, weave.ABOUT_ALIKE, len(want)))
         self.assertIn("summar", got["weave"]["about"])
         self.assertNotIn("method", got["weave"]["about"])
+        self.assertNotIn("not walked", got["weave"]["about"])                  # walked on request, one step (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`)
+        self.assertIn("one step", got["weave"]["about"])
         self.assertEqual(got["theme"]["excerpt_field"], "summary")
         self.assertNotIn("method", got["theme"])
         shown = [link for band in got["bands"] for link in band["links"]]
@@ -4347,7 +4349,8 @@ class AlikeCommandTest(AlikeCase):
         self.assertEqual(code, 0)
         flat = " ".join(out.split())
         self.assertIn("alike", flat)
-        self.assertIn("not walked", flat)
+        self.assertNotIn("not walked", flat)
+        self.assertIn("walked only on request and one step", flat)
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ KINDS = ("same-mechanism", "same-problem", "fit-together", "alike")   # the kind
                                  # so that the idle window, which repairs the kinds in this order, repairs the walked weaves first
 PROBLEM = "same-problem"
 FIT = "fit-together"             # the one kind whose links have a direction: from the theme that provides to the theme that needs
-ALIKE = "alike"                  # the reference weave of similar subject: its closeness is the summary closeness, which is also the wording that cuts the bands; not walked
+ALIKE = "alike"                  # the reference weave of similar subject: its closeness is the summary closeness, which is also the wording that cuts the bands; walked only on request, one step
 _FILES = {"same-mechanism": (INDEX_FILE, PREVIOUS_FILE),
           "same-problem": ("weave-same-problem.sqlite", "weave-same-problem.previous.sqlite"),
           "fit-together": ("weave-fit-together.sqlite", "weave-fit-together.previous.sqlite"),
@@ -1614,7 +1614,7 @@ ABOUT_FIT = ("a link runs from the theme that provides to the theme that needs: 
 
 ABOUT_ALIKE = ("closeness is how close the summaries of the two themes are, the book's own words (1 is the same direction), so a link says the two themes are about a similar "
                "subject; wording_closeness is the same number, because the bands are cut by it, so every link is in one of the two wording-nearest bands. This weave is a "
-               "reference for the neighbourhood of a theme in its own field and is not walked. A link is a lead, not a finding; the numbers say how the pair was found and are "
+               "reference for the neighbourhood of a theme in its own field, walked only on request and one step. A link is a lead, not a finding; the numbers say how the pair was found and are "
                "not a judgement of whether it is useful.")
 
 

@@ -12,7 +12,7 @@ they would not otherwise reach.
 > skills that say how (see [Where the work stands](#where-the-work-stands)). Themes (the ideas of a book, each described in words of
 > no field) are made for each book with `themes-run`. They can be searched by meaning from the engine's command line (`theme-search`,
 > which the package does not offer) and are linked in three weaves, of same mechanism, same problem and fit together, which the walk
-> follows (a fourth, of alike, links themes of a similar subject as a reference and is not walked): the one way an agent in another project reaches themes. Not built yet: a trial on problems you choose that shows how often
+> follows (a fourth, of alike, links themes of a similar subject as a reference, which the walk follows only on request and one step): the one way an agent in another project reaches themes. Not built yet: a trial on problems you choose that shows how often
 > it finds a source from another field, and the program that adds sources by itself.
 
 **The library is not in this repository.** The books, cards, themes and indexes it holds are the owner's local data, kept outside this
@@ -67,7 +67,7 @@ the date the document gives, and nothing in the repository holds the data behind
     (step 5 of the skill), give a reason from the matched text and read the book before relying on it;
   - `find-a-passage`: search by words, read the passage back and quote it with its citation;
   - `walk-from-themes`: walk from the themes that match a problem along one kind of link, chosen with
-    `--kind same-mechanism|same-problem|fit-together`, to leads from other fields, and read them as leads and not findings;
+    `--kind same-mechanism|same-problem|fit-together|alike`, to leads from other fields (or, with `alike`, from your own), and read them as leads and not findings;
   - `suggest-topics`: when a search found a gap, propose topics for your crawl, writing nothing itself.
 
   The package must be installed again in a project before its agents get a changed skill or helper. The package finds the engine only
