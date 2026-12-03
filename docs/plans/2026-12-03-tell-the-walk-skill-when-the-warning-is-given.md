@@ -1,6 +1,6 @@
 # Tell the walk skill when the warning is given
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-03
 Candidate: none (a correction that follows from a finding: the review of plan `2026-12-03-warn-from-the-walk-only-when-the-weave-is-due` found the skill still describes the old warning)
 Specs: docs/specs/theme-walk.md
@@ -80,4 +80,48 @@ Empty until a review is asked for.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Approved on 2026-12-03 (digest 80c455510bc7c712d40bd00ffb0f1993), on the owner's word "Commit, approve, implement".
+
+**Step 1, the tests.** In `WalkSkillTests`: the phrase of the old warning in `test_it_says_what_the_reply_holds_that_an_agent_must_read`
+is now "when it is not null (a repair of the weave is due"; `test_it_says_how_to_read_a_warning_that_the_weave_is_out_of_date` is now
+`test_it_says_the_warning_is_given_only_when_a_repair_is_due_or_a_full_build_is_needed`, which keeps all its old phrases, adds the rule and the reference to `theme-links status`, and checks that step 3 no longer says "often set", "the weave is
+out of date" or "themes were made after it was built"; and the new `test_it_names_the_results_passed_over_by_why_and_leaves_the_command_of_the_hint_to_the_owner`
+pins the three counts, `not_yet_linked` and "at most five", `found_not_yet_linked` and that its command is for the owner. On the old text
+the three tests failed.
+
+**Step 2** (as first written; the review changed it, below). Step 3 of the skill says the warning is given only when a repair is due or a full build is needed, by the rule of
+`theme-links status`, and that the header's `weave` gives `waiting` and `left_out` even with no warning; and it names the three counts of
+the results passed over, the five named refs, which may be leads of a later walk, and the note `found_not_yet_linked`, whose command the
+agent tells the owner and does not run.
+
+**Step 3, the breaks,** each from the restored text, the file restored after by hash (sha256 d58037ed66e2…): the rule named otherwise
+(`test_it_says_the_warning_is_given_only...` failed), `skipped_left_out` left out (`test_it_names_the_results_passed_over...` failed),
+and the hint's command said to be runnable (the same test failed). All three caught.
+
+**Verification** (Python 3.15.0): `engine/.venv/bin/python -m unittest engine.tests.test_package.WalkSkillTests`: 20 tests, OK. Then
+`engine/.venv/bin/python -m unittest engine.tests.test_package`: 165 tests, OK, 100 skipped, all for want of `KB_WORKBENCH_CHECKOUT`. The
+skipped tests are of the helper program (settings, launcher, search, read, problem search, walk, output, locators), which this plan does
+not change, so they were not run with a checkout.
+
+**Step 4, the review.** The `reviewer` agent, 1 round of 3. Recommendation: no blocking findings. It found the text in agreement with the
+code on when the warning is given, the rule, the `weave` block, the three counts, the five refs, best ranked first, and the hint's commands.
+Applied:
+- F1: the skill said the note `found_not_yet_linked` always comes; the code gives it only without `--from`, and the hint is in `widen`.
+  The skill now says both.
+- F2: the skill's account of the rule said a theme waits until one has waited long enough; the age is that of the book, and a full build
+  comes from the vectors as a whole (another model, too many themes changed or gone), not from waiting. The skill now says so, and that
+  after a needed full build any link may be off.
+- F3: the test pinned that the hint's command is the owner's but not "do not run it"; it now pins the whole sentence. The break of step 3
+  that said the command was runnable had changed the pinned words, so it was caught; an edit that kept them would not have been.
+- F4: "at most five" was not tied to the engine; `test_what_it_says_agrees_with_the_engine` now checks `walk.NAMED_WAITING` is 5.
+- F5: the skill said the named refs may be leads of a later walk; they are not in the weave, so passed back now they are unknown to the
+  walk. The skill now says not to pass them back until the owner has linked them, and the test checks the old words are gone.
+- F6: the status was `Proposed` after the approval; it is now `In Progress`.
+- A sentence of this Result said the renamed test dropped its phrase on the newest themes; it keeps all its old phrases, as now written.
+
+**After the review, the breaks** from the new text (sha256 49cd8cbec9f8…, restored by hash after): the hint's command said to be run;
+the condition on `--from` left out; the full build said to leave the leads standing; the named refs said to be passed back; the rule named
+otherwise; `skipped_left_out` left out. Each failed one test. **Verification:** the same two commands: 20 tests, OK; 165 tests, OK, 100
+skipped as before.

@@ -1338,6 +1338,8 @@ class WalkSkillTests(unittest.TestCase):
         self.assertEqual(self.body.count("(at most %d)" % walk.MAX_REFS), 2)  # --seen and --drop
         self.assertIn("%.2f or more" % (walk.THRESHOLD / walk.SCALE), self.body)
         self.assertIn("1000 characters", self.body)
+        self.assertEqual(walk.NAMED_WAITING, 5)
+        self.assertIn("at most five of them named", self.lower)
 
     def test_it_says_that_what_is_written_is_sent_out_in_the_clear_and_what_to_leave_out(self):
         for phrase in ("general terms", "is sent out", "in the clear", "owner's server", "no secret", "private text", "one line"):
@@ -1385,18 +1387,33 @@ class WalkSkillTests(unittest.TestCase):
 
     def test_it_says_what_the_reply_holds_that_an_agent_must_read(self):
         """From the review of the skill: the `warning` first, the null first step of a route, the rounding of the closeness and what `why` shows."""
-        for phrase in ("read the `warning` first", "when it is not null (the weave is out of date", "tell the owner what it says", "first step of a route has no closeness", "rounded to two decimals", "the theme before it on the route",
+        for phrase in ("read the `warning` first", "when it is not null (a repair of the weave is due", "tell the owner what it says", "first step of a route has no closeness", "rounded to two decimals", "the theme before it on the route",
                        "`held_back`", "`unknown_refs`", "`widen`", "`notes`"):
             self.assertIn(phrase, self.lower)
 
-    def test_it_says_how_to_read_a_warning_that_the_weave_is_out_of_date(self):
-        """Plan `2026-11-20-refresh-the-card-vectors-in-the-idle-window-and-tell-the-skills-what-the-search-covers`, Increment C: the crawl makes themes all day and the weave is
-        repaired only when due, so the warning is on almost every call."""
+    def test_it_says_the_warning_is_given_only_when_a_repair_is_due_or_a_full_build_is_needed(self):
+        """Plan `2026-11-20-refresh-the-card-vectors-in-the-idle-window-and-tell-the-skills-what-the-search-covers`, Increment C, said how to read the warning; plan
+        `2026-12-03-tell-the-walk-skill-when-the-warning-is-given`: since the walk takes the warning from the rule of `theme-links status`, it is given only when a repair is
+        due or a full build is needed, and is no longer often set."""
         step3 = self.lower.split("## 3.", 1)[1].split("## 4.", 1)[0]
         for phrase in ("read the `warning` first", "tell the owner what it says", "once, at the start of your answer", "go on",
-                       "not a failure of the call", "the leads of the newest themes may be missing", "it is for the owner, so do not run it",
+                       "not a failure of the call", "a repair of the weave is due or a full build is needed", "the same rule as `theme-links status`",
+                       "the leads of the newest themes may be missing", "the book of one was added long enough ago",
+                       "another model, or too many themes changed or gone", "any of the links may be off", "it is for the owner, so do not run it",
                        "the lanes, the thresholds and the numbers below are as they are"):
             self.assertIn(phrase, step3)
+        for gone in ("often set", "the weave is out of date", "themes were made after it was built", "one has waited long enough"):
+            self.assertNotIn(gone, step3)
+
+    def test_it_names_the_results_passed_over_by_why_and_leaves_the_command_of_the_hint_to_the_owner(self):
+        """Plan `2026-12-03-tell-the-walk-skill-when-the-warning-is-given`: the header counts a result passed over as without a link, not yet linked (some named) or left
+        out, and the note `found_not_yet_linked` comes with a hint whose command is the owner's."""
+        step3 = self.lower.split("## 3.", 1)[1].split("## 4.", 1)[0]
+        for phrase in ("`skipped_without_link`", "`skipped_not_yet_linked`", "`not_yet_linked`", "`skipped_left_out`", "at most five",
+                       "is not in the weave yet", "so do not pass it back", "only after the owner has linked it",
+                       "you gave no `--from`", "`widen` holds a hint", "its command is for the owner too, so tell the owner and do not run it"):
+            self.assertIn(phrase, step3)
+        self.assertNotIn("may be leads of a later walk", step3)
 
     def test_it_says_to_name_the_reference_pages_among_the_leads_and_not_to_rest_a_claim_on_one(self):
         """Plan `2026-11-20-keep-the-books-of-the-problems-own-field-and-name-the-reference-pages-in-the-search-skills`, Increment B: the walk offered Minimax and Game theory of an encyclopedia
