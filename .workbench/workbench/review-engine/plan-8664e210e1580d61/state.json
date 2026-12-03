@@ -1,0 +1,100 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-03T15:52:59Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The scope now corrects the status note and the planned paragraph on theme search and links, which exist; other entries of those lists stay deferred"
+    }
+  ],
+  "format": 1,
+  "generation": 5,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-03-say-in-the-readmes-what-the-kb-package-offers-for-the-walk.md",
+  "rounds": [
+    {
+      "at": "2026-12-03T15:48:15Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c68e4d5acdecde68b1bbc4b295f738326fe6214deffed2e5a438dbafd6f5b495",
+      "file": "round-1.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "97f8634dd97715c58331fb790becb851da4096b51d3b1d416042dd79b194f151",
+      "usage": {
+        "input_tokens": 244226,
+        "output_tokens": 2078,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    },
+    {
+      "at": "2026-12-03T15:52:33Z",
+      "bridge": "ask-codex",
+      "document_sha256": "6b2e4c2388096570d53ce1c774f69283964a65ade3a0d203e72c6278fdc534f3",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "6f3bc9e4897130126db74bc16cb63880902fffb553acb453bb755c86b23f52e6",
+      "usage": {
+        "input_tokens": 323231,
+        "output_tokens": 3603,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-03T15:53:22Z",
+      "bridge": "ask-codex",
+      "document_sha256": "73510a56b2e6926c5a8f51186062809ae63f90be7b67372f3c0dae2bebcc4f00",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "2ffd0dc15584f56e0a55eabc4b66f79fa5d78994acf84867b24f4681e089d0f1",
+      "usage": {
+        "input_tokens": 128573,
+        "output_tokens": 395,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "048699e7c54bbfd32b8fb0b30c07bb94a417f6faa9961490d34231a98dd2eb14",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

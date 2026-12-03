@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Non-goals — “The top README's statements that theme search and the links between themes are not built”",
+      "problem": "The plan explicitly preserves README claims that theme search and theme links are not built, although the cited source spec says the walk, its theme search, and its weave links are built. The same README will newly advertise `theme-walk`, leaving a direct contradiction about the capability the plan aims to describe.",
+      "severity": "major",
+      "suggestion": "Bring the status note and “Planned, not built” paragraph into line with the built walk/link capability in this plan, or narrow the plan so it does not add claims about the walk until that correction is included."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The planned README result would retain a material contradiction with the walk spec.",
+  "verdict": "changes_needed"
+}
