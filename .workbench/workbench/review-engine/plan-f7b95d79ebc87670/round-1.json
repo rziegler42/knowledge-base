@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Scope — “The decision's note”; Increment A steps 4–6; Completion criterion 6",
+      "problem": "The plan alters an Accepted decision by appending a substantive interpretation that permits a new per-kind default. Repository policy says an accepted decision is durable and is never rewritten; a change of mind requires a new decision record that supersedes it. Calling the addition a dated note and preserving the existing body does not resolve that conflict.",
+      "severity": "major",
+      "suggestion": "Replace the planned note with a new proposed decision record that explicitly clarifies or supersedes the relevant part of the 2026-11-11 decision, obtain the required acceptance, and cite that record from the spec and plan."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment A — Verification",
+      "problem": "The stated test commands omit the Python executable: `-B -m unittest engine.tests.test_walk` is not a runnable command, and `engine.tests.test_package` alone is only a module name. This prevents the plan from supplying reproducible verification in either worktree.",
+      "severity": "major",
+      "suggestion": "Spell out complete commands, for example `engine/.venv/bin/python -B -m unittest engine.tests.test_walk` and the corresponding complete invocation for `engine.tests.test_package` with its documented environment setting."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The implementation scope matches the named walk spec's intended per-kind default change, but the plan conflicts with decision-record policy and its verification commands are incomplete.",
+  "verdict": "changes_needed"
+}
