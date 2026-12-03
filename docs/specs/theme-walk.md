@@ -195,6 +195,27 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
   the owner would follow 5 of 10 themes from the next page of an ordinary search, 3 of 10 from the wide follow-through lane, and none of 10 from the exploration lane or of 10 random themes, so by the plan's written rule whether the wide call adds
   anything over asking the ordinary search for more is **unclear**. The numbers, the lanes and the threshold were not changed. The script and its outputs are outside the repository (script `12d8cba2…782061`, sweep `961d4d1a…e4bf4d7f`, key
   `9d278f8d…036d`, sheet `04caeff3…e618af`); the plan's Result holds the tables.
+- **[measured]** The three kinds on the owner's library, 2026-12-03 (plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, Increment C; at
+  `c7f6627`, Python 3.15.0, numpy 2.5.4, the embedding model `qwen3-embedding:4b` on `ned`; read only, the crawl running). One question in general terms for each of the owner's
+  problems 1, 2 and 5 of 2026-11-14, written again for this run (the trial's questions file no longer exists), walked at each kind at the defaults (wide, limit 12): 9 calls, 9 questions sent in the clear. The questions file, the script and its output
+  are outside the repository (questions `4d30403b…fdd0`, script `1c02eb52…064a`, output `d93fc989…643b`). The weaves read: same mechanism generation 42 (21,889 themes,
+  110,711 links), same problem 6 (20,984; 103,642), fit together 3 (21,098; 207,225, of which 303 given). Every call reported the same generation of its weave as the count read, so the weaves did not change during the run; no hash of the
+  weave files or of the file of theme vectors was taken. The weaves of same problem and fit together had 283 and 276 themes waiting and the one of same mechanism none. What was seen, and what it does not show (three questions, one
+  call each, no reader's judgment of the leads):
+  - *The kinds offer different things.* For each problem the three kinds started from the same five themes (four of five for problem 5) and offered 12 leads each with **no
+    lead in common** between any two kinds, and at most one book in common. No result was passed over, except one waiting to be linked for problem 5 at same problem and at fit together. None of the 108 leads was in the ordinary set, as the walk's ordering all but guarantees. A
+    call took 66.9 to 70.2 seconds whatever the kind, no warning was due, and the largest reply was 35,373 bytes (same problem), so no lead was held back for size.
+  - *Same problem* leads carry a closeness of the methods from 0.32 to 0.79, 42 of the 65 steps between 0.4 and 0.6: a reading, with no baseline taken (the methods of the links of same mechanism were not measured), is that the methods differ, which is what the kind is for.
+  - *Fit together:* of the 15 starting themes, **one** matched the question on its needs; the others matched on the summary (10) or the method (4). So most fit-together
+    walks gave what provides to the needs of a theme found for its summary, as the plan's choice 2 said they might. No route used a given link. Over the weave, 45 of the
+    303 given links (15 percent) are at or above 0.66, so a given link can put a route in the follow-through lane.
+  - *The lane threshold.* The share of links at or above 0.66 rises with the band in every weave, about 0.42 to 0.44 in band 0 and 0.72 to 0.83 in band 3, and is within
+    about 11 points across the kinds in any band (band 3: 0.72 fit together, 0.80 same mechanism, 0.83 same problem); these are shares of all the links, not of the
+    weakest links of routes. In all 9 calls the follow-through lane filled its 8 places and the exploration lane its 4,
+    and the weakest link of every one of the 36 exploration leads was under 0.66 and shown to two decimals as 0.65 or 0.66: the exploration lane showed the
+    leads just under the threshold, and not weak ones. That is a question on the threshold and the lanes, and it was the same for each kind.
+  - *Questions for the owner, not changes:* whether fit together should find its starting themes by the needs text alone (deferred in the plan); whether the exploration lane
+    should reach below the links just under 0.66; whether any setting should differ by kind, which these figures do not argue for.
 - **Known from the owner's earlier run** (a reading by the assistant, not the owner's labels): a few generic themes with short method texts turned up for unrelated questions, which looks like noise and is not measured; a count of links per theme
   in the weave would test it.
 

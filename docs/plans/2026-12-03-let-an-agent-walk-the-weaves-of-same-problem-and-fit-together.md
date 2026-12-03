@@ -1,6 +1,6 @@
 # Let an agent walk the weaves of same problem and fit together
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-03
 Candidate: theme-weave#walk-other-kinds
 Specs: docs/specs/theme-walk.md, docs/specs/weave.md
@@ -457,3 +457,51 @@ The files were restored and checked by sha256: helper b02a4b11…, SKILL.md 1888
 - Without the variable: "OK (skipped=101)".
 
 No engine file changed, so A's verification stands and the crawl approval is not touched. The owner installs the package again where it is used.
+
+Committed as `c7f6627`.
+
+### Increment C
+
+Started on the owner's word "start c", after the owner was told that 9 questions go to `ned` in the clear.
+
+**Step 1.** `wb run ask-ollama check` answered: `ned`, plain HTTP on the owner's network, unauthenticated, with the embedding models listed.
+
+**Step 2.** The questions file of 2026-11-14 no longer exists, so three questions in general terms were written again for the owner's problems 1, 2 and 5. They and the script were fixed and hashed before any call:
+- the questions: sha256 4d30403b587b7de73077c18cc1921182be34f06d06ca9f125a897d9e5156fdd0;
+- the script: sha256 1c02eb521ab77aa72751675d9f5322992d729dbabb6f75f963be80f017b9064a.
+
+Both are outside the repository.
+
+**Step 3.** The run was made at `c7f6627`, with Python 3.15.0 and numpy 2.5.4, read only, while the crawl was running. There were 9 calls of `walk.theme_walk`, one for each question at each kind, wide with the other settings at their defaults. They sent 9 questions and nothing else. Every call ended normally; the output's sha256 is d93fc989e58812266ae8c74c70ad8269b8e1ba43d4ec40a4c534a3bbcee6643b.
+
+**Steps 4 and 5.** The measured entry is in `docs/specs/theme-walk.md`, under "Built". Its figures:
+- For each problem the kinds started from the same themes (5, 5 and 4 of 5) and had no lead in common.
+- None of the 108 leads was in the ordinary set.
+- Each call took 66.9 to 70.2 seconds, no warning was due, and the largest reply was 35,373 bytes.
+- In same problem, the closeness of the methods ran from 0.32 to 0.79, with 42 of 65 steps between 0.4 and 0.6.
+- In fit together, 1 of 15 starts matched on its needs, 10 on the summary and 4 on the method.
+- No route used a given link. Over the weave, 45 of 303 given links are at or above 0.66.
+- The share of links at or above 0.66 runs from about 0.42 to 0.44 in band 0 to 0.72 to 0.83 in band 3, close across the kinds.
+- Every call filled its lanes 8 and 4, and all 36 exploration leads had a weakest link of 0.65 or 0.66.
+
+The entry puts three questions to the owner and changes no setting:
+- whether fit together should find its starts by the needs text alone;
+- whether the exploration lane should reach lower;
+- whether any setting should differ by kind.
+
+Three figures of the first draft of the entry were checked against the output and corrected: the range of the closeness of the methods, the count of starts by text, and the time of a call. A sentence about earlier walks, which this run did not show, was removed. One script made both the walk calls and the shares of the links by band, so its hash is the one recorded.
+
+**Review.** The `reviewer` agent, 1 round of 3, found no blocking findings and checked every figure of the entry and of this Result against the figures of the output. Applied, each checked against the output:
+- F1: the counts of results passed over. There were none, except one waiting to be linked for problem 5 at same problem and at fit together.
+- F2: every call reported the same generation of its weave as the count read, so the weaves did not change during the run. The entry says no hash of the weave files or of the vectors was taken, and gives the themes waiting in each weave: 0, 283 and 276.
+- F3: the exploration leads' weakest links are said to be under 0.66, shown to two decimals.
+- F4:
+  - the difference of the methods is marked as a reading with no baseline;
+  - "much the same place" became "within about 11 points", and the entry says these are shares of all links, not of the weakest links of routes;
+  - "the farthest band first" was removed, because it is the rule and not a measurement.
+- F5: the questions are said to be written again for this run.
+- F6: confirmed. The largest reply, 35,373 bytes, was problem 1 at same problem.
+
+Deferred, with an item on the owner's list: F7, the spec's count of themes with no link ("52 of the 1,805"), which is stale and outside C's affected areas.
+
+**Verification.** The run as recorded above, and `wb run code-work check`.
