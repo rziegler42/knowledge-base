@@ -852,3 +852,11 @@ commits, so the 998 tests run on the main tree then still stand.
 - Pushed on the owner's word: `main` to `origin`, `d07ab55..682469d`, 7 commits, after a push check with no finding.
 - The owner's word on the first point left above: "leave the third weave's repait on the idle window for now". The repair stays in
   the idle window as built. The follow-ups remain open.
+
+**The breaks of C and D run again with the cached bytecode cleared (2026-12-03).** A break that changes a file by the same number of
+bytes within the same second can reuse the bytecode of the run before, and the runs of C and D did not clear it. Each list was run
+again, by the same scripts outside the repository, in a worktree at the commit that holds its increment: C at `3ce28f5`, whose
+`engine/kb/weave.py` and `engine/tests/test_weave.py` match the hashes recorded for C's snapshot (3a52795d…, 07dc66a2…), and D at
+`ae093fd`. The bytecode of `engine/kb` and `engine/tests` was deleted before each break and the tests ran with `-B`; Python 3.15.0,
+numpy 2.5.4. **The results are those recorded:** C 28 of 29 caught, the one missed again "one pass only"; D 4 of 4, failing 6, 6, 1
+and 1 tests. Each file was restored and checked by hash.
