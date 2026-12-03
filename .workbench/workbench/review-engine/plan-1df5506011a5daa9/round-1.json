@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Scope — “Memory is bounded by the block, not by the number of vectors”; Increment A, step 1",
+      "problem": "The stated memory bound cannot hold with the described implementation. The current search materializes all theme rows and retains a `best` entry for every theme before sorting; both grow with the vector file. Blocked NumPy arrays only bound the temporary numeric payload, not total search memory. The proposed memory test has no defined measurement or input-scaling rule to distinguish those cases.",
+      "severity": "major",
+      "suggestion": "Either narrow the claim to bounded temporary vector-array memory and define a measurable test, or add a streaming/ranking design that bounds all materialized search state and verify it with fixtures that increase vector/theme count."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Scope — equivalence requirements; Increment A steps 1–3; Assumptions and constraints — rounding differences",
+      "problem": "The plan requires identical pages, including matched text, ordering, and scores, but vectorized normalization and dot products need not reproduce `math.fsum`'s last bits. The existing code selects a theme's matching field using the unrounded cosine, while only the final ranking score is rounded. Thus a near-tie can retain the same displayed score while selecting a different visible `excerpt_field` and text. The plan tests exact ties but not this case, and its library comparison merely stops after committed increments rather than defining how equivalence is preserved.",
+      "severity": "major",
+      "suggestion": "Specify a canonical comparison/tie policy that is shared by both paths, or require the NumPy path to reproduce the existing scalar comparison. Add near-tie and rounding-boundary fixtures across blocks, and make resolving any library-page difference part of the implementation increments before completion."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is well-scoped, but its memory claim and exact-result guarantee are not currently implementable or verifiable as written.",
+  "verdict": "changes_needed"
+}

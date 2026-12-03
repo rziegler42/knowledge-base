@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope — “The theme search”; Increment A steps 1–3",
+      "problem": "The NumPy path is required to accept every vector that the current path accepts, but the plan does not require numerically stable normalization. The current formula uses `math.hypot`, which handles finite vectors with very large or very small components. A direct NumPy norm/sum-of-squares implementation can overflow or underflow for those same valid vectors, producing an invalid score or treating the row as unusable and thereby changing results/counts.",
+      "severity": "major",
+      "suggestion": "Specify a scale-safe vector normalization equivalent to `vectors._unit` for the NumPy path, and add tests using valid extreme-magnitude finite vectors (including mixed magnitudes) that compare its full page and counts exactly with the standard-library path."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan is otherwise aligned with its named specs; its NumPy normalization needs an explicit equivalence requirement for all valid stored vectors.",
+  "verdict": "changes_needed"
+}
