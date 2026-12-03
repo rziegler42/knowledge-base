@@ -232,6 +232,23 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *Limits.* A full build peaks at about 10.1 GB on a 16 GB machine at 17,292 themes, and grows with the themes. A due repair takes
     about 80 seconds and 6 GB at that size (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the
     reading of 2026-12-02 found many matches of words, not of needs.
+- **[proposed]** Built, the weave of *alike* (plan `2026-12-03-link-themes-of-similar-subject-as-a-reference`; the rules below are the
+  agreed rules of every symmetric weave, applied to this kind, and the plan's choices approved with it):
+  - *What it is.* A link joins two themes of different books whose **summaries** are close: the same subject in nearby words. It is a
+    reference for the neighbourhood of a theme in its own field, and it is **not walked**: the walk refuses the kind (the owner widened
+    the roadmap candidate to that on 2026-12-03).
+  - *Summary closeness, at most 6 links a theme* (the owner, 2026-12-03, answering the plan's choice 1). The closeness of a link is the
+    closeness of the summary vectors, which is also the wording closeness that cuts the bands. So the floor at the median is the edge
+    between the second and the third band, every link is in one of the two wording-nearest bands, and a theme keeps at most 6 links.
+    The count of themes with no link in the farthest band is every theme, by construction, and is not a finding about sparseness.
+  - *The commands and the file.* Every command above takes `--kind alike`. The file is `weave-alike.sqlite`, with
+    `weave-alike.previous.sqlite` for the generation before, under the same lock. Its themes table records the hash of the summary
+    alone, so a change of another text is not a change of the theme for this weave. `show --kind alike` prints the summaries of both
+    themes of a link.
+  - *The idle window* repairs it last, after the three walked weaves, under the step `weave-alike`.
+  - *Limits.* A build peaks at about 7.6 GB at 22,932 themes (see "Evidence"). About half of its links are in the third band, and 97
+    percent of those sit within 0.01 of the nearest band's edge. In the owner's reading of five themes, the nearest links usually locate
+    a broad neighbourhood, some by shared words only; the third-band links are mostly unhelpful, with an occasional useful one.
 - **[agreed]** The floor of strength (the owner, 2026-11-13). A link is kept only if its closeness for the weave's kind is above the
   median closeness of all pairs of themes of different books, worked out for each weave. A pair no closer than a typical pair is not
   a link of that kind, so it is not stored, and a theme may keep fewer than 12 links, most of all in the wording-farthest band. It
@@ -537,6 +554,56 @@ tested. It does not cover how themes are made or how the agent searches, which h
     - The links just above the median are mostly noise.
     - Both readings agree on the strong links and on the matching of words. The other model is stricter: it also faults links at high
       closeness that supply a result or an analysis where an input is needed.
+- **[measured]** The weave of *alike* over the real library, on 2026-12-03 (Python 3.15.0, numpy 2.5.4, repository at `8d434b4`, a 16 GB
+  machine; the library is the owner's and is not in this repository; no call to any model by the engine; plan
+  `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment C).
+  - *What was run.* The engine's command `theme-links build --kind alike`, and scratch scripts fixed and hashed (sha256) before they ran:
+    - the watchdog, `661a241902bbaef800e142252016a7bdf3d8bd6e5a4764c60616ef05bdd7e139`, and its stand-in,
+      `e6c77b8e1894f04ec15bcb45c4201a811b6cceb380132ee65ad534ed6d8c3f4d`;
+    - the selection at a given cut, `6b4b1b6ea3dbb9684e66931508d4bee825fa08f68a01d93f2a4ebc94af71d860`;
+    - the comparison of two cuts, `54c83dc59c0f04ec2ccff5d032936bfbdef6522cf98d7e21b722117059e5dcbe`;
+    - the counts, `68586ca791348c8a11f7a5a5a3c672a6226a5e26ca6fb8f60c7c9cfbeaf5ef20`;
+    - the five themes at random, `e8541b8c37afb8ab9320b6d3c71a1cd52ebf9785012a354b962abb31ba4ceecf`;
+    - the figures added after the review (the closeness by band and of the links that differ, and the hashes of the files),
+      `858e52d6dbba7dd7cfe9910e475c07bc4020d81f64cb9398fa4946b6b9183e57`.
+  - *What it read and made.* The file of theme vectors, sha256 `cf5e29d9887dbbd0718e7ecbba0ca5a8cfac209d7d3d7465e50970dd8cde9113`, last
+    changed 2026-12-03T00:10Z and unchanged through the runs. The weave made, `weave-alike.sqlite` generation 1, built 2026-12-03T20:25Z,
+    sha256 `9191beb8b4bd52d59e9ac01d69dcb533c81cb182b04b5055707fc4a0cd9a8b40`.
+  - *The watchdog.* Each run on the library went under a watchdog that reads the footprint of the command every 2 seconds and ends it
+    (SIGTERM, then SIGKILL after 10 seconds) past a line given in **GiB**. The line was 9.5 GiB, which is **10.2 GB**: above the plan's
+    stop line of 10 GB, not under it with a margin as the plan meant. Tried first with a line of 1 GiB on a stand-in, it ended one that
+    grew to 3 GiB at its first reading (1.01 GiB) and let one of 0.5 GiB run its full 31 seconds.
+  - *The build.* 22,932 themes in the file and in the weave, none left out. 66,854 links: 32,994 in the wording-nearest band and 33,860
+    in the third, none in the two farther bands. 60 themes have no link and 21,189 have all 6. Edges 0.2972, 0.3568 and 0.4246; the
+    floor, the median of the summary closeness, 0.3568, equal to the second edge. 262,109,724 pairs. It took 198 seconds with a peak
+    footprint of 7.56 GB (4.11 GB resident); the watchdog did not end it.
+  - *The closeness by band.* Wording-nearest: 0.4246 to 1.0000, median 0.6626. Third: 0.3576 to 0.4246, median 0.4245, and 97.2 percent
+    of its links (32,925 of 33,860) within 0.01 of the nearest band's edge. This follows from the slot rule: each band's slots are filled
+    from the strongest closeness down, and the third band's strongest are those just under the edge.
+  - *Near duplicates.* 193 links have a closeness of 0.95 or more; 89 of them join two books of the same title, over 24 pairs of books.
+    They are not marked (the marking of near duplicates is deferred).
+  - *The cut on the candidates* (the agreed bound of 300). The agreed rule asks for a build with and without the cut. A selection with no
+    cut was not run: its memory grows with the square of the themes. The plan compared the cut with a cut of 1,200 instead, and with 600
+    if that was ended. The selection alone at 300 took 107.5 seconds and 5.18 GB. At 1,200 the watchdog ended it, at a reading of
+    10.0 GiB (10.74 GB) and with a peak footprint of **10.98 GB**, past the stop line. There were three causes: the line was above 10 GB,
+    the memory grew between two readings, and it grew during the 10 seconds' grace. The owner accepted the overshoot (2026-12-03). At 600
+    it took 111.6 seconds and 8.00 GB. Against 600, the cut of 300 has the same edges and median, 66,491 links in common, 363 links only
+    at 300 and 553 only at 600: 1.37 percent of the links, over 1,111 themes, with a median closeness of 0.4417 (457
+    themes have more links at 600, 131 fewer). That is above the plan's line of 1 percent. The owner was offered three answers: keep
+    the cut, plan the spec's rounds of further candidates for themes with free slots, or raise the cut for this kind. The owner chose
+    "Keep 300 as is" (2026-12-03).
+  - *The reading of five themes* (taken at random, seed 20261203, each with its 6 links; shown to the owner in full on 2026-12-03).
+    - *Another vendor's model,* whose answer the owner pasted, read them one by one. Its points, in short:
+      - The nearest links of the amplifier and the filter themes are direct matches.
+      - The graph themes' nearest links share mathematics more than the theme's point.
+      - The nearest links of the theme on breakdown in liquids share the word "bubble" and not the electrical mechanism.
+      - The third-band links are mostly unrelated. One of them, on field discontinuities at material boundaries, was the most promising
+        link of that theme.
+      - Neither rank nor closeness told which links would reward reading.
+    - *The agent's first line,* which called the nearest links "a useful map" and the third band "not worth reading", overstated the
+      sample and was withdrawn.
+    - *The owner's reading.* The owner adopted that model's line, on the agent's recommendation, after reading the five themes in full
+      and the model's reading: "The wording-nearest links usually locate a broad subject neighbourhood, but some follow shared vocabulary rather than a shared mechanism. The third-band links in this sample are mostly unhelpful; an occasional low-scoring link still offers a concrete connection worth investigating."
 
 ## Acceptance criteria
 

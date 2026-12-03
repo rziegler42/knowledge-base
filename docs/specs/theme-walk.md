@@ -16,9 +16,10 @@ themes are made (`theme.md`), or how the ordinary search works (`themevectors`, 
 
 - Judging whether a lead is novel, useful or true. The agent decides; the walk judges nothing for it (the owner, `weave.md`, "Problem").
 - Remembering anything between calls. The command keeps no state and writes nothing: the agent carries what it has seen and chosen, and passes it back.
-- The kinds of weave that are not built (alike, builds on, incompatible, disagrees), and a route or a call that mixes kinds. A walk follows one kind: *same mechanism* (the
-  default), *same problem* or *fit together* (`--kind`; plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`). *Alike* would not be walked by default
-  (`weave.md`).
+- The kinds of weave that are not built (builds on, incompatible, disagrees), the weave of *alike*, and a route or a call that mixes kinds. A walk follows one kind:
+  *same mechanism* (the default), *same problem* or *fit together* (`--kind`; plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`). *Alike* is
+  built as a reference and is not walked: the walk takes its kinds from a list of its own and refuses `alike` (plan
+  `2026-12-03-link-themes-of-similar-subject-as-a-reference`; `weave.md`).
 - A judge's label on a link ("related or better"). It is a possible later candidate and not part of this design.
 - Changing how a result is marked untrusted, or the cleaning of any text of a book.
 - Any call to a model other than the one that already embeds a question for the ordinary search.

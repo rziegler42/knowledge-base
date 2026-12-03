@@ -1,6 +1,6 @@
 # Link themes of similar subject, as a reference
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-03
 Candidate: theme-weave#theme-links-alike
 Specs: docs/specs/weave.md, docs/specs/theme-walk.md
@@ -358,6 +358,35 @@ Outcome: no blocking findings. The reviewer read the following and found them so
   Deferred: the plan does not ask for it. It is on the owner's todo list as hardening.
 - **F4 (not blocking): three docstrings and comments in `weave.py` named only the summary and the method.** Applied.
 
+### Increment C, review round 1 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: two blocking findings. The reviewer checked every figure that a saved output held against the documents and found them
+matching, and found no tracked document pointing to an untracked file.
+- **F1 (blocking): the owner's reading was recorded as more than the owner said.** Applied. The owner's first answer had been "go with
+  your recommendation" to a question with no option marked. The owner then read the five themes in full and another model's reading of
+  them, and adopted that model's line on the agent's recommendation. The spec, the engine README and the Result say so, and the agent's
+  own description of the five is no longer under the owner's name.
+- **F2 (blocking): the watchdog's line was 9.5 GiB, which is 10.2 GB, above the stop line; the overshoot had three causes, not one.**
+  Applied in the spec and the Result. The owner accepted the overshoot. A todo on the watchdog's units was added.
+- **F3 (not blocking): three figures of the cut comparison came from no hashed script.** Applied: a script, hashed before it ran,
+  computed them again, and its output and those of the comparison and the counts were saved.
+- **F4 (not blocking): the claim that the third-band links sit just under the edge rested on 15 links.** Applied: measured over all of
+  them (97.2 percent within 0.01).
+- **F5 (not blocking): the record did not say that no run without the cut was made, that 600 was the fallback, or what the owner was
+  offered.** Applied.
+- **F6 (not blocking): was the overshoot reported to the owner?** Answered: it was, and the owner accepted it.
+- **F7 (not blocking): provenance thinner than earlier entries.** Applied: full script hashes and the hashes of the vectors file read and
+  the weave made.
+- **F8 (not blocking): the status still read `Proposed`.** Applied: `In Progress`.
+
+### Increment C, review round 2 of 3 (the same `reviewer` agent; 2026-12-03)
+
+Outcome: no blocking findings. Round 1's findings resolved, and every new figure matched the saved outputs.
+- **N1 (not blocking): the engine README put the other model's point, that closeness does not tell which links reward reading, under the
+  owner's name.** Applied: attributed to the other model.
+- **N2 (not blocking): "in both bands" for the links that differ between the cuts had no saved output behind it.** Applied: dropped.
+- Left for the owner: the reviewer could not compute the hashes, and had only the agent's account of the owner's exchanges.
+
 ## Deferred work
 
 - **Marking near-duplicates and books of the same work**, so that they do not make strong, useless alike links (`docs/specs/weave.md`).
@@ -462,4 +491,49 @@ Outcome: no blocking findings. The reviewer read the following and found them so
 - **Committed:** on the owner's word, A and B were copied to the main tree and committed there, A first and then B, because the commit
   helper does not work in a worktree. On the main tree, before each commit, the increment's named runs were run again: for A,
   `test_walk` (180 tests) and `test_package` (171), OK; for B, the five modules (947) and `test_package` (171), OK. The crawl approval is
-  void until the owner approves the crawl again.
+  void until the owner approves the crawl again. The owner approved it again on 2026-12-03 (approval `83c90697…`, which matches the engine's fingerprint
+  `5e089f28…` with A and B).
+
+### Increment C (the weave on the owner's library, the documents, and the owner's reading; run on 2026-12-03 at `8d434b4`)
+
+- **Step 1, the watchdog.**
+  - A scratch script runs a command under `/usr/bin/time -l`, reads the footprint of every process below it with `/usr/bin/footprint`
+    every 2 seconds, and ends them past the line (SIGTERM, then SIGKILL after 10 seconds). The script's hashes are in the spec's entry.
+  - **Its line is in GiB.** The 9.5 it was given is 9.5 GiB, which is 10.2 GB: above the plan's stop line of 10 GB, not under it with a
+    margin. The plan's step 1 was not met in this; the review found it.
+  - **Trial.** It was tried with a line of 1 GiB instead of 9.5, to spare the machine; the mechanism is the same. A stand-in growing to
+    3 GiB was ended at its first reading (1.01 GiB). A stand-in of 0.5 GiB ran its full 31 seconds and was not ended.
+- **Step 2, the build** (`theme-links build --kind alike`, under the watchdog):
+  - 22,932 themes processed, none left out; 66,854 links; 60 themes with no link.
+  - Edges 0.2972, 0.3568 and 0.4246, and the median 0.3568, equal to the second edge.
+  - 198 seconds, with a peak footprint of 7.56 GB (4.11 GB resident). The watchdog did not end it.
+- **Step 3, the cut.**
+  - A selection with no cut was not run, because its memory grows with the square of the themes (Codex round 2).
+  - At 300 it took 107.5 seconds and 5.18 GB and gave the build's 66,854 links.
+  - At 1,200 the watchdog ended it, but only after a peak footprint of **10.98 GB**, past the stop line. There were three causes: the line
+    was in GiB, the memory grew between two readings, and it grew in the 10 seconds' grace. Nothing was written in the index root. It
+    was reported to the owner, who accepted it (2026-12-03).
+  - At 600, the plan's fallback, it took 111.6 seconds and 8.00 GB.
+  - Against 600, the cut of 300 differs by **1.37 percent** of its links: 363 links only at 300 and 553 only at 600, over 1,111 themes,
+    with a median closeness of 0.4417. That is above the plan's 1 percent.
+  - The owner was offered three answers: keep 300, plan the spec's rounds of further candidates for themes with free slots, or raise the
+    cut for alike. The owner chose "Keep 300 as is". Nothing more was built.
+- **Step 4, the counts:**
+  - 32,994 links in the wording-nearest band and 33,860 in the third, none in the two farther bands.
+  - 21,189 themes have all 6 links.
+  - 193 links have a closeness of 0.95 or more; 89 of them join books of the same title, over 24 pairs of books.
+  - After the review, the closeness by band: 97.2 percent of the third-band links are within 0.01 of the nearest band's edge.
+  - The outputs of the comparison and the counts were saved when they were run again after the review, with the same figures.
+- **Step 5, the reading.**
+  - Five themes at random (seed 20261203). The agent first gave the owner a summary and offered a line that overstated it ("a useful
+    map", "not worth reading"). The owner's first answer, "go with your recommendation", was recorded as the owner's reading, which the
+    review found overstated (F1).
+  - The owner then asked to see the five in full and read them. The owner also pasted another vendor's model's reading of them.
+  - On the agent's recommendation, the owner adopted that model's line as their reading: "The wording-nearest links usually locate a broad subject neighbourhood, but some follow shared vocabulary rather than a shared mechanism. The third-band links in this sample are mostly unhelpful; an occasional low-scoring link still offers a concrete connection worth investigating."
+  - The owner's todo on keeping only the nearest band for this kind was replaced by a softer one, because the sample's one useful
+    third-band link argues against dropping the band.
+- **Step 6, the documents:**
+  - `docs/specs/weave.md`: a `[proposed]` entry for what is built, with the owner's answer on choice 1, and a `[measured]` entry.
+  - `docs/specs/theme-walk.md`: alike is built and refused by the walk.
+  - `engine/README.md` and `README.md`: the kind, the commands, that it is not walked, and the cost.
+- **Not run:** a repair of the alike weave on the library (none is due; the idle window will run one when it is).

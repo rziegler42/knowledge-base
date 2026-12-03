@@ -12,7 +12,7 @@ they would not otherwise reach.
 > skills that say how (see [Where the work stands](#where-the-work-stands)). Themes (the ideas of a book, each described in words of
 > no field) are made for each book with `themes-run`. They can be searched by meaning from the engine's command line (`theme-search`,
 > which the package does not offer) and are linked in three weaves, of same mechanism, same problem and fit together, which the walk
-> follows: the one way an agent in another project reaches themes. Not built yet: a trial on problems you choose that shows how often
+> follows (a fourth, of alike, links themes of a similar subject as a reference and is not walked): the one way an agent in another project reaches themes. Not built yet: a trial on problems you choose that shows how often
 > it finds a source from another field, and the program that adds sources by itself.
 
 **The library is not in this repository.** The books, cards, themes and indexes it holds are the owner's local data, kept outside this
@@ -96,7 +96,7 @@ Two of the converters need more:
 
 - the article extractor needs a virtual environment built from hashes: `python3 -m venv engine/.venv`, then
   `engine/.venv/bin/python -m pip install --require-hashes --no-deps -r engine/requirements.lock`. The same lock pins numpy, which
-  `python3 -m kb theme-links build` and `theme-links repair` need, for any kind of weave (`--kind same-mechanism`, the default, `--kind same-problem` or `--kind fit-together`; run them with `engine/.venv/bin/python`; a build of the second kind peaks at about 7 GB and one of the third at about 10 GB, so run them with other large programs closed); `theme-search` and `theme-walk` run without it, with the same results, but only with it
+  `python3 -m kb theme-links build` and `theme-links repair` need, for any kind of weave (`--kind same-mechanism`, the default, `--kind same-problem`, `--kind fit-together` or `--kind alike`; run them with `engine/.venv/bin/python`; a build of the second kind peaks at about 7 GB, one of the third at about 10 GB and one of alike at about 7.6 GB, so run them with other large programs closed); `theme-search` and `theme-walk` run without it, with the same results, but only with it
   fast enough for the `kb` helper's 60-second limit; no other command needs it;
 - PDFs need poppler: `brew install poppler`.
 
