@@ -339,6 +339,13 @@ class ThemeWalkTests(LauncherCase):
         for name in ("--kind", "--level", "--steps", "--limit", "--from", "--seen", "--drop", "--launcher"):
             self.assertNotIn(name, argv)
 
+    def test_a_walk_of_alike_with_no_level_passes_none_so_that_the_engine_takes_alikes_own_default(self):
+        """Plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`, Increment A."""
+        self.run_helper("theme-walk", "--kind", "alike", "--", "q")
+        argv = self.calls()[0]["argv"]
+        self.assertEqual(argv[argv.index("--kind") + 1], "alike")
+        self.assertNotIn("--level", argv)
+
     def test_the_launcher_of_the_owners_settings_is_passed_first_and_no_other_command_gets_one(self):
         self.with_launcher()
         self.run_helper("theme-walk", "q")
@@ -1488,6 +1495,13 @@ class WalkSkillTests(unittest.TestCase):
                        "not for leads from other fields", "one step at every level"):
             self.assertIn(phrase, step2)
         self.assertNotIn("is not walked", step2)
+
+    def test_it_says_alike_walks_at_narrow_unless_asked(self):
+        """Plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`, Increment A."""
+        for phrase in ("`wide` (the default for the other kinds) three", "`alike` walks at `narrow` unless you give `--level`",
+                       "`--level wide` adds the weaker links of the third band", "at `--level wide` its exploration lane"):
+            self.assertIn(phrase, self.lower)
+        self.assertNotIn("`wide` (the default) three", self.lower)
 
     def test_it_says_to_keep_one_kind_across_the_rounds(self):
         for phrase in ("keep the same `--kind` across the rounds of one walk", "unknown in the weave of another"):

@@ -87,3 +87,10 @@ Made the same day, on the owner's word and before any work was built on this rec
 consequences were reworded in place for that, and nothing else in the decision changed. The reasons for the name are in
 `docs/specs/knowledge-base.md`, "Vocabulary". The text was changed after it was accepted; the text accepted had the hash
 `7f3a7e762a7a2d02e016229861783dd4f78a50e28a793f0489dffd112ec7cd59`, and the text with this note has another.
+
+## Note, 2026-12-03
+
+A clarification the owner chose on 2026-12-03 (plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`); the body above is unchanged.
+The "leans wide" of point 6 is the default of walks toward distant material, the purpose that point names. The alike weave, a reference of
+the agent's own field walked only on request, may default to `narrow`. This note covers alike alone: a narrow default for any other kind,
+or for a kind added later, would be a changed decision and needs a new record.

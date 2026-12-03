@@ -196,7 +196,7 @@ def main(argv=None):
     tw.add_argument("--kind", choices=walk.KINDS, default=None,
                     help=f"the weave to walk: {weave.KIND} (the default: themes that work the same way), same-problem (other methods for the same problem), "
                          f"{weave.FIT} (from each theme to the themes that provide what it needs) or {weave.ALIKE} (themes of a similar subject, in your own field; one step)")
-    tw.add_argument("--level", choices=list(walk.LEVELS), default=None, help="how far to go: narrow (1 step), medium (2), wide (3, the default); a walk of alike takes 1 step at every level")
+    tw.add_argument("--level", choices=list(walk.LEVELS), default=None, help="how far to go: narrow (1 step), medium (2), wide (3, the default for the other kinds); the default for alike is narrow, and a walk of alike takes 1 step at every level")
     tw.add_argument("--steps", type=int, default=None, help="fewer steps than the level's, never more (1 for alike)")
     tw.add_argument("--limit", type=int, default=None, help=f"at most this many leads (1 to {walk.MAX_LIMIT}; default {walk.DEFAULT_LIMIT})")
     sc = sub.add_parser("shelf-schema-check", help="check a shelf schema file (or, with --custom, a file of custom shelves) as data: the format, the slugs, the parents and "

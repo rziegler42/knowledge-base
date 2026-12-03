@@ -2110,6 +2110,11 @@ class ProblemWalkCase(ProblemCase):
 
 @needs_numpy
 class ProblemWalkTest(ProblemWalkCase):
+    def test_with_no_level_it_walks_at_wide(self):
+        out = self.walk(kind=PROBLEM, limit=20)
+        self.assertEqual(out["header"]["level"], "wide")
+        self.assertIn("level", out["header"]["defaults_used"])
+
     def test_it_walks_the_weave_of_same_problem_and_says_so(self):
         out = self.walk(kind=PROBLEM, limit=20)
         self.assertEqual(out["header"]["weave"]["kind"], PROBLEM)
@@ -2185,6 +2190,11 @@ class FitWalkCase(FitCase):
 
 @needs_numpy
 class FitWalkTest(FitWalkCase):
+    def test_with_no_level_it_walks_at_wide(self):
+        out = self.walk(kind=FIT, limit=20)
+        self.assertEqual(out["header"]["level"], "wide")
+        self.assertIn("level", out["header"]["defaults_used"])
+
     def test_every_step_goes_from_a_theme_to_one_that_provides_to_it_along_a_link_of_the_weave(self):
         out = self.walk(kind=FIT, limit=20)
         self.assertEqual(out["header"]["weave"]["kind"], FIT)
@@ -2331,6 +2341,49 @@ class AlikeWalkTest(WalkCase):
         after = self.walk(limit=20)
         self.assertEqual(before, after)
         self.assertEqual((before["header"]["weave"]["kind"], before["header"]["steps"]), (weave.KIND, 3))
+
+    def lead_refs(self, out):
+        return [lead["ref"] for lead in self.leads(out)]
+
+    def test_the_fixture_tells_narrow_from_wide_for_alike(self):
+        # the default's test below can fail only if the two levels give different leads here
+        self.assertNotEqual(self.lead_refs(self.walk(kind=ALIKE, level="narrow", limit=20)), self.lead_refs(self.walk(kind=ALIKE, level="wide", limit=20)))
+
+    def test_a_walk_of_alike_with_no_level_walks_at_narrow(self):
+        out = self.walk(kind=ALIKE, limit=20)
+        self.assertEqual(out["header"]["level"], "narrow")
+        self.assertIn("level", out["header"]["defaults_used"])
+        narrow = self.walk(kind=ALIKE, level="narrow", limit=20)
+        self.assertEqual(self.lead_refs(out), self.lead_refs(narrow))
+        self.assertEqual({k: v for k, v in out.items() if k != "header"}, {k: v for k, v in narrow.items() if k != "header"})
+
+    def test_a_walk_of_alike_at_wide_still_follows_every_link_of_a_start_that_the_caps_let_through(self):
+        out = self.walk(kind=ALIKE, level="wide", limit=20)
+        self.assertEqual(out["header"]["level"], "wide")
+        self.assertNotIn("level", out["header"]["defaults_used"])
+        links = weave.read(weave.path_of(self.index_root(), ALIKE), kind=ALIKE)["links"]
+        starts = {walk.key_of(s["ref"]) for s in out["header"]["starts"]}
+        shown = {walk.key_of(lead["ref"]) for lead in self.leads(out)}
+        held = sum(out["header"]["held_back"].values()) if isinstance(out["header"]["held_back"], dict) else 0
+        partners = {b if a in starts else a for a, b, *_ in links if (a in starts) != (b in starts) and a[0] != b[0]}
+        self.assertTrue(len(partners) > len({walk.key_of(lead["ref"]) for lead in self.leads(self.walk(kind=ALIKE, level="narrow", limit=20))}))
+        self.assertLessEqual(len(partners - shown), held)                      # every partner of a start is a lead, unless a cap held it back
+
+    def test_same_mechanism_with_no_level_still_walks_at_wide(self):
+        # same problem and fit together: in their own classes, whose fixtures build their weaves
+        for kind in (None, "same-mechanism"):
+            with self.subTest(kind=kind):
+                out = self.walk(kind=kind, limit=20) if kind else self.walk(limit=20)
+                self.assertEqual(out["header"]["level"], "wide")
+                self.assertIn("level", out["header"]["defaults_used"])
+
+    def test_the_level_help_names_the_default_of_alike(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            kbmain.main(["theme-walk", "--help"])
+        text = " ".join(out.getvalue().split())
+        self.assertIn("the default for alike is narrow", text)
+        self.assertIn("wide (3, the default for the other kinds)", text)
 
 
 if __name__ == "__main__":

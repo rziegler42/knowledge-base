@@ -9,7 +9,8 @@ What the spec's table of levels leaves open, and how it is read here (to be writ
   * `medium` follows a theme's links in every band, the strongest closeness first (whatever the band), at most 3 at the first step and 2 at the second; two steps.
   * `wide` follows all of a theme's links (at most 12) at the first step, and at the second and third step at most 2, the farthest band first, then the strongest closeness; three steps.
   * A walk of alike takes one step at every level (`ONE_STEP`; plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`): a chain of likenesses drifts. Its links lie only in bands 2
-    and 3, so at one step `narrow` and `medium` take the same 3 strongest links of a theme and `wide` takes all of them.
+    and 3, so at one step `narrow` and `medium` take the same 3 strongest links of a theme and `wide` takes all of them. A walk of alike given no level walks at `narrow` (`DEFAULT_LEVELS`;
+    plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`), so its exploration lane holds the nearest band where a start has it; every other kind's default is `wide`.
   * Ties in closeness go to the key of the partner.
   * The cap on the links of a theme applies to the links that can still be followed: a link to a theme that is blocked (seen, dropped, another starting theme) or already on the route does not use one of
     the places, or a round that passes back what it has seen would find nothing new.
@@ -29,6 +30,8 @@ THRESHOLD = 660_000_000        # the weakest link of a route at or above this pu
 MAX_LIMIT = 20
 KINDS = ("same-mechanism", "same-problem", "fit-together", "alike")   # the kinds the walk takes, a list of its own: a kind the weave module learns later is not walked until this list names it
 ONE_STEP = ("alike",)          # the kinds walked one step at every level
+DEFAULT_LEVEL = "wide"         # the level of a walk given none (the decision of 2026-11-11, point 6: the default leans wide)
+DEFAULT_LEVELS = {"alike": "narrow"}   # a kind whose default is another level: alike, a reference of the agent's own field walked only on request (the decision's note of 2026-12-03)
 PER_BOOK = 2                   # at most two leads of one book in a lane
 PER_START = 3                  # at most three leads reached from one starting theme in a lane
 FOLLOW = "follow-through"
@@ -473,7 +476,8 @@ def _answers(questions, pages):
 def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), drop_refs=(), level=None, steps=None, limit=None, search=None, launcher=None, now=None, kind=None):
     """The walk for an agent's questions (`docs/specs/theme-walk.md`). Reads the file of theme vectors and the weave, read only, and writes nothing; the only thing sent to a model is each question,
     to the embedding model of the config, as the search sends it. `search(question, limit)` stands in for the search in tests. Everything is checked before the first question is sent: the arguments, the
-    file of vectors, the weave. `level`, `steps` and `limit` are `None` when the agent gave none (the header says which defaults were used: the level `wide`, the steps of the level, the limit 12).
+    file of vectors, the weave. `level`, `steps` and `limit` are `None` when the agent gave none (the header says which defaults were used: the level `wide`, or `narrow` for alike, the steps of
+    the level, the limit 12).
     Returns the one object the command prints: a `warning` (or `None`) first, the `header`, and the two lanes. `launcher` is the absolute path of the workbench launcher, which only the helper of the package names (the
     same check as for the problem search: an absolute path of an executable file); it is checked before anything is sent and only passed to the embedding. Where the weave stands
     is the rule of `theme-links status` (`weave.judge`), worked out from what the walk has read and from the library `store`, asked only for the date a waiting book was added
@@ -484,7 +488,7 @@ def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), dr
     launcher = problem._launcher(launcher)
     defaults =[n for n, v in (("level", level), ("steps", steps), ("limit", limit), ("kind", kind)) if v is None]
     kind = _kind(weave.KIND if kind is None else kind)
-    level, limit = "wide" if level is None else level, DEFAULT_LIMIT if limit is None else limit
+    level, limit = DEFAULT_LEVELS.get(kind, DEFAULT_LEVEL) if level is None else level, DEFAULT_LIMIT if limit is None else limit
     steps_used = _check(level, steps, limit, kind)
     questions = _checked_questions(questions)
     from_keys, seen_keys, drop_keys = _refs("--from", from_refs, MAX_FROM), _refs("--seen", seen_refs, MAX_REFS), _refs("--drop", drop_refs, MAX_REFS)

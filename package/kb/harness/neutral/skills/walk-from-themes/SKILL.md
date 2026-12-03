@@ -30,7 +30,8 @@ Run it with the double dash before the questions, so that none can be read as an
 
 Put each question in single quotes, never double quotes: inside double quotes the shell expands `$` and backticks, and what is sent
 would not be what you wrote. For the same reason leave an apostrophe out of a question. The options are only these. The level is how far
-the walk goes: `narrow` one step along the nearest links, `medium` two steps, `wide` (the default) three. `--steps` asks for fewer steps
+the walk goes: `narrow` one step along the nearest links, `medium` two steps, `wide` (the default for the other kinds) three; `alike` walks at
+`narrow` unless you give `--level`. `--steps` asks for fewer steps
 than the level has, never more. `--limit` is the number of leads shown (12 by default). Start with the default and read the reply before
 you change anything. The levels, the thresholds and the shares of the two lanes are guesses that have not been tuned yet: they are
 provisional, and they may change.
@@ -44,6 +45,8 @@ provisional, and they may change.
 - `fit-together`: themes that provide what a theme needs. Take it when your problem needs something and you want what could supply it.
 - `alike`: themes of a similar subject, in your own field. Take it when you want what your own field already says about it, not for leads
   from other fields. It takes one step at every level, so `--steps` above 1 is refused, and `narrow` and `medium` give the same leads.
+  `alike` walks at `narrow` unless you give `--level`: each starting theme gives its 3 nearest links. `--level wide` adds the weaker links
+  of the third band, which are mostly noise and now and then useful.
 
 Keep the same `--kind` across the rounds of one walk: a ref from a walk of one kind may be unknown in the weave of another.
 
@@ -88,9 +91,9 @@ whether the link is `given`: a given link was added so that a theme that needs i
 the others; `weak_link` says when the weakest step is one. `why` gives what the theme before the lead needs and what the lead provides.
 For each starting theme the header gives `matched`, the name of the text of the theme that matched your question; the walk gives what
 provides to that theme's needs, so a start that matched on its summary or its method leads to the providers of a need you did not ask
-about. For `alike`, a route has one step and nothing more on it, and `why` gives the summaries of the starting theme and of the lead. In its
-exploration lane the third band, the weaker links, comes first, and each start shows at most 3 leads there, so a nearer lead under the
-threshold can be held back (`held_back`). When you go on with `--from`, `matched` is null: those starts came from your choice, not from a question. The links match the words of a provides and a needs, not proof that one supplies the other: check that it would before you say
+about. For `alike`, a route has one step and nothing more on it, and `why` gives the summaries of the starting theme and of the lead. At
+`--level wide` its exploration lane gives the third band, the weaker links, first, and each start shows at most 3 leads there, so a nearer
+lead under the threshold can be held back (`held_back`). When you go on with `--from`, `matched` is null: those starts came from your choice, not from a question. The links match the words of a provides and a needs, not proof that one supplies the other: check that it would before you say
 so.
 The `header` says what your questions found: the starting themes, and for each question the results passed over and why, as
 `skipped_without_link` (in the weave with no link), `skipped_not_yet_linked` (waiting to be linked; at most five of them named by `ref` in
@@ -134,7 +137,7 @@ The walk keeps no state; **you carry what has been read**. Call it again with th
 - `--drop REF` for each dead end, which is neither offered nor walked through, and what is reached only through it (at most 200).
 
 Use the `ref` exactly as it was given. `--steps` asks for fewer steps than the level has: it is refused if you ask for more. Widen when
-the header says little was found or everything reached is known: a higher level (for `alike`, only `wide` adds anything), or another question in other words. Stop when a round gives nothing new (every lead is seen, dropped or not worth following) or when
+the header says little was found or everything reached is known: a higher level (for `alike`, only `wide` adds anything, and what it adds is the third band), or another question in other words. Stop when a round gives nothing new (every lead is seen, dropped or not worth following) or when
 you have enough leads to report. A few rounds are usual. Do not make the same call twice.
 
 ## 6. Keep a lead only with a reason, and read its book

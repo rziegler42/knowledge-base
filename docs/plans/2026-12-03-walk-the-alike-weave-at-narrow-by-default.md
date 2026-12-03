@@ -1,6 +1,6 @@
 # Walk the alike weave at narrow by default
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-03
 Candidate: none (a correction of one default that follows from the measurement of plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, Increment B, and an outside agent's first use)
 Specs: docs/specs/theme-walk.md
@@ -192,10 +192,49 @@ Outcome: converged at round 3 with no findings.
 - **Round 1, R1-F2: the test commands were not runnable as written.** Applied.
 - **Round 2, R2-F1: the commands still used an unassigned name and no explicit environment assignment.** Applied: both are written in full.
 
+### Increment A, review round 1 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: no blocking findings. The reviewer found the decision's note confined to alike, the tests able to fail, no text left giving
+`wide` as alike's default and nothing outside the Scope changed.
+- **F1 (not blocking): the module docstring said `narrow` keeps the third band out of the exploration lane, which is not always so.**
+  Applied: it says the lane holds the nearest band where a start has it.
+- **F2 (not blocking): the test of alike at `wide` checked only the header, and the older alike walk tests now run at `narrow`.**
+  Applied: the test now checks that every partner of a start is a lead unless a cap held it back, and that `wide` reaches more than
+  `narrow`; a break that walked `narrow` under a header saying `wide` is caught by it.
+- **F3 (not blocking): a continuation line of criterion 12 is indented 3 spaces.** Rejected: the indent is in the base at `39205ba`,
+  not from this increment.
+
 ## Deferred work
 
 - **The lanes, the cap of one start and the third band of alike**, the other questions of B's measured entry and the owner's todo.
 
 ## Result
 
-Empty until work starts.
+### Increment A (alike walks at narrow by default; built in a worktree and committed from the main tree on 2026-12-03)
+
+- **Done.** `walk.DEFAULT_LEVEL` (`wide`) and `walk.DEFAULT_LEVELS` (`alike`: `narrow`), read in `theme_walk` after the kind is checked;
+  the module and `theme_walk` docstrings; the `--level` help; the skill's level sentence, its alike line, its passage on alike's exploration
+  lane (now said of `--level wide`) and its advice to widen; the walk spec (the defaults line, the table row, the note under the table,
+  the bullet "The kind alike" with the owner's answer, criteria 2 and 12, and "the default was then `wide`" in the reported entry); the
+  engine README; the dated note on the decision of 2026-11-11. The helper is unchanged: it passes `--level` only when given.
+- **Tests first.** New: `AlikeWalkTest` checks that the fixture's leads at `narrow` and `wide` differ (it passed before the change, so the
+  fixture separates them), that no level gives `narrow` with `level` in `defaults_used` and the output of `level="narrow"` but the header,
+  that `wide` is still taken when asked, that same mechanism with no level walks at `wide`, and the help; `ProblemWalkTest` and
+  `FitWalkTest` check that same problem and fit together with no level walk at `wide` (the alike fixture builds neither weave, so they are
+  in their own classes); `test_package` checks that the helper passes no `--level` for `--kind alike` and the skill's phrases. Before the
+  change the default test and the help test failed for the right reason (`'wide' != 'narrow'`; the help without the phrase), and the
+  skill test failed; the helper test passed, as the plan expected.
+- **Deliberate breaks: 12 of 12 caught.** Alike's default back to `wide`; alike at `medium`; every kind at `narrow`; the default read for
+  no kind; `level` left out of `defaults_used`; the help reverted; the helper always passing a level; the skill's level sentence reverted;
+  its alike line changed; same problem at `narrow`; fit together at `narrow`; and, after the review, alike walked at `narrow` under a
+  header that says `wide`.
+- **Verification in the worktree, run again after the review's fixes** (`/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python`, Python 3.15.0): `test_walk` 200 tests
+  OK; `test_package` 173 tests OK; `wb run code-work check` no problems. `git diff` of the decision's file shows only 7 added lines after
+  its existing note (`@@ -87,3 +87,10 @@`, no line removed). Criteria 2 and 3 (unchanged output at `wide` and for the other kinds) rest on
+  the existing tests of those walks, which pass unchanged.
+- **Verification in the main tree**, after the owner's word to copy and commit: the 9 changed files copied from the worktree, each
+  identical by `cmp`, onto a clean main tree at `39205ba`; `test_walk` 200 tests OK; `test_package` 173 tests OK; `wb run code-work check`
+  no problems; `git diff --stat` of the decision's file 7 insertions and no deletion; `wb plan-status` approved.
+- **Not run:** `test_weave` (the plan leaves it out); any walk on the owner's library.
+- **The crawl approval** is void from this commit until the owner approves the crawl again in a Terminal. Agents in the owner's projects
+  keep `wide` for alike until the package is installed there again.

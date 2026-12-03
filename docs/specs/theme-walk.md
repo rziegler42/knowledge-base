@@ -79,7 +79,9 @@ two method sentences as the reason.
   ignored, with how many.
 - **[my call]** The command is stateless and deterministic: the same arguments, weave and vectors give the same leads in the same order. The agent iterates by passing back `--seen` (every lead it has read) and
   `--from` (the ones it follows).
-- **Defaults [my call]:** `--kind same-mechanism`, `--level wide` (the owner's "leans wide"), steps as the level says, `--limit 12`. `--limit` is a whole number from 1 to 20 (the cap on a call's output, below) and a value outside that is refused, as the search refuses a limit out of range. The header
+- **Defaults [my call]:** `--kind same-mechanism`, `--level wide` (the owner's "leans wide"), or `narrow` for `--kind alike` (the owner's choice of
+  2026-12-03, plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`, and the dated note of that day on the decision `2026-11-11-the-library-equips-a-research-agent-to-extrapolate`, which reads its
+  "leans wide" as the default of walks toward distant material), steps as the level says, `--limit 12`. `--limit` is a whole number from 1 to 20 (the cap on a call's output, below) and a value outside that is refused, as the search refuses a limit out of range. The header
   says which were used.
 
 ### The scale (**[my call]**; the names, the counts and the bands are guesses to tune on use)
@@ -88,11 +90,11 @@ two method sentences as the reason.
 |---|---|---|
 | narrow | 1 | the theme's links in the two nearest bands (2 and 3), strongest first, at most 3 per theme |
 | medium | 2 | all four bands, strongest first within a band, at most 3 per theme at the first step and 2 at the second |
-| wide (default) | 3 | all of the theme's links, at most 12; at the second and third step at most 2 per theme, taken from the farthest bands first |
+| wide (default; not for alike) | 3 | all of the theme's links, at most 12; at the second and third step at most 2 per theme, taken from the farthest bands first |
 
 A walk of *alike* takes one step at every level (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, choices the owner confirmed with the plan's approval). Its links lie only
 in bands 2 and 3, so at one step `narrow` and `medium` follow the same 3 strongest links of a theme and `wide` follows all of them (at most 6),
-though the cap of 3 leads of one start in a lane may hold some back (below).
+though the cap of 3 leads of one start in a lane may hold some back (below). A walk of alike given no `--level` walks at `narrow` (plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`).
 `--steps` above 1 is refused, with a message that names the kind, and the reach the header gives for each level is counted at one step.
 
 - **The kinds, and the direction of a step** (plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, choices the owner confirmed with the plan's
@@ -104,11 +106,14 @@ though the cap of 3 leads of one start in a lane may hold some back (below).
   threshold, caps and lanes are the same for every kind: they were guessed for same mechanism and are provisional for the other kinds. A given link of fit together walks like an
   earned one and falls in the lane its closeness gives, marked `given`.
 - **The kind alike** (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, choices the owner confirmed with the plan's approval). `--kind alike` walks the weave of
-  similar subject, a reference for the agent's own field, never by default. A link is followed both ways, a step shows its closeness and band
+  similar subject, a reference for the agent's own field, never by default, and at `narrow` unless `--level` is given (plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`: the owner's
+  answer of 2026-12-03 to the first question of the measured entry below). A link is followed both ways, a step shows its closeness and band
   and nothing more, `why` shows the summaries of the theme before the lead and of the lead, the texts the link matched, and the header gives no
   `matched`. The lanes, the threshold, the caps and the rule of the ordinary set are those of every kind: a lead goes to follow through at a
   closeness of 0.66 or more, and the exploration lane, sorted farthest band first, puts the third band's leads before those of the nearest band
-  under 0.66. A start shows at most 3 leads in each lane (the cap on one start), so a start with three third-band links shows those in exploration and holds back its nearest-band leads under 0.66 (`held_back.start`): they are not shown later but held back, unless they are in the ordinary set.
+  under 0.66. A start shows at most 3 leads in each lane (the cap on one start), so at `wide` a start with three third-band links shows those in exploration and holds back its nearest-band leads under 0.66 (`held_back.start`): they are not shown later but held back, unless they are in the ordinary set.
+  At `narrow` a start follows its 3 strongest links, so a third-band link reaches exploration only when the start has fewer than 3
+  nearest-band links, and the cap holds nothing back.
 - **[my call]** A step is one link of the weave walked. A route is the starting theme and the links used. A level bounds the distance and how many links of a theme are followed; `--steps` may lower the
   distance and never raise it above the level's. For an agent that wants to iterate one hop at a time, `--steps 1 --level wide` follows every link of the chosen themes once.
 - **[my call]** `narrow` behaves like an ordinary search in what it offers (the roadmap's "a narrow setting behaves like an ordinary search"): the flags below say how much of it an ordinary search already returned.
@@ -265,7 +270,7 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
     in a lane should differ for a walk of one step.
 - **Reported, not measured:** a first use of the kind alike by an agent in another of the owner's projects, 2026-12-03, through the
   `kb` helper of the package at `2909062`. The owner pasted the agent's own report; nothing in it was checked here, and the level the agent
-  walked at is not stated (the default is `wide`).
+  walked at is not stated (the default was then `wide`).
   - *The weave* came back with no warning, every theme linked, none waiting and none left out, and one step.
   - *Two ideas the project had not considered,* each said by the agent to be checked against a passage of its book: predicting the whole
     spread of an outcome rather than one number (the value distribution of the Rainbow agent, in *The Hanabi Challenge*, Bard et al. 2019),
@@ -282,7 +287,8 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
 1. For a question, the command returns starting themes and leads, each lead with a route of at most the level's number of steps in which every link is a link of the weave and every theme is of a different book
    from its predecessor; no lead is a starting, `--seen` or `--drop` theme.
 2. At `narrow` no route has more than one step and no link of a band below 2; at `medium` no more than two steps; at `wide` no more than three; `--steps` never exceeds the level's. A walk of alike has no
-   route of more than one step at any level, and refuses `--steps` above 1.
+   route of more than one step at any level, and refuses `--steps` above 1. A walk with no `--level` is at `wide`, except a walk of alike, which is at `narrow`; both list
+   `level` in `defaults_used`.
 3. The same arguments, weave, vectors and **embedding configuration** (the model and the query prefix the config names for the search) give the same leads in the same order, provided the embedding model returns the
    same vector for the same text; the command writes nothing and keeps no state. As the search does, it refuses a file of theme vectors made for another model, dimension or document prefix than the config's, and
    a reply for a question from another model than the one that made the vectors, before any lead is made; so a change of the configuration is a refusal and never a different answer under the same header.
@@ -307,7 +313,7 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
     methods, and a walk of fit together travels only from the theme that needs to the theme that provides to it (against the stored direction of the link), shows `given`, `provider` and `needer` on each step and `given`
     in `weak_link`, puts a route through a given link in the lane its closeness gives, and gives in the header what each starting theme matched on. `why` shows the texts the
     kind's link matched, and `explain` names a kind other than same mechanism. `--kind alike` (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`) reads its own weave,
-   takes one step, shows no number of another kind on a step, and its `why` shows the two summaries.
+   takes one step, shows no number of another kind on a step, and its `why` shows the two summaries; with no `--level` it walks at `narrow` (plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`), and every other kind at `wide`.
 
 ## Open questions (for the owner)
 
