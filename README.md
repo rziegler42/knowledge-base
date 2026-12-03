@@ -71,7 +71,13 @@ the date the document gives, and nothing in the repository holds the data behind
   - `suggest-topics`: when a search found a gap, propose topics for your crawl, writing nothing itself.
 
   The package must be installed again in a project before its agents get a changed skill or helper. The package finds the engine only
-  through `~/.config/knowledge-base/helper.json`, which you make. `problem-search` and `theme-walk` are the two arguments that send
+  through `~/.config/knowledge-base/helper.json`, which you make. For `theme-walk` its `python` needs
+  numpy, and the helper follows a link to its target, so an ordinary environment's `python` (a link to a Python without numpy) is too slow.
+  In short: make an environment with `python3 -m venv --copies`, install `engine/requirements.lock` into it by hash, set `python` to its
+  `bin/python3.15` as a full path, and check that running that path with
+  `-c 'import os, sys, numpy; print(os.path.realpath(sys.executable) == sys.executable, sys.prefix, numpy.__version__)'` prints `True`;
+  check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
+  make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
   anything out: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else. `problem-search` was run once through the package, from a scratch project; `theme-walk` has not been.
 
 Planned, not built: a trial on problems you choose that compares keyword search, search by meaning and the problem search, judging
@@ -83,13 +89,15 @@ The design and its reasons are in [docs/specs/knowledge-base.md](docs/specs/know
 ## Quick start
 
 Requirements: macOS (the sandbox is `sandbox-exec`) and Python 3.15, the version the engine was written and tested with. The
-engine's own code uses only the standard library, except that building a weave uses numpy, as the decision
-[the engine may use numpy](docs/decisions/2026-11-13-the-engine-may-use-numpy.md) allows; every other command runs without it.
+engine's own code uses only the standard library, except that building a weave uses numpy and the theme search uses it when it is
+there, as the decision [the engine may use numpy](docs/decisions/2026-11-13-the-engine-may-use-numpy.md) allows; every other command,
+and the theme search, runs without it.
 Two of the converters need more:
 
 - the article extractor needs a virtual environment built from hashes: `python3 -m venv engine/.venv`, then
   `engine/.venv/bin/python -m pip install --require-hashes --no-deps -r engine/requirements.lock`. The same lock pins numpy, which
-  `python3 -m kb theme-links build` and `theme-links repair` need, for any kind of weave (`--kind same-mechanism`, the default, `--kind same-problem` or `--kind fit-together`; run them with `engine/.venv/bin/python`; a build of the second kind peaks at about 7 GB and one of the third at about 10 GB, so run them with other large programs closed); no other command needs it, `theme-walk` included;
+  `python3 -m kb theme-links build` and `theme-links repair` need, for any kind of weave (`--kind same-mechanism`, the default, `--kind same-problem` or `--kind fit-together`; run them with `engine/.venv/bin/python`; a build of the second kind peaks at about 7 GB and one of the third at about 10 GB, so run them with other large programs closed); `theme-search` and `theme-walk` run without it, with the same results, but only with it
+  fast enough for the `kb` helper's 60-second limit; no other command needs it;
 - PDFs need poppler: `brew install poppler`.
 
 Then, from `engine/`:

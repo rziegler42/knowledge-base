@@ -1351,6 +1351,39 @@ a library from (found by reading its load commands, about two dozen under Homebr
 fails closed until you describe and approve it again, which is the intent. The version of each entry ends in `-kb1`: the number
 is the revision of our command line or wrapper, raised when its options change.
 
+**A Python with numpy for the `kb` helper.** The helper runs the engine with the `python` that `~/.config/knowledge-base/helper.json` names,
+and it runs that file by its resolved path: a link is followed to its target first. `theme-walk` runs within the helper's 60-second
+limit only with numpy (on the owner's library, with the model call stubbed so that nothing was sent, a walk of five questions took about
+10 to 11 seconds with numpy, and one search alone took about a minute without it; a walk through the helper also waits for the
+embedding of each question, and has not yet been timed; the plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`). The
+environment made as above holds numpy, but its `bin/python3.15` is a link to Homebrew's interpreter, so the helper, following the link,
+runs Homebrew's Python outside the environment, without numpy, and the walk is stopped at the limit. An environment made with `--copies`
+holds a real copy of the interpreter, whose resolved path is itself, and run by that path at a terminal it is the environment (tried on
+2026-12-03 with Homebrew's Python 3.15.0, in a throwaway folder with nothing installed; one with numpy run by the helper has not yet been
+tried). There are two ways to have one, and each is yours to do:
+
+- **Make `engine/.venv` again with copies.** The crawl runs from this environment, so stop it first: create `crawl.stop` in the index
+  folder, and wait until `python3 -m kb crawl-status` (from `engine/`) shows `"running": false`. Its `state` says `stopped` as soon as
+  the file exists, while a run already under way finishes its step, and a step that converts a page or repairs a weave needs the
+  environment's packages. Then, from the repository's folder, `python3 -m venv --clear --copies engine/.venv`, and install the lock by
+  hash as above; then, from `engine/`, run `python3 -m kb tools` to see that each approved tool entry still matches (describe and approve
+  one again if it does not), and remove `crawl.stop`.
+- **Or make a second environment for the helper alone**, the same way, in a folder outside every project (the helper refuses a `python`
+  inside the project that calls it), for example `python3 -m venv --copies ~/.local/share/knowledge-base/helper-venv`, then
+  `~/.local/share/knowledge-base/helper-venv/bin/python -m pip install --require-hashes --no-deps -r engine/requirements.lock`. This
+  leaves the crawl and its environment as they are.
+
+Then set `python` in `helper.json` to that environment's `bin/python3.15`, as a full path. Check it with one line, giving that path:
+
+```sh
+/full/path/to/env/bin/python3.15 -c 'import os, sys, numpy; print(os.path.realpath(sys.executable) == sys.executable, sys.prefix, numpy.__version__)'
+```
+
+It must print `True`, the environment's folder and numpy's version. `False` means the path is a link: the helper would run the
+interpreter it points to, without the environment's numpy, and time out again, while the same path typed at a terminal seems to work.
+The copy is of one build of Homebrew's `python@3.15`, which it still loads its standard library from; after Homebrew changes that
+Python, run the check again, and make the environment again if it fails.
+
 **What a conversion is.** Each tool writes one file, which is read back as untrusted data and checked in full (`convert.py`).
 The text is a list of blocks (heading, paragraph, list item, quote, code, table row; for a PDF, the paragraphs of each page),
 cleaned of control, direction, zero-width and other hidden characters, with line breaks kept. The converted text is the blocks

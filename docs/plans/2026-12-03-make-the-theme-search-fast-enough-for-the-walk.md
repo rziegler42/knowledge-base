@@ -293,7 +293,7 @@ What it does: with numpy, the search reads the vectors through `iter_vectors` in
 - F8: the memory test has no damaged rows, so it never reaches the extra block copy that a damaged row adds.
 - F9: the thin timing margin.
 
-**Increment B: done, not committed. It waits for the owner's word.**
+**Increment B: done, committed as `3889ced` on the owner's word; the owner approved the crawl again after it, and A, B and the plan were pushed.**
 
 What it does: `themevectors.search_open` searches several queries over a connection the caller holds open, using the theme rows read on that connection. Everything is checked before the first query is sent. Each query is then sent alone and in order, none after a refused reply, and all are scored in one pass. `search` is `search_open` with one query. With no stand-in, `theme_walk` keeps its connection open and calls `search_open` with its own rows, after every check of its own. The stand-in path is unchanged. The documents now say which commands use numpy, that the walk makes one pass with or without it, and the measured times.
 
@@ -335,3 +335,33 @@ The gate is under 30 s. The JSON outputs of the new code and of `e3df960` were b
   - F3, kept on purpose: `search_open` checks the file itself whatever its caller checked. It costs one key scan, inside the measured time.
   - F6, applied: this Result.
 - Round 2, converged with no blocking finding. F1, F4 and F5 were found fixed. N1 (a test for bytes given as the queries) and N2 (the README naming the limit of 20 queries) were applied. The 319 tests then passed again under the venv Python, and under `/opt/homebrew/bin/python3` with 88 skipped.
+
+**Increment C: done, not committed. It waits for the owner's word.**
+
+What it does, with no code change:
+- `engine/README.md` has a new section, "A Python with numpy for the `kb` helper". It says:
+  - why the helper needs a Python made with `--copies`;
+  - the two ways to make one: `engine/.venv` again with the crawl stopped and no run going, or a second environment outside every project;
+  - that `python` in `helper.json` names its `bin/python3.15`;
+  - a one-line check;
+  - what to do after Homebrew changes its Python.
+- `README.md` gives the same in short, and its sentence on numpy now covers the theme search.
+- The `walk-from-themes` skill says that a call stopped at the helper's limit is a fault for the owner to see: tell the owner, and do not call again with the same questions. A new test in `engine/tests/test_package.py` holds the phrases, and that the quoted message is the helper's.
+
+**Verification**, at `3889ced`:
+- `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench engine/.venv/bin/python -B -m unittest engine.tests.test_package`: OK. Against the skill as committed, the new test failed (1 failure).
+- `wb run code-work check`: no problems.
+- The check line was tried:
+  - on a throwaway venv made with `/opt/homebrew/bin/python3 -m venv --copies` in the scratch folder, without the numpy import: it printed `True` and its folder. The venv was then deleted.
+  - on the current `engine/.venv/bin/python3.15`: it printed `False`, its folder and numpy 2.5.4. Run by its link path, numpy imports, but the helper would run the link's target.
+
+**Review by the `reviewer` agent, round 1: no blocking findings.** All seven were applied:
+- F1: the step for making `engine/.venv` again now waits until `crawl-status` shows `"running": false`, since `state` says `stopped` as soon as the stop file exists.
+- F2: the claim is limited to what was tried: at a terminal, with nothing installed.
+- F3: the timings say the model call was stubbed, and the skill no longer promises a margin.
+- F4: `README.md` gives the setup in short.
+- F5: `README.md`'s sentence on numpy is corrected.
+- F6: each command of the step says the folder it is run from.
+- F7: this Result.
+
+**Not changed:** the review noted that the same stop-file-then-act pattern appears in the engine README's steps for accepting the model's placement picks.

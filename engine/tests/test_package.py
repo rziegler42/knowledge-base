@@ -1359,6 +1359,17 @@ class WalkSkillTests(unittest.TestCase):
         for phrase in ("general terms", "is sent out", "in the clear", "owner's server", "no secret", "private text", "one line"):
             self.assertIn(phrase, self.lower)
 
+    def test_it_says_a_call_stopped_at_the_helpers_limit_is_a_fault_for_the_owner_and_not_to_ask_again(self):
+        """The plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`, Increment C."""
+        for phrase in ("did not finish in its time", "a fault for the owner to see", "tell the owner what it said",
+                       "do not call again with the same questions", "a python without numpy"):
+            self.assertIn(phrase, self.lower)
+        with open(HELPER) as f:   # the message quoted is the one the helper prints
+            helper = f.read()
+        timeout = int([line for line in helper.splitlines() if line.startswith("TIMEOUT = ")][0].split("=")[1])
+        self.assertIn('raise Failed("kb did not finish in %d seconds" % TIMEOUT)', helper)
+        self.assertIn(f"`kb did not finish in {timeout} seconds`", self.body)
+
     def test_it_says_a_lead_is_a_lead_and_never_a_finding_and_never_to_present_a_combination_as_one(self):
         for phrase in ("a lead is a lead and not a finding", "never present a combination of leads as a finding", "nothing fit", "say so plainly"):
             self.assertIn(phrase, self.lower)
