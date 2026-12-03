@@ -330,6 +330,16 @@ findings, all applied:
 
 The owner's answer on choice 1 (2026-12-03): summary closeness, at most 6 links a theme.
 
+### Increment A, review round 1 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: no blocking findings. The reviewer read that the refusal text and the order of the checks are unchanged, that the module
+reload in the test leaves the walk usable, and that no reader of the walk's kinds was missed.
+
+- **F1 (not blocking): the parser test checked only that `alike` is refused.** Applied: it also checks that the help offers exactly the
+  three kinds while the weave's list holds four.
+- **F2 (not blocking): `walk.KINDS == weave.KINDS` in the new test fails once B adds the kind.** Not a defect: the plan's B updates the
+  walk's tests among the readers of the list; B changes that line to a check that the walk's kinds are the weave's first three.
+
 ## Deferred work
 
 - **Marking near-duplicates and books of the same work**, so that they do not make strong, useless alike links (`docs/specs/weave.md`).
@@ -340,4 +350,33 @@ The owner's answer on choice 1 (2026-12-03): summary closeness, at most 6 links 
 
 ## Result
 
-Empty until work starts.
+### Increment A (the walk's own list of kinds; built in a worktree, not yet committed)
+
+- **What was done:**
+  - `engine/kb/walk.py` has `KINDS`, the three kinds as a tuple of its own, and `_kind`. `_kind` refuses a kind outside that list in
+    the weave's words, naming the walk's kinds, and then asks the weave. `build_graph`, `select` and `theme_walk` use it at the place
+    where they asked the weave before, so the order of the checks is unchanged.
+  - The `theme-walk` parser offers `walk.KINDS`.
+  - `engine/tests/test_package.py` compares the helper's `WALK_KINDS` and the walk skill's kinds with `walk.KINDS`.
+  - The helper, the skill and the weave are unchanged.
+- **Tests:** a new class `WalkKindsOfItsOwnTest` in `engine/tests/test_walk.py`. It checks:
+  - the three kinds;
+  - that the list does not follow a weave list of four when the walk is loaded again;
+  - the refusal by each function, in exact words;
+  - that `select` refuses the kind before it checks the level;
+  - the parser's refusal and its offered choices;
+  - the refusal of kinds outside both lists.
+- **Verification as run** (from the worktree root, the engine venv's Python 3.15):
+  - `python -B -m unittest engine.tests.test_walk`: 180 tests, OK.
+  - `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench python -B -m unittest engine.tests.test_package`: 171 tests, OK.
+- **Deliberate breaks** (each made, tested and restored):
+  - `walk.KINDS` bound to `weave.KINDS`: caught.
+  - The walk's check replaced by the weave's in `build_graph`: caught.
+  - The same in `select`: missed at first, because `select` also refuses through the `build_graph` it calls. After the test of the
+    order was added, caught.
+  - The same in `theme_walk`: caught.
+  - The parser back on `weave.KINDS`: caught.
+  - The package test back on `weave.KINDS` with a fourth kind in the weave: caught. The package test as written passes with that kind.
+- **Review:** one round, no blocking findings (see the review record).
+- **Not run:** the rest of the engine's suite, which A does not touch. The crawl approval is voided only when A and B are copied to the
+  main tree together.

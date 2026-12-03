@@ -192,7 +192,7 @@ def main(argv=None):
     tw.add_argument("--seen", action="append", default=[], metavar="REF", help=f"a theme already read: never offered, never walked through (at most {walk.MAX_REFS})")
     tw.add_argument("--drop", action="append", default=[], metavar="REF", help=f"a dead end: neither offered nor walked through (at most {walk.MAX_REFS})")
     tw.add_argument("--launcher", metavar="PATH", help="the absolute path of the workbench launcher (wb), for a caller whose PATH does not hold it; only the helper of the package gives it")
-    tw.add_argument("--kind", choices=weave.KINDS, default=None,
+    tw.add_argument("--kind", choices=walk.KINDS, default=None,
                     help=f"the weave to walk: {weave.KIND} (the default: themes that work the same way), same-problem (other methods for the same problem) or "
                          f"{weave.FIT} (from each theme to the themes that provide what it needs)")
     tw.add_argument("--level", choices=list(walk.LEVELS), default=None, help="how far to go: narrow (1 step), medium (2), wide (3, the default)")

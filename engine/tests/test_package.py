@@ -440,8 +440,7 @@ class ThemeWalkTests(LauncherCase):
         self.assertEqual((h.MAX_FROM, h.MAX_REFS, h.MAX_QUESTIONS, h.CEILING_WALK_LIMIT), (walk.MAX_FROM, walk.MAX_REFS, walk.MAX_QUESTIONS, walk.MAX_LIMIT))
         self.assertEqual(h.MAX_WALK_STEPS, max(level["steps"] for level in walk.LEVELS.values()))
         self.assertEqual(h.WALK_LEVELS, tuple(walk.LEVELS))
-        from kb import weave
-        self.assertEqual(h.WALK_KINDS, weave.KINDS)
+        self.assertEqual(h.WALK_KINDS, walk.KINDS)                        # the kinds the walk takes, not every kind of weave
         self.assertEqual(h.REF.pattern, "/".join((ids._ID.pattern, themevectors._VERSION.pattern, theme._ID.pattern)))
 
     def test_the_engine_gets_the_same_short_environment_as_for_a_search(self):
@@ -1341,7 +1340,7 @@ class WalkSkillTests(unittest.TestCase):
         from kb import walk, weave
         for level in walk.LEVELS:
             self.assertIn("`%s`" % level, self.body)
-        for kind in weave.KINDS:
+        for kind in walk.KINDS:
             self.assertIn("`%s`" % kind, self.body)
         self.assertIn("`%s` (the default)" % weave.KIND, self.body)
         self.assertEqual(walk.MAX_QUESTIONS, 5)

@@ -25,6 +25,7 @@ from .weave import BAND_NAMES, SCALE
 SCALE = 10 ** 9
 THRESHOLD = 660_000_000        # the weakest link of a route at or above this puts the lead in the follow-through lane (0.66; a guess to tune on the trial)
 MAX_LIMIT = 20
+KINDS = ("same-mechanism", "same-problem", "fit-together")   # the kinds the walk takes, a list of its own: a kind the weave module learns later is not walked until this list names it
 PER_BOOK = 2                   # at most two leads of one book in a lane
 PER_START = 3                  # at most three leads reached from one starting theme in a lane
 FOLLOW = "follow-through"
@@ -59,13 +60,20 @@ def _extras(kind):
     return len(weave._link_columns(kind)) - 9
 
 
+def _kind(kind):
+    """`kind` if it is one of the walk's `KINDS` and of the weave's, and a refusal otherwise, in the words of the weave's refusal, naming the walk's kinds."""
+    if type(kind) is not str or kind not in KINDS:
+        raise KbError("the kind of weave is one of: " + ", ".join(KINDS))
+    return weave._kind(kind)
+
+
 def build_graph(links, visible=None, kind=weave.KIND):
     """`{key: {partner: step}}` from the rows of a weave of `kind`, each `(a, b, closeness, wording, band)` and the numbers the kind adds; `step` is `(closeness, band, wording)` and those
     numbers (the closeness of the methods for same problem, `given` for fit together). A link of same mechanism or same problem is two-way. A link of fit together runs from the theme that
     provides (`a`) to the theme that needs (`b`), and is put only at the theme that needs (`graph[b][a]`): the walk goes from a theme to the themes that provide what it needs, and two
     opposite links are two links. A link with a theme outside `visible` at either end, a link between two themes of one book and a link of a theme to itself are left out; a pair given twice
     keeps its first numbers. A kind outside the three, or a row of another shape than the kind's, is refused."""
-    kind = weave._kind(kind)
+    kind = _kind(kind)
     width = 5 + _extras(kind)
     graph = {}
     for row in links:
@@ -162,7 +170,7 @@ def select(links, starts, level="wide", steps=None, seen=(), drop=(), ordinary=N
     lane is given by the limit before a short lane gives its places away), `lane_counts` (the leads each lane shows), `notes` (why little or nothing was found) and `level`, `steps`, `limit`.
     `links` are of the weave of `kind` (`build_graph`): a step of a route of same problem also has `method_closeness`, a step of fit together `given`, and a lead of fit together
     `weakest_given`, the mark of its weakest step. The lanes and caps are the same for every kind."""
-    kind = weave._kind(kind)
+    kind = _kind(kind)
     steps = _check(level, steps, limit)
     seen, drop, starts = set(map(tuple, seen)), set(map(tuple, drop)), [tuple(s) for s in starts]
     visible_set = None if visible is None else set(map(tuple, visible))
@@ -456,12 +464,12 @@ def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), dr
     Returns the one object the command prints: a `warning` (or `None`) first, the `header`, and the two lanes. `launcher` is the absolute path of the workbench launcher, which only the helper of the package names (the
     same check as for the problem search: an absolute path of an executable file); it is checked before anything is sent and only passed to the embedding. Where the weave stands
     is the rule of `theme-links status` (`weave.judge`), worked out from what the walk has read and from the library `store`, asked only for the date a waiting book was added
-    (`now` stands for the time in tests): the `warning` is given only when a repair is due or a full build is needed. `kind` is the kind of weave walked, one of `weave.KINDS`, same
+    (`now` stands for the time in tests): the `warning` is given only when a repair is due or a full build is needed. `kind` is the kind of weave walked, one of `KINDS`, same
     mechanism when it is `None`; it decides the weave read, its rule and its hint, the direction of a step (fit together: from a theme to the themes that provide to it), what a step and `why`
     show, and `explain`. A walk of fit together says in its header what each starting theme matched on (`None` for a start given with `--from`)."""
     launcher = problem._launcher(launcher)
     defaults =[n for n, v in (("level", level), ("steps", steps), ("limit", limit), ("kind", kind)) if v is None]
-    kind = weave._kind(weave.KIND if kind is None else kind)
+    kind = _kind(weave.KIND if kind is None else kind)
     level, limit = "wide" if level is None else level, DEFAULT_LIMIT if limit is None else limit
     steps_used = _check(level, steps, limit)
     questions = _checked_questions(questions)
