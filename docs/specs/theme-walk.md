@@ -231,6 +231,38 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
     should reach below the links just under 0.66; whether any setting should differ by kind, which these figures do not argue for.
 - **Known from the owner's earlier run** (a reading by the assistant, not the owner's labels): a few generic themes with short method texts turned up for unrelated questions, which looks like noise and is not measured; a count of links per theme
   in the weave would test it.
+- **[measured]** The kind alike on the owner's library, 2026-12-03 (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, Increment B;
+  at `723f949`, Python 3.15.0, numpy 2.5.4, read only, with the crawl approved; the embedding model `embed-qwen` of the config, which is
+  `qwen3-embedding:4b` on `ned` (read from the config after the run); the alike weave of generation 1, built 2026-12-03T20:25Z, before the
+  run, which ended about 21:45Z, and still generation 1 after it, so every walk read that weave, since a repair raises the generation;
+  the library is the owner's and is not in this repository).
+  - *What was run.* The three questions of the run of the three kinds (problems 1, 2 and 5 of 2026-11-14; the same file, sha256
+    `4d30403b587b7de73077c18cc1921182be34f06d06ca9f125a897d9e5156fdd0`), by a script fixed and hashed before it ran (sha256
+    `4dac05aa4b402a0193d1e41f49eebaf39dd9a5842fad9d39a29fcce9dd8a4e60`; a first version, `2a73719e…7eb`, stopped at a check before anything
+    was sent, because it passed the file's entries and not their questions). Each question was searched once, sent alone to the embedding
+    model on the owner's network in the clear, and its results reused for a walk at `wide` and one at `narrow`, each `--kind alike` with the
+    other settings at their defaults: 3 questions sent, 6 walks. The questions, the script and its output (sha256
+    `54f23dc6aef585a29aa0f7159c91b3221dea940bf47785ec23e2055e4321780e`) are outside the repository.
+  - *Its limits.* Three questions, one walk of each at each of two levels, and no reader's judgement of the leads: a higher closeness below is
+    not a better lead. The counts of results the search passed over were not recorded.
+  - *Every walk* started from 5 themes, gave 12 leads, no warning and no note, and took 6.5 to 6.7 seconds **without the search**: the
+    search of each question, with its call to the embedding model, ran once before the two walks and is not in that time, so it does not
+    compare with the 66.9 to 70.2 seconds of whole calls above. The largest reply was 30,498 bytes.
+    No lead joined two books of the same title.
+  - *At `wide`, the default,* every walk filled follow through with 8 leads (closeness 0.67 to 0.91) and exploration with 4 leads of the third
+    band, all at 0.42. No nearest-band lead under 0.66 was shown. The cap of one start in a lane held back 0, 4 and 5 leads.
+  - *At `narrow`* the walks gave 12 and 0, 8 and 4, and 8 and 4 leads in the two lanes. Their exploration leads were 4 of the nearest band (0.59 to
+    0.65) for the second question, and 2 of the nearest band and 2 of the third for the third. The cap of one start held back nothing.
+  - *The ordinary set.* For the first question 6 of the 12 leads at `wide` and 10 of 12 at `narrow` were in the ordinary set (7 and 11 by
+    their book); for the other two, 0 and 1 of 12, and 0. How much the home-field leads repeat the ordinary search depends on the question.
+  - *Over the weave,* 22,275 of its 22,932 themes have three third-band links, and 16,262 of its 32,994 nearest-band links are under 0.66.
+    With the lane's order (farthest band first) and the cap of 3 leads of one start in a lane, this means, by inference and not by more
+    walks, that at `wide` the exploration lane of alike is nearly always the third band, and the nearest-band links under 0.66 are seldom
+    shown.
+  - *Questions for the owner, not changes:* whether alike should default to `narrow`, whose exploration leads here had the higher closeness,
+    though for the first question it gave 10 of 12 leads in the ordinary set against 6 at `wide`; or
+    whether its exploration lane should leave the third band out, or reach it only after the nearest band; and whether the cap of one start
+    in a lane should differ for a walk of one step.
 
 ## Acceptance criteria
 

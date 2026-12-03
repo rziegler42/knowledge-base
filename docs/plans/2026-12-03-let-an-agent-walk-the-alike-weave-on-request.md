@@ -1,6 +1,6 @@
 # Let an agent walk the alike weave on request
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-03
 Candidate: theme-weave#walk-alike
 Specs: docs/specs/theme-walk.md, docs/specs/weave.md
@@ -267,6 +267,30 @@ independent reference walk is the same in both trees), and only A's twelve paths
 - **F8 (not blocking): a test tied `walk.KINDS` to `weave.KINDS`, against choice 7.** Applied: it checks the order and membership only.
 - **F9 (not blocking): a doubled "or" in the `--kind` help.** Applied.
 
+### Increment B, review round 1 of 3 (a new `reviewer` agent, read only; 2026-12-03)
+
+Outcome: two blocking findings. The reviewer checked every figure of the entry against the output and found them matching, and found the
+questions put to the owner as questions.
+- **F1 (blocking): the time of a walk left out the search, unsaid, beside whole calls of 67 to 70 seconds.** Applied: the entry and the
+  Result say the time is without the search. Measuring whole calls would send the questions again, which the owner has not asked for.
+- **F2 (blocking): the embedding model and its host were not named.** Applied: `embed-qwen`, `qwen3-embedding:4b` on `ned`, read from the
+  config after the run, which sends nothing.
+- **F3 (not blocking): the Result gave the range of narrow's exploration leads as 0.59 to 0.65 "where it had any".** Applied: 0.59 to
+  0.66, and the third question's two third-band leads.
+- **F4 (not blocking): the counts passed over were not recorded.** Applied as a stated limit; not measured again.
+- **F5 (not blocking): no limits stated, an inference stated as a finding, and "stronger" meaning closeness.** Applied, and the ordinary
+  set of `narrow` is put beside the question of defaulting to it.
+- **F6 (not blocking): no hash of the output and no generation of the weave.** Applied: the output's sha256, and the weave's generation 1,
+  built at 20:25Z and the same after the run.
+
+### Increment B, review round 2 of 3 (the same `reviewer` agent; 2026-12-03)
+
+Outcome: no blocking findings; every finding of round 1 resolved, the figures still matching the output.
+- **Not blocking: a gloss of "stronger" that no longer had a word to refer to.** Applied.
+- **Not blocking: the entry did not say the model was read from the config after the run.** Applied.
+- **Not blocking: "every walk read it" rested on the build time and on a repair raising the generation, unsaid.** Applied: the entry
+  says both.
+
 ### Codex review (the review engine, `wb run review-engine`; its own record is kept beside this plan)
 
 - Round 1 of 3 (gpt-5.6-terra, profile standard; 2026-12-03): converged with no findings: "No material issues found. The plan aligns
@@ -301,4 +325,26 @@ independent reference walk is the same in both trees), and only A's twelve paths
   by sha256: **15 caught**.
 - **In the main tree**, on the owner's word: the 13 files copied and each compared with the worktree's byte for byte; the same
   verification run again there, 462 and 171 tests OK; `wb run code-work check` found no problems. The crawl approval is void until the
-  owner approves it again.
+  owner approves it again. The owner approved it again on 2026-12-03 (approval `428e3512…`, whose fingerprint matches the engine's,
+  `91c00875…`, with A). Committed as `723f949`.
+
+### Increment B (three questions walked at alike on the owner's library; run on 2026-12-03 at `723f949`)
+
+Started on the owner's word, after the owner was told that 3 questions go to `ned` in the clear.
+- **Step 1.** `wb run ask-ollama check` answered: `ned`, plain HTTP on the owner's network, unauthenticated, with the embedding models listed.
+- **Step 2.** The questions file of the run of the three kinds was found, and its sha256 matched the recorded
+  `4d30403b587b7de73077c18cc1921182be34f06d06ca9f125a897d9e5156fdd0`, so its three questions were reused. The script was hashed before it
+  ran: `2a73719e2596eee0bc7a828af771bc7351b3630734510bc330ba13dbf5fc57eb`, which stopped at the search's check of the queries before
+  anything was sent (it passed the file's entries, each a problem and a question, and not the questions); then, corrected,
+  `4dac05aa4b402a0193d1e41f49eebaf39dd9a5842fad9d39a29fcce9dd8a4e60`.
+- **Step 3.** Each question was searched once and its results reused for the walk at `wide` and at `narrow`, so 3 questions were sent and no
+  more. All 6 walks ended normally, read only, with the crawl approved.
+- **Steps 4 and 5.** The measured entry is in `docs/specs/theme-walk.md`, under "Built". In short:
+  - at `wide` the exploration lane was 4 third-band leads at 0.42 every time, and the cap of one start held 0, 4 and 5 leads back;
+  - at `narrow` the exploration lane held nearest-band leads (0.59 to 0.66), and for the third question also two third-band leads at 0.42;
+  - the ordinary set held 6 and 10 of 12 leads for the first question and almost none for the others;
+  - no lead joined books of the same title;
+  - 22,275 of 22,932 themes have three third-band links, and half the nearest-band links are under 0.66.
+  It puts three questions to the owner and changes no setting. The time of a walk is without the search, which ran once for each question
+  before its two walks. The model (`qwen3-embedding:4b` on `ned`), the weave's generation (1 throughout) and the output's hash are recorded
+  in the entry; the counts the search passed over were not recorded, which the entry says.
