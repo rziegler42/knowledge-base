@@ -182,9 +182,9 @@ def main(argv=None):
     ts.add_argument("--per-book", type=int, default=themevectors.DEFAULT_PER_BOOK, dest="per_book",
                     help=f"at most this many themes of one book in the results (0 to {catalog.MAX_LIMIT}; 0 is no limit; default {themevectors.DEFAULT_PER_BOOK})")
     tw = sub.add_parser("theme-walk", help="offer an agent themes it did not ask for: each --question goes to the embedding model of the config as a search sends it; the themes found are "
-                                           "the starting themes, and the links of the weave of same mechanism are followed from them, a few steps (--level), into leads in two lanes, "
-                                           "each with its route and whether an ordinary search of the questions returns it; pass back --seen, --from and --drop to go on; read only, "
-                                           "keeps no state; needs `theme-vectors` and `theme-links build` run first")
+                                           "the starting themes, and the links of one weave (--kind) are followed from them, a few steps (--level), into leads in two lanes, "
+                                           "each with its route and whether an ordinary search of the questions returns it; pass back --seen, --from and --drop to go on, with the same --kind; "
+                                           "read only, keeps no state; needs `theme-vectors` and `theme-links build` of that kind run first")
     tw.add_argument("--question", action="append", required=True, dest="questions", metavar="TEXT",
                     help=f"the problem, a restatement of it, a sub-problem (once to {walk.MAX_QUESTIONS} times)")
     tw.add_argument("--from", action="append", default=[], dest="from_refs", metavar="REF",
@@ -192,6 +192,9 @@ def main(argv=None):
     tw.add_argument("--seen", action="append", default=[], metavar="REF", help=f"a theme already read: never offered, never walked through (at most {walk.MAX_REFS})")
     tw.add_argument("--drop", action="append", default=[], metavar="REF", help=f"a dead end: neither offered nor walked through (at most {walk.MAX_REFS})")
     tw.add_argument("--launcher", metavar="PATH", help="the absolute path of the workbench launcher (wb), for a caller whose PATH does not hold it; only the helper of the package gives it")
+    tw.add_argument("--kind", choices=weave.KINDS, default=None,
+                    help=f"the weave to walk: {weave.KIND} (the default: themes that work the same way), same-problem (other methods for the same problem) or "
+                         f"{weave.FIT} (from each theme to the themes that provide what it needs)")
     tw.add_argument("--level", choices=list(walk.LEVELS), default=None, help="how far to go: narrow (1 step), medium (2), wide (3, the default)")
     tw.add_argument("--steps", type=int, default=None, help="fewer steps than the level's, never more")
     tw.add_argument("--limit", type=int, default=None, help=f"at most this many leads (1 to {walk.MAX_LIMIT}; default {walk.DEFAULT_LIMIT})")
@@ -435,7 +438,7 @@ def main(argv=None):
         if args.command == "theme-walk":
             cfg = config.load()
             print(json.dumps(walk.theme_walk(cfg["index_root"], cfg, Store.open(write=False), args.questions, args.from_refs, args.seen, args.drop, level=args.level, steps=args.steps, limit=args.limit,
-                                          launcher=args.launcher), indent=1))
+                                          launcher=args.launcher, kind=args.kind), indent=1))
             return 0
         if args.command == "theme-search":
             cfg = config.load()

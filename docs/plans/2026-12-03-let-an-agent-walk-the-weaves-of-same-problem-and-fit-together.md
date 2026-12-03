@@ -391,4 +391,34 @@ are full.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Approved on 2026-12-03 (digest a5ff33748782f0faf12df92001bc36d5), on the owner's word "once converged, commit, approve, and implement". Built in a worktree at `da9eb7b`.
+
+**What changed.**
+- `engine/kb/walk.py`:
+  - `build_graph` reads a link of each kind whole and refuses another shape. A fit-together link is put only at the theme that needs, and two opposite links stay two.
+  - The step carries the kind's extra number through `_followed`, `routes`, `_best` and `select`.
+  - `select` gives `method_closeness` or `given` on each step, and `weakest_given` for fit together.
+  - `_page_keys` and `starting_themes` keep `matched`, refusing a malformed one.
+  - `_lead_shown` builds `why`, the route steps, `weak_link` and `explain` by kind.
+  - `theme_walk` takes `kind` and passes it to the weave read, `judge`, `link_hint` and the header. The header lists `kind` in `defaults_used` when none was given, and shows `matched` only for fit together.
+- `engine/kb/__main__.py`: `--kind` with `choices=weave.KINDS`, and the help text.
+- The texts: `docs/specs/theme-walk.md` (the scope, the non-goal, the assumption, the kinds and their direction, the synopsis and defaults, the lead, the header, the built output and size, and criterion 12), the walk paragraph of `docs/specs/weave.md`, and `engine/README.md`.
+
+**Tests first.** The new and updated tests in `engine/tests/test_walk.py` were run against the unchanged engine: 32 errors and 4 failures, all in them. The two regression pins of the default passed, as they should.
+
+**Deliberate breaks.** There were 13 breaks as step 3 lists them. The last was made in the command's parser, since the walk's own check is backed by `weave.path_of`, which refuses an unknown kind too. Each was applied alone, with the bytecode deleted and `-B`, and each failed `test_walk`. The files were restored and checked by sha256: `walk.py` dc6ddadf…, `__main__.py` e048352a…. After the review a 14th break, `weak_link.given` forced to `False`, failed the new test, and `walk.py` was restored to the same hash. The break script is outside the repository (sha256 b453ac9215e92853827ec92e804ca613ff2d951d854980461a427f78938f6e61), run with Python 3.15.0.
+
+**Review.** The `reviewer` agent, 2 rounds of 3.
+- Round 1 had one blocking finding: F1, the spec's acceptance criteria not updated, as step 4 asked.
+- Applied:
+  - F1: criterion 12 was added.
+  - F2: the synopsis and defaults now name `--kind`.
+  - F3: the sizes are said to be of same mechanism, with the other kinds not yet measured.
+  - F4: the spec says `matched` is also null for a search result without it. The code stays lenient, because the real search always gives it and the test fakes do not.
+  - F5: the output test checks the value of `weak_link.given`, and a new test walks from the needer of the fixture's given link.
+  - F6: the spec states the tie rule for `given`.
+- Round 2: no blocking findings. N1 was applied: criterion 12 says `explain` names a kind other than same mechanism, and says the walk travels against the stored direction of a link.
+
+**Verification.** In the worktree: `engine/.venv/bin/python -B -m unittest engine.tests.test_walk engine.tests.test_weave engine.tests.test_package.WalkSkillTests`, run with the bytecode deleted, gave "Ran 445 tests, OK". After the copy, on the owner's word "Copy and commit A", each copied file was compared byte for byte with the worktree's, and the same command without `-B` in the main tree gave "Ran 445 tests, OK". The copy voids the crawl approval until the owner approves the crawl again.

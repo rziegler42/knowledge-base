@@ -273,7 +273,8 @@ tested. It does not cover how themes are made or how the agent searches, which h
   removed and added again (the owner, 2026-11-13): the links of its old themes are dropped, the themes that lost a link are refilled,
   and its new themes are added as new. A full rebuild is for a change of embedding model, dimension or prefix, for a change of more
   than about 5 percent of the themes in the weave at once (which is what a new theme generation of the whole library is), or on the
-  owner's word. The walk says how many themes are not yet linked. The numbers are guesses to tune in the plan. Measured on the real
+  owner's word. The walk says how many themes are not yet linked, in the weave of the kind it walks (`theme-walk --kind`, any of the three
+  built weaves; `theme-walk.md`). The numbers are guesses to tune in the plan. Measured on the real
   library (the evidence below, 2026-11-13): the limit of 5 percent for a full build stays, because the measurements do not argue for raising it
   (a repair of themes made again had 59 to 69 percent of the links in common with a rebuild at 5 to 9 percent changed), and the owner may
   build again, for instance after about five repairs in a row, which ended farther from a rebuild than the single repairs did.

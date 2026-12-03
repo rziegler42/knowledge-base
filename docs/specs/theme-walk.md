@@ -7,7 +7,7 @@ review of the first draft from the standpoint of a research agent that uses the 
 
 ## Scope
 
-How a research agent uses the weave of same mechanism (`weave.md`) at query time, over several rounds: it asks with a question, gets leads (themes it did not ask for, each with the route that reaches it, the reason, and
+How a research agent uses one weave (`weave.md`) at query time, same mechanism by default, or same problem or fit together when it asks for that kind, over several rounds: it asks with a question, gets leads (themes it did not ask for, each with the route that reaches it, the reason, and
 whether an ordinary search of the same question would also have returned it), chooses some to follow further and some to drop, and asks again without being shown the same leads twice. This spec states the command,
 the scale from narrow to wide, what a step counts, how leads are grouped, ranked and shown, what the agent can pass back, and how the output is kept safe. It does not cover how links are made or kept (`weave.md`), how
 themes are made (`theme.md`), or how the ordinary search works (`themevectors`, the search by meaning).
@@ -16,7 +16,9 @@ themes are made (`theme.md`), or how the ordinary search works (`themevectors`, 
 
 - Judging whether a lead is novel, useful or true. The agent decides; the walk judges nothing for it (the owner, `weave.md`, "Problem").
 - Remembering anything between calls. The command keeps no state and writes nothing: the agent carries what it has seen and chosen, and passes it back.
-- The other kinds of weave (same problem, fit together, alike, builds on, incompatible, disagrees). A step may use any of them later; only *same mechanism* is used now.
+- The kinds of weave that are not built (alike, builds on, incompatible, disagrees), and a route or a call that mixes kinds. A walk follows one kind: *same mechanism* (the
+  default), *same problem* or *fit together* (`--kind`; plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`). *Alike* would not be walked by default
+  (`weave.md`).
 - A judge's label on a link ("related or better"). It is a possible later candidate and not part of this design.
 - Changing how a result is marked untrusted, or the cleaning of any text of a book.
 - Any call to a model other than the one that already embeds a question for the ordinary search.
@@ -32,7 +34,7 @@ into sub-problems and restates it in other words); and output not shaped for a p
 
 ## Assumptions and constraints
 
-- The weave of same mechanism exists and is read as `theme-links show` reads it (`weave.read`, every row checked); a weave that is missing or not the engine's is refused. Where it stands is the rule of
+- The weave of the kind walked exists and is read as `theme-links show --kind` reads it (`weave.read`, every row checked); a weave that is missing or not the engine's is refused. Where it stands is the rule of
   `theme-links status` (`weave.md`, "Built"): themes made since it was built wait to be linked, and the walk warns only when a repair is due or a full build is needed (plan
   `2026-12-03-warn-from-the-walk-only-when-the-weave-is-due`; before it, any build of the vectors after the weave was a warning, and the crawl rebuilds them whenever themes get vectors).
   Measured on the owner's library on 2026-12-03 (`weave.md`, the `[measured]` entry on the warning): the rule costs the walk about a quarter of a second for
@@ -61,7 +63,7 @@ two method sentences as the reason.
 
 ### The command and what the agent can pass back (**[my call]**)
 
-`python3 -m kb theme-walk --question "<text>" [--question "<text>" ...] [--from REF ...] [--seen REF ...] [--drop REF ...] [--level narrow|medium|wide] [--steps N] [--limit M]`
+`python3 -m kb theme-walk --question "<text>" [--question "<text>" ...] [--from REF ...] [--seen REF ...] [--drop REF ...] [--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide] [--steps N] [--limit M]`
 
 - **`--question`** (once or more): the agent's words, so that it can state the problem, a restatement of it in abstract terms, and each sub-problem. The starting themes are the top 5 themes of each question's ordinary
   search that have at least one link, and the **ordinary set** is the first 30 results of all the questions together. A question that finds nothing is said to have found nothing.
@@ -75,7 +77,7 @@ two method sentences as the reason.
   ignored, with how many.
 - **[my call]** The command is stateless and deterministic: the same arguments, weave and vectors give the same leads in the same order. The agent iterates by passing back `--seen` (every lead it has read) and
   `--from` (the ones it follows).
-- **Defaults [my call]:** `--level wide` (the owner's "leans wide"), steps as the level says, `--limit 12`. `--limit` is a whole number from 1 to 20 (the cap on a call's output, below) and a value outside that is refused, as the search refuses a limit out of range. The header
+- **Defaults [my call]:** `--kind same-mechanism`, `--level wide` (the owner's "leans wide"), steps as the level says, `--limit 12`. `--limit` is a whole number from 1 to 20 (the cap on a call's output, below) and a value outside that is refused, as the search refuses a limit out of range. The header
   says which were used.
 
 ### The scale (**[my call]**; the names, the counts and the bands are guesses to tune on use)
@@ -86,7 +88,15 @@ two method sentences as the reason.
 | medium | 2 | all four bands, strongest first within a band, at most 3 per theme at the first step and 2 at the second |
 | wide (default) | 3 | all of the theme's links, at most 12; at the second and third step at most 2 per theme, taken from the farthest bands first |
 
-- **[my call]** A step is one link of the weave of same mechanism. A route is the starting theme and the links used. A level bounds the distance and how many links of a theme are followed; `--steps` may lower the
+- **The kinds, and the direction of a step** (plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, choices the owner confirmed with the plan's
+  approval). `--kind` names the weave walked: `same-mechanism` (the default; other fields that work the same way), `same-problem` (other fields' methods for the same problem) or
+  `fit-together` (themes that provide what a theme needs). A link of the first two is followed both ways. A link of fit together runs one way, from the theme that provides to the
+  theme that needs, and the walk goes from a theme to the themes that provide to it: from a starting theme to the providers of its needs, then to the providers of theirs. A theme
+  counts as linked for that walk only if something provides to it. The starting themes are found by the same search for every kind, which matches a theme on the closest of its
+  texts, so a fit-together start may have matched the question on its summary or method and not its needs; the header says what each start matched on. The levels, bands,
+  threshold, caps and lanes are the same for every kind: they were guessed for same mechanism and are provisional for the other two. A given link of fit together walks like an
+  earned one and falls in the lane its closeness gives, marked `given`.
+- **[my call]** A step is one link of the weave walked. A route is the starting theme and the links used. A level bounds the distance and how many links of a theme are followed; `--steps` may lower the
   distance and never raise it above the level's. For an agent that wants to iterate one hop at a time, `--steps 1 --level wide` follows every link of the chosen themes once.
 - **[my call]** `narrow` behaves like an ordinary search in what it offers (the roadmap's "a narrow setting behaves like an ordinary search"): the flags below say how much of it an ordinary search already returned.
 
@@ -110,13 +120,16 @@ blended into one ranking:
 - `ref`; the theme's title and type and its book's title (cleaned); its neutral **problem**, **method**, **needs** and **provides** (what it gives), in the domain-neutral words of the theme (its fields `neutral.problem`, `neutral.method`,
   `neutral.needs` and `neutral.provides`; the `limits` stay with the theme and are read when the agent opens it), each cleaned and carrying its mark, `stated` or `inferred` (one of two fixed words taken from the file, never from text), and its one-line summary; the theme's `citation`, as a search result carries it;
   the `lane`.
-- `route`: the chain from the starting theme, each step with the theme's ref and title, the closeness to two decimals, and the band's name (so the agent sees how far in wording each step went).
-- `why`: the matched method texts of the **last** link, both sides, cleaned; and `explain`, the exact `theme-links show` arguments for the last link, so that the agent can open the whole route's matched texts when
-  it chooses to (one step at a time, not in every item).
+- `route`: the chain from the starting theme, each step with the theme's ref and title, the closeness to two decimals, and the band's name (so the agent sees how far in wording each step went). For same
+  problem each step also has `method_closeness`, the closeness of the two methods, so the agent sees how far the method differs; for fit together, `given`, and `provider` and `needer`, the refs of the
+  theme of the step (which provides) and of the theme before it (which needs). The first step, the starting theme, has these as null.
+- `why`: the matched texts of the **last** link, both sides, cleaned: for same mechanism the methods; for same problem the problems, then the methods of both; for fit together what the theme before
+  it needs and what this theme provides. And `explain`, the exact `theme-links show` arguments for the last link, with `--kind` for a kind other than same mechanism, so that the agent can open the
+  whole route's matched texts when it chooses to (one step at a time, not in every item).
 - `novelty`: `ordinary_set` (the rank at which an ordinary search returned it, or "not in the first 30"), and `book_in_ordinary_results` (whether any theme of its book is among the ordinary set), so that the agent can
   tell a new theme of a known book from a theme of a book the search never touched.
 - `reached_by`: the number of different routes (to the depth of the level) that reach it; a theme reached by several is a convergence the agent may weigh. It is shown and is not used in the order.
-- `weak_link`: the weakest link's closeness and band, as a number the agent can read, since the walk decides nothing.
+- `weak_link`: the weakest link's closeness and band, as a number the agent can read, since the walk decides nothing; for fit together also whether it is a given link.
 
 ### The header, and what it says when little is found (**[my call]**)
 
@@ -150,19 +163,23 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
   farthest band first and then the strongest. A tie in closeness goes to the key of the partner.
 - **The cap on a theme's links** applies to the links that can still be followed: a link to a seen, dropped, starting or on-route theme does not use one of the places, so a round that passes back what it has seen finds new leads.
 - **A route** never visits a theme twice, never passes through a starting, `--seen` or `--drop` theme, and never joins two themes of one book. The threshold of the follow-through lane is the integer 660,000,000 billionths, at or
-  above. When two links of a route are equally weak, the weakest band is that of the first. `reached_by` counts the routes found within the level after the caps on a theme's links.
+  above. When two links of a route are equally weak, the weakest band is that of the first, and so is the `given` of fit together in `weak_link`. `reached_by` counts the routes found within the level after the caps on a theme's links.
 - **The ordinary set** is the first 30 *themes of the merge* of all the questions by best rank (not 30 from each question), the rank being a theme's place among the visible results of the question where it comes first. The
   starting themes are the first 5 results of each question that have a link, the ones passed over being counted in the header.
 - **Numbers the spec did not state:** a call asks at most **5 questions** (`MAX_QUESTIONS`), continues from at most **20** themes (`--from`), and takes at most 200 REFs in each of `--seen` and `--drop`; the search is asked for a
   full page of 50; a lead's texts are cut to 140 characters a part and 100 a title; the printed output is kept under 60,000 bytes by leaving out the last leads of the longer lane (`held_back.size` says how many).
 - **Format and size: the built numbers replace the ones above.** A lead is about 2 KB (the tests assert under 2,600 bytes, with texts as long as a theme may be) and not about 1,500, because it carries the four neutral parts, the
   summary and the matched methods; the whole output is kept under 60,000 bytes *as it is printed* (indented) by leaving out the last leads of the longer lane. A text outside ASCII is escaped at six bytes a character, so a library in another script
-  has fewer leads on a page, and the header says how many were left out; measured, a lead with the longest texts a theme may have is about 2.5 KB, and twenty of them come to about 55 KB, not 40.
+  has fewer leads on a page, and the header says how many were left out; measured, a lead with the longest texts a theme may have is about 2.5 KB, and twenty of them come to about 55 KB, not 40. These sizes are of the walk of same mechanism; a lead of same problem
+  (four lines of `why`) or of fit together (three more fields a step) is larger and not yet measured, so a page of those kinds may hold fewer leads (`held_back.size`).
 - **The questions are not shown exactly as given:** the header shows each cleaned and cut to 300 characters, and a question that holds the words of a marker is withheld whole (the spec said "as given, cleaned").
 - **Names that differ from the spec's words.** `novelty` has `ordinary_rank` (the rank, or null when the theme is not among the first 30) and `book_in_ordinary_results`; the header's `defaults_used` lists only what the agent did not
   give; when `--from` gives no theme of the weave the note is `from_refs_unknown` and not `no_starting_theme`, with its own hint.
 - **The output.** One JSON object: `warning` (first; null unless a repair of the weave is due or a full build is needed, and then the reasons and the command), `header`, `follow_through` and `exploration`. A lead carries its `ref`, its `lane`, titles, `citation`, a marked `text` (title, summary and the
-  four neutral parts, each part with its `stated` or `inferred` mark taken from the file), the `route`, `why` (the methods of the theme before it and of itself, marked), `explain`, `novelty`, `reached_by` and `weak_link`.
+  four neutral parts, each part with its `stated` or `inferred` mark taken from the file), the `route`, `why` (the matched texts of the theme before it and of itself, by kind, marked), `explain`, `novelty`, `reached_by` and `weak_link`.
+  The header's `weave.kind` names the kind walked, `defaults_used` lists `kind` when the agent gave none, and for fit together each starting theme in `starts` has `matched`, the name of the text
+  it matched on in the question where it ranks best (null for a start given with `--from`, or if the search gave no `matched` for it, which the search
+  as built always gives).
   `lane_shares` (the places a lane is given) and `lane_counts` (what it shows) are different numbers, and `held_back` says how many leads were left out for a book, a starting theme, the limit, and how many themes were left out
   for being `--seen` or `--drop`.
 - **After the security review of the walk (2026-11-13; Increment C-A).** Every question is checked as the search checks a query before the first is sent. The `citation` is cut to 400 characters and withheld whole if it holds the
@@ -204,6 +221,12 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
     walk for several rounds, passing back `--seen` and `--from`, and the owner reads what it did. The written result **reports, for each level and each step distance used, the share of offered leads that an ordinary
     search of the agent's own question would already have returned** (the roadmap's finish line for `extrapolation-trial`), and may add how many leads were new to the agent (not in the ordinary set of any of its
     questions, not seen before) and how many the owner, reading them, would have followed; the walk judges neither.
+12. **The kinds** (plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`): without `--kind` the walk is of same mechanism and gives what it gave
+    before, `defaults_used` listing `kind`; `--kind same-problem` and `--kind fit-together` read their own weave, with its rule, warning and hint, and a missing weave of a kind is
+    refused with that kind's build command; any other word is refused before anything is sent. A link of each kind is read whole: a step of same problem shows the closeness of the
+    methods, and a walk of fit together travels only from the theme that needs to the theme that provides to it (against the stored direction of the link), shows `given`, `provider` and `needer` on each step and `given`
+    in `weak_link`, puts a route through a given link in the lane its closeness gives, and gives in the header what each starting theme matched on. `why` shows the texts the
+    kind's link matched, and `explain` names a kind other than same mechanism.
 
 ## Open questions (for the owner)
 
