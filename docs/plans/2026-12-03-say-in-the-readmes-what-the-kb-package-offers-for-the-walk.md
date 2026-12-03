@@ -1,6 +1,6 @@
 # Say in the READMEs what the kb package offers for the walk
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-03
 Candidate: none (a correction that follows from a finding: two READMEs lag the package after the walk took a kind)
 Specs: none (text only in two READMEs; `docs/specs/theme-walk.md` is read as the source of what the walk does, and is not changed)
@@ -122,4 +122,22 @@ None identified: text only, in two documents. No engine file changes, so the cra
 
 ## Result
 
-Empty until work starts.
+Approved by the owner at level `ask` after the plan commit `c0e8f45`.
+
+### Increment A
+
+**Steps 1 and 2.** The seven passages were edited from the sources at `3df4e01`. `git diff -U0` shows six hunks, which are those passages, since the two package bullets are adjacent, and nothing else. Step 2's three searches found every hit inside an edited passage or in one of these:
+- already conditioned: `engine/README.md`, the problem-search bullet;
+- the table "Where the work stands": deferred;
+- the remaining not-built entries, the trial and the program that adds sources: deferred.
+
+**Step 3.** One item was added to the owner's list for the deferred entries and the table.
+
+**Step 4.** The `reviewer` agent, 1 round of 3, found no blocking findings and checked each new statement against the helper, the four skills, `module.json` and `engine/README.md`. It raised one finding, applied: in the problem-search bullet an "it" could be read as the engine; it now says "the caller".
+
+**Verification:**
+- `engine/.venv/bin/python -m unittest engine.tests.test_crawlschedule.TheReadme`: 7 tests, OK, rerun after the last edit;
+- step 2's three searches, as above;
+- `wb run code-work check`: no problems.
+
+No engine file changed, so the crawl approval stands.

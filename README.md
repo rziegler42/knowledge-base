@@ -8,10 +8,12 @@ they would not otherwise reach.
 > it, search it by keyword and read a passage back, from the command line. Models you name write a card for each book, with a
 > description of its problem and approach in words of no field, and each point of a card is marked as found in the book or as the
 > model's own inference. The cards can be searched by keyword and by meaning. A workbench package, `kb`, lets an agent in another
-> project search by keyword, read a passage, and put a problem to the library by meaning, with a skill that says how (see
-> [Where the work stands](#where-the-work-stands)). Themes (the ideas of a book, each described in words of no field) are made for
-> each book with `themes-run`, but cannot be searched yet. Not built yet: a trial on problems you choose that shows how often it
-> finds a source from another field, the search and links between themes, and the program that adds sources by itself.
+> project search by keyword, read a passage, put a problem to the library by meaning and walk from themes along their links, with
+> skills that say how (see [Where the work stands](#where-the-work-stands)). Themes (the ideas of a book, each described in words of
+> no field) are made for each book with `themes-run`. They can be searched by meaning from the engine's command line (`theme-search`,
+> which the package does not offer) and are linked in three weaves, of same mechanism, same problem and fit together, which the walk
+> follows: the one way an agent in another project reaches themes. Not built yet: a trial on problems you choose that shows how often
+> it finds a source from another field, and the program that adds sources by itself.
 
 **The library is not in this repository.** The books, cards, themes and indexes it holds are the owner's local data, kept outside this
 clone (`docs/specs/knowledge-base.md`, "Where things live"). A clone of this repository has none of them. Where a document here gives a
@@ -55,18 +57,26 @@ the date the document gives, and nothing in the repository holds the data behind
   eight searches, with an instruction put before the query. A vector is used only while its text is unchanged. **The text of the
   fields, and each query, go to the embedding model's server.**
 - **Takes a problem in sub-problems.** `python3 -m kb problem-search -- 'sub-problem' ...` takes one to five sub-problems, which the
-  caller has put in general terms, and prints each one's ranked books and one list of the books found. The engine does not set
-  aside the books of the problem's own field, because no card says which field a book belongs to: the caller does.
+  caller has put in general terms, and prints each one's ranked books and one list of the books found. The engine sets nothing
+  aside by field, because no card says which field a book belongs to: the caller decides from what the owner asked for. For ideas from
+  other fields the caller sets aside the books of the problem's own field, for a question in a field the library is mainly about it
+  keeps them as the answer, and when it cannot tell it keeps both groups and says so (step 5 of the skill `pose-a-problem`).
 - **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `problem-search` and
-  `theme-walk` to an agent in a project you install it into, and a skill, `pose-a-problem`, that tells the agent how to put a problem in general
-  terms, split it, set aside its own field, give a reason from the matched text and read the book before relying on it. The
-  package finds the engine only through `~/.config/knowledge-base/helper.json`, which you make. `problem-search` and `theme-walk` are the two
-  arguments that send anything out: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and
-  nowhere else. `problem-search` was run once through the package, from a scratch project; `theme-walk` has not been.
+  `theme-walk` to an agent in a project you install it into, and four skills that tell the agent how to use them:
+  - `pose-a-problem`: put a problem in general terms, split it, set aside the books of its own field or keep them, as the owner asked
+    (step 5 of the skill), give a reason from the matched text and read the book before relying on it;
+  - `find-a-passage`: search by words, read the passage back and quote it with its citation;
+  - `walk-from-themes`: walk from the themes that match a problem along one kind of link, chosen with
+    `--kind same-mechanism|same-problem|fit-together`, to leads from other fields, and read them as leads and not findings;
+  - `suggest-topics`: when a search found a gap, propose topics for your crawl, writing nothing itself.
+
+  The package must be installed again in a project before its agents get a changed skill or helper. The package finds the engine only
+  through `~/.config/knowledge-base/helper.json`, which you make. `problem-search` and `theme-walk` are the two arguments that send
+  anything out: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else. `problem-search` was run once through the package, from a scratch project; `theme-walk` has not been.
 
 Planned, not built: a trial on problems you choose that compares keyword search, search by meaning and the problem search, judging
-pairs of ideas that a search returned, search and links between themes, and a scheduled program that adds sources while
-the owner is away. The roadmaps are in [docs/roadmaps/](docs/roadmaps/).
+pairs of ideas that a search returned, and a scheduled program that adds sources unattended. The roadmaps are in
+[docs/roadmaps/](docs/roadmaps/).
 
 The design and its reasons are in [docs/specs/knowledge-base.md](docs/specs/knowledge-base.md).
 
