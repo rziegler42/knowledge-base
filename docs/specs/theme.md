@@ -170,6 +170,17 @@ What is built now, from the plan `2026-11-11-run-the-theme-extraction-over-the-l
   page, scores and counts are the ones the search without numpy gives; without numpy it runs as before, slowly. On the owner's library on 2026-12-03 (143,524 vectors) a search took
   7.3 to 9.8 seconds with numpy and 57 to 63 without, with the same 40 pages. The walk searches all its questions in one pass over the file, with or without numpy (the plan
   `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`).
+- **[measured]** The speed of the theme search and of the walk, on 2026-12-03 at `2dc54d4`, with Python 3.15.0 and numpy 2.5.4, on the
+  owner's library (143,524 vectors of 2,560 numbers, 22,932 themes searched), by a script whose SHA-256 is
+  `f8bb1bd01f814cae69f36333014014330ef2325ac4a0f0f2f8f13d9e8ac77b8e`, with the embedding replaced by five vectors stored in the file, so that
+  nothing was sent; each figure is one timed run: one search with a limit of 50 took 7.47 s; a walk of one question took 9.61 s (same
+  mechanism), 9.62 s (same problem) and 10.51 s (fit together), and of five questions 9.64 s, 9.98 s and 10.99 s. One live walk of the kind
+  same mechanism through the `kb` helper, from a scratch project into which the package was installed with the `walk-from-themes` skill of
+  `2dc54d4` (workbench 0.1.0), with five general questions sent to the embedding model `qwen3-embedding:4b` on `ned` (in the clear), with
+  the helper's Python an environment made with `--copies` that holds numpy, took 16.9 s end to end (one run) and gave 12 leads (8
+  follow-through, 4 exploration), against the helper's limit of 60 s. Conclusion: the walk fits the helper's limit with numpy, and its time
+  grows little with the number of questions; where its time goes was not split in this run (an earlier split, in the plan, found about
+  5 s of each search in reading the theme rows).
 - **[proposed]** Reading is layered, cheapest first: the card, a theme, the excerpt or section by anchor, the full text. Each response
   is bounded and says where the next piece is.
 - **[proposed]** Everything returned is marked as untrusted data, and an instruction found in a theme or an excerpt is ignored.

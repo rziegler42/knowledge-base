@@ -1,6 +1,6 @@
 # Make the theme search fast enough for the walk
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-03
 Candidate: none (a correction that follows from a finding: the walk cannot finish through the `kb` helper, whose limit is 60 seconds)
 Specs: docs/specs/theme.md, docs/specs/theme-walk.md
@@ -365,3 +365,50 @@ What it does, with no code change:
 - F7: this Result.
 
 **Not changed:** the review noted that the same stop-file-then-act pattern appears in the engine README's steps for accepting the model's placement picks.
+
+**Increment C** was committed as `2dc54d4` on the owner's word, and pushed.
+
+**Increment D: done, committed on the owner's word in the commit that marks this plan Completed.**
+
+**The owner's steps**, each done by the owner:
+- made a second environment with `--copies` (`helper-venv`, outside every project) and installed the lock by hash;
+- named its `bin/python3.15` in `helper.json`;
+- gave the package its new approval;
+- updated and rerendered `kb-scratch` and `cribbage`.
+
+**Checked afterwards:**
+- The check line on the helper's Python printed `True`, the environment's folder and numpy 2.5.4.
+- The installed `walk-from-themes` skill has the package's hash (`93613da6…`) in both projects, and the rendered skill holds the timeout paragraph.
+- A rerender preview of each project said "nothing to change".
+
+**Step 1, the measurement.** The script's SHA-256 is `f8bb1bd01f814cae69f36333014014330ef2325ac4a0f0f2f8f13d9e8ac77b8e`. It ran at `2dc54d4`, with the embedding stubbed so that nothing was sent:
+
+| What | Time |
+|---|---|
+| One search, limit 50 | 7.47 s |
+| Walk, same mechanism, 1 question / 5 questions | 9.61 s / 9.64 s |
+| Walk, same problem, 1 question / 5 questions | 9.62 s / 9.98 s |
+| Walk, fit together, 1 question / 5 questions | 10.51 s / 10.99 s |
+
+**The live walk**, on the owner's word. `ned`'s check was run first. The walk ran from `kb-scratch` through `wb run kb theme-walk`, with five general questions sent to `ned` in the clear. It took 16.9 s end to end and gave 12 leads, 8 follow-through and 4 exploration. Each question found 50 themes, and there was no warning.
+
+**Step 2:** the measured entry is in `docs/specs/theme.md`, with its provenance.
+
+**`wb run code-work check`:** no problems.
+
+**Review by the `reviewer` agent, round 1: no blocking findings.** It checked the entry's figures against the runs, that nothing tracked points to an untracked path, and the plan's criteria. All five of its points were applied:
+- F1: this plan's status is now Completed.
+- F2: this check and this review are recorded.
+- F3: the live walk's provenance now names its kind, the embedding model, the skill's commit and the workbench version.
+- F4: the conclusion keeps to what this run measured, and names the earlier split as such.
+- F5: the entry says how the stored vectors stood in, and that each figure is one run.
+
+**The plan as a whole:**
+- **Results:** A's comparison against `4110f65` covers them; all 40 pages were identical.
+- **Speed:** D's measurement covers it.
+- **Every criterion is met:**
+  - a search takes under 10 s, and a five-question walk under 30 s;
+  - the pages are unchanged;
+  - the helper's code is unchanged;
+  - a live walk through the helper finished in 16.9 s, and the owner's own project then ran two walks through the helper, of the kinds same problem (five questions) and fit together (three), and both finished with no warning;
+  - the times are recorded.
