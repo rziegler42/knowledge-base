@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together.md:92-97, 291-302",
+      "problem": "Increment C must record what each kind’s starting themes matched on, but Choice 2 adds `matched` only to fit-together headers and explicitly leaves the other kinds’ headers unchanged. The nine specified walk outputs therefore do not supply this required measurement for same-mechanism or same-problem.",
+      "severity": "major",
+      "suggestion": "Either limit C’s matched-field measurement to fit-together, or specify a read-only source for matched fields for all kinds (and its calls, output, and verification)."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan aligns with the named roadmap candidate and weave direction, but Increment C cannot collect one of its stated measurements from the planned outputs.",
+  "verdict": "changes_needed"
+}
