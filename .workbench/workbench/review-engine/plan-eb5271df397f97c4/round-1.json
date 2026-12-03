@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Completion criteria 6; Increment B, steps 1–2",
+      "problem": "The plan requires the shared inspection rule to take at most 3 seconds, but the referenced weave spec records the existing `theme-links status` inspection—the same rule and data scan—as taking 7.3 seconds (and later 6.6 and 11.9 seconds) on the owner's library. The plan adds no performance change, and its proposed walk/show path retains the same per-theme vector checks and age lookups. Increment B therefore is likely to stop after Increment A has already committed the change, leaving the plan unable to meet its own completion criterion.",
+      "severity": "major",
+      "suggestion": "Either set a bound supported by the recorded status measurements, or add and verify a specific optimization before making the 3-second limit a completion criterion. Measure it before committing the behavior change, or make the threshold failure explicitly require a follow-up increment/owner decision before A is considered complete."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan aligns with the named Draft specs in intent, but its required performance threshold conflicts with their recorded measurements and lacks an implementation path.",
+  "verdict": "changes_needed"
+}
