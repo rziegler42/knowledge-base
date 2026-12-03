@@ -422,3 +422,38 @@ Approved on 2026-12-03 (digest a5ff33748782f0faf12df92001bc36d5), on the owner's
 - Round 2: no blocking findings. N1 was applied: criterion 12 says `explain` names a kind other than same mechanism, and says the walk travels against the stored direction of a link.
 
 **Verification.** In the worktree: `engine/.venv/bin/python -B -m unittest engine.tests.test_walk engine.tests.test_weave engine.tests.test_package.WalkSkillTests`, run with the bytecode deleted, gave "Ran 445 tests, OK". After the copy, on the owner's word "Copy and commit A", each copied file was compared byte for byte with the worktree's, and the same command without `-B` in the main tree gave "Ran 445 tests, OK". The copy voids the crawl approval until the owner approves the crawl again.
+
+Committed as `ab7a105`. The owner then approved the crawl again in a terminal.
+
+### Increment B
+
+Started on the owner's word "I ran the crawl approval, start b". The work was done in the main tree, because B changes no file of `engine/kb`.
+
+**What changed.**
+- `package/kb/helper/kb`: `WALK_KINDS`; `--kind` is taken at most once, refused unless it is one of the three, and passed right after the launcher and before `--level`. It is not passed when not given. The usage and the docstrings name it.
+- `package/kb/harness/neutral/skills/walk-from-themes/SKILL.md`:
+  - the call with `--kind`;
+  - "Choose the kind of link", saying when to take each kind, to say which was walked, that the alike kind is not walked, and to keep the same `--kind` across rounds;
+  - "How to read a route of each kind": `method_closeness`; one way from provider to need; `provider`, `needer` and `given`; `matched`, and that it is null after `--from`; and that the links match words and are not proof;
+  - `why` by kind, the same `--kind` in step 5, and an opening that names the three kinds of link.
+- `engine/tests/test_package.py`: `ThemeWalkTests` and `WalkSkillTests` as step 1 lists.
+
+**Tests first.** Before the helper and skill changes, 5 `ThemeWalkTests` failed. The test that options not given are not passed already passed, and pins that. 7 `WalkSkillTests` failed too. One skill test phrase was then corrected to the skill's longer sentence ("when your problem needs something and you want what could supply it").
+
+**Deliberate breaks.** Each was applied alone with the bytecode deleted and `-B`, and each failed `engine.tests.test_package` with the checkout. The four breaks:
+- the kind passed after `--level`;
+- `alike` let through;
+- the direction of fit together written the other way in the skill;
+- the advice to keep one kind removed.
+
+The files were restored and checked by sha256: helper b02a4b11…, SKILL.md 188879c2…. The break script is outside the repository (sha256 2816cee2e1320205ce7e28f74913fa4c145ca85eda33fbf37f20529994d6c602), run with Python 3.15.0. The helper and skill hashes are of the files before the review's two changes to the skill.
+
+**Review.** The `reviewer` agent, 1 round of 3, found no blocking findings.
+- Applied: F2, the skill now says `matched` is null after `--from`, and a test pins it. The note on the opening paragraph, which named only same mechanism, was applied too.
+- Deferred: F1, the helper sentence of the theme-walk paragraph of `engine/README.md` still lacks `--kind`. The README is not among B's affected areas, so it is an item on the owner's list.
+
+**Verification**, with the bytecode deleted, after the review's changes:
+- `KB_WORKBENCH_CHECKOUT=<the owner's workbench checkout> engine/.venv/bin/python -B -m unittest engine.tests.test_package` gave "Ran 170 tests, OK".
+- Without the variable: "OK (skipped=101)".
+
+No engine file changed, so A's verification stands and the crawl approval is not touched. The owner installs the package again where it is used.

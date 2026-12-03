@@ -328,15 +328,15 @@ class ThemeWalkTests(LauncherCase):
     def test_every_option_is_passed_in_the_fixed_order_whatever_the_order_given(self):
         self.with_launcher()
         self.run_helper("theme-walk", "--drop", OTHER_REF, "--limit", "7", "--seen", REF, "--from", REF, "--steps", "2", "--level", "medium",
-                        "--from", OTHER_REF, "--", "a question")
+                        "--from", OTHER_REF, "--kind", "fit-together", "--", "a question")
         self.assertEqual(self.calls()[0]["argv"],
-                         ["theme-walk", "--launcher", self.launcher, "--level", "medium", "--steps", "2", "--limit", "7", "--from", REF, "--from", OTHER_REF,
+                         ["theme-walk", "--launcher", self.launcher, "--kind", "fit-together", "--level", "medium", "--steps", "2", "--limit", "7", "--from", REF, "--from", OTHER_REF,
                           "--seen", REF, "--drop", OTHER_REF, "--question=a question"])
 
     def test_an_option_the_caller_did_not_give_is_not_passed_so_that_the_engine_reports_its_own_defaults(self):
         self.run_helper("theme-walk", "q")
         argv = self.calls()[0]["argv"]
-        for name in ("--level", "--steps", "--limit", "--from", "--seen", "--drop", "--launcher"):
+        for name in ("--kind", "--level", "--steps", "--limit", "--from", "--seen", "--drop", "--launcher"):
             self.assertNotIn(name, argv)
 
     def test_the_launcher_of_the_owners_settings_is_passed_first_and_no_other_command_gets_one(self):
@@ -354,7 +354,7 @@ class ThemeWalkTests(LauncherCase):
             self.refused("theme-walk", name, "value", "--", "x", words="not an option")
         self.refused("theme-walk", "--launcher", self.launcher, "--", "x", words="not an option")
         self.refused("theme-walk", "--x", words="not an option")
-        for name in ("--level", "--steps", "--limit"):
+        for name in ("--kind", "--level", "--steps", "--limit"):
             self.refused("theme-walk", name, "1", name, "2", "--", "x", words="twice")
         self.refused("theme-walk", "--limit", words="needs a value")
 
@@ -364,6 +364,14 @@ class ThemeWalkTests(LauncherCase):
         self.assertEqual([c["argv"][2] for c in self.calls()], ["narrow", "medium", "wide"])
         for bad in ("", "Narrow", "wider", "narrow ", "wide\n", "1", "medium,wide"):
             self.refused("theme-walk", "--level", bad, "--", "x", words="--level")
+
+    def test_the_kind_is_one_of_three_words_and_comes_before_the_level(self):
+        """Plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, Increment B."""
+        for good in ("same-mechanism", "same-problem", "fit-together"):
+            self.run_helper("theme-walk", "--level", "narrow", "--kind", good, "--", "x")
+        self.assertEqual([c["argv"][1:5] for c in self.calls()], [["--kind", k, "--level", "narrow"] for k in ("same-mechanism", "same-problem", "fit-together")])
+        for bad in ("", "alike", "same_problem", "Same-problem", "fit-together ", "fit-together\n", "same-mechanism,fit-together", "../x", "--level"):
+            self.refused("theme-walk", "--kind", bad, "--", "x", words="--kind")
 
     def test_the_steps_are_one_to_three_and_the_limit_one_to_twenty(self):
         for good in ("1", "3"):
@@ -432,6 +440,8 @@ class ThemeWalkTests(LauncherCase):
         self.assertEqual((h.MAX_FROM, h.MAX_REFS, h.MAX_QUESTIONS, h.CEILING_WALK_LIMIT), (walk.MAX_FROM, walk.MAX_REFS, walk.MAX_QUESTIONS, walk.MAX_LIMIT))
         self.assertEqual(h.MAX_WALK_STEPS, max(level["steps"] for level in walk.LEVELS.values()))
         self.assertEqual(h.WALK_LEVELS, tuple(walk.LEVELS))
+        from kb import weave
+        self.assertEqual(h.WALK_KINDS, weave.KINDS)
         self.assertEqual(h.REF.pattern, "/".join((ids._ID.pattern, themevectors._VERSION.pattern, theme._ID.pattern)))
 
     def test_the_engine_gets_the_same_short_environment_as_for_a_search(self):
@@ -530,6 +540,7 @@ class ThemeWalkTests(LauncherCase):
         self.assertEqual(before[:2], after[:2])
         self.assertEqual(sorted(set(after[2]) - set(before[2])), ["calls.jsonl"])
         self.assertIn("theme-walk", self.helper.USAGE)
+        self.assertIn("[--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide]", self.helper.USAGE)
         self.refused("theme-walks", "x", words="usage")
 
 
@@ -1320,16 +1331,19 @@ class WalkSkillTests(unittest.TestCase):
         self.assertEqual(os.path.basename(os.path.dirname(WALK_SKILL)), fields["name"])
 
     def test_it_names_the_call_with_every_option_and_the_double_dash_in_single_quotes(self):
-        self.assertIn("wb run kb theme-walk [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from REF]... [--seen REF]... "
+        self.assertIn("wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from REF]... [--seen REF]... "
                       "[--drop REF]... -- '", self.body)
         self.assertNotIn('--drop REF]... -- "', self.body)
         for phrase in ("single quotes", "apostrophe", "double dash"):
             self.assertIn(phrase, self.lower)
 
     def test_what_it_says_agrees_with_the_engine(self):
-        from kb import walk
+        from kb import walk, weave
         for level in walk.LEVELS:
             self.assertIn("`%s`" % level, self.body)
+        for kind in weave.KINDS:
+            self.assertIn("`%s`" % kind, self.body)
+        self.assertIn("`%s` (the default)" % weave.KIND, self.body)
         self.assertEqual(walk.MAX_QUESTIONS, 5)
         self.assertIn("one to five questions", self.lower)
         self.assertIn("[--limit <1-%d>]" % walk.MAX_LIMIT, self.body)
@@ -1449,6 +1463,38 @@ class WalkSkillTests(unittest.TestCase):
         self.assertIn("at most %d characters" % number("MAX_QUERY"), self.body)
         levels = re.search(r"^WALK_LEVELS = \(([^)]*)\)$", source, re.M).group(1)
         self.assertIn("[--level %s]" % "|".join(w.strip().strip('"') for w in levels.split(",")), self.body)
+        kinds = re.search(r"^WALK_KINDS = \(([^)]*)\)$", source, re.M).group(1)
+        self.assertIn("[--kind %s]" % "|".join(w.strip().strip('"') for w in kinds.split(",")), self.body)
+
+    def test_it_says_when_to_use_each_kind_and_to_say_which_was_walked(self):
+        """Plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`, Increment B."""
+        step2 = self.lower.split("## 2.", 1)[1].split("## 3.", 1)[0]
+        for phrase in ("choose the kind of link", "`same-mechanism` (the default): themes from other fields that work the same way",
+                       "`same-problem`: themes from other fields that face the same problem by another method", "when you want other methods for your problem",
+                       "`fit-together`: themes that provide what a theme needs", "when your problem needs something and you want what could supply it",
+                       "say in your answer which kind you walked", "the alike kind", "is not walked"):
+            self.assertIn(phrase, step2)
+
+    def test_it_says_to_keep_one_kind_across_the_rounds(self):
+        for phrase in ("keep the same `--kind` across the rounds of one walk", "unknown in the weave of another"):
+            self.assertIn(phrase, self.lower)
+        step5 = self.lower.split("## 5.", 1)[1].split("## 6.", 1)[0]
+        self.assertIn("the same questions and the same `--kind`", step5)
+
+    def test_it_says_how_to_read_a_route_of_same_problem(self):
+        for phrase in ("`method_closeness`, the closeness of the two methods", "a different way to the same problem",
+                       "the problems of the theme before the lead and of the lead, then the methods of both"):
+            self.assertIn(phrase, self.lower)
+
+    def test_it_says_how_to_read_a_fit_together_route_one_way_from_provider_to_need(self):
+        for phrase in ("every link of a fit-together route runs one way, from the theme that provides to the theme that needs",
+                       "the walk goes from a starting theme to the themes that provide what it needs",
+                       "`provider` (the theme of the step)", "`needer` (the theme before it)", "`given`", "may be weaker than the others",
+                       "what the theme before the lead needs and what the lead provides", "`matched`",
+                       "the providers of a need you did not ask about",
+                       "when you go on with `--from`, `matched` is null",
+                       "match the words of a provides and a needs, not proof that one supplies the other"):
+            self.assertIn(phrase, self.lower)
 
     def test_it_holds_no_marker_no_control_character_and_no_other_file_beside_it(self):
         from kb import read as reading
