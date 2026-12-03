@@ -881,8 +881,11 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   first (by its best score, then by book id): the result of a search by meaning as above, **without its `text`** (read the card with
   `card-show` and the book with `read`) and with `found_by`, a list of `{"sub_problem", "rank", "score"}` for each sub-problem that
   returned the book; its `score` is the best of them. The excerpt carries the untrusted-text marker and the citation starts with the
-  book's title. **Nothing is set aside by field**: no card says which field a book belongs to (every shelf is `default`), so the caller
-  sets aside the books of the problem's own field. Everything that can be refused is refused before the first sub-problem is sent (the
+  book's title. **Nothing is set aside by field**: no card says which field a book belongs to (a shelf is not a field, and a card keeps
+  the shelf its book had when the card was made, `default` on every card as of 2026-12-03: `docs/specs/card.md`), so the caller decides
+  from what the owner asked for: for ideas from other fields it sets aside the books of the problem's own field, for a question in a
+  field the library is mainly about it keeps them as the answer, and when it cannot tell it keeps both groups under two headings and says
+  so (step 5 of the skill `pose-a-problem`). Everything that can be refused is refused before the first sub-problem is sent (the
   count, the length and the text of the sub-problems, the limit, the launcher, a missing or foreign file of vectors); a search that fails
   later fails the whole command and prints nothing. The reply is measured as it will be printed, and one of more than 61,000 characters
   is refused before anything is printed, with a lower limit named, because the helper that an agent calls reads at most 65,536
@@ -900,7 +903,8 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   the helper passes it as `--launcher`. No text of a caller names a program, a server or a path, and the helper never reads a launcher
   from the project or the environment. The package must be installed again in the workbench before `wb run kb problem-search` exists.
   The package also ships a skill, `pose-a-problem` (`package/kb/harness/neutral/skills/pose-a-problem/SKILL.md`), that tells an agent
-  how to put a problem in general terms, split it, call this, set aside the books of the problem's own field, give a reason made from
+  how to put a problem in general terms, split it, call this, set aside the books of the problem's own field, keep them as the answer or
+  keep both groups, as the owner asked, give a reason made from
   each kept book's matched text and read the book before relying on it.
 - **Limits of the vectors that are known and not fixed** (from a security review of the search by meaning; the files are private to you
   and small, and a person who could change them is you or a program run as you).

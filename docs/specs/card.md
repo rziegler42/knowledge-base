@@ -79,8 +79,9 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
 
 - **[proposed]** Mechanical fields come from the manifest and are never model-written: book id, title, shelf, current version, kind
   and type of the primary, source identity, retrieval date and scan status.
-- **[proposed]** A card's `shelf` is the shelf the book was on when the card was made, and a card is never edited, so moving a book onto a shelf (`place-apply`, `shelf.md`) does not change its cards: the 20 books
-  moved so far still have cards that say `default`. The book's own root file holds its shelf now. Anything that decides by shelf (a guest's view of a card, a search by shelf) must read the root file or make
+- **[proposed]** A card's `shelf` is the shelf the book was on when the card was made, and a card is never edited, so moving a book onto a shelf (`place-apply`, `shelf.md`) does not change its cards. Counted on
+  2026-12-03, read only: of 2,065 active books, 1,921 are on 400 named shelves and 144 on `default`, and all 2,047 cards that could be
+  read say `default`, the cards of the 1,921 moved books among them. The book's own root file holds its shelf now. Anything that decides by shelf (a guest's view of a card, a search by shelf) must read the root file or make
   the cards again; nothing decides by a card's shelf today (`card-show` prints it, so it shows the old shelf for those books).
 - **[proposed]** Model-written fields: a short summary, "useful for" (the situations and questions where the book would help),
   topics, adjacent topics, key ideas likely to surprise (up to seven are asked for, and a card may hold fewer), and caveats. Topics
@@ -196,9 +197,11 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   sub-problems (the caller restates and splits the problem; the engine calls no chat model). Each is searched as above and the reply
   holds each sub-problem's ranked books and one list in which each book appears once, with its best result without the card text
   (a reply over 61,000 characters is refused) and the sub-problems that returned it with the rank and score of each. **The engine
-  sets nothing aside by field**: no card says which field a book belongs to (every shelf is `default`), so the caller decides from what the
+  sets nothing aside by field**: no card says which field a book belongs to (a shelf is not a field, and a card's shelf is the one its book had when the card was
+  made, `default` on every card as counted on 2026-12-03: "What a card holds"), so the caller decides from what the
   owner asked for (step 5 of the skill `pose-a-problem`): for a request of ideas from other fields the caller sets aside the books of the problem's
-  own field, and for a question in a field the library is mainly about the caller keeps them as the answer. An agent in a project reaches it through the `kb` helper (`wb run kb problem-search`), which sends
+  own field, for a question in a field the library is mainly about the caller keeps them as the answer, and when it cannot tell it keeps
+  both groups under two headings and says so. An agent in a project reaches it through the `kb` helper (`wb run kb problem-search`), which sends
   the sub-problems to the embedding model of the config and to nothing else, and through the skill `pose-a-problem` that the package
   ships. A field label on cards, so that the engine could set a field aside, is not built.
 - **[proposed]** The card as shown to a reader marks each kept topic, key idea, caveat and neutral limit, and each sentence of the
