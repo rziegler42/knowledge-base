@@ -1347,9 +1347,8 @@ def seeded_embed(dim, model="bge-m3:latest"):
     return embed
 
 
-class ReadOneRowAtATimeTest(SearchCase):
-    """Increment B-A: the search holds no list of all the vectors and returns what the search that read them all returned; the build holds a
-    vector as the bytes it is stored in."""
+class ReferenceCase(SearchCase):
+    """Three books and five themes, and the search as it was before B-A (`reference`), to hold a search to."""
 
     def setUp(self):
         super().setUp()
@@ -1422,6 +1421,11 @@ class ReadOneRowAtATimeTest(SearchCase):
             for order in ("natural", "reversed", 1, 2, 3):
                 with self.subTest(query=vec, order=order), self.fixed_query(vec), self.in_order(order):
                     self.assertEqual(self.shape(self.search(limit=50)), expected)
+
+
+class ReadOneRowAtATimeTest(ReferenceCase):
+    """Increment B-A: the search holds no list of all the vectors and returns what the search that read them all returned; the build holds a
+    vector as the bytes it is stored in."""
 
     def test_the_results_are_those_of_the_search_that_read_every_vector_whatever_the_order_of_the_rows(self):
         same = [1, 0, 0, 0]
@@ -1604,6 +1608,274 @@ class ReadOneRowAtATimeTest(SearchCase):
         self.assertEqual(len(rows), got["vectors"])
         for sha, blob in rows:
             self.assertEqual(blob, struct.pack("<4f", *fake_vector(texts[sha])))
+
+
+try:
+    import numpy
+except ImportError:
+    numpy = None
+needs_numpy = unittest.skipIf(numpy is None, "numpy is not installed in this Python")
+
+
+def without_numpy():
+    """The search as it runs in a Python with no numpy: the plain loop."""
+    return unittest.mock.patch.dict(sys.modules, {"numpy": None})
+
+
+@needs_numpy
+class BlockSearchTest(ReferenceCase):
+    """The plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`, Increment A: with numpy the search scores the vectors a block at
+    a time and rescores exactly the themes at and near the page's cut, and its page is the one the plain loop gives, whatever the block."""
+
+    SIZES = (16, 32, 48, 80, 4096)   # bytes of 32-bit numbers in a block: one, two, three and five rows of four numbers, and many
+
+    def blocks(self, size):
+        return unittest.mock.patch.object(themevectors, "BLOCK_BYTES", size)
+
+    def both(self, *args, **kw):
+        """(the page with numpy, the page without), each a whole reply."""
+        got = self.search(*args, **kw)
+        with without_numpy():
+            plain = self.search(*args, **kw)
+        return got, plain
+
+    def noisy(self, size=0.4, flip=False, signs_of=None):
+        """numpy's scores moved up and down by `size` of NEAR, row by row (by the parity of the row in its block, or by `signs_of(np, block)`
+        reversed with `flip`): an error that numpy could make, far larger than it does."""
+        real = themevectors._block_scores
+
+        def moved(np, block, queries):
+            scores = real(np, block, queries)
+            if signs_of is not None:
+                signs = (signs_of(np, block) * (-1.0 if flip else 1.0))[:, None]
+                return scores + signs * (size * themevectors.NEAR)
+            signs = np.where(np.arange(scores.shape[0]) % 2 == (1 if flip else 0), 1.0, -1.0)[:, None]
+            return scores + signs * (size * themevectors.NEAR)
+        return unittest.mock.patch.object(themevectors, "_block_scores", moved)
+
+    def set_vector(self, book, field, numbers, theme_id=None):
+        """Store `numbers` as the vector of `field` of the themes of `book` (or of one theme), keeping the hash of the text, so it is used."""
+        where, args = "book_id = ? AND field = ?", [book, field]
+        if theme_id is not None:
+            where, args = where + " AND theme_id = ?", args + [theme_id]
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute(f"UPDATE vectors SET vector = ? WHERE {where}", [struct.pack(f"<{len(numbers)}f", *numbers)] + args)
+            conn.commit()
+
+    def theme_ids(self, book):
+        with closing(sqlite3.connect(self.path())) as conn:
+            return [t for (t,) in conn.execute("SELECT theme_id FROM themes WHERE book_id = ? ORDER BY theme_id", (book,))]
+
+    def test_the_page_is_the_one_without_numpy_for_every_size_of_block_order_of_rows_and_query(self):
+        self.build(again=True)
+        for size in self.SIZES:
+            for vec in ([1, 0, 0, 0], [0.3, 0.9, 0.1, 0], [-1, 0.2, 0, 0.1]):
+                for order in ("natural", "reversed", 5):
+                    for per_book, limit in ((0, 50), (1, 50), (2, 2), (1, 1)):
+                        with self.subTest(size=size, query=vec, order=order, per_book=per_book, limit=limit), self.blocks(size), \
+                                self.fixed_query(vec), self.in_order(order):
+                            got, plain = self.both(limit=limit, per_book=per_book)
+                            self.assertEqual(got, plain)
+
+    def test_the_page_is_the_one_of_the_search_that_read_every_vector_for_every_size_of_block(self):
+        self.build(again=True)
+        for size in self.SIZES:
+            with self.subTest(size=size), self.blocks(size):
+                self.same_as_the_search_that_read_every_vector()
+
+    def test_the_block_path_reads_the_rows_through_iter_vectors(self):
+        self.build(again=True)
+        with unittest.mock.patch.object(themevectors, "iter_vectors", side_effect=AssertionError("read around iter_vectors")), \
+                self.fixed_query([1, 0, 0, 0]):
+            with self.assertRaises(AssertionError):
+                self.search(limit=50)
+
+    def test_ties_inside_a_theme_and_between_themes_across_blocks_go_as_without_numpy(self):
+        same = [1, 0, 0, 0]
+        self.built(**{self.QUERY: same, SUMMARIES[0]: same, "problem 1": same, "provides 1": same, "provides 2": same, "p other": same,
+                      "problem: problem 1\nmethod: method 1\nneeds: needs 1\nprovides: provides 1\nlimits: a limit": same})
+        for size in self.SIZES:
+            for order in ("natural", "reversed", 1, 2, 3):
+                with self.subTest(size=size, order=order), self.blocks(size), self.fixed_query(same), self.in_order(order):
+                    got, plain = self.both(limit=50, per_book=0)
+                    self.assertEqual(got, plain)
+                    first = [r for r in got["results"] if r["book_id"] == self.b1][0]
+                    self.assertEqual(first["excerpt_field"], "summary")
+
+    def test_stale_damaged_orphan_text_and_not_finite_rows_inside_a_block_are_counted_as_without_numpy(self):
+        self.build(again=True)
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("UPDATE vectors SET text_sha256 = ? WHERE field = 'summary' AND book_id = ?", ("0" * 64, self.b1))
+            conn.execute("UPDATE vectors SET vector = zeroblob(16) WHERE book_id = ? AND field = 'problem'", (self.b3,))
+            conn.execute("UPDATE vectors SET vector = ? WHERE book_id = ? AND field = 'needs'", (struct.pack("<4f", -0.0, 0, -0.0, 0), self.b3))
+            conn.execute("UPDATE vectors SET vector = ? WHERE book_id = ? AND field = 'problem'", (struct.pack("<4f", 1, float("nan"), 0, 0), self.b1))
+            conn.execute("UPDATE vectors SET vector = ? WHERE book_id = ? AND field = 'method'", (struct.pack("<4f", 1, float("-inf"), 0, 0), self.b3))
+            conn.execute("UPDATE vectors SET vector = 'not a vector' WHERE book_id = ? AND field = 'needs'", (self.b2,))
+            conn.execute("UPDATE vectors SET vector = ? WHERE book_id = ? AND field = 'method'", (b"\x00" * 12, self.b2))
+            conn.execute("DELETE FROM themes WHERE book_id = ? AND theme_id = (SELECT MIN(theme_id) FROM themes WHERE book_id = ?)", (self.b3, self.b3))
+            conn.commit()
+        for size in self.SIZES:
+            with self.subTest(size=size), self.blocks(size), self.fixed_query([0.3, 0.9, 0.1, 0]):
+                got, plain = self.both(limit=50, per_book=1)
+                self.assertEqual(got, plain)
+                self.assertGreater(got["stale"], 5)
+
+    def test_a_file_with_no_vector_that_can_be_used_gives_an_empty_page_as_without_numpy(self):
+        self.build(again=True)
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("UPDATE vectors SET vector = zeroblob(16)")
+            conn.commit()
+        with self.fixed_query([1, 0, 0, 0]):
+            got, plain = self.both(limit=50)
+        self.assertEqual(got, plain)
+        self.assertEqual(got["results"], [])
+        self.assertEqual(got["themes_searched"], 0)
+
+    def test_numpy_errors_under_near_do_not_change_the_page(self):
+        same = [1, 0, 0, 0]
+        self.built(**{self.QUERY: same, SUMMARIES[0]: same, "problem 1": same, "provides 1": same, "provides 2": same, "p other": same})
+        for size in self.SIZES:
+            for flip in (False, True):
+                for per_book, limit in ((0, 50), (1, 50), (1, 1), (2, 2), (0, 3)):
+                    with self.subTest(size=size, flip=flip, per_book=per_book, limit=limit), self.blocks(size), self.fixed_query(same):
+                        with without_numpy():
+                            plain = self.search(limit=limit, per_book=per_book)
+                        with self.noisy(flip=flip):
+                            self.assertEqual(self.search(limit=limit, per_book=per_book), plain)
+
+    def test_numpy_error_is_far_under_near_at_the_real_width(self):
+        dim, rng = 2560, random.Random(11)
+        rows = numpy.array([[rng.uniform(-1, 1) for _ in range(dim)] for _ in range(64)], dtype="<f4").astype(numpy.float64)
+        query = vectors._unit([rng.uniform(-1, 1) for _ in range(dim)])
+        scores = themevectors._block_scores(numpy, rows, numpy.array([query]))
+        worst = 0.0
+        for i in range(len(rows)):
+            exact = math.fsum(a * b for a, b in zip(query, vectors._unit([float(x) for x in rows[i]])))
+            worst = max(worst, abs(scores[i, 0] - exact))
+        self.assertLess(worst, themevectors.NEAR / 100)
+
+    def test_numpy_error_on_every_row_of_the_fixture_is_far_under_near(self):
+        self.build(again=True)
+        for vec in ([1, 0, 0, 0], [0.3, 0.9, 0.1, 0], [-1, 0.2, 0, 0.1]):
+            query = vectors._unit(vec)
+            rows = [numbers for *_, numbers in self.stored() if any(numbers)]
+            self.assertGreater(len(rows), 10)
+            block = numpy.array(rows, dtype="<f4").astype(numpy.float64)
+            scores = themevectors._block_scores(numpy, block, numpy.array([query]))
+            for i, numbers in enumerate(rows):
+                exact = math.fsum(a * b for a, b in zip(query, vectors._unit(numbers)))
+                self.assertLess(abs(scores[i, 0] - exact), themevectors.NEAR / 100)
+
+    def wide(self, copies=2):
+        """The library at the real width, 2,560, with copies of its themes (each theme's texts made with a seeded embedding)."""
+        dim = 2560
+        self.mcfg = with_embedding(dimension=dim)
+        with unittest.mock.patch.object(models, "embed", seeded_embed(dim)):
+            self.build(again=True)
+        ReadOneRowAtATimeTest.grow(self, copies, dim)
+        return dim
+
+    def test_near_ties_at_the_edge_of_the_page_across_books_and_inside_a_book_at_the_real_width(self):
+        dim = self.wide()
+        rng = random.Random(3)
+        q = [rng.uniform(-1, 1) for _ in range(dim)]
+        # a text close to the query but not at the top of the cosine, so that one step of a 32-bit number moves its exact score by far less
+        # than NEAR and far more than a 64-bit number can tell apart near 1 (a nudge of the query itself would move it by nothing)
+        near_q = [float(numpy.float32(a + 0.3 * rng.uniform(-1, 1))) for a in q]
+        nudged = list(near_q)
+        nudged[17] = float(numpy.nextafter(numpy.float32(near_q[17]), numpy.float32(2 if q[17] > 0 else -2)))
+        away = [rng.uniform(-1, 1) for _ in range(dim)]
+        exact = {name: math.fsum(a * b for a, b in zip(vectors._unit(q), vectors._unit(v))) for name, v in (("near", near_q), ("nudged", nudged))}
+        self.assertNotEqual(exact["near"], exact["nudged"])
+        self.assertLess(abs(exact["near"] - exact["nudged"]), themevectors.NEAR / 10)
+        for book in (self.b1, self.b2, self.b3):
+            for f in themevectors.FIELDS:
+                self.set_vector(book, f, away)
+        self.set_vector(self.b1, "summary", near_q)        # across books at the top: b1 and b2 almost tie
+        self.set_vector(self.b2, "summary", nudged)
+        t3 = self.theme_ids(self.b3)
+        self.set_vector(self.b3, "method", nudged, t3[0])   # inside a book: two themes of b3 almost tie, so the per-book rule keeps one
+        self.set_vector(self.b3, "method", near_q, t3[1])
+        self.set_vector(self.b3, "problem", nudged, t3[1])  # and inside a theme: two of its texts almost tie
+        lower, higher = (near_q, nudged) if exact["near"] < exact["nudged"] else (nudged, near_q)
+
+        def against_the_exact_order(np, block):   # the exactly lower text pushed up and the higher one down (or the reverse, flipped)
+            return np.where(block[:, 17] == lower[17], 1.0, np.where(block[:, 17] == higher[17], -1.0, 0.0))
+        real_page, misordered = themevectors._numpy_page, []
+
+        def spy(conn, dimension, query, state, limit, per_book):   # whether numpy ranked b1 and b2 the other way round from the exact scores
+            best = {book: max(s[0] for key, s in state.items() if key[0] == book) for book in (self.b1, self.b2)}
+            misordered.append((best[self.b1] > best[self.b2]) != (exact["near"] > exact["nudged"]))
+            return real_page(conn, dimension, query, state, limit, per_book)
+        for flip in (False, True, None):
+            for per_book, limit in ((0, 50), (1, 1), (1, 2), (1, 3), (2, 3), (0, 2), (0, 4)):
+                with self.subTest(flip=flip, per_book=per_book, limit=limit), self.blocks(3 * 4 * dim), self.fixed_query(q, dim):
+                    with without_numpy():
+                        plain = self.search(limit=limit, per_book=per_book)
+                    with (self.noisy(flip=flip, signs_of=against_the_exact_order) if flip is not None else contextlib.nullcontext()), \
+                            unittest.mock.patch.object(themevectors, "_numpy_page", spy):
+                        self.assertEqual(self.search(limit=limit, per_book=per_book), plain)
+        self.assertTrue(any(misordered))   # the edge was crossed: numpy's order was wrong at least once, and the page was still right
+
+    def test_a_score_at_a_boundary_of_the_twelfth_decimal_is_the_one_without_numpy(self):
+        self.build(again=True)
+        q = [1.0, 0.0, 0.0, 0.0]
+        for k in range(100_000):   # a text whose exact score sits half way between two numbers of 12 decimals, so that the injected noise rounds numpy's score either way
+            t = float(numpy.float32(0.001 + k * 1e-7))
+            score = math.fsum(a * b for a, b in zip(q, vectors._unit([1.0, t, 0.0, 0.0])))
+            if 0.45 < (score * 1e12) % 1 < 0.55:
+                break
+        else:
+            self.fail("no score near a boundary of the 12th decimal")
+        for book in (self.b1, self.b2, self.b3):
+            for f in themevectors.FIELDS:
+                self.set_vector(book, f, [0, 0, 1, 0])
+        self.set_vector(self.b1, "summary", [1.0, t, 0.0, 0.0])
+        self.set_vector(self.b2, "summary", [1.0, float(numpy.nextafter(numpy.float32(t), numpy.float32(1))), 0.0, 0.0])   # one 32-bit step away: a near-tie, never the same text
+        for flip in (False, True, None):
+            with self.subTest(flip=flip), self.fixed_query(q), (self.noisy(flip=flip) if flip is not None else contextlib.nullcontext()):
+                got = self.search(limit=50, per_book=1)
+                with without_numpy():
+                    self.assertEqual(got, self.search(limit=50, per_book=1))
+                self.assertEqual(got["results"][0]["score"], round(score, 12))
+
+    def test_the_query_is_scored_by_numpy_as_the_unit_vector_of_the_plain_search_in_64_bits(self):
+        self.build(again=True)
+        vec = [0.3, 0.9, 0.1, 0.0000001]
+        seen, real = [], themevectors._block_scores
+
+        def spy(np, block, queries):
+            seen.append(queries.copy())
+            return real(np, block, queries)
+        with self.fixed_query(vec), unittest.mock.patch.object(themevectors, "_block_scores", spy):
+            self.search(limit=50)
+        self.assertTrue(seen)
+        for queries in seen:
+            self.assertEqual(queries.dtype, numpy.float64)
+            self.assertEqual(queries[0].tolist(), vectors._unit(vec))   # the same numbers, bit for bit
+
+    def test_a_page_shorter_than_the_limit_is_the_one_without_numpy(self):
+        dim = self.wide(copies=0)
+        q = [random.Random(5).uniform(-1, 1) for _ in range(dim)]
+        with self.fixed_query(q, dim):
+            got, plain = self.both(limit=50, per_book=1)
+        self.assertEqual(got, plain)
+        self.assertLess(len(got["results"]), 50)
+        self.assertGreater(got["held_back"], 0)
+
+    def test_vectors_of_the_largest_and_smallest_magnitudes_give_the_page_without_numpy(self):
+        self.build(again=True)
+        big, tiny = 3.0e38, 1.4e-45                     # near the largest 32-bit number, and the smallest one above zero
+        self.set_vector(self.b1, "summary", [big, -big, big, big])
+        self.set_vector(self.b1, "problem", [tiny, 0, tiny, -tiny])
+        self.set_vector(self.b2, "summary", [big, tiny, -1.0, 1e-20])
+        self.set_vector(self.b3, "method", [tiny, big, 1e-38, -1e30])
+        for vec in ([1, -1, 1, 1], [1, 1, 0, 0], [0, 1, 0, 0]):
+            for size in self.SIZES:
+                with self.subTest(query=vec, size=size), self.blocks(size), self.fixed_query(vec):
+                    got, plain = self.both(limit=50, per_book=0)
+                    self.assertEqual(got, plain)
+                    self.assertEqual(got["stale"], plain["stale"])
 
 
 class CommandTest(SearchCase):

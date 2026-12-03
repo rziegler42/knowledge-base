@@ -249,4 +249,46 @@ The changes after Codex's round 3 are the reviewer agent's round 3 points above.
 
 ## Result
 
-Empty until work starts.
+**Increment A: done, not committed. It waits for the owner's word.**
+
+What it does: with numpy, the search reads the vectors through `iter_vectors` in a bytes mode and scores them a block at a time (`BLOCK_BYTES`, 256 KiB). It checks each row on its raw numbers, then rescores exactly the themes at or above the page's cut less 2·`NEAR`. Without numpy, the search runs the plain loop.
+
+**Tests**, run at `2d8b27d` with numpy 2.5.4:
+
+| Python | Command | Result |
+|---|---|---|
+| `engine/.venv/bin/python` (3.15.0) | `-B -m unittest engine.tests.test_themevectors engine.tests.test_walk` | 309 tests, OK |
+| `/opt/homebrew/bin/python3` (no numpy) | the same | 309 tests, OK, 83 skipped |
+
+**Deliberate breaks**, each run on `engine.tests.test_themevectors`; all ten were caught:
+
+| Break | Failures | Errors |
+|---|---|---|
+| Wrong block boundary | 249 | 20 |
+| Tie rule dropped | 94 | |
+| Exact rescoring skipped | 95 | |
+| `NEAR` = 0 | 4 | |
+| Rescoring line at the cut | 10 | |
+| Row checks on numpy's norm | 15 | |
+| Damaged row scored | 57 | |
+| 32-bit scores | 3 | |
+| 32-bit query (added) | 1 | |
+| Reading around `iter_vectors` | 1 | 30 |
+
+**Library comparison.** The model call was stubbed with stored vectors, so nothing was sent. 20 queries were each run with `per_book` 2 and with 0, at limit 50, against the code at `4110f65`:
+- All 40 replies were identical.
+- The old code took 57.4–63.3 s per search; the new code took 7.33–9.82 s. The 9.82 s search was the first, run cold, close to the 10 s gate; the rest took 7.3–7.9 s. About 5.3 s of each search is `read_themes`, which this increment does not touch.
+
+**Review by the `reviewer` agent: 2 rounds of 3, converged.**
+- Round 1. It found no fault in the code, and checked the cut proof, `held_back`, the plain path and the row checks. Its findings:
+  - F1, blocking, was only the pending comparison, which has since come back identical.
+  - F3: the 12th-decimal boundary test was missing. Added.
+  - F4: numpy's error was not checked on every fixture row. Added.
+  - F5: a test that the query reaches numpy as `_unit`'s 64-bit numbers was missing. Added, with a new break for it.
+  - F6 was applied: the near-tie test had not in fact put numpy's order wrong; a spy assertion confirmed this. The test now uses a real difference below `NEAR`, with noise set against the exact order, and asserts that numpy misordered the pair.
+- Round 2 applied two wording and fixture points: R2-2 and R2-3.
+
+**Not done, noted:**
+- F7: each theme now holds a small dict for each query. It is larger than before, and Increment B multiplies it by the number of questions.
+- F8: the memory test has no damaged rows, so it never reaches the extra block copy that a damaged row adds.
+- F9: the thin timing margin.

@@ -241,17 +241,24 @@ def check_vector_rows(conn):
         raise KbError(f"the file of theme vectors cannot be read ({e}): {_AGAIN}") from None
 
 
-def iter_vectors(conn, dimension, lenient=False, ordered=True):
+def iter_vectors(conn, dimension, lenient=False, ordered=True, raw=False):
     """The vectors of the file one at a time, each checked: `{book_id, version_id, theme_id, field, text_sha256, vector}`, vector as a list of
     floats that lives only until the next row is asked for. A row that is not what this engine writes is a refusal. So is a vector that is not
     of `dimension` finite numbers that are not all zero, unless `lenient`: then its `vector` is `None`, and the caller leaves the row out and
     counts it. The rows come by key, unless `ordered` is false (then in the order the file holds them). The connection stays in use until the
-    last row is taken."""
+    last row is taken. With `raw` the vector is given as its stored bytes, checked only for being bytes of the right length: the caller checks
+    the numbers (that they are finite and not all zero), as the search with numpy does a block at a time; it needs `lenient`."""
+    if raw and not lenient:
+        raise ValueError("the vectors are given as bytes only to a caller that checks and counts them (lenient)")
     order = " ORDER BY book_id, version_id, theme_id, field" if ordered else ""
     try:
         for book_id, version_id, theme_id, field, sha, blob in conn.execute(
                 f"SELECT book_id, version_id, theme_id, field, text_sha256, vector FROM vectors{order}"):
             _check_vector_key(book_id, version_id, theme_id, field, sha)
+            if raw:
+                vector = blob if isinstance(blob, bytes) and len(blob) == 4 * dimension else None
+                yield {"book_id": book_id, "version_id": version_id, "theme_id": theme_id, "field": field, "text_sha256": sha, "vector": vector}
+                continue
             try:
                 vector = unpack(blob, dimension)
             except KbError:
@@ -614,30 +621,185 @@ def search(index_root, cfg, query, limit=fulltext.DEFAULT_LIMIT, launcher=None, 
         if q is None:
             raise KbError("the vector for the query has no length")
         by_theme = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
-        best, stale = {}, 0   # for each theme: the closest of its vectors so far, and the text it is the vector of
-        for v in iter_vectors(conn, entry["dimension"], lenient=True, ordered=False):   # one vector at a time: none is kept
-            key = (v["book_id"], v["version_id"], v["theme_id"])
-            row = by_theme.get(key)
-            unit = None
-            if row is not None and v["vector"] is not None and row["hashes"].get(v["field"]) == v["text_sha256"]:
-                unit = vectors._unit(v["vector"])
-            if unit is None:
-                stale += 1
-                continue
-            cosine = max(-1.0, min(1.0, math.fsum(a * b for a, b in zip(q, unit))))
-            held = best.get(key)
-            # a tie goes to the first text in the order of FIELDS, whatever the order in which the rows come
-            if held is None or cosine > held[0] or (cosine == held[0] and FIELDS.index(v["field"]) < FIELDS.index(held[1])):
+        stale, searched, pages = _pages(conn, entry["dimension"], by_theme, [q], limit, per_book)
+    page, held_back = pages[0]
+    return {"meaning": True, "model": meta["model"], "query_prefix": "query_prefix" in entry, "built": meta["built"], "themes_searched": len(searched),
+            "stale": stale, "without_vector": sum(1 for key in by_theme if key not in searched), "per_book": per_book, "held_back": held_back,
+            "results": [result_of(by_theme[key], score, field) for score, key, field in page]}
+
+
+BLOCK_BYTES = 256 * 1024   # the 32-bit numbers of the vectors that the search scores at once with numpy: small, so that its memory stays as it was
+NEAR = 1e-9                # how far numpy's score may be from the exact one and still be rescored: far above numpy's error, far below a real difference
+
+
+def _numpy():
+    """numpy, or `None` in a Python that has none: the search then runs on the standard library alone (the decision on numpy)."""
+    try:
+        import numpy
+    except ImportError:
+        return None
+    return numpy
+
+
+def _pages(conn, dimension, by_theme, queries, limit, per_book):
+    """For each query (a unit vector), its page: the `limit` best themes by the cosine of the closest of their vectors, at most `per_book` of
+    one book, each `(score rounded to 12 places, key, field)`, and the number of themes held back by the limit of their book over the whole
+    ranking. Returns `(stale, the keys of the themes searched, [(page, held_back) for each query])`. With numpy the vectors are scored a block
+    at a time and only the themes near and above each page's cut are scored again exactly; without it, every vector is scored exactly, as
+    before. Both give the same pages (the plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`)."""
+    np = _numpy()
+    if np is None:
+        stale, bests = _exact_pass(conn, dimension, by_theme, queries)
+        searched = set(bests[0]) if bests else set()
+        return stale, searched, [_walk(_ranked(best), limit, per_book, _held_back(best, per_book)) for best in bests]
+    stale, states = _numpy_pass(np, conn, dimension, by_theme, queries)
+    searched = set(states[0]) if states else set()
+    return stale, searched, [_numpy_page(conn, dimension, queries[i], state, limit, per_book) for i, state in enumerate(states)]
+
+
+def _better(cosine, field, held):
+    """Whether `(cosine, field)` takes the place of `held`: a closer one, or an equal one whose text comes first in the order of FIELDS,
+    whatever the order in which the rows come."""
+    return held is None or cosine > held[0] or (cosine == held[0] and FIELDS.index(field) < FIELDS.index(held[1]))
+
+
+def _cosine(q, unit):
+    return max(-1.0, min(1.0, math.fsum(a * b for a, b in zip(q, unit))))
+
+
+def _exact_pass(conn, dimension, by_theme, queries):
+    """The plain loop: every vector, one at a time, scored exactly against each query. Returns `(stale, [{key: (cosine, field)} for each query])`."""
+    bests, stale = [{} for _ in queries], 0   # for each query and theme: the closest of its vectors so far, and the text it is the vector of
+    for v in iter_vectors(conn, dimension, lenient=True, ordered=False):   # one vector at a time: none is kept
+        key = (v["book_id"], v["version_id"], v["theme_id"])
+        row = by_theme.get(key)
+        unit = None
+        if row is not None and v["vector"] is not None and row["hashes"].get(v["field"]) == v["text_sha256"]:
+            unit = vectors._unit(v["vector"])
+        if unit is None:
+            stale += 1
+            continue
+        for q, best in zip(queries, bests):
+            cosine = _cosine(q, unit)
+            if _better(cosine, v["field"], best.get(key)):
                 best[key] = (cosine, v["field"])
-    ranked = sorted(((round(cosine, 12), key, field) for key, (cosine, field) in best.items()), key=lambda r: (-r[0], r[1]))
-    shown, held_back, kept = [], 0, {}   # the results, the themes over the limit of their book, and how many of each book are kept
-    for score, key, field in ranked:   # the whole ranking is walked, so that held_back does not depend on where the page ends
+    return stale, bests
+
+
+def _ranked(best):
+    return sorted(((round(cosine, 12), key, field) for key, (cosine, field) in best.items()), key=lambda r: (-r[0], r[1]))
+
+
+def _held_back(best, per_book):
+    """The themes left out by the limit of their book over the whole ranking: it does not depend on the order, only on how many each book has."""
+    if not per_book:
+        return 0
+    books = {}
+    for key in best:
+        books[key[0]] = books.get(key[0], 0) + 1
+    return sum(max(0, n - per_book) for n in books.values())
+
+
+def _walk(ranked, limit, per_book, held_back):
+    """The page of a ranking: walked in order, a theme is left out if `per_book` themes of its book come before it."""
+    shown, kept = [], {}
+    for score, key, field in ranked:
         if per_book and kept.get(key[0], 0) >= per_book:
-            held_back += 1
             continue
         kept[key[0]] = kept.get(key[0], 0) + 1
-        if len(shown) < limit:
-            shown.append(result_of(by_theme[key], score, field))
-    return {"meaning": True, "model": meta["model"], "query_prefix": "query_prefix" in entry, "built": meta["built"], "themes_searched": len(best),
-            "stale": stale, "without_vector": sum(1 for key in by_theme if key not in best), "per_book": per_book, "held_back": held_back,
-            "results": shown}
+        shown.append((score, key, field))
+        if len(shown) == limit:
+            break
+    return shown, held_back
+
+
+def _block_scores(np, block, queries):
+    """The cosines of the rows of `block` (64-bit, each finite and not all zero) with each query (unit vectors, one a row): rows by queries."""
+    lengths = np.sqrt(np.einsum("ij,ij->i", block, block))
+    return (block @ queries.T) / lengths[:, None]
+
+
+def _numpy_pass(np, conn, dimension, by_theme, queries):
+    """The vectors a block at a time, through `iter_vectors`, each row checked on its own numbers (finite and not all zero, as `unpack`
+    checks), and scored with numpy against every query. For each query and theme it keeps numpy's best score and the texts whose score is
+    within NEAR of it (more may be kept, never fewer). Returns `(stale, [{key: [best, {field: score}]} for each query])`."""
+    qs = np.array(queries, dtype=np.float64)
+    per_block = max(1, BLOCK_BYTES // (4 * dimension))
+    numbers = np.empty((per_block, dimension), dtype="<f4")
+    states, stale = [{} for _ in queries], 0
+    keys, fields = [], []
+
+    def score():
+        nonlocal stale
+        n = len(keys)
+        block = numbers[:n].astype(np.float64)
+        usable = np.isfinite(block).all(axis=1) & (block != 0).any(axis=1)
+        if not usable.all():
+            stale += int(n - usable.sum())
+            block = block[usable]
+        rows = np.flatnonzero(usable).tolist()
+        if rows:
+            scores = _block_scores(np, block, qs).tolist()
+            for j, i in enumerate(rows):
+                key, field = keys[i], fields[i]
+                for state, s in zip(states, scores[j]):
+                    held = state.get(key)
+                    if held is None:
+                        state[key] = [s, {field: s}]
+                    elif s > held[0]:
+                        held[0] = s
+                        held[1] = {f: t for f, t in held[1].items() if t >= s - NEAR}
+                        held[1][field] = s
+                    elif s >= held[0] - NEAR:
+                        held[1][field] = s
+        keys.clear()
+        fields.clear()
+
+    for v in iter_vectors(conn, dimension, lenient=True, ordered=False, raw=True):
+        key = (v["book_id"], v["version_id"], v["theme_id"])
+        row = by_theme.get(key)
+        if row is None or v["vector"] is None or row["hashes"].get(v["field"]) != v["text_sha256"]:
+            stale += 1
+            continue
+        numbers[len(keys)] = np.frombuffer(v["vector"], dtype="<f4")
+        keys.append(key)
+        fields.append(v["field"])
+        if len(keys) == per_block:
+            score()
+    if keys:
+        score()
+    return stale, states
+
+
+def _numpy_page(conn, dimension, q, state, limit, per_book):
+    """One query's page from numpy's scores: numpy's own page and its cut, then every theme at or above the cut less 2·NEAR scored again
+    exactly (its texts within NEAR of its best, read again by key on the same connection), and the page walked over those exact scores. A
+    theme below that line cannot reach the page, the limit of its book included: the themes whose exact score is above the cut less numpy's
+    error are a prefix of the exact ranking, lie inside the rescored set and hold numpy's page, so the exact page fills from them alone, and
+    whether a theme is kept depends only on the themes above it."""
+    held_back = _held_back(state, per_book)
+    if not state:
+        return [], held_back
+    order = sorted(state, key=lambda key: (-state[key][0], key))
+    shown, kept = 0, {}
+    cut = None
+    for key in order:
+        if per_book and kept.get(key[0], 0) >= per_book:
+            continue
+        kept[key[0]] = kept.get(key[0], 0) + 1
+        cut = state[key][0]
+        shown += 1
+        if shown == limit:
+            break
+    exact = {}
+    for key, (best, near) in state.items():
+        if best < cut - 2 * NEAR:
+            continue
+        held = None
+        for field, blob in conn.execute("SELECT field, vector FROM vectors WHERE book_id = ? AND version_id = ? AND theme_id = ?", key):
+            if field in near:
+                cosine = _cosine(q, vectors._unit(unpack(blob, dimension)))
+                if _better(cosine, field, held):
+                    held = (cosine, field)
+        exact[key] = held
+    return _walk(_ranked(exact), limit, per_book, held_back)
