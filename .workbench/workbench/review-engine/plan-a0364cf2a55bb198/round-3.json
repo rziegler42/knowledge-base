@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment C, step 3: fallback when the 1,200-candidate run is stopped",
+      "problem": "Only cuts of 300 and 1,200 are scheduled. If the watchdog stops the latter, the largest cut that ran is 300, so the fallback compares 300 with itself. This cannot satisfy completion criterion 5's comparison with a larger cut or provide evidence about the candidate bound.",
+      "severity": "major",
+      "suggestion": "Specify a bounded fallback using a cut strictly above 300, or stop and report the measurement as incomplete when no larger cut finishes. Do not treat a comparison of 300 with itself as completion."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The earlier fixes are present, but the candidate-cut measurement still has a fallback that can produce no meaningful comparison.",
+  "verdict": "changes_needed"
+}

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Scope — “The walk does not walk it”, Increment A, and Increment B",
+      "problem": "The plan changes `walk.py`, its parser, helper/package comparisons, and walk tests, but the named roadmap candidate explicitly puts “the walk” out of scope. The plan acknowledges the conflict but does not resolve the candidate-level scope drift; owner approval of a plan is not a change to the roadmap candidate.",
+      "severity": "major",
+      "suggestion": "Keep the plan to the alike weave and make the required walk isolation a separate candidate/plan, or have the owner explicitly change the roadmap candidate boundary before approving this plan."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is detailed, but it materially exceeds its roadmap candidate’s stated boundary by changing the walk.",
+  "verdict": "changes_needed"
+}

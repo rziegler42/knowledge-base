@@ -103,7 +103,7 @@ not measure extrapolation. The weave spec (`docs/specs/weave.md`) is a draft tha
 - ID: theme-links-alike
 - Outcome: a weave of "alike" links exists, kept as a reference for when an agent is in its home field and not walked by default.
 - Dependencies: theme-links.
-- Boundary: in, the weave of that one kind. Out, the other kinds of weave and the walk.
+- Boundary: in, the weave of that one kind, and the walk's refusal of the kind. Out, the other kinds of weave and walking the kind.
 - Trigger: theme-links is done and the owner asks for a plan.
 
 ### theme-walk: Let an agent walk from themes along the links

@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment C, steps 1–2; Completion criterion 5",
+      "problem": "The plan omits the agreed weave-spec measurement of the 300-candidate cut: comparing the result on the owner's library with and without that cut. This new kind uses a different score for candidate ordering, so the existing measurements for other kinds cannot establish that the cut does not materially alter alike links.",
+      "severity": "major",
+      "suggestion": "Add a bounded, read-only comparison build/selection without the cut, record the link/theme differences and cost in the weave spec, and define what is reported if it cannot run within the memory limit."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment C, step 1; Risks and sensitive actions: “The build on the library”",
+      "problem": "`/usr/bin/time -l` reports peak memory only after the build exits, so it cannot implement the stated instruction to stop the build at 10 GB. The plan therefore permits the build to exceed the safety line before it is detected.",
+      "severity": "major",
+      "suggestion": "Specify and test an actual memory watchdog or other enforceable resource limit that terminates the build near 10 GB, including cleanup/reporting behavior; use `/usr/bin/time -l` only to record the resulting peak."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The candidate and named specs otherwise align, including the revised walk-refusal boundary, but the plan lacks the required cut measurement and an enforceable memory stop line.",
+  "verdict": "changes_needed"
+}
