@@ -739,7 +739,8 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
         news = sorted(index[k] for k in added if k in index)
         if news:
             a, b, m, s_, bd, *xs = _candidates(np, S, M, book, news, edges, median, top, block, X=X)
-            for x, y, closer, wording, where, *more in zip(*(v[np.lexsort((b, a, -m))].tolist() for v in (a, b, m, s_, bd, *xs))):
+            strongest = np.lexsort((b, a, -m))                   # worked out once, and every column taken in that order
+            for x, y, closer, wording, where, *more in zip(*(v[strongest].tolist() for v in (a, b, m, s_, bd, *xs))):
                 if (x, y) in links:
                     continue
                 drops, refused = [], False
@@ -767,7 +768,8 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
         again = sorted(touched)
         if again:
             a, b, m, s_, bd, *xs = _candidates(np, S, M, book, again, edges, median, top, block, X=X)
-            for x, y, closer, wording, where, *more in zip(*(v[np.lexsort((b, a, -m))].tolist() for v in (a, b, m, s_, bd, *xs))):
+            strongest = np.lexsort((b, a, -m))
+            for x, y, closer, wording, where, *more in zip(*(v[strongest].tolist() for v in (a, b, m, s_, bd, *xs))):
                 if (x, y) in links:
                     continue
                 if (len(slot.get((x, where), {})) >= slots or len(slot.get((y, where), {})) >= slots

@@ -452,6 +452,21 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *The first weave is unchanged.* Built from the same copy of the file of vectors by the code of `f6be1c4` and by the code with the second kind added, its themes table (15,008 themes), its links table (71,528 links), its meta without the time and the numpy version, its table definitions and its columns are identical.
   - *The agent's reading of the links of 10 themes* (drawn with seed 20261202 from the themes that have a link; **the agent's, not the owner's**, and no test of usefulness): in these 10, the nearest band holds mostly links of the same subject, some of them with the same method (temporal logic verification with formal methods for hardware verification, 0.79 method closeness), which are the links that the method closeness exposes and which are a small share overall; the farthest bands in several cases join through the shape of the problem sentence ("predicting ...", "ensuring ...", "difficulty in ...") rather than through a shared structure, and one theme whose problem text is generic ("understanding the basic aspects of ...") is linked to unrelated themes; a few links across fields read as real analogies (a loss from a mismatch of polarization with impedance-matching transformers; the lack of dedicated means in early graphics systems with the lack of efficient search in navigational databases). The sample is 10 themes and their 86 links (7, 12, 12, 12, 4, 7, 5, 9, 12 and 6).
   - *The owner's reading of these links* (2 December 2026; the owner adopted this line, which the agent had drafted, with "yes"): "Worth keeping as a source of leads, not as a filter: the nearest band is mostly same-subject restatements, the far bands are noisy where a problem text is generic, and the stored method closeness lets the walk or the reader set aside the few links whose methods are alike. Keep the weave as built; handle generic themes when walking, not by pruning links." The line was drafted by the agent from its own reading of the 10 themes and the figures above, and the owner adopted it as it stood; what the owner read to do so is not recorded.
+- **[measured]** The repair of the two symmetric weaves with its candidates sorted once, on 2026-12-02 and 2026-12-03 UTC (Python
+  3.15.0, numpy 2.5.4; plan `2026-12-02-sort-the-candidates-once-in-the-repair-of-the-symmetric-weaves`; before at commit `f074947`, after with that plan's change of `repair_links`, which its commit
+  holds; a 16 GB machine, the crawl stopped, no call to any model). A copy of the real file of theme vectors (sha256
+  00cd5b66db3ac2c5923261606146b24110c21e18eb894ff4de78c55ea71d2455, 21,708 themes); each weave built from it without the themes of
+  the first 115 books of a seed-2026 order (1,211 themes), then repaired with the full file, from the same start each time (same
+  mechanism sha256 e8bd97883c03a06beb49dcea27c4ab1f2187059103c74a5d9958c0e0e1a030c7, same problem sha256
+  4bdde6acb80839278bbcbd3c5e4390090384eeaccf97fdceaefbd2c495d5fef0, checked unchanged after the runs).
+  - *Same mechanism:* 19,570 themes in the weave, 1,161 waiting. Today's repair 90.0 seconds, peak footprint 5.59 GB; sorted once
+    80.6 seconds, 5.29 GB. In the timed split, the second gather's 5 sorts took 22.1 seconds of a 98.9-second repair.
+  - *Same problem:* 19,002 themes, 1,127 waiting. Today's repair 116.9 seconds, 6.80 GB; sorted once 87.5 seconds, 6.87 GB. The
+    second gather's 6 sorts took 22.1 seconds.
+  - Each pair of runs gave identical links (99,149 and 98,389) and identical themes; the files differ only in the time of making.
+  - The saving expected from the split was about 19 and 20 seconds; the measured differences, 9.4 and 29.4 seconds, are single runs,
+    and repeated runs of one code were not made. Runs do vary: an instrumented copy of the same problem repair took 107.9 seconds
+    against 116.9 for the code itself, and the unchanged status of same mechanism took 6.6 and 11.9 seconds in two runs.
 - **[measured]** The weave of *fit together* over the real library, on 2026-12-02 (Python 3.15.0, numpy 2.5.4, repository at
   `ae093fd`, a 16 GB machine; the library is the owner's and is not in this repository; no call to any model; plan
   `2026-12-02-link-what-one-theme-provides-to-what-another-needs`).

@@ -1,6 +1,6 @@
 # Sort the candidates once in the repair of the symmetric weaves
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-02
 Candidate: none (a follow-on of plan `2026-12-02-make-the-repair-of-the-weave-of-fit-together-cheaper`: the same change, applied to the other two kinds)
 Specs: docs/specs/weave.md, docs/specs/population.md
@@ -244,3 +244,53 @@ a real tie that reaches only the gather it names, and the pin hashing every fiel
 Answered: the two kinds' second-gather sorts were 22.05 and 22.12 s, not a slip; "the gathers" is `_candidates` over both gathers.
 
 **A is done and reviewed,** and committed on the owner's word ("Commit a, start b") with this Result: `engine/tests/test_weave.py`.
+
+### Increment B
+
+**Step 1, the change,** in a worktree from `7557ba4`: in each of the two gathers of `repair_links`, `np.lexsort((b, a, -m))` is
+worked out once as `strongest`, and every column is taken in that order. **Verification:** `engine/.venv/bin/python -B -m unittest
+engine.tests.test_weave engine.tests.test_crawlidle` in the worktree: 345 tests, OK.
+
+**Step 2, the breaks,** by a script outside the repository, each one line of `engine/kb/weave.py`, the cached bytecode deleted, run
+with `-B` over the seven repair test classes of the symmetric weaves, the file put back after. In each gather: the closeness, the
+wording, the band and the extra column each taken out of line, and the ties broken by the last key first. **All 10 caught:** the
+column breaks by between 2 and 15 tests (the extra column by the pin and the test of the third vector, in both gathers), each tie
+break by its own tie case only.
+
+**Step 3, the measurement,** with the crawl stopped by the stop file from 00:00:20Z to 00:07:28Z on 2026-12-03 (no crawl was
+running), Python 3.15.0, numpy 2.5.4, the worktree's code: base `7557ba4` with step 1's change, uncommitted; the same scratch root,
+copy and kept starts as A (the copy sha256 00cd5b66…2d455; the starts' sha256 checked after the runs, unchanged: e8bd9788… and
+4bdde6ac…), by the same script, `repair <kind> new` under `/usr/bin/time -l`:
+- same mechanism: status 11.9 s; **repair 80.6 s** (94.4 s in all), peak footprint 5.29 GB; the same counts as A's run (1,161
+  added, 7,323 dropped, 13,369 added, 99,149 links, 10,095 themes that lost a link). File sha256
+  1b76aaf8caaf57f3c935e34ff2c04cce974ee0af6e8ee4b188c6ec27cc7158a2.
+- same problem: status 7.1 s; **repair 87.5 s** (96.3 s in all), peak footprint 6.87 GB; the same counts as A's run. File sha256
+  dbf0fe5b25ef3246f6c0ae39bd04df562125f70709863cb02057992eee2936a3.
+- **The comparison with today's files that A kept:** the links are identical (99,149 and 98,389), and so are the themes; the meta
+  differs only in `built`, the time of making.
+- Against A's 90.0 and 116.9 s, the differences are 9.4 and 29.4 s, against about 19 and 20 s expected, each about 9.5 s off:
+  single runs, not repeated. That runs of one code vary is shown by the status of same mechanism, 11.9 s against 6.6 s, which
+  this change does not touch; A's 9 s compared an instrumented copy with the code, not two runs of one code.
+
+**Step 4, the comment and the documents.** The comment on `WEAVE_RESERVE_S` (in the worktree) gives the due repairs of the two kinds
+after the change and before it; the value stays 45. A `[measured]` entry in `docs/specs/weave.md`, a sentence at the end of the
+bullet on the repair in the idle window in `docs/specs/population.md`, and one in the paragraph on the weave of same problem in
+`engine/README.md`, in the main tree. No `[agreed]` text changed.
+
+**Step 5, the review.** The `reviewer` agent, 1 round. Recommendation: no blocking findings. It compared both gathers with the code of
+`7557ba4` and found the order and the alignment unchanged, the extra column included; found the 10 breaks to be what step 2 asks;
+and found before and after compared like with like. All five of its findings were applied:
+- the measurement after the change named no commit, and the starts were not said to be checked: the base and the change are now
+  named, and the starts' hashes were checked after the runs, unchanged;
+- the `[measured]` entry lacked the hashes of the starts: added;
+- the noise was said to be two runs of one repair, though A's 9 s compared an instrumented copy with the code: the texts now say
+  the runs were not repeated, and cite the status of same mechanism (6.6 and 11.9 s) as evidence that runs vary;
+- the comment's date and size were loose: it now gives both dates and the sizes of both weaves;
+- the sentence of `docs/specs/population.md` named no commit: it now does.
+
+**Step 6, the copy (2026-12-03), on the owner's word "Yes".** `engine/kb/weave.py` and `engine/kb/crawlidle.py` were copied from
+the worktree into the main tree, byte for byte, and committed with the documents and this plan through the git helper.
+**Verification:** `engine/.venv/bin/python -m unittest engine.tests.test_weave engine.tests.test_crawlidle engine.tests.test_crawlstatus`
+in the main tree, before the commit: 682 tests, OK.
+
+**Left for the owner:** the approval of the crawl in a terminal, which the changed engine needs before the next run begins.
