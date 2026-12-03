@@ -140,6 +140,17 @@ not measure extrapolation. The weave spec (`docs/specs/weave.md`) is a draft tha
   kinds in one route, and judging links by a model.
 - Trigger: the owner asks for a plan.
 
+### walk-alike: Let an agent walk the alike weave on request
+
+- ID: walk-alike
+- Outcome: an agent in its home field asks the walk for the alike kind and gets the themes of a similar subject one step from its
+  starting themes, in the walk's usual output. Same mechanism stays the default, and the skill `walk-from-themes` says when to take
+  alike: for its own field's neighbourhood, not for leads from distant fields.
+- Dependencies: theme-links-alike, walk-other-kinds.
+- Boundary: in, the kind in the walk, the helper and the skill, a limit of one step for this kind, and a short trial of how the walk's
+  lanes sort its links. Out, a walk that mixes kinds, changing the alike weave's bands or slots, and a separate command to show links.
+- Trigger: the owner asks for a plan.
+
 ## Deferred work
 
 - Which stage of judged threads to build, stored or made at the time of the query: open until a measure of extrapolation exists
