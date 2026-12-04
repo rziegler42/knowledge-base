@@ -1232,6 +1232,15 @@ class DeclarationTests(unittest.TestCase):
         mode = os.stat(os.path.join(root, "kb", "helper", "kb")).st_mode
         self.assertTrue(stat.S_ISREG(mode))
 
+    def test_the_description_is_one_printable_line_of_at_most_200_characters_as_the_workbench_requires(self):
+        """The workbench refused the package on 2026-12-04 for a description of 216 characters."""
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
+        with open(os.path.join(root, "kb", "module.json")) as f:
+            description = json.load(f)["description"]
+        self.assertTrue(description.strip(), "the description is empty or only spaces")
+        self.assertLessEqual(len(description), 200)
+        self.assertTrue(description.isprintable(), "the description holds a line break or another character that is not printable")
+
 
 SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package", "kb", "harness", "neutral", "skills",
                      "pose-a-problem", "SKILL.md")
