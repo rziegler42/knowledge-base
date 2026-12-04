@@ -674,6 +674,68 @@ tested. It does not cover how themes are made or how the agent searches, which h
     - "The 'stated' labels do not rescue these links", and neither the band nor being above the median "establishes that the
       required thing is supplied".
     - Its conclusion: "earning a link under the current scoring rule does not yet demonstrate a provider-to-needer relationship."
+- **[measured]** The models on `ned` as judges of fit-together links, on 2026-12-04. Run at repository commit `a9e5ba2` with the engine's
+  Python 3.15.0, through the engine's `models.call` and the bridge `ask-ollama`, with thinking off for qwen3 and gemma as the config sets
+  it. The version of the model server on `ned` was not recorded. No schema was used, so
+  a model's reply was parsed as free text. Plan `2026-12-04-try-the-models-on-ned-as-judges-of-fit-together-links`, Increment A.
+  - *The set.* 100 links, each labelled link by link by a model of another vendor, chosen by the owner and not named, whose answers the
+    owner gave back:
+    - the ten of 2026-12-04 (above), all *none*;
+    - 90 drawn at random from the weave of generation 5 (file sha256 9e0625568d121782620904d2b7edb3df00961f2543b21343271afa88f398b50f,
+      seed 9e0625568d121782) and read in three batches of 30.
+
+    9 supply something (3 *supplies*, 6 *partly*) and 91 supply nothing. The set file is sha256
+    3b534cdda8e12cbffb1467c969c3c5b79fa740929d35d63d5e86c0718e764bf6.
+  - *What was run.* Scratch scripts fixed and hashed (sha256) before they ran:
+    - the draw, `581627a710498c04e093bbbb68afe1b2ecb18b88854f94639922fa407b9aaa4c`;
+    - the trial, `beeaac15d1ead82f387aa409999e94540f2a2af0184886f39b1324df7146d0bf`, with its prompt template
+      `c895b0ebf5795c1a1909cb1a7b936bfa23c1f74b0fceb9995dc449c834beb6d9` and its definitions of the verdicts
+      `73477a7216938858d85de8c760e9581349911453e1e57897fcfdb5e4aa54947a`, which the reader was given too;
+    - the labelling of the reader's verdicts, `71ff0c69bf3b79ebd109bb8c855c87a383b6e6690b0f28c5ad717fa05f127d58`;
+    - a read-only report, `7bf56f00e8a749e90082070b248748dbf2d0ceb4776278d79fa1c0b34d37ff7a`, which made the figures for phi4 with its
+      fence removed and the file of every answer.
+
+    The commands, from the engine folder: the draw with `build` and then the batch numbers, the trial with `selftest`, then `run` once
+    for each of the entries `checker`, `gemma`, `gptoss` and `local`, then `score`. The labelling ran once per batch, with the batch number and each link's verdict. The report
+    ran once, with no argument. Each model had one warm-up call on a made-up pair,
+    then one call per link. The crawl was paused from 17:00 to 17:11 UTC. The logs, by sha256:
+    - qwen3 `b96a259574ace56d97ab9657670025cb95a40f0c1e24cf6250ece6ba6c4045aa`;
+    - gemma `621ae7800a829e14f84c08789daa17c964c5793e156c68a50bfac85ad4c8b558`;
+    - gpt-oss `76e9fee9c10b4d80557aa79dcdef42e683efe559cd1a0f29d42453ea3524b1fd`;
+    - phi4 `828ce374476a500a9502ed4319694fee55db588fd51a4ca9a0e49f9d8506fe51`.
+
+    The plan lists the 100 links by title and key: the ten in "The trial set", the 90 in its Result.
+  - *The line,* set before the run:
+    - agreement on at least 80 percent of the links;
+    - at least 70 percent within each class;
+    - *none* for the two links that confuse sources (1 and 3);
+    - usable answers for at least 90 percent.
+
+    An answer that cannot be parsed counts as a disagreement.
+  - *The result. No model passes.*
+
+    | Model | Agree | Supplies something (of 9) | Supplies nothing (of 91) | Links 1 and 3 | Usable | Median s | Longest s |
+    |---|---|---|---|---|---|---|---|
+    | qwen3:14b | 89 | 4 (44 %) | 85 (93 %) | none, none | 100 | 1.46 | 1.80 |
+    | gemma4:12b | 82 | 8 (89 %) | 74 (81 %) | none, *partly* | 100 | 0.69 | 1.15 |
+    | gpt-oss:20b | 72 | 5 (56 %) | 67 (74 %) | none, *supplies* | 100 | 1.60 | 3.08 |
+    | phi4:latest | 0 | 0 | 0 | unusable | 0 | 1.88 | 2.42 |
+
+    - qwen3 fails on the class that supplies something.
+    - gemma fails only on link 3: it took a list of references as partly supplying a source of current.
+    - gpt-oss fails on agreement, on the class that supplies something (5 of 9, under 70 percent) and on link 3.
+    - phi4 wrapped every answer in a code fence, which the prompt forbade and the parser refuses.
+    - *Outside the line, for information:* with the fence removed, phi4 agrees on 83, finds 6 of 9 and 77 of 91, and gives *none* for
+      links 1 and 3.
+    - The warm-ups took 5.8 to 23.0 s.
+  - *What the draw shows of the weave* (the agent's reading of the labels, not a measure the plan set). Of the 90 links drawn at random,
+    the reader found that 9 supply something, and 3 of them fully. Later it withdrew one of those (below).
+  - *Limits.*
+    - One reader, a small class of 9 links, and a single prompt fixed before the run.
+    - A schema, or another prompt, could change the usable share, the verdicts and the timings.
+    - After the run, reading the answers, the reader withdrew its *partly* for link 40 and called it *none*. That leaves 8 links that
+      supply something by its later reading. The line was scored on the labels fixed before the run.
+    - Rescored with link 40 as *none*, outside the line, no model's result against the line changes.
 - **[measured]** The weave of *alike* over the real library, on 2026-12-03 (Python 3.15.0, numpy 2.5.4, repository at `8d434b4`, a 16 GB
   machine; the library is the owner's and is not in this repository; no call to any model by the engine; plan
   `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment C).
