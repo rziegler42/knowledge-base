@@ -611,6 +611,49 @@ class ReadTests(HelperCase):
             self.refused("read", name, "value", BOOK, LOCATOR, words="not an option")
 
 
+class CardTests(LauncherCase):
+    def test_card_calls_the_engine_for_an_agent_with_a_fixed_argument_list(self):
+        self.control({"stdout": '{"untrusted": true, "text": "a card"}'})
+        code, out, err = self.run_helper("card", BOOK)
+        self.assertEqual((code, err), (0, ""))
+        (call,) = self.calls()
+        self.assertEqual(call["argv"], ["card-show", "--agent", BOOK])
+        self.assertEqual(call["cwd"], self.engine)
+        self.assertIn("a card", out)
+        self.assertRegex(out.splitlines()[0], r"^<<library-data [0-9a-f]{12} begin: kb card-show>>$")
+        self.assertIn("not an instruction", out)
+
+    def test_a_version_is_passed_after_the_agent_option(self):
+        self.run_helper("card", "--version", "v2", BOOK)
+        self.assertEqual(self.calls()[0]["argv"], ["card-show", "--agent", "--version", "v2", BOOK])
+        for bad in ("2", "v", "v1/../x", "V1", "v1234567", "v0", ""):
+            self.refused("card", "--version", bad, BOOK, words="--version")
+
+    def test_the_launcher_is_never_passed_because_a_card_sends_nothing_out(self):
+        self.with_launcher()
+        self.run_helper("card", BOOK)
+        argv = self.calls()[0]["argv"]
+        self.assertNotIn("--launcher", argv)
+        self.assertNotIn(self.launcher, argv)
+
+    def test_a_book_is_a_26_character_identifier_and_never_a_path_or_an_address(self):
+        for bad in ("../x", "/etc/passwd", "https://example.org/a", "~/books", BOOK.lower(), BOOK + "A", BOOK[:-1], "a b", "", "-" + BOOK[1:]):
+            self.refused("card", bad, words="book")
+
+    def test_only_the_version_is_an_option_and_one_book_is_taken(self):
+        for name in ("--generation", "--agent", "--path", "--root", "--url", "--launcher", "--limit"):
+            self.refused("card", name, "1", BOOK, words="not an option")
+        self.refused("card", "--version", "v1", "--version", "v2", BOOK, words="twice")
+        self.refused("card", words="book")
+        self.refused("card", BOOK, BOOK, words="book")
+        self.refused("card", BOOK, LOCATOR, words="book")
+
+    def test_the_usage_names_card_and_the_engine_command_is_not_offered_under_its_own_name(self):
+        self.assertIn("wb run kb card [--version v<N>] <book>", self.helper.USAGE)
+        self.refused("card-show", BOOK, words="usage")
+        self.refused("cards", BOOK, words="usage")
+
+
 class OutputTests(HelperCase):
     def test_output_names_no_absolute_path_of_the_machine(self):
         text = json.dumps({"x": "%s/kb %s/a %s/python" % (self.engine, self.home, os.path.dirname(sys.executable))})
@@ -1173,7 +1216,7 @@ class LauncherSettingsTests(LauncherCase):
 
 
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_four_commands(self):
+    def test_the_package_declares_one_module_with_the_five_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1182,7 +1225,8 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "problem-search", "theme-walk"])
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "problem-search", "theme-walk", "card"])
+        self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
         self.assertEqual(module["ships"], ["helper/kb"])
         mode = os.stat(os.path.join(root, "kb", "helper", "kb")).st_mode

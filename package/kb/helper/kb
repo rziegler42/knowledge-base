@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""The kb helper: keyword search of the owner's library, reading a passage back, posing a problem by meaning and walking from themes
-along the links of the weave, for an agent in a project.
+"""The kb helper: keyword search of the owner's library, reading a passage back, reading the card of a book, posing a problem by
+meaning and walking from themes along the links of the weave, for an agent in a project.
 
 It is one file that imports the standard library and the workbench kit (``wbkit``); the launcher runs a
 private copy of it through the kit runner with nothing beside it.
 
     kb search [--limit <1-20>] [--] <query>
     kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json>
+    kb card [--version v<N>] <book>
     kb problem-search [--limit <1-10>] [--] <sub-problem> ... (one to five)
     kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
                   [--] <question> ... (one to five)
 
-``search`` and ``read`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
+``search``, ``read`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
 allowed for these two commands alone: the sub-problems or the questions an agent wrote go, through the engine, to the embedding model that
 the owner's config names for ``card-embed`` (on the owner's server ``ned``, on the owner's network, over plain HTTP: in the clear) and to
 nothing else. A ref (``book/version/theme``, the identifier of a theme as a lead gave it) is only checked here and never sent anywhere
@@ -19,14 +20,17 @@ but to the engine. To reach the model the engine runs the workbench launcher, wh
 the owner-only settings (an absolute path, with no link in it, to an executable file outside the project); no caller's text names a
 program, a server or a path.
 
-The helper starts the engine of the knowledge base (``python -m kb search``, ``read``, ``problem-search`` or ``theme-walk``) on this machine, with no shell, a fixed
+The helper starts the engine of the knowledge base (``python -m kb search``, ``read``, ``card-show --agent``, ``problem-search`` or
+``theme-walk``) on this machine, with no shell, a fixed
 argument shape, a time limit, a cap on its output and an environment built here. It finds the engine and the interpreter only in the
 owner-only file ``~/.config/knowledge-base/helper.json`` (``{"engine": "<absolute folder>", "python": "<absolute file>"}``),
 never in the project, and refuses a file that others can read or write, a link, or a path that leads into the project. No argument
 is a path, an address or a token: a book is its 26-character identifier, a locator is a small JSON object that a search returned,
 a ref is three identifiers of fixed shape, and every option is one of those above. What the engine prints is data from outside: it is
 cleaned, cut to a bound, stripped of the paths of this machine that the helper knows, the locators of a reply written with an apostrophe, a double quote, a backslash and a percent sign as the codes %27, %22, %5C and %25 (so that a
-locator copied out of a reply holds none to end a single-quoted argument), and printed between two marker lines that carry a random token. The helper never runs it or believes it. It writes no file: none of the four engine commands does.
+locator copied out of a reply holds none to end a single-quoted argument), and printed between two marker lines that carry a random token. The helper never runs it or believes it. It writes no file: none of the five engine commands does. ``card`` asks for the card as the engine gives it to an agent
+(``--agent``): a book that is not active is refused, as ``read`` refuses it, and the address asked before a redirect is left out when a
+final one is recorded.
 """
 
 import json
@@ -71,7 +75,7 @@ VERSION = re.compile(r"^v[1-9][0-9]{0,5}$")
 NUMBER = re.compile(r"^[1-9][0-9]{0,4}$")
 REF = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}/v[1-9][0-9]{0,5}/[a-z0-9][a-z0-9_-]{0,31}")   # book / version / theme id, as the engine's ids are, matched whole
 USAGE = ("usage: wb run kb search [--limit <1-%d>] [--] <query> | wb run kb read [--version v<N>] [--chars <100-20000>] "
-         "<book> <locator-json> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
+         "<book> <locator-json> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
          "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d)"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_QUESTIONS))
@@ -550,6 +554,21 @@ def read(args, cwd):
     return query_engine("read", tail + [book, sent], cwd)
 
 
+def card(args, cwd):
+    """The card of one book, as the engine's ``card-show --agent`` gives it: a book that is not active is refused, and of its source no
+    address a citation would not show. It reads only and sends nothing out, so the launcher is never passed."""
+    values, rest = options("card", args, ("--version",))
+    if len(rest) != 1:
+        raise Refused("card takes one book; %s" % USAGE)
+    book = rest[0]
+    if not BOOK.fullmatch(book):
+        raise Refused("the book is its 26-character identifier from a search result or a lead, and never a path or an address")
+    if "--version" in values and not VERSION.fullmatch(values["--version"]):
+        raise Refused("--version is v and a number from 1 to 999999, as in v2")
+    tail = ["--agent"] + (["--version", values["--version"]] if "--version" in values else [])
+    return query_engine("card-show", tail + [book], cwd)
+
+
 CANNOT_CARRY = "the reply holds characters that the output stream cannot carry; set a UTF-8 locale (for example LANG=en_US.UTF-8) and run the call again"
 
 
@@ -566,7 +585,7 @@ def emit(out, err, text):
 def main(argv, stdin, out, err, cwd):
     """Run one command from `cwd`. Returns the exit code. A refusal means nothing was started."""
     try:
-        commands = {"search": search, "read": read, "problem-search": problem_search, "theme-walk": theme_walk}
+        commands = {"search": search, "read": read, "card": card, "problem-search": problem_search, "theme-walk": theme_walk}
         if not argv or argv[0] not in commands:
             raise Refused(USAGE)
         text = commands[argv[0]](argv[1:], cwd)

@@ -61,8 +61,8 @@ the date the document gives, and nothing in the repository holds the data behind
   aside by field, because no card says which field a book belongs to: the caller decides from what the owner asked for. For ideas from
   other fields the caller sets aside the books of the problem's own field, for a question in a field the library is mainly about it
   keeps them as the answer, and when it cannot tell it keeps both groups and says so (step 5 of the skill `pose-a-problem`).
-- **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `problem-search` and
-  `theme-walk` to an agent in a project you install it into, and four skills that tell the agent how to use them:
+- **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `card`,
+  `problem-search` and `theme-walk` to an agent in a project you install it into, and four skills that tell the agent how to use them:
   - `pose-a-problem`: put a problem in general terms, split it, set aside the books of its own field or keep them, as the owner asked
     (step 5 of the skill), give a reason from the matched text and read the book before relying on it;
   - `find-a-passage`: search by words, read the passage back and quote it with its citation;

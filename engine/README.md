@@ -705,7 +705,11 @@ python3 -m kb card-show BOOK_ID [--version v1] [--generation 1] [--agent]
   With `--agent`, the form the `kb` helper asks for, it keeps the rules of `read`: a book that is not active is refused ("the book is
   not active"), and the address asked is left out of the source whenever the version records a final address, as a citation would show
   that one (the address asked before a redirect can hold a token); a capture with no final address shows the address asked. For an
-  arXiv paper the card can still show its abstract address, which a citation gives as the arXiv identifier.
+  arXiv paper the card can still show its abstract address, which a citation gives as the arXiv identifier. **From a project, through
+  the `kb` helper** (`wb run kb card [--version v<N>] BOOK_ID`): the helper checks the book identifier and the version as it does for
+  `read`, starts `card-show --agent [--version V] BOOK_ID` and nothing else, never passes the launcher (a card sends nothing out), and
+  frames, cleans and cuts the reply as for its other arguments. The package must be installed again in the workbench before
+  `wb run kb card` exists.
 - **`cards` reports** one line of JSON for each book: carded, skipped or failed, the generation, whether the card is partial, the
   pieces and calls, the model of each kind of work, the reason, and `kept` (see below). It never prints card text. One book failing
   does not stop the others, and the exit code is 1 if any failed.
@@ -900,7 +904,7 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   sub-problems, each one line of at most 1000 characters). It starts the command above with a fixed argument shape and the helper's short
   environment, and prints the reply between its marker lines with the paths of this machine hidden, within its 60-second limit.
   **It is one of the two arguments of the helper that send anything out** (the other is `theme-walk`, below): the sub-problems go to the embedding model of the config and to
-  nothing else (`search` and `read` send nothing). The helper's `PATH` does not hold `wb`, so you add a third key to the owner-only
+  nothing else (`search`, `read` and `card` send nothing). The helper's `PATH` does not hold `wb`, so you add a third key to the owner-only
   `~/.config/knowledge-base/helper.json`: `"launcher": "<absolute path of wb>"`. It must be a plain absolute path (no link, no `..`) to an
   executable file outside the project, owned by you or root and not writable by its group or everyone (the folders above it are not
   examined, as for the engine and python keys); a settings file that holds a launcher which fails this stops every argument of the helper, and

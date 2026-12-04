@@ -229,6 +229,10 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   and returned as untrusted data.
 - **[proposed]** Everything an agent receives from the catalog is marked as data, and an instruction found in a card is ignored.
   The residual risk is text steering the card-writing model, which the checks reduce and do not remove.
+- An agent in a project reads the card of a book through the `kb` helper (`wb run kb card [--version v<N>] <book>`), which runs
+  `card-show --agent`: a book that is not active is refused, as `read` refuses it, and the address asked before a redirect is left out
+  when a final one is recorded. The helper's callers are the owner's own agents; the engine has no guests yet, so today an agent sees
+  the card of any active book, and the rule of a guest under "Privacy" applies to `card` when guests exist.
 
 ### Privacy
 

@@ -205,6 +205,18 @@ Outcome: no blocking finding in either round; 2 exchanges.
 - **Round 2, R2-1: a version record whose source is not an object would end in a traceback, not a refusal.** Applied: the rule checks
   that the source is an object.
 
+### Increment B, review round 1 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: no blocking finding; 1 exchange.
+- **F1: the new bullet of `card.md` was put between the bullet on what an agent receives and its sentence on the residual risk, so the
+  risk read as the helper's.** Applied: the bullet follows that sentence.
+- **F2: `engine/README.md` still said only `search` and `read` send nothing.** Applied: `card` is named there. The same sentence in
+  `docs/specs/knowledge-base.md`, outside the scope, is on the owner's list.
+- **F3: `CardTests` is a `LauncherCase`, where the step says `HelperCase`.** Recorded under the Result: it needs the launcher of the
+  settings for the test that the launcher is never passed, and `LauncherCase` is a `HelperCase`.
+- **F4: no earlier test lists the usage's arguments.** Recorded under the Result: the usage test of the step is the new one in
+  `CardTests`.
+
 ## Deferred work
 
 - `theme-search` through the helper, until an agent is seen to need it.
@@ -226,3 +238,19 @@ Outcome: no blocking finding in either round; 2 exchanges.
   `fb7f7d3`'s; `test_cardmake` 225 tests OK; `git diff --stat fb7f7d3 -- engine/kb` shows `engine/kb/__main__.py` alone (10 insertions,
   1 deletion); `git diff --check` clean.
 - **The crawl approval** is void from this change until the owner approves the crawl again in a Terminal.
+
+### Increment B (the helper's `card` argument; committed on 2026-12-03)
+
+- **Changed:** `package/kb/helper/kb` (the function `card`, its entry in `main`, the usage line and the docstring),
+  `package/kb/module.json` (the arguments and the description), `engine/tests/test_package.py` (the class `CardTests`, and
+  `DeclarationTests` for five arguments), `README.md`, `engine/README.md` (the `card-show` paragraph and the list of arguments that send
+  nothing) and `docs/specs/card.md`.
+- **Where the work differs from the step's words:** `CardTests` is a `LauncherCase`, a kind of `HelperCase` that can name a launcher in
+  the settings, so that the test that the launcher is never passed has one to leave out; no earlier test listed the usage's arguments,
+  so the usage test is the new one in `CardTests`.
+- **Tests first:** with `KB_WORKBENCH_CHECKOUT` set, 179 tests, 4 failures and 2 errors before the helper changed; OK after.
+- **Deliberate breaks: 4 of 4 caught:** the book check removed; the version check removed; `--agent` left out; the launcher passed.
+- **Verification, run again after the review's fixes:** `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench
+  engine/.venv/bin/python -B -m unittest engine.tests.test_package`, 179 tests OK; without the variable 179 tests OK (108 skipped);
+  `wb run code-work check` no problems; `git diff --check` clean; no `__pycache__` or `.pyc` under `package/`;
+  `git diff --stat e5de249 -- engine/kb` empty.
