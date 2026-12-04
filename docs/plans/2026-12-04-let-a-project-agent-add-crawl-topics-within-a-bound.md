@@ -174,6 +174,8 @@ in the second checkout.
 - The `crawl-topic` command reads its bound (limit, period, expiry) from the approved crawl plan, as the crawl does, in place of B's
   defaults. It compares a new topic against the approved seed topics, not the copy in the config folder, so the command and the crawl
   agree. With no approved plan, `add` and `renew` are refused. (Added on the owner's word after the review of B.)
+- Each line the query model gives, and each cached query, passes the same checks as an agent topic before it is sent; a line that
+  fails is dropped. (Added on the owner's word after the security review of C.)
 
 **Dependencies:** B.
 **Affected areas:**
@@ -183,6 +185,7 @@ in the second checkout.
 - `engine/kb/crawlrefill.py` (where the topics are read);
 - `engine/kb/discover.py` (`fill`, `_picks`, `check`);
 - `engine/kb/crawlapprove.py` (the summary);
+- `engine/kb/crawlqueries.py` (the reader of the model's lines);
 - their tests;
 - `docs/specs/population.md`;
 - `engine/README.md`.
@@ -200,12 +203,14 @@ Built in the second checkout.
    - a change to the seed file still changes the digest, while a change to the store does not;
    - the `crawl-topic` command takes its bound from the approved plan, and the crawl's re-check uses the same bound;
    - its seed is the approved seed;
-   - with no approved plan, it refuses `add` and `renew`.
-2. Change the share rule, the plan reader, the refill, the dry run of discovery and the `crawl-topic` command. The digest stays over
-   the plan, seed and allow files.
+   - with no approved plan, it refuses `add` and `renew`;
+   - a model line or a cached query holding an address, a path, an e-mail address or a key is dropped.
+2. Change the share rule, the plan reader, the refill, the dry run of discovery, the `crawl-topic` command and the reader of the
+   model's lines. The digest stays over the plan, seed and allow files.
 3. Rewrite the passage of `population.md` on the topics, and the README.
 **Verification:** `tests.test_crawltopics`, `tests.test_crawlplan`, `tests.test_crawlrefill`, `tests.test_discover`,
-`tests.test_crawlapprove` and the tests of B (`tests.test_agenttopics`), from `engine/`, in the second checkout. Then, as the owner
+`tests.test_crawlapprove`, `tests.test_crawlqueries` and the tests of B (`tests.test_agenttopics`), run as `engine.tests.*` from the
+root of the second checkout (these modules import `engine.tests`). Then, as the owner
 decided after B, a security review by the `security-reviewer` agent, on a copy, of the agent text that goes out: the command's checks
 and the crawl's re-check of the store.
 **Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#C`.
@@ -358,6 +363,50 @@ is planned. Before any wider run, the owner is told what could break outside the
     - the test guard moved to the end of the file;
     - a null kind is refused.
   - The patterns of rounds 1 and 2 were written before their tests, so those tests did not fail first.
+- **Increment C, by the `reviewer` agent** (model not reported): 2 rounds of 3, outcome "no blocking findings" in both.
+  - Round 1, applied:
+    - a removal now counts from the next UTC day, as the spec says;
+    - a refill test of the plan's bound;
+    - a topic row with no add is dropped with a note;
+    - the summary names the five keys;
+    - the replay of the limit no longer grows with the square of the store;
+    - the notes are written only when a refill asks the sources;
+    - the dry run's help text, and a dry run that shows no agent topic, with the reason, when the full plan cannot be read;
+    - a lower limit drops topics added within the old one: tested and documented.
+  - Round 1, rejected: noting expired and removed topics. The spec asks for notes only on entries that fail the checks or go over the
+    limit, and a note on each expired topic at every refill would be noise.
+  - Rounds 1 and 2, left open: the day's topics are fixed at the start of the UTC day, not at its first refill, so a topic that expires
+    during a day keeps its place until the day ends. The plan's own test (added today, not in today's list) needs this reading. The
+    spec's sentence is to be corrected in Increment D, which edits the spec; the owner's list holds it.
+  - Round 1, left to E: `crawl-topic list` shows the store as written, and can call `live` a topic the crawl leaves out. The README
+    says so; the owner's list holds it.
+  - Round 2, applied:
+    - the key pattern no longer refuses model and product names (`text-embedding-3-large`, `ASIA-PACIFIC`, `sk-learn`);
+    - IPv6 addresses that start with `::` are refused;
+    - the key folding sets aside Latin accents only, so kana that differ by voicing stay distinct;
+    - a row with only renewals is noted;
+    - the docstring of `remove`.
+  - Round 2, not changed:
+    - the owner and mode check on reading the store: the index root is on the owner's APFS drive, where a store made by the command
+      is the owner's at mode 600;
+    - the notes inside the refill's `try`: they pass through `log.safe`;
+    - `Ada::Containers` is refused as an IPv6 address: rare in a topic.
+  - The fixes of round 2 were not reviewed again.
+- **Increment C, by the `security-reviewer` agent**, on a copy (the tree's hash was the same before and after), with fakes for the
+  model and the sources and no request sent.
+  - High, fixed: a topic with no letter or digit made every refill fail while it lived, with a log line that named neither. It is
+    refused by `check_topic`, which the crawl also runs, and discovery skips such a query before asking. A broad catch of a source's
+    error was tried first and dropped, because an existing test holds that any other error of a source ends the refill.
+  - Medium, fixed: more forms are refused: keys and tokens, home-network host names, IPv6, a host after `_` or a letter outside ASCII,
+    and an ideographic full stop. On the owner's word (the plan was amended and approved again), each model line and each cached query
+    passes the same checks.
+  - Low, fixed: a store whose `id` columns are not keys is refused, a store others can write is not used, and near-spellings of a
+    removed topic are the same topic.
+  - Left as known limits:
+    - private words in plain prose cannot be caught by patterns; the skill of Increment E is the guard;
+    - a host in capitals (`ACME.COM`) passes, so that names like `ASP.NET` do;
+    - anything that can write the index root can undo a removal, and the engine's `remove` does not check who runs it. This is on the
+      owner's list for a decision.
 
 ## Deferred work
 
@@ -397,3 +446,26 @@ is planned. Before any wider run, the owner is told what could break outside the
     `0b44d9fa2085652af6ff07f0607a606748de8c70d3d867584af0c237b75bfb82`, and the state after B is git tree
     `9760a5215aa1abd07a8bb55f0f37767c549d2aba`.
   - Not run: nothing on `main`. The crawl is untouched.
+- **Increment C, 2026-12-04, done in the second checkout; not yet on `main`.**
+  - Changes, in the worktree `wt-agent-topics`, over B's tree:
+    - `engine/kb/crawlplan.py`: the `[agents]` keys and `agent_bound`;
+    - `engine/kb/discover.py`: `agent_topics_share`, the two parts of the picks, agent topics in `fill` and `check`, and queries with
+      no letter or digit skipped;
+    - `engine/kb/crawltopics.py`: `day_quota`;
+    - `engine/kb/agenttopics.py`: the crawl's strict reading (`for_day`), the command reading the approved plan (`command`), and the
+      checks and store rules of the security review;
+    - `engine/kb/crawlrefill.py`: the refill reads the store and notes what it leaves out;
+    - `engine/kb/crawlqueries.py`: model lines and cached queries pass the topic checks;
+    - `engine/kb/crawlapprove.py`: the line on agent topics in the summary;
+    - `engine/kb/__main__.py`: `crawl-topic` and `crawl-discover`;
+    - `docs/specs/population.md`, `engine/README.md`;
+    - tests in `test_crawltopics`, `test_agenttopics`, `test_crawlplan`, `test_discover`, `test_crawlrefill`, `test_crawlapprove` and
+      `test_crawlqueries`, including two existing tests that list every default key.
+  - Verification, from the root of the worktree: the seven modules of the current verification line, run as `engine.tests.*`:
+    571 tests OK, with two ResourceWarnings from existing `test_crawltopics` code. `git diff --check`: clean. The tests were written
+    first and failed, except the second form of the discovery test of letterless queries, which was not run before its fix.
+  - Not run: the other engine test modules (among them `test_crawlsteps`, `test_crawlrun`, `test_crawlchain` and `test_crawlstatus`),
+    which read the plan's defaults or the refill. Nothing on `main`; the crawl is untouched.
+  - The diff against B's tree is kept outside the repository, sha256
+    `f60a986189160da06ba4a3c560f79037d053ecd5db608e5f076d31c8279c4db1`, and the state after C is git tree
+    `06d607ad6908931e3e3d6b404fd2239c575c53c9`.
