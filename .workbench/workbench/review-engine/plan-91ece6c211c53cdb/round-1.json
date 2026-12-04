@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints — “The watchdog”; Goal item 3; Completion criterion 5",
+      "problem": "The plan requires an actual post-change peak of at most 8 GB, but measures only one-second `footprint` samples and sets its watchdog at 11 GB. A process can exceed 8 GB between samples—especially since the plan already notes multi-GB jumps between samples—without being detected or stopped, so the measurement cannot establish the stated completion criterion.",
+      "severity": "major",
+      "suggestion": "Specify a peak measurement with sufficient fidelity for the 8 GB claim (or a watchdog/measurement method that reliably enforces it), and record that metric by phase in the required evidence."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan aligns with the cited weave specification and its predecessor, but its measurement method cannot demonstrate its central 8 GB peak-memory target.",
+  "verdict": "changes_needed"
+}

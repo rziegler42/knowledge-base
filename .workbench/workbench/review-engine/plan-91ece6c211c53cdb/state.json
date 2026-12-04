@@ -1,0 +1,112 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-04T15:33:06Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The target is now judged by the whole-run peak footprint from time -l, and phases by ru_maxrss high-water marks at wrapper entry and exit; the sampling watchdog is only a guard."
+    },
+    {
+      "at": "2026-12-04T15:35:01Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The stand-in now draws from one generator with a fixed seed recorded in the script and the record, and prints a hash of its inputs that must match between the runs before and after."
+    }
+  ],
+  "format": 1,
+  "generation": 6,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-04-hold-the-candidates-of-fit-together-in-less-memory.md",
+  "rounds": [
+    {
+      "at": "2026-12-04T15:32:48Z",
+      "bridge": "ask-codex",
+      "document_sha256": "7ea04cd61b4d1288aa7c49b2af3e0ff28228b4871e202fa0f51e0d758c3ac60a",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "37c9f834c6b32616a0c044668bb5ccdd79077949315abf5d47c93c856c7faf8f",
+      "usage": {
+        "input_tokens": 251698,
+        "output_tokens": 2376,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T15:34:54Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c482df693557e83a6ad1fefd1cb0694254fc262307b60f0982c8fca23aa9fee6",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "462f88372c0e46aafc4cf70457e7741a32e81a249c7f08dc6e491295782fae5c",
+      "usage": {
+        "input_tokens": 402811,
+        "output_tokens": 3765,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T15:35:22Z",
+      "bridge": "ask-codex",
+      "document_sha256": "200c0492104d203b691bfd5408943084e1a7e7bb256f55ab0d4056bd70d02ddd",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "c2b8e335ffcc0cdc40125a83c50db8d645c6551c67698fb9af5e2ae7f1977624",
+      "usage": {
+        "input_tokens": 132326,
+        "output_tokens": 316,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "c4cad5ec135cfdf14eeb4a4f378f380941e5e1203d1e9bd60e5472a6999eceba",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

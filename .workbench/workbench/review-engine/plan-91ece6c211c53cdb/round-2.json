@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Assumptions and constraints — “The stand-in for the build”; Increment A step 1 and step 6",
+      "problem": "The stand-in uses random vectors, but the plan does not require a fixed PRNG seed or a persisted generated input for the before and after runs. Hashing the script does not make its random output identical. Candidate duplication and phase peaks can vary with those values, so the comparison cannot reliably attribute the measured reduction to the change.",
+      "severity": "major",
+      "suggestion": "Specify and record a fixed seed (or generate and hash one reusable stand-in input) and require both measurements to use it."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan aligns with the fit-together specification, but its before/after memory measurement is not reproducible as written.",
+  "verdict": "changes_needed"
+}
