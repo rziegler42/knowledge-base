@@ -632,6 +632,34 @@ tested. It does not cover how themes are made or how the agent searches, which h
     (a scratch script given the number of themes, the engine folder and an output file, sha256 `bd4298d4cc45af911b440b3c2367bd545326fa3ae7d242a347dab416c37a1b0f`),
     gave the same output of `select_fit_together` (links, edges, median, pairs, left-out themes, halves, given count and themes left
     under K) at K of 2 and of 40, byte for byte as JSON (sha256 `94d624e23f855aac166462aed1101875b498fce960b239e0cde5affe08b8eb2d`).
+- **[measured]** The weave of *fit together* by halves over the real library, on 2026-12-04 (plan
+  `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`, Increment C; Python 3.15.0, numpy 2.5.4, macOS 26.7.1, a
+  16 GB machine, the engine of `8e1d813`, the crawl stopped; the library is the owner's and is not in this repository; no call to any
+  model).
+  - *What was run.* `python -B -m kb theme-links build --kind fit-together` from the engine folder, under `/usr/bin/time -l` and a
+    watchdog (sha256 `10b9605d72c87efb5b12c330c47689181df9f22751f49aa95eb3557e81835d67`) that sampled the footprint every 5 seconds and
+    would have ended the build past 12,000,000,000 bytes or 30 minutes. The first run of the same build, at `7ed4b21`, was ended by it
+    (above, the memory of the build); this one ran after the candidates were held compactly.
+  - *Before* (`status`, generation 4, from the idle window's repair by halves): 22,932 themes in the file of vectors, 22,427 in the
+    weave, 0 waiting, 505 left out; 21,374 themes of both halves, 983 that only provide and 70 that only need.
+  - *The build.* It took 176.8 seconds with a peak footprint of **6.40 GB** (6,399,760,552 bytes; 2.94 GB resident), against the line of
+    12 GB, and wrote generation 5. 212,985 links, of which 263 given. 22,419 themes have a link and 8 none; the 983 themes with no
+    incoming link are the 983 that only provide, which have no needs. None was left under K without a provider. 477,865,106 ordered
+    pairs of a provider and a needer. Edges 0.2974, 0.3572 and 0.4249; the floor of strength 0.4850. The halves and the left out are
+    as before (505, all for want of a text).
+  - *After* (`status`): generation 5, nothing waiting, no repair due and no full build needed; no build folder is left.
+  - *The peak against the stand-in.* The stand-in of the selection peaked at 6.11 GB at this size; the build at 6.40 GB, so the build's
+    own reading and writing added about 0.3 GB here, not the 2.2 GB that the first run suggested. The links of real vectors are fewer
+    than those of random ones (212,985 against 257,328).
+  - *The reading of ten links* that touch a theme with one half, drawn with the seed 20261204: 5 of the 9,063 links that start at a
+    theme that only provides and 5 of the 780 that end at a theme that only needs, all earned, closeness 0.52 to 0.77. A scratch script
+    (sha256 `dbd34e888110bb6184c67f15e4ffa3080ab05aef7c5417ae487c9cef79fc6057`) drew them from the weave file, read only, and another
+    (sha256 `969af495c7e104bcfb614fa0d92a7591e064aaa7b8437c911c856f9f22ea43bd`) printed their provides and needs texts through
+    `theme-links show`. The reading is
+    **the agent's, not the owner's**: none of the ten reads as a fit. Most join a provides and a needs text that share a word ("a source",
+    "multiple tasks", "heat", "supplies") and not a need. Two of the five themes that only provide are bibliographies ("A list of sources
+    for further study") and one an author's biography; such themes provide nothing a need can use. The 983 themes that only provide
+    start 9,063 links between them; how many of those themes are lists of sources or biographies was not counted.
 - **[measured]** The weave of *alike* over the real library, on 2026-12-03 (Python 3.15.0, numpy 2.5.4, repository at `8d434b4`, a 16 GB
   machine; the library is the owner's and is not in this repository; no call to any model by the engine; plan
   `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment C).

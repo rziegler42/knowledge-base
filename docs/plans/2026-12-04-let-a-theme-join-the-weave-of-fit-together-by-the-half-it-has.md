@@ -1,6 +1,6 @@
 # Let a theme join the weave of fit together by the half it has
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-04
 Candidate: none (a correction that follows from a finding: 1,558 themes are left out of the weave of fit together, most for want of one of its two directional texts, though a link needs only one of them at each end)
 Specs: docs/specs/weave.md
@@ -329,3 +329,25 @@ Increment C (2026-12-04), stopped by its stop line:
 - **As the plan says, the increment stops here:** bounding the candidates of the build comes first (plan
   `2026-12-04-hold-the-candidates-of-fit-together-in-less-memory`). The crawl
   runs again; its idle window may repair the weave of fit together, which is due, by halves (Increment B).
+
+Increment C, run again (2026-12-04), after the plan `2026-12-04-hold-the-candidates-of-fit-together-in-less-memory`:
+
+- **Before** (`status`, read only): generation 4 (the idle window had repaired the weave by halves), 22,427 themes in the weave, 0
+  waiting, 505 left out; halves 21,374 both, 983 provider only, 70 needer only.
+- **The build**, on the owner's word, with the crawl paused for it (`crawl.stop`, removed after), under the same watchdog (SHA-256
+  `10b9605d72c87efb5b12c330c47689181df9f22751f49aa95eb3557e81835d67`) and `/usr/bin/time -l`, at `8e1d813`: 176.8 seconds, peak footprint
+  **6.40 GB**, below the stop line. Generation 5: 212,985 links, 263 given, no needer left under K without a provider.
+- **After** (`status`): generation 5, no repair due, no full build needed, nothing waiting; halves and left out as before. No build
+  folder is left.
+- **Step 3**, ten links that touch a theme with one half (5 from a provider-only theme, 5 to a needer-only theme, seed 20261204), read
+  by the agent: none reads as a fit; most share a word, not a need, and three of the five provider-only themes are bibliographies or
+  a biography. The owner has not read them.
+- **Step 4:** the measured entry in `docs/specs/weave.md`.
+- **Changed:** `docs/specs/weave.md` (the measured entry) and this Result.
+- **Verification:** `theme-links status --kind fit-together` as above (generation 5, halves 21,374, 983 and 70, 505 left out, nothing
+  due); `wb run code-work check`: 102 plans, no problems; `git diff --check`: clean.
+- **Not run:** the owner's own reading of the ten links; a count of the provider-only themes that are lists of sources or
+  biographies (deferred).
+- **Review:** the `reviewer` agent, 1 round, no blocking finding. Applied: the verification results written out; the Changed, Not run
+  and Review lines; the scripts of the reading cited by hash; an unsupported clause on fewer candidates dropped; the claim on the
+  themes that only provide narrowed to what was counted.

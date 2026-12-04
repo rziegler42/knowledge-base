@@ -1,6 +1,6 @@
 # Hold the candidates of fit together in less memory
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-04
 Candidate: none (a correction that follows from a finding: the full build of fit together passed its stop line of 12 GB on the owner's library, Increment C of plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`)
 Specs: docs/specs/weave.md
