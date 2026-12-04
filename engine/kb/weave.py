@@ -58,6 +58,7 @@ BANDS = 4
 SLOTS = 3
 TOP = 300
 BLOCK = 256
+CHUNK = 1 << 16          # the candidates of "fit together" turned into Python values at a time, not all at once (plan 2026-12-04-hold-the-candidates-of-fit-together-in-less-memory)
 SCALE = 10 ** 9          # a closeness is an integer in billionths
 _LOW_BITS = 15           # a value is shifted to 0 to 2e9, which is below 2**31: 16 top bits and 15 low bits
 _TOP_BINS = 1 << 16
@@ -233,7 +234,8 @@ def _prepare_fit(np, keys, books, summaries, provides, needs):
     """`_prepare` for "fit together", by halves (the plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`): a theme with a usable summary and a
     usable provides vector is a provider, one with a usable summary and a usable needs vector a needer, one with both is both; a theme with no usable summary, or with neither
     half, is left out. The half a theme does not have is a row of zeros, which no link reads: `can_p` and `can_n` (arrays of booleans, one for each kept theme) say which
-    themes may provide and which may need. Returns `(kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n)`."""
+    themes may provide and which may need. Returns `(kept, order, left_out, S, P, N, can_p, can_n)`, `S`, `P` and `N` the matrices of the kept themes' summary, provides
+    and needs rows (the vectors are held once: no list of rows is kept beside them)."""
     if not (len(keys) == len(books) == len(summaries) == len(provides) == len(needs)):
         raise KbError("the keys, the books and the vectors must be of the same number")
     try:
@@ -256,12 +258,18 @@ def _prepare_fit(np, keys, books, summaries, provides, needs):
     if len(lengths) > 1:
         raise KbError("the vectors are not all of one length")
     width = lengths.pop() if lengths else 0
-    zero = np.zeros(width, dtype=np.float64)
-    rows_p = [p if p is not None else zero for p, _ in halves]
-    rows_n = [n if n is not None else zero for _, n in halves]
+    S, P, N = (np.zeros((len(kept), width), dtype=np.float64) for _ in range(3))
+    for i in range(len(kept)):          # each row copied into its matrix and let go at once, so that the vectors are not held twice
+        S[i] = rows_s[i]
+        p, n = halves[i]
+        if p is not None:
+            P[i] = p
+        if n is not None:
+            N[i] = n
+        rows_s[i] = halves[i] = None
     can_p = np.array([r[0] for r in roles], dtype=bool)
     can_n = np.array([r[1] for r in roles], dtype=bool)
-    return kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n
+    return kept, order, left_out, S, P, N, can_p, can_n
 
 
 def _fit_pairs(np, book, can_p, can_n):
@@ -441,15 +449,18 @@ def _directional_candidates(np, S, P, N, book, edges, floor, top, block, provide
     `needers` its `top` closest providers in each band, of other books and above `floor` if it is not `None`, the closest first and a tie to the lower index. A pair put forward
     from both ends is one, in its own direction, with the value its provider worked out. Only a theme that may provide (`can_p`) is a provider and only one that may need
     (`can_n`) a needer, at either end: a theme of `providers` that may not provide, or of `needers` that may not need, puts nothing forward. Returns `(a, b, closeness,
-    wording, band)` as arrays, `a` the provider."""
+    wording, band)` as arrays, `a` the provider: the indexes, closeness and wording 32-bit, the band 8-bit."""
     n = len(book)
     can_p, can_n = _roles(np, n, can_p, can_n)
     providers = np.nonzero(can_p)[0].astype(np.int64) if providers is None else np.asarray(providers, dtype=np.int64)
     needers = np.nonzero(can_n)[0].astype(np.int64) if needers is None else np.asarray(needers, dtype=np.int64)
     providers = providers[can_p[providers]] if len(providers) else providers
     needers = needers[can_n[needers]] if len(needers) else needers
-    found = ([], [], [], [], [])
-    for side, sources in (("provider", providers), ("needer", needers)):
+    bound = (len(providers) + len(needers)) * BANDS * min(top, n)     # the most candidates there can be: each array is made once at that size and filled in place
+    found = (np.empty(bound, dtype=np.int32), np.empty(bound, dtype=np.int32), np.empty(bound, dtype=np.int32), np.empty(bound, dtype=np.int32),
+             np.empty(bound, dtype=np.int8))
+    filled = 0
+    for side, sources in (("provider", providers), ("needer", needers)):     # the provider's side first: a pair put forward from both ends keeps its value
         for start in range(0, len(sources), block):
             rows = sources[start:start + block]
             if side == "provider":
@@ -469,18 +480,30 @@ def _directional_candidates(np, S, P, N, book, edges, floor, top, block, provide
                     if not len(idx):
                         continue
                     idx = idx[np.lexsort((idx, -row_cf[idx]))[:top]]
-                    mine = np.full(len(idx), i, dtype=np.int64)
-                    found[0].append(mine if side == "provider" else idx)
-                    found[1].append(idx if side == "provider" else mine)
-                    found[2].append(row_cf[idx])
-                    found[3].append(cs[r][idx])
-                    found[4].append(np.full(len(idx), b, dtype=np.int64))
-    if not found[0]:
-        empty = np.zeros(0, dtype=np.int64)
-        return (empty,) * 5
-    a, b = np.concatenate(found[0]), np.concatenate(found[1])
-    _, first = np.unique(a * n + b, return_index=True)      # the provider's side comes first, so its value is the one kept
-    return a[first], b[first], np.concatenate(found[2])[first], np.concatenate(found[3])[first], np.concatenate(found[4])[first]
+                    end = filled + len(idx)
+                    found[0][filled:end] = i if side == "provider" else idx
+                    found[1][filled:end] = idx if side == "provider" else i
+                    found[2][filled:end] = row_cf[idx]
+                    found[3][filled:end] = cs[r][idx]
+                    found[4][filled:end] = b
+                    filled = end
+    a, b = found[0][:filled], found[1][:filled]
+    _, first = np.unique(_pair_key(np, a, b, n), return_index=True)      # the first of each pair, which is the provider's where both ends put it forward
+    out = tuple(v[:filled][first] for v in found)
+    del found, a, b, first
+    return out
+
+
+def _pair_key(np, a, b, n):
+    """One number for each ordered pair `(a[i], b[i])` of indexes below `n`, in 64 bits whatever the type of the indexes: 32 bits would wrap past 46,340 themes."""
+    return a.astype(np.int64) * np.int64(n) + b.astype(np.int64)
+
+
+def _in_order(order, arrays, chunk):
+    """The rows `order` of the arrays `arrays`, one tuple of Python values each, made `chunk` rows at a time rather than all at once."""
+    for start in range(0, len(order), chunk):
+        part = order[start:start + chunk]
+        yield from zip(*(v[part].tolist() for v in arrays))
 
 
 LEAST_IN = 2      # the floor on incoming links of "fit together": a theme with fewer incoming links is given some (the owner, 2026-12-02)
@@ -563,7 +586,7 @@ def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, c
     return given, starved
 
 
-def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN, given_cap=GIVEN_CAP):
+def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN, given_cap=GIVEN_CAP, chunk=CHUNK):
     """The links of the weave of "fit together", earned and given, for the themes `keys` (each with a key that can be put in an order, a book, and a summary, a provides and a
     needs vector, a missing one `None`). A theme is taken by halves (`_prepare_fit`): with a usable summary and provides vector it is a provider, with a usable summary and
     needs vector a needer, with both both; one with no usable summary or neither half is left out and named. A link runs **from** a provider A **to** a needer B of another
@@ -575,11 +598,13 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
     Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top", "least", "given_cap", "given", "no_provider", "halves"}`: `links` is a list of
     `(provider_key, needer_key, closeness, wording, band, given)`, `given` 1 for a link the floor gave and 0 for an earned one, strongest first and then by the keys; `pairs`
     is the number of ordered pairs of a provider and a needer of different books; `given` the number of given links and `no_provider` the number of needers left under
-    `least`; `halves` is `{key: (may provide, may need)}` for each theme in the weave."""
+    `least`; `halves` is `{key: (may provide, may need)}` for each theme in the weave. The candidates are taken `chunk` at a time (`_in_order`); the links do not depend
+    on it."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
+    chunk = _whole(chunk, "the size of a chunk")
     least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
     np = _np()
-    kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n = _prepare_fit(np, keys, books, summaries, provides, needs)
+    kept, order, left_out, S, P, N, can_p, can_n = _prepare_fit(np, keys, books, summaries, provides, needs)
     n = len(kept)
     K = [keys[i] for i in kept]
     result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top, "least": least, "given_cap": given_cap,
@@ -592,7 +617,6 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
         book = np.array([ids.setdefault(books[i], len(ids)) for i in kept], dtype=np.int64)
     except TypeError:
         raise KbError("the books of the themes must be values that can be compared for equality, such as text") from None
-    S, P, N = np.stack(rows_s), np.stack(rows_p), np.stack(rows_n)
     result["pairs"] = pairs = _fit_pairs(np, book, can_p, can_n)
     if pairs == 0:
         return result
@@ -605,7 +629,7 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
     ins = [[0] * BANDS for _ in range(n)]
     taken = set()
     earned = []
-    for x, y, closer, wording, where in zip(a[strongest].tolist(), b[strongest].tolist(), c[strongest].tolist(), s[strongest].tolist(), bd[strongest].tolist()):
+    for x, y, closer, wording, where in _in_order(strongest, (a, b, c, s, bd), chunk):
         bx, by = int(book[x]), int(book[y])
         if outs[x][where] >= slots or ins[y][where] >= slots or ("out", x, where, by) in taken or ("in", y, where, bx) in taken:
             continue
@@ -625,7 +649,7 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
 
 
 def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN,
-                     given_cap=GIVEN_CAP, both_sides=False):
+                     given_cap=GIVEN_CAP, both_sides=False, chunk=CHUNK):
     """The links of a weave of "fit together" repaired, from the links it had (rows of six, the given mark last) and with its edges and median kept. `keys` (with their books and
     vectors, as for `select_fit_together`) are the themes now; `removed` are keys whose links are dropped in both directions (changed themes, which are also in `added`, and gone
     ones); `added` are keys linked anew, as provider and as needer. The rule (the plan, Increment C):
@@ -644,13 +668,15 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
     candidate runs only from a provider to a needer, the floor gives links only to needers, and a kept link whose provider is no longer a provider or whose needer is no
     longer a needer is dropped like the link of a changed theme.
     Returns `{"links", "dropped", "added", "touched", "given", "no_provider", "pairs", "halves"}`; `touched` counts every theme at an end of a dropped link, `pairs` the
-    ordered pairs of a provider and a needer of different books and `halves` is `{key: (may provide, may need)}` as `select_fit_together` gives it."""
+    ordered pairs of a provider and a needer of different books and `halves` is `{key: (may provide, may need)}` as `select_fit_together` gives it. The candidates are
+    taken `chunk` at a time, as in `select_fit_together`."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
+    chunk = _whole(chunk, "the size of a chunk")
     least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
     np = _np()
     if edges is None or median is None:
         raise KbError("the weave has no edges or median to repair with: it needs a full build")
-    kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n = _prepare_fit(np, keys, books, summaries, provides, needs)
+    kept, order, left_out, S, P, N, can_p, can_n = _prepare_fit(np, keys, books, summaries, provides, needs)
     removed, added = set(removed), set(added)
     K = [keys[i] for i in kept]
     index = {k: i for i, k in enumerate(K)}
@@ -687,7 +713,6 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
     n = len(K)
     given_new, starved = [], (int(can_n.sum()) if least else 0)
     if n >= 2:
-        S, P, N = np.stack(rows_s), np.stack(rows_p), np.stack(rows_n)
 
         def weakest(there):
             lowest = min(c for c, _ in there.values())
@@ -697,7 +722,7 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
         if news:
             a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=news, needers=news, can_p=can_p, can_n=can_n)
             strongest = np.lexsort((b, a, -c))
-            for x, y, closer, wording, where in zip(*(v[strongest].tolist() for v in (a, b, c, s_, bd))):
+            for x, y, closer, wording, where in _in_order(strongest, (a, b, c, s_, bd), chunk):
                 if (x, y) in links:
                     continue
                 drops, refused = [], False
@@ -734,7 +759,7 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
             link that is now an earned candidate with a free earned slot at its provider becomes earned, as a full build would mark it."""
             a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=providers, needers=needers, can_p=can_p, can_n=can_n)
             strongest = np.lexsort((b, a, -c))
-            for x, y, closer, wording, where in zip(*(v[strongest].tolist() for v in (a, b, c, s_, bd))):
+            for x, y, closer, wording, where in _in_order(strongest, (a, b, c, s_, bd), chunk):
                 outs, ins = out_idx.get((x, where), {}), in_idx.get((y, where), {})
                 if (x, y) in links:
                     if links[(x, y)][3] and sum(1 for _, g in outs.values() if not g) < slots:

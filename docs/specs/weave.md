@@ -213,6 +213,11 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *Slots.* A theme keeps 3 outgoing and 3 incoming earned links in each band, one book per band at each end, so at most 24 earned
     links. The cut on the candidates is 300 per band, from both ends in a build; in a repair a theme puts forward its own from the
     side where it lost a link (below).
+  - *The memory of the candidates* (plan `2026-12-04-hold-the-candidates-of-fit-together-in-less-memory`). The candidates are held
+    compactly: their indexes, closeness and wording are 32-bit and their band 8-bit, in arrays made once for the whole gather. A pair
+    put forward from both ends is found by a 64-bit key and keeps the value its provider worked out. The greedy selection of a build
+    and the steps of a repair take the candidates 65,536 at a time (`CHUNK`), not all at once, and the vectors are held once during
+    the selection. None of this changes a link. The floor on incoming links holds its few candidates as before.
   - *The themes in the weave.* By halves (plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`, which
     replaced the rule that a theme needs all three vectors): a theme with a usable summary and a usable provides vector is a
     **provider**, one with a usable summary and a usable needs vector a **needer**, one with both is both. A theme with no usable
@@ -269,8 +274,10 @@ tested. It does not cover how themes are made or how the agent searches, which h
     lost it is a lost vector, each linked again by the halves it has now, and a kept link whose end is no longer of its side is
     dropped.
   - *The idle window.* It repairs the three weaves in turn, the third logged under `weave-fit-together` (`docs/specs/population.md`).
-  - *Limits.* A full build peaks at about 10.1 GB on a 16 GB machine at 17,292 themes, and grows with the themes. A due repair takes
-    about 80 seconds and 6 GB at that size (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the
+  - *Limits.* A full build peaked at about 10.1 GB on a 16 GB machine at 17,292 themes, and at 22,932 themes passed 12 GB, before its
+    candidates were held compactly. With them held compactly, a stand-in of the selection at 22,932 themes peaks at 6.11 GB, against
+    10.19 GB before; the build's own reading and writing adds at least about 2.2 GB (see "Evidence"). The peak still grows with the
+    themes. A due repair took about 80 seconds and 6 GB at 17,292 themes (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the
     reading of 2026-12-02 found many matches of words, not of needs.
 - **[proposed]** Built, the weave of *alike* (plan `2026-12-03-link-themes-of-similar-subject-as-a-reference`; the rules below are the
   agreed rules of every symmetric weave, applied to this kind, and the plan's choices approved with it):
@@ -594,6 +601,37 @@ tested. It does not cover how themes are made or how the agent searches, which h
     - The links just above the median are mostly noise.
     - Both readings agree on the strong links and on the matching of words. The other model is stricter: it also faults links at high
       closeness that supply a result or an analysis where an input is needed.
+- **[measured]** The memory of the build of *fit together*, before and after the candidates were held compactly, on 2026-12-04 (plan
+  `2026-12-04-hold-the-candidates-of-fit-together-in-less-memory`; Python 3.15.0, numpy 2.5.4, a 16 GB machine, the crawl stopped; no
+  call to any model; nothing of the owner's library read).
+  - *Why.* The full build over the owner's library (22,932 themes in 2,007 books, vectors of 2,560 dimensions) was ended by its
+    watchdog on 2026-12-04 at a footprint of at least 12.35 billion bytes, past its line of 12 GB (plan
+    `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`, its Result). Its samples peaked at about 9.6 GB while
+    the candidates were found, and then passed 12 GB while the greedy selection turned every candidate into Python values at once.
+  - *The stand-in.* A scratch script (sha256 `b6b82caf27ae4e7117fec988b5787a35b42ec0494126a326646fa50f8e8076d2`) makes made-up themes of
+    the owner's shape from one generator, seed 20261204: 22,932 themes, 2,007 books (median 5, largest 445), 2,560 dimensions, and 983
+    themes with no needs, 70 with no provides and 505 with neither. It holds them as the build holds them and calls
+    `select_fit_together`. Its inputs hash to `1c4ec2ee619484dea61e9f2cd6368f6c79aedf0dc307b8c52d3bae02927f00a9` in both runs. Each run was one call of
+    a watchdog script with the number of themes, 22,932, and the engine folder (sha256
+    `3bbfdf231c595aaf892b18b341e57286a9619c966abf3f53236870275d5785f0`) that ran the stand-in under `/usr/bin/time -l`, which gives the peak,
+    and sampled the footprint every second as a guard at 11 GB. The stand-in's wrappers of `exact_quantiles`, `_directional_candidates`
+    and `_give_incoming` wrote the time and the high-water mark of the resident set (`ru_maxrss`) at each entry and exit.
+  - *Before*, the engine of `5870db9`. Peak footprint **10.19 GB** (10,192,627,000 bytes), 171 seconds. The high-water mark of the
+    resident set was 2.81 GB after the band edges and the floor of strength, 3.18 GB after the candidates and 3.55 GB after the greedy
+    selection; the resident set is well below the footprint on this machine, where memory is compressed, so the phases are also read
+    from the footprint samples within each phase's times: at most 4.12 GB through the edges and the floor of strength, 9.47 GB while
+    the candidates were found (against about 9.6 GB sampled in the owner's build at that step, so the stand-in stands in), and 10.19 GB
+    in the greedy selection. The owner's build was ended at a footprint of at least 12.35 billion bytes, so the build's own reading
+    and writing adds at least about 2.2 GB to the selection.
+  - *After*, the engine with this plan's change (the commit of its Increment A). Peak footprint **6.11 GB** (6,108,878,344 bytes),
+    123 seconds. High-water marks of the resident set: 3.75 GB after the edges and the floor, unchanged after the candidates and the
+    greedy selection. Footprint samples: at most 3.20 GB through the edges and the floor, 5.99 GB while the candidates were found and
+    5.28 GB in the greedy selection. The links, 257,328 of them, hash the same as before
+    (`356bf1e1351aab7950da0f77b9d83575fe3f12f1e829b35809e4ae56fe97162e`), with the same edges, median and pairs.
+  - *The same links.* On 3,000 made-up themes, the code of `5870db9` and the changed code, each in its own process
+    (a scratch script given the number of themes, the engine folder and an output file, sha256 `bd4298d4cc45af911b440b3c2367bd545326fa3ae7d242a347dab416c37a1b0f`),
+    gave the same output of `select_fit_together` (links, edges, median, pairs, left-out themes, halves, given count and themes left
+    under K) at K of 2 and of 40, byte for byte as JSON (sha256 `94d624e23f855aac166462aed1101875b498fce960b239e0cde5affe08b8eb2d`).
 - **[measured]** The weave of *alike* over the real library, on 2026-12-03 (Python 3.15.0, numpy 2.5.4, repository at `8d434b4`, a 16 GB
   machine; the library is the owner's and is not in this repository; no call to any model by the engine; plan
   `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment C).

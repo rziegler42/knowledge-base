@@ -217,6 +217,21 @@ watchdog and stop line. That run is the check on the owner's library.
   with a fixed seed, recorded, and prints a hash of its inputs that must match between the runs before and after.
 - **Round 3** (gpt-6.1-sol, the profile's model for that round), no meaningful finding: converged.
 
+### Increment A, review by the `reviewer` agent (read only; 2026-12-04)
+
+- **Round 1, one blocking finding, applied:** the limits of fit together in the spec still gave the figure from before the change;
+  the bullet now gives the peaks before and after.
+- **Not blocking, applied:**
+  - the measured entry took 12.9 GB, a rounded reading, as the owner's peak; it now says at least 12.35 billion bytes, so the build
+    adds at least about 2.2 GB to the selection;
+  - the phases were given only from footprint samples; the entry now gives the high-water marks of the resident set by phase as the
+    plan asks, and the samples beside them, since the resident set is far below the footprint on this machine;
+  - the hashes and the commands are given in full.
+- **Not blocking, recorded (Result):** the arrays are made once per call, not once per block; the halved repair cases are pinned
+  against the repair at the default chunk, not against an outside reference.
+- **Round 2, no blocking finding.** Two not blocking, applied: the size of the due repair named in the limits (17,292 themes), and
+  the scratch scripts cited by their hashes, not by file name. 2 rounds of 3, 2 exchanges.
+
 ## Deferred work
 
 - The same compaction for the candidates of the other weaves, same problem first, if their builds near the line.
@@ -225,4 +240,31 @@ watchdog and stop line. That run is the check on the owner's library.
 
 ## Result
 
-Empty until work starts.
+### Increment A (2026-12-04)
+
+- **The change** (`engine/kb/weave.py`):
+  - `_directional_candidates` writes its candidates into five arrays made once for the call, at the most there can be: indexes,
+    closeness and wording 32-bit, the band 8-bit. The pairs put forward twice are found by `_pair_key`, 64 bits, and `np.unique` keeps
+    the first, which is the provider's. The plan says "once per block"; once per call holds less and was chosen over it.
+  - `_in_order` gives the candidates in order `CHUNK` (65,536) at a time; `select_fit_together` and `repair_fit_links` take a `chunk`
+    parameter and use it in the greedy step, the step of the new themes and `fill`.
+  - `_prepare_fit` returns the matrices, each row copied in and let go, so the vectors are not held twice.
+  - `_give_incoming` is unchanged, as the plan says.
+- **Tests** (`engine/tests/test_weave.py`, `FitCompactCandidatesTest`, five tests): a build in chunks of 1, 7 and the default against
+  `reference_fit` and `reference_given`, with and without one-half themes; a repair in chunks of 1 and 7 against the default, on the
+  reference cases and on one-half themes; the provider's value with a stub of `_closeness_between`; the type and value of the key past
+  46,340 themes; the compact types. On the code of `5870db9` they fail (97 errors, 1 failure: no `chunk`, no `_pair_key`, 64-bit
+  arrays); the provider's value passes there, as it should.
+- **Verification:** from the worktree's root, `engine.tests.test_weave`: 301 tests, OK. After the review, the four files copied to the
+  main tree: `engine/.venv/bin/python -B -m unittest engine.tests.test_weave`, 301 tests, OK; `wb run code-work check`, no problems;
+  `git diff --check`, clean.
+- **Deliberate breaks**, each caught: a chunk that drops its last candidate (6 tests fail), a chunk boundary that resets the slots
+  taken (the new build test), the needer's side first (the provider's-value test), the key in 32 bits (the key test).
+- **Completion criterion 3:** on 3,000 made-up themes the code of `5870db9` and the changed code, in separate processes, give the same
+  JSON at K of 2 and 40.
+- **The measurement** (the spec's measured entry): the stand-in at the owner's shape peaked at 10.19 GB before and **6.11 GB** after,
+  171 and 123 seconds, with the same inputs and the same 257,328 links. Before the change, the stand-in's candidate phase sampled
+  9.47 GB, which agrees with the owner's 9.6 GB.
+- **The crawl** was paused for each run, on the owner's word, and resumed after each.
+- **Not anchored:** the halved repair cases are compared with the repair at the default chunk; the old repair is pinned by the
+  reference test's golden hashes on full themes only.

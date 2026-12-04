@@ -4274,6 +4274,106 @@ class FitTogetherRepairReferenceTest(unittest.TestCase):
 
 
 @needs_numpy
+class FitCompactCandidatesTest(unittest.TestCase):
+    """The candidates of "fit together" held compactly and taken in chunks (plan 2026-12-04-hold-the-candidates-of-fit-together-in-less-memory): the links, counts and
+    every other output are those of the plain rule and the same whatever the size of a chunk; a pair put forward from both ends keeps the provider's value; the key of a
+    pair is 64 bits."""
+
+    CHUNKS = (1, 7, None)          # None: the default size
+
+    def chunked(self, fn, *args, chunk=None, **kw):
+        return fn(*args, **kw) if chunk is None else fn(*args, chunk=chunk, **kw)
+
+    def themes(self, seed, halved, n=24, books=6):
+        case = SelectFitTogetherTest()
+        return case.halved(seed, n=n, books=books) if halved else case.themes(seed, n=n, books=books)
+
+    def prepared(self, keys, books, S, P, N):
+        """The matrices, books and roles of the kept themes, as the build hands them to `_directional_candidates`."""
+        np_ = weave._np()
+        kept, _, _, Sm, Pm, Nm, can_p, can_n = weave._prepare_fit(np_, keys, books, S, P, N)
+        Sm, Pm, Nm = (np_.stack(m) if isinstance(m, list) else m for m in (Sm, Pm, Nm))
+        ids = {}
+        book = np_.array([ids.setdefault(books[i], len(ids)) for i in kept], dtype=np_.int64)
+        return np_, Sm, Pm, Nm, book, can_p, can_n
+
+    def test_a_build_gives_the_links_of_the_plain_rule_in_chunks_of_any_size(self):
+        for seed in range(4):
+            for halved in (False, True):
+                for least, cap in ((0, 3), (6, 3), (7, 1)):
+                    keys, books, S, P, N = self.themes(seed, halved)
+                    outs = []
+                    for chunk in self.CHUNKS:
+                        with self.subTest(seed=seed, halved=halved, least=least, chunk=chunk):
+                            got = self.chunked(weave.select_fit_together, keys, books, S, P, N, chunk=chunk, least=least, given_cap=cap)
+                            earned = [link[:5] for link in got["links"] if not link[5]]
+                            self.assertEqual(sorted(earned), sorted(reference_fit(keys, books, S, P, N)[2]))
+                            if least:
+                                given, starved = reference_given(keys, books, S, P, N, earned, got["edges"], least=least, cap=cap)
+                                self.assertEqual(sorted(link[:5] for link in got["links"] if link[5]), sorted(given))
+                                self.assertEqual((got["given"], got["no_provider"]), (len(given), starved))
+                            outs.append(got)
+                    with self.subTest(seed=seed, halved=halved, least=least):
+                        self.assertEqual(outs[0], outs[-1])
+                        self.assertEqual(outs[1], outs[-1])
+
+    def test_a_repair_gives_the_same_links_in_chunks_of_any_size(self):
+        for case, args, kw in repair_reference_cases(range(3)):
+            want = weave.repair_fit_links(*args, **kw)
+            for chunk in (1, 7):
+                with self.subTest(case=case, chunk=chunk):
+                    self.assertEqual(weave.repair_fit_links(*args, chunk=chunk, **kw), want)
+        for seed in range(3):
+            keys, books, S, P, N = self.themes(seed, True, n=36)
+            first = [i for i in range(len(keys)) if i % 5]
+            pick = lambda v, idx: [v[i] for i in idx]
+            got = weave.select_fit_together(pick(keys, first), pick(books, first), pick(S, first), pick(P, first), pick(N, first), least=6)
+            gone = {keys[first[0]], keys[first[3]]}
+            now = [i for i in range(len(keys)) if keys[i] not in gone]
+            added = {keys[i] for i in now if i not in first}
+            args = (pick(keys, now), pick(books, now), pick(S, now), pick(P, now), pick(N, now), got["links"], got["edges"], got["median"], gone, added)
+            want = weave.repair_fit_links(*args, least=6)
+            self.assertTrue(want["added"])
+            for chunk in (1, 7):
+                with self.subTest(seed=seed, halved=True, chunk=chunk):
+                    self.assertEqual(weave.repair_fit_links(*args, least=6, chunk=chunk), want)
+
+    def test_a_pair_put_forward_from_both_ends_keeps_the_value_its_provider_worked_out(self):
+        # the needer's end is made to see every pair one billionth closer: a pair taken from that end would carry the wrong value
+        keys, books, S, P, N = self.themes(2, False, n=12, books=4)
+        real = weave._closeness_between
+        seen = {}
+
+        def skewed(np_, A, B, rows):
+            out = real(np_, A, B, rows)
+            if seen.get("needs") is A:
+                out = out + 1
+            return out
+
+        np_, Sm, Pm, Nm, book, can_p, can_n = self.prepared(keys, books, S, P, N)
+        seen["needs"] = Nm
+        edges = [-SCALE, 0, SCALE]
+        with unittest.mock.patch.object(weave, "_closeness_between", skewed):
+            a, b, c, w, band = weave._directional_candidates(np_, Sm, Pm, Nm, book, edges, None, 300, 5, can_p=can_p, can_n=can_n)
+        self.assertGreater(len(a), 0)
+        for x, y, closer in zip(a.tolist(), b.tolist(), c.tolist()):
+            self.assertEqual(closer, int(np_.clip(np_.rint((Pm[x] @ Nm[y]) * SCALE), -SCALE, SCALE)), (x, y))
+
+    def test_the_key_of_a_pair_is_64_bits_and_does_not_wrap_past_46341_themes(self):
+        np_ = weave._np()
+        a, b = np_.array([50000, 3], dtype=np_.int32), np_.array([49999, 2], dtype=np_.int32)
+        key = weave._pair_key(np_, a, b, 50001)
+        self.assertEqual(key.dtype, np_.int64)
+        self.assertEqual(key.tolist(), [50000 * 50001 + 49999, 3 * 50001 + 2])
+
+    def test_the_candidates_are_held_in_compact_types(self):
+        keys, books, S, P, N = self.themes(1, True)
+        np_, Sm, Pm, Nm, book, can_p, can_n = self.prepared(keys, books, S, P, N)
+        a, b, c, w, band = weave._directional_candidates(np_, Sm, Pm, Nm, book, [-SCALE, 0, SCALE], None, 300, 5, can_p=can_p, can_n=can_n)
+        self.assertEqual([v.dtype for v in (a, b, c, w, band)], [np_.dtype(np_.int32)] * 4 + [np_.dtype(np_.int8)])
+
+
+@needs_numpy
 class FitTogetherRepairSidesTest(unittest.TestCase):
     """A theme that lost a link gathers again only on the side where it lost it: as provider if it lost an outgoing link, as needer if it lost an incoming one. The theme
     that took a new candidate in place of a displaced link lost nothing, and does not gather. The gathers of `fill` are told apart from the gather of the new themes (the
