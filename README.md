@@ -63,14 +63,19 @@ the date the document gives, and nothing in the repository holds the data behind
   other fields the caller sets aside the books of the problem's own field, for a question in a field the library is mainly about it
   keeps them as the answer, and when it cannot tell it keeps both groups and says so (step 5 of the skill `pose-a-problem`).
 - **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `card`,
-  `problem-search` and `theme-walk` to an agent in a project you install it into, and four skills that tell the agent how to use them:
+  `problem-search`, `theme-walk` and `crawl-topic` to an agent in a project you install it into, and four skills that tell the agent how to use them:
   - `pose-a-problem`: put a problem in general terms, split it, set aside the books of its own field or keep them, as the owner asked
     (step 5 of the skill), give a reason from the matched text, read the book's card first and then a passage before relying on it;
   - `find-a-passage`: search by words, read the passage back and quote it with its citation (and `card` for what a book is about);
   - `walk-from-themes`: walk from the themes that match a problem along one kind of link, chosen with
     `--kind same-mechanism|same-problem|fit-together|alike`, to leads from other fields (or, with `alike`, from your own), read a lead's
     card first, and read them as leads and not findings;
-  - `suggest-topics`: when a search found a gap, propose topics for your crawl, writing nothing itself.
+  - `suggest-topics`: when a search found a gap, add a topic for your crawl with `wb run kb crawl-topic add`, in general words that
+    name no project, person or anything private, within the bound your crawl plan sets (5 adds and renewals in any 7 days by default,
+    each lasting 30 days), after listing the topics agents already added and renewing one rather than adding it again. Through the
+    helper, `crawl-topic list` shows a topic's text and dates and never its project or reason (and a removed topic with no text), and
+    `remove` is refused: only you remove a topic, with `python3 -m kb crawl-topic remove`. `python3 -m kb crawl-status` shows every
+    topic, yours and the agents', with its project, reason and weights (`docs/specs/crawl-topics.md`).
 
   The package must be installed again in a project before its agents get a changed skill or helper. The package finds the engine only
   through `~/.config/knowledge-base/helper.json`, which you make. For `theme-walk` its `python` needs
@@ -80,7 +85,10 @@ the date the document gives, and nothing in the repository holds the data behind
   `-c 'import os, sys, numpy; print(os.path.realpath(sys.executable) == sys.executable, sys.prefix, numpy.__version__)'` prints `True`;
   check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
   make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
-  anything out: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
+  anything out at once: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else.
+  `crawl-topic add` and `renew` are the two that write: they store a topic in the crawl's store of agent topics, and from the next day
+  (UTC) the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
+  has on. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
   (`docs/specs/theme-walk.md`, "Reported, not measured").
 
 Built since: a trial on problems chosen ahead that compared a keyword search of the text and of the cards, search by meaning and the problem search (the plan
