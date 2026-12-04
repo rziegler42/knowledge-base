@@ -34,6 +34,7 @@ A status line that says who accepted a record names that person by their git ide
 | `2026-11-11-the-library-equips-a-research-agent-to-extrapolate` | Accepted |
 | `2026-11-13-the-engine-may-use-numpy` | Accepted |
 | `2026-11-14-the-shelf-schema-is-our-own-list-from-openalex-and-lcc` | Accepted |
+| `2026-12-04-agents-add-crawl-topics-within-a-bound` | Accepted |
 
 ## Contents
 

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound.md:145-154",
+      "problem": "The planned duplicate-topic test requires refusing a repeat of any agent topic, but the outcome requires that an expired topic can be added again and that doing so counts as an add. Since expired topics remain recorded, these requirements conflict and no test covers the required re-add behavior.",
+      "severity": "major",
+      "suggestion": "Limit duplicate refusal to seed topics and live agent topics (or explicitly define reactivation), and add a test that an expired recorded topic can be added again, consumes a limit slot, and receives a new live expiry."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan otherwise reflects the named roadmap candidate and specs, but its duplicate validation contradicts the required expired-topic re-addition behavior.",
+  "verdict": "changes_needed"
+}

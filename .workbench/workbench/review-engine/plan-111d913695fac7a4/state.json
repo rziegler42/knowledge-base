@@ -1,0 +1,134 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-04T18:32:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Defined a rolling UTC period counted from a history that removal keeps, made the check and write one locked operation, and added edge, concurrent last slot and removal tests"
+    },
+    {
+      "at": "2026-12-04T18:32:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "If the owner picks the target count fallback, increment D is rewritten and the plan is approved again before D starts"
+    },
+    {
+      "at": "2026-12-04T18:32:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "A renewal of a live topic sets its expiry to the renewal time plus the expiry days, an expired topic cannot be renewed, with tests across both expiries"
+    },
+    {
+      "at": "2026-12-04T18:34:03Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The repeat check now covers seed topics, live agent topics and topics the owner removed, and a test shows an expired topic can be added again with a slot and a new expiry"
+    }
+  ],
+  "format": 1,
+  "generation": 8,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound.md",
+  "rounds": [
+    {
+      "at": "2026-12-04T18:32:24Z",
+      "bridge": "ask-codex",
+      "document_sha256": "13f40af43fa417f1c7a81eca63cc5cb774855e0df188d64efe419b2a0ccce997",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "5e14bb71a1a2729849e94d8b774aeef6d3d6c0c33a872c7db72a957c1dd0b512",
+      "usage": {
+        "input_tokens": 282862,
+        "output_tokens": 4591,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T18:33:56Z",
+      "bridge": "ask-codex",
+      "document_sha256": "51d6a5c42ddee9ea5049400987982397075f76f1d330e632b48d67076ad93770",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "1c7251a6730899d553249a8cab8a526d314e3ddce279e088d97fa3381bb821ae",
+      "usage": {
+        "input_tokens": 248954,
+        "output_tokens": 2349,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T18:34:25Z",
+      "bridge": "ask-codex",
+      "document_sha256": "6140296fdda9664d23c63e229c6c736753c001a0caea292c0687f191d8e537aa",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "cfa05cdca2bb35fdbbc6d8e9c8773a73b67aa533743fb028732cc55318054887",
+      "usage": {
+        "input_tokens": 136966,
+        "output_tokens": 317,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "6083dc6d2c184881b8c33edd5e97b96005c2498149cf109e8da72aa8003fcb10",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

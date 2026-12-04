@@ -1,0 +1,319 @@
+# Let a project agent add crawl topics within a bound, with weights that fall as a field fills
+
+Status: Proposed
+Created: 2026-12-04
+Candidate: library-growth#agent-topics
+Specs: docs/specs/crawl-topics.md, docs/specs/population.md
+
+## Goal
+
+Build `docs/specs/crawl-topics.md`, as decided in `docs/decisions/2026-12-04-agents-add-crawl-topics-within-a-bound.md`. When the plan
+is done:
+- an agent in a project session adds a crawl topic through the package's helper, with no approval by the owner for that topic;
+- the topic is in the list the crawl's quota draws from the next day, and is picked on the days the quota gives it;
+- the adds are bounded by one global limit per period, set in the crawl plan;
+- agent topics take a fixed share of the topic queries and expire unless renewed;
+- every topic's weight falls as its field fills, down to a floor;
+- the owner sees every topic in `crawl-status` and removes an agent topic by running the engine directly. Agents cannot remove one.
+
+## Scope
+
+- **Measurement first:** novelty by topic, over the books already kept, to set the window, the threshold and the shape of the decay.
+- **The store of agent topics** in the index root, outside the approval's digest, with the engine commands `crawl-topic add`,
+  `renew`, `remove` and `list`, their checks and the global limit.
+- **Changes to the crawl plan and its approval:**
+  - new keys for the bound;
+  - the summary's plain words saying that agents may add topics within them;
+  - the change from a weight per topic to a fixed share per part (seed and agent);
+  - expiry;
+  - the strict reading of the store by the crawl;
+  - the day's topics fixed at its first refill.
+- **The decay:** computed once a day, recorded, applied with a floor, in whole numbers.
+- **Shown to the owner:** `crawl-status` lists every topic, and `crawl-discover --check` (the dry run of `discover.check`) shows the agent topics it would use.
+- **The package:** the helper passes `add`, `renew` and `list` and refuses `remove`. The module declares them, and the skill
+  `suggest-topics` is rewritten so an agent adds a topic instead of proposing a line for the owner.
+- **The specs:** `population.md` changes where it says the topics are only the owner's.
+
+## Non-goals
+
+- Retiring a topic, or setting a weight, by an agent (the decision, item 3).
+- New kinds of source (`library-growth#more-source-kinds`).
+- Shelves and scouts (`shelf.md`).
+- Changing the owner's 118 seed topics or their file format.
+
+## Assumptions and constraints
+
+- **The crawl runs unattended from `main`.** The approval's fingerprint hashes every file of `engine/kb` on disk, so any edit there
+  stops every run until the owner approves again. Increments B to E change `engine/kb` and are built in a second checkout
+  (`git worktree add`, from `main` at the commit of increment A, so that it holds A's measured entry):
+  - Each increment is built, verified and reviewed there.
+  - Its diff against the state before it is saved in a lasting folder outside the repository (`~/.local/share/knowledge-base/plans/`,
+    not the session scratchpad, which a reboot can clear) and recorded in the plan by its sha256 only. The commit helper works in
+    the project's main checkout, so the commits are made there at the copy.
+  - At the copy, after E is reviewed:
+    1. the owner is told that the copy voids the approval;
+    2. the crawl is stopped with the stop file;
+    3. `main` is checked for changes to the same files since the worktree was made, and any conflict stops the copy;
+    4. the four diffs are applied to `main` in order, each committed through the helper as its own increment, and the tests of B
+       to E are run once on `main`;
+    5. the new approval summary is printed for the owner, who approves at a terminal, and the stop file is removed on the owner's
+       word.
+- **Measurement sends nothing out.** Increment A reads the library's events and vectors; it calls no model and no service.
+- **Every number** in `crawl-topics.md` marked as a guess stays a guess until the owner sets it in the crawl plan: the limit of 5 in 7
+  days, the share of 0.2, the expiry of 30 days, the floor of a quarter and the agent topics' starting weight. Increment A gives
+  evidence for the decay's numbers only.
+- **The approval keeps refusing a changed seed file**, as `population.md` says.
+- **The new keys of the plan** take names that do not clash with the existing keys of `kb/crawlplan.py` (`PLAN` is one flat
+  dictionary, and `window` is already the breaker's). C adds the bound's keys, for example `agent_topics_per_period`,
+  `agent_topics_period_days`, `agent_topics_share`, `agent_topics_expiry_days` and `agent_topics_weight`. D adds the decay's keys,
+  for example `decay_window`, `decay_threshold` and `decay_floor`. All of them are plan keys, so the owner changes them by editing
+  the plan and approving it, not by a change of engine code.
+- **A day** for the topics (tomorrow's list, the period of the limit, expiry) is the day discovery already uses: the UTC date
+  (`discover.date_of`). Tests near midnight use that date.
+- **`list` through the helper shows each topic's text and dates only**, not the project or the reason of another project's entry.
+  The owner's `crawl-status` and the engine's own `list` show everything.
+
+## Completion criteria
+
+1. The acceptance criteria 1 to 8 of `docs/specs/crawl-topics.md` hold, each shown by a test named in the increment that builds it:
+   - 1 and 4 (the crawl's part) in C and E;
+   - 2 and 4 (the command's part) in B;
+   - 3 and 5 in C;
+   - 6 in D;
+   - 7 in B and E;
+   - 8 in C.
+2. `crawl-approve` without a digest prints the bound's keys and the plain words about agent topics.
+3. `population.md` and `crawl-topics.md` agree with the code. The measured numbers of increment A are recorded in `crawl-topics.md`
+   with a provenance line.
+4. The skill `suggest-topics` tells an agent to add a topic through the helper, within the bound, in general words.
+
+## Increments
+
+### Increment A — Measure novelty by topic on the books already kept
+
+**Outcome:** `crawl-topics.md` records how novelty behaves on the library's kept books. It covers, by topic:
+- the kept books;
+- the share close to an earlier book at a few thresholds;
+- the trend over time;
+- vector coverage, and the kept books with no topic (found by following citations);
+- the time and memory the measure takes.
+
+The owner then sets the window, the threshold and the factor of the decay. If the owner chooses the spec's fallback of a target
+count instead, increment D as written does not build it: D is rewritten for the target count, and the plan is approved again before
+D starts.
+
+**Dependencies:** none.
+**Affected areas:** `docs/specs/crawl-topics.md` (a measured entry); a script in the session scratchpad, cited by hash. No engine
+file changes.
+**Steps:**
+1. For each kept book, read:
+   - the topic of its `crawl_found` event, or none;
+   - its filing date;
+   - its vectors for the three neutral fields.
+2. Choose the closeness of two books: the closest of their three fields, and, for comparison, the problem field alone. Report how many
+   kept books lack vectors.
+3. For each topic, take its books in filing order. For each book, compute its highest closeness to any book filed before it, books
+   with no topic included.
+4. Report:
+   - by topic, the share of books over each of three thresholds, in windows of 10 and 25 books;
+   - the topics with the most books;
+   - the run's time and peak memory.
+5. Record the result, its provenance and its limits in `crawl-topics.md`. Stop for the owner to choose the decay's numbers.
+**Verification:** the script reruns to the same output on the same inputs; a spot check of five pairs over the highest threshold,
+read by title; `wb run code-work check`; `git diff --check`.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#A`.
+
+### Increment B — The store of agent topics and the engine commands that add, renew, remove and list them
+
+**Outcome:** `python3 -m kb crawl-topic add --topic TEXT --reason TEXT --project NAME`, `renew`, `remove` and `list` work on a store in
+the index root, with:
+- the checks of the topic, the reason and the project;
+- the global limit read from the crawl plan, over a rolling period: the adds and renewals whose UTC timestamps fall in the last
+  `agent_topics_period_days` days before now, counted from a history that removal does not erase, so a removal frees no slot;
+- renewal of a live topic at most once a period, which sets its expiry to the time of the renewal plus `agent_topics_expiry_days`;
+  an expired topic cannot be renewed, and adding it again counts as an add;
+- the record of project, reason, the time added, each renewal and the expiry.
+
+The check of the limit and the write are one operation under one lock, so two adds at once cannot both take the last slot.
+
+The crawl does not read the store yet.
+
+**Dependencies:** A (only for order: B does not use its numbers).
+**Affected areas:** a new module under `engine/kb`; the command line in `engine/kb/__main__.py`; new tests; `engine/README.md`. Built
+in the second checkout.
+**Steps:**
+1. Write the tests first:
+   - each refusal of the topic: too long, an address, a path, an e-mail, a line break, a repeat of a seed topic, a live agent
+     topic or an agent topic the owner removed, compared without case or spacing;
+   - an expired topic can be added again: the add takes a slot of the limit and gives it a new expiry;
+   - each refusal of the reason and the project: too long, a line break, a control character;
+   - the limit: an add over it is refused with the next allowed time, and nothing is stored;
+   - the rolling period at its edge: an add counted at exactly the period's length before now, and just inside it;
+   - two processes adding at once when one slot is left: one succeeds and one is refused;
+   - a renew counts against the limit, and a second renew of the same topic in one period is refused;
+   - a renewed topic is live after its first expiry and not after its new one; an expired topic cannot be renewed;
+   - `remove` takes a topic out of the list of live topics, keeps its record, and frees no slot of the limit;
+   - `list` prints the store's text as literal text;
+   - a store written by two processes at once stays whole.
+2. Build the store and the commands. Writes go under a lock, and the file is written so that a crash leaves it whole.
+3. Document the commands in the README, with `remove` as the owner's.
+**Verification:** the new tests and `tests.test_crawltopics`, from `engine/`, in the second checkout.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#B`.
+
+### Increment C — The bound in the crawl plan, the fixed share, expiry, and the crawl reading agent topics
+
+**Outcome:**
+- The crawl plan takes the bound's keys, each with a default and a refusal of a bad value.
+- `crawl-approve` prints them with the plain words about agent topics.
+- The refill reads the seed file and the store, and takes the unexpired agent topics as of the day's first refill.
+  - It reads the store strictly and applies the text checks again.
+  - It drops, with a log note, any entry that fails them, goes over the limit, or was written after the day's first refill.
+- Each part (seed and agent) gets its share of the day's topic queries, split within the part by weight.
+- A queue row found from an agent topic carries it, as a seed topic's does.
+- The dry run of discovery (`discover.check`, under `crawl-discover`) finds the store from the index root and shows the agent topics it would use.
+
+**Dependencies:** B.
+**Affected areas:**
+- `engine/kb/crawlplan.py` (`PLAN`, `parse_plan`);
+- `engine/kb/crawltopics.py` (`shares`, `quota`);
+- `engine/kb/crawlrefill.py` (where the topics are read);
+- `engine/kb/discover.py` (`fill`, `_picks`, `check`);
+- `engine/kb/crawlapprove.py` (the summary);
+- their tests;
+- `docs/specs/population.md`;
+- `engine/README.md`.
+
+Built in the second checkout.
+**Steps:**
+1. Write the tests first:
+   - with agent topics present, their combined share of the picks over many days equals the plan's share within rounding, for 1, 5
+     and 50 agent topics;
+   - with none, the seed gets every pick, and the quota is the same as before for the same seed;
+   - a topic added today is in tomorrow's list and not today's, and a second refill on one day makes the same picks as the first;
+   - an expired topic, a removed one, an entry that fails the checks and an entry over the limit get no picks, and are noted;
+   - a bad value of each key is refused, and no new key clashes with an old one;
+   - the summary names the keys;
+   - a change to the seed file still changes the digest, while a change to the store does not.
+2. Change the share rule, the plan reader, the refill and the dry run of discovery. The digest stays over the plan, seed and allow files.
+3. Rewrite the passage of `population.md` on the topics, and the README.
+**Verification:** `tests.test_crawltopics`, `tests.test_crawlplan`, `tests.test_crawlrefill`, `tests.test_discover`,
+`tests.test_crawlapprove` and the tests of B, from `engine/`, in the second checkout.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#C`.
+
+### Increment D — The decay of weights with a floor
+
+**Outcome:** once a day, at the day's first refill, each topic's weight is computed from its novelty, as the owner set it after
+increment A.
+- The weights are scaled to whole numbers and never go under the floor.
+- Each is recorded with its novelty and book count.
+- The day's quota, and the weight a queue row carries, use the recorded weights.
+
+**Dependencies:** A (the owner's numbers), C.
+**Affected areas:** a module under `engine/kb` for the measure and the record; `engine/kb/crawlrefill.py`; `engine/kb/discover.py`;
+`engine/kb/crawlqueue.py` (if the scaled weight needs its range); tests; `docs/specs/crawl-topics.md` (the numbers, from the owner);
+`engine/README.md`. Built in the second checkout.
+**Steps:**
+1. Write the tests first:
+   - falling novelty lowers the next day's weight;
+   - no weight goes under the floor, and every weight is a whole number of at least 1 within the queue's range;
+   - a topic with fewer books in its window than the window size keeps its full weight;
+   - a kept book with no vector yet is left out of the window;
+   - the weights of a day do not change within it;
+   - a lost or unreadable record falls back to the starting weights and says so.
+2. Build the measure, the record and its use, with the costs of increment A as the bound on its time.
+3. Write the owner's numbers into the spec.
+**Verification:** the new tests, `tests.test_discover`, `tests.test_crawlrefill` and `tests.test_crawlqueue`, from `engine/`, in the
+second checkout.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#D`.
+
+### Increment E — `crawl-status` lists every topic; the helper, the module and the skill let an agent add one
+
+**Outcome:**
+- `crawl-status` lists every topic as one list, marked `seed` or `agent`, as literal text, with:
+  - its starting and current weight, novelty and books kept;
+  - for an agent topic, its project, reason, dates and expiry;
+  - how much of the limit is used.
+- The helper `package/kb/helper/kb` passes `crawl-topic add`, `renew` and `list` to the engine and refuses `remove`. Its docstring says
+  that `add` and `renew` write, and that their text is sent out.
+- The module declares them.
+- The skill `suggest-topics` tells an agent to add a topic through the helper, within the bound, in general words that name no
+  project, person or anything private, and to renew rather than add again.
+
+**Dependencies:** B, C, D.
+**Affected areas:** `engine/kb/crawlstatus.py`; its tests; `package/kb/helper/kb`; `package/kb/module.json`;
+`package/kb/harness/neutral/skills/suggest-topics/SKILL.md`; `tests.test_package`; `engine/README.md`. Built in the second checkout.
+**Steps:**
+1. Write the tests first:
+   - the status of a library with seed and agent topics, an expired one, a removed one and a used limit, with control characters
+     in a reason;
+   - through the helper, `add` stores a topic that the next day's list holds, `list` prints its text and dates and no project or reason, and `remove` is refused;
+   - the package tests for the module's commands and the skill's text.
+2. Build the status part, the helper's commands and the package changes.
+3. Do the copy to `main` as "Assumptions and constraints" says.
+**Verification:** `tests.test_crawlstatus` and `tests.test_package`, from `engine/`, in the second checkout. After the copy, on `main`,
+the tests of B to E once, since the copy is new input there.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#E`.
+
+## Verification for the plan as a whole
+
+Each increment's recorded verification stands, except that the tests of B to E are run once on `main` after the copy. Nothing wider
+is planned. Before any wider run, the owner is told what could break outside these modules.
+
+## Risks and sensitive actions
+
+- **The crawl approval is voided** when the engine files reach `main`. The crawl is stopped before the copy, and does not run until
+  the owner approves at a terminal with the new keys. The owner is told before the copy.
+- **A copy could overwrite other work** on `main`'s engine files made while B to E were built. The copy checks first and stops on any
+  conflict.
+- **Untrusted input to an outside service.** Agent text becomes query text for the model on `ned` and search words for OpenAlex,
+  arXiv, Wikipedia and LangSearch. Reason and project text reach the owner's terminal.
+  - The command's checks, the crawl's re-check of the store, literal printing and the words of the skill bound it.
+  - The store is outside the digest, so anything that can write the index root can write it. The crawl's re-check and the limit
+    applied at reading are the defence.
+  - This is a surface for a security review, which the owner is asked about once, when B is reviewed.
+- **The day sequence of the crawl changes by design.** The first agent topic shrinks the seed's picks, and the decay changes seed
+  weights daily. C's test keeps the sequence the same only when there are no agent topics and no decay. The rest is intended.
+- **The package** (`package/kb`): the owner approves and re-renders it in the project that installs it, after E.
+
+## Review record
+
+- **The plan, before approval, by the `reviewer` agent** (model not reported): 2 rounds of 3.
+  - Round 1: blocking findings, all applied:
+    - the helper that agents call was missing;
+    - `remove` would have been open to agents;
+    - "the next day's queries include it" had no test and does not hold, since refills skip days and make few picks.
+  - Round 1, not blocking, all applied:
+    - weights are whole numbers, so the decay scales them;
+    - the day's topics are fixed at its first refill;
+    - the plan reader, the refill and their tests are named;
+    - the steps of the worktree copy, with the crawl stopped;
+    - vectors are per field and lag behind new cards;
+    - the crawl re-checks the store when it reads it;
+    - renewal at most once a period, and a fixed starting weight;
+    - the day sequence changes by design.
+  - Round 2: no blocking findings. Applied:
+    - the worktree is made after A's commit;
+    - the dry run is `crawl-discover --check`;
+    - the diffs are kept in a lasting folder, not the scratchpad;
+    - the spec's closeness follows the fields, and its list of keys matches the plan's;
+    - through the helper, `list` shows text and dates only;
+    - a day is the UTC date.
+  - Round 2, not acted on: splitting increment C. It stays one outcome, the crawl reading agent topics under the bound.
+- **The plan, by Codex** through the review engine: 3 rounds of 3, converged at round 3 with no meaningful findings.
+  - Round 1, all applied:
+    - the rolling period and the locked check-and-write of the limit;
+    - the fallback of a target count sends D back for a new approval;
+    - the effect of a renewal on expiry.
+  - Round 2, applied: an expired topic can be added again, while a removed one cannot.
+- **Left for the owner:**
+  - the security review of the agent text that goes out, asked about once, when B is reviewed;
+  - the decay's numbers, after A;
+  - the crawl approval and the package re-render, after E.
+
+## Deferred work
+
+- The more-source-kinds candidate of the same roadmap.
+
+## Result
+
+Empty until work starts.

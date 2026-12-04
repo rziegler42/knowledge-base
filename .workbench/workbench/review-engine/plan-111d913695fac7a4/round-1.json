@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "docs/plans/2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound.md:126-148, 158-186",
+      "problem": "The plan never defines the period as the spec's rolling “any 7 days” window, nor requires the limit check and write to be one atomic operation. Its only concurrency test checks that the file remains whole, not that simultaneous adds cannot both pass the final slot; it also does not establish that removal cannot release an add slot. An implementation could therefore exceed the global bound or use a fixed-period boundary contrary to the spec.",
+      "severity": "major",
+      "suggestion": "Specify the exact UTC rolling-window and cutoff semantics, count adds and renewals from retained history even after removal, perform validation/counting/mutation under one lock, and add boundary, concurrent-final-slot, removal, and crawl revalidation tests."
+    },
+    {
+      "id": "R1-F2",
+      "location": "docs/plans/2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound.md:101, 193-214",
+      "problem": "Increment A expressly allows the owner to choose the spec's target-count fallback, but Increment D only implements and tests novelty-based decay. The fallback therefore has no configuration, computation, validation, recording, or acceptance test, so this plan cannot deliver the allowed outcome if measurement selects it.",
+      "severity": "major",
+      "suggestion": "Add a target-count branch to Increment D, including plan keys and validation, its weight formula and floor/rounding behavior, daily recording/status behavior, and tests; or remove the fallback choice and update the governing spec first."
+    },
+    {
+      "id": "R1-F3",
+      "location": "docs/plans/2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound.md:126-148",
+      "problem": "Renewal is required to prevent expiry, but the plan does not say how a renewal changes the expiry date or test that a renewed topic remains eligible past its original expiry. Recording dates and charging the renewal against the limit does not define this behavior.",
+      "severity": "major",
+      "suggestion": "Define the renewal-to-expiry rule, including behavior near or after expiry, persist the required timestamp(s), and test eligibility before and after both the original and renewed expiry."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan aligns with the roadmap and named specs overall, but leaves the global bound, renewal effect, and documented target-count fallback insufficiently specified to implement reliably.",
+  "verdict": "changes_needed"
+}
