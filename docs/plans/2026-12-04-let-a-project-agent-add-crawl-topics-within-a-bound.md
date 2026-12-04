@@ -220,25 +220,37 @@ and the crawl's re-check of the store.
 **Outcome:** once a day, at the day's first refill, each topic's weight is computed from its novelty, as the owner set it after
 increment A.
 - The weights are scaled to whole numbers and never go under the floor.
-- Each is recorded with its novelty and book count.
-- The day's quota, and the weight a queue row carries, use the recorded weights.
+- The measure is increment A's method: active books at their current version, in filing order, the topic of their `crawl_found`
+  event, closeness the highest cosine over the neutral fields both books have, a book's score its highest closeness to any earlier
+  book, and the window a topic's last measured books.
+- The record keeps each topic's novelty and book count for the UTC day; each weight is worked out from it and the approved plan's
+  numbers when it is read, never under the floor and never over the starting weight.
+- The day's quota uses the decayed weights. A queue row keeps its topic's starting weight, so the fetch order is unchanged (the
+  owner's choice after C: the decay changes the queries only).
+- The decay's settings (`decay_window` 10, `decay_threshold` 0.85, `decay_floor` 0.25) are crawl plan keys, and the approval summary
+  states them. Without numpy, or with a record that cannot be read, the starting weights are used and a log line says so.
 
 **Dependencies:** A (the owner's numbers), C.
-**Affected areas:** a module under `engine/kb` for the measure and the record; `engine/kb/crawlrefill.py`; `engine/kb/discover.py`;
-`engine/kb/crawlqueue.py` (if the scaled weight needs its range); tests; `docs/specs/crawl-topics.md` (the numbers, from the owner);
-`engine/README.md`. Built in the second checkout.
+**Affected areas:** a module under `engine/kb` for the measure and the record; `engine/kb/crawlplan.py` (the decay keys);
+`engine/kb/crawlapprove.py` (the summary); `engine/kb/crawlrefill.py`; `engine/kb/discover.py`; tests;
+`docs/specs/crawl-topics.md` (the owner's numbers, the choice that rows keep the starting weight, and the sentence that a day's
+agent topics are fixed at the start of the UTC day, not at its first refill); `engine/README.md`. Built in the second checkout.
+(Amended on the owner's word before D began.)
 **Steps:**
 1. Write the tests first:
    - falling novelty lowers the next day's weight;
-   - no weight goes under the floor, and every weight is a whole number of at least 1 within the queue's range;
+   - no weight goes under the floor, and every weight is a whole number of at least 1;
    - a topic with fewer books in its window than the window size keeps its full weight;
    - a kept book with no vector yet is left out of the window;
    - the weights of a day do not change within it;
-   - a lost or unreadable record falls back to the starting weights and says so.
+   - a lost or unreadable record, or no numpy, falls back to the starting weights and says so;
+   - a planted record cannot set a weight under the floor or over the starting weight;
+   - a queue row carries its topic's starting weight;
+   - a bad value of each decay key is refused, and the summary states the three values.
 2. Build the measure, the record and its use, with the costs of increment A as the bound on its time.
-3. Write the owner's numbers into the spec.
-**Verification:** the new tests, `tests.test_discover`, `tests.test_crawlrefill` and `tests.test_crawlqueue`, from `engine/`, in the
-second checkout.
+3. Write the owner's numbers and the two sentences above into the spec.
+**Verification:** the new tests, `tests.test_discover`, `tests.test_crawlrefill`, `tests.test_crawlplan`, `tests.test_crawlapprove`
+and `tests.test_crawltopics`, run as `engine.tests.*` from the root of the second checkout.
 **Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#D`.
 
 ### Increment E — `crawl-status` lists every topic; the helper, the module and the skill let an agent add one
@@ -407,6 +419,26 @@ is planned. Before any wider run, the owner is told what could break outside the
     - a host in capitals (`ACME.COM`) passes, so that names like `ASP.NET` do;
     - anything that can write the index root can undo a removal, and the engine's `remove` does not check who runs it. This is on the
       owner's list for a decision.
+- **Increment D, by the `reviewer` agent** (model not reported): 2 rounds of 3. Round 1: one blocking finding; round 2: "no blocking
+  findings".
+  - Applied, round 1:
+    - blocking: a record lost after the day's measure, or one that could not be written, made the next refill measure again, so the
+      weights could change within a day. A counter of the day in the queue now marks that the measure ran; after it, a missing
+      record, or one that cannot be written, gives the starting weights for the rest of the day;
+    - the measure was over the cost of increment A (2.2 s, 0.86 GB against 1.4 s, 0.45 GB). Each book is now compared only with the
+      books before it, in blocks, and the vectors are read straight into numpy;
+    - an error of the measure other than the engine's own (out of memory, a permission error) could end the crawl run; any error now
+      gives the starting weights;
+    - the record held the window, not the number of a topic's measured books;
+    - the note for a record that cannot be read was written on every refill, and the day's note could be lost when the first refill
+      failed. One note is now written a day, before the summary line of the first refill that ends well;
+    - two spec lines still called the numbers guesses; the README held a cost figure with no provenance;
+    - two test assertions could not fail.
+  - Applied, round 2: the closeness is computed in 64-bit floats, as increment A's, and the spec names every fallback.
+  - Left, not blocking: the two counters of the day show under `other` in `crawl-status`, and the `crawlstate` module text still says
+    it alone writes the counters; Increment E edits `crawl-status`. The test of blocked against whole scores compares the function
+    with itself at two block sizes; values set by hand are tested separately.
+  - The fixes of round 2 were not reviewed again.
 
 ## Deferred work
 
@@ -466,6 +498,32 @@ is planned. Before any wider run, the owner is told what could break outside the
     first and failed, except the second form of the discovery test of letterless queries, which was not run before its fix.
   - Not run: the other engine test modules (among them `test_crawlsteps`, `test_crawlrun`, `test_crawlchain` and `test_crawlstatus`),
     which read the plan's defaults or the refill. Nothing on `main`; the crawl is untouched.
+  - Then, on the owner's word, twelve modules that read the plan's defaults or the refill, run as `engine.tests.*` from the worktree
+    root: `test_crawlcards`, `test_crawlbooks`, `test_crawlfetch`, `test_crawljudge`, `test_crawlguard`, `test_crawlidle`,
+    `test_crawllists`, `test_crawlmove`, `test_crawlstate`, `test_crawlstatus`, `test_crawlsteps` and `test_placereview`: 1374 tests OK.
   - The diff against B's tree is kept outside the repository, sha256
     `f60a986189160da06ba4a3c560f79037d053ecd5db608e5f076d31c8279c4db1`, and the state after C is git tree
     `06d607ad6908931e3e3d6b404fd2239c575c53c9`.
+- **Increment D, 2026-12-04, done in the second checkout; not yet on `main`.**
+  - Changes, in the worktree `wt-agent-topics`, over C's tree:
+    - `engine/kb/topicdecay.py`, new: the measure, the weights and the day's record;
+    - `engine/kb/crawlrefill.py`: the day's weights go to the quota, with one log note a day;
+    - `engine/kb/discover.py`: the quota takes the day's weights; queued rows keep the starting weight (the owner's choice);
+    - `engine/kb/crawlplan.py`: the `[decay]` keys; `engine/kb/crawlapprove.py`: the decay line of the summary;
+    - `docs/specs/crawl-topics.md`: the owner's numbers, the choice on rows, the UTC day, the record and its fallbacks;
+    - `engine/README.md`: the decay;
+    - tests in `test_topicdecay` (new), `test_crawlplan`, `test_crawlapprove`, `test_discover` and `test_crawlrefill`.
+  - Verification, from the root of the worktree, as `engine.tests.*`: `test_topicdecay`, `test_crawlplan`, `test_crawlapprove`,
+    `test_discover`, `test_crawlrefill` and `test_crawltopics`: 487 tests OK. `git diff --check`: clean. The tests were written first
+    and failed, except one, that a vector not finite or all zeros is left out, which passed at once on the new reader.
+  - Evidence of cost: the measure run read-only on the real library (the store opened without writing, the vectors file read-only, no
+    record written) by a script outside the repository, sha256
+    `1d44a404d3031a09f3b8551aaf52026de42cfbadefc9e9ee765e9d1f7024ca99`, with Python 3.15.0 and numpy 2.5.4, over the worktree's
+    engine at C's commit with D's changes: 1.2 s and 0.30 GB at its peak; 98 topics, 75 with a full window; under 0.8 only Formal
+    verification of hardware (0.4) and Thermodynamics and statistical mechanics (0.7), the figures of increment A. So the measure is
+    within A's cost.
+  - Not run: the other engine test modules, among them `test_agenttopics`, `test_crawlqueries` and the twelve run for C, which read
+    the refill. The refill with the real config has not run; the crawl is untouched.
+  - The diff against C's tree is kept outside the repository, sha256
+    `7b8439f525239532ff12609e2962f3b9734723369026014ec71191fc9e4a00e3`, and the state after D is git tree
+    `b72e46cac1b70c0d80620c649157170ae28b7324`.
