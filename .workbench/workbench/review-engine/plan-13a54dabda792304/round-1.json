@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Goal; Scope; Non-goals; Completion criteria 1–2; Increment A/B",
+      "problem": "The plan deliberately exposes cards for every active book through `card-show --agent` and the external helper, while deferring shelf-visibility enforcement. This drifts from `docs/specs/card.md` Privacy, which says a guest may see a card only from a shared shelf and that guest search is limited to the shared subset. Active status is not a substitute for shared-shelf visibility.",
+      "severity": "major",
+      "suggestion": "Either implement and test shared-shelf visibility for the agent/helper path in this plan, or narrow the plan to an owner-local, non-guest interface and revise the plan/spec consistently before exposing it to other projects."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Goal",
+      "problem": "It says every card item, including the summary and neutral fields, is marked stated or inferred. The cited card spec permits earlier-form cards where the summary and neutral fields have no mark, and sentence-form cards can have empty/dropped fields.",
+      "severity": "major",
+      "suggestion": "Describe marks according to the card form, and ensure the proposed skill guidance does not require markings that valid cards need not contain."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two material drifts from its cited card specification: guest shelf privacy is explicitly deferred despite external exposure, and its description overstates marking guarantees.",
+  "verdict": "changes_needed"
+}
