@@ -1,6 +1,6 @@
 # Let an agent read the card of a book through the kb helper
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-03
 Candidate: none (small: offers an existing read-only engine command to the agents the package already serves, after two outside uses found most walk leads were noise that an agent could only judge by reading passages)
 Specs: docs/specs/card.md
@@ -193,6 +193,18 @@ Outcome: converged in round 3 with no meaningful finding (`gpt-6.1-sol`); rounds
   says they are not marked, and the skills read such a card as all inferred.
 - **Round 2, R2-F1: the review and the commit of each increment were not written.** Applied: a paragraph under the plan's verification.
 
+### Increment A, review rounds 1 and 2 of 3 (the `reviewer` agent, read only; 2026-12-03)
+
+Outcome: no blocking finding in either round; 2 exchanges.
+- **Round 1, F1: the address rule read the card's kept source, so a final address that the card does not keep (not a web address, or
+  with a user name) left the address asked showing, where a citation shows the final one.** Applied: the rule is decided from the
+  version's record, as `_citation` decides; a test with an `ftp:` final address pins it; the README states the rule as the code applies
+  it and says an arXiv card can still show its abstract address, which a citation gives as the arXiv identifier.
+- **Round 1, F2: the cases where the rule and the README differed were untested.** Applied for the case that leaked; the arXiv case is
+  documented, not tested.
+- **Round 2, R2-1: a version record whose source is not an object would end in a traceback, not a refusal.** Applied: the rule checks
+  that the source is an object.
+
 ## Deferred work
 
 - `theme-search` through the helper, until an agent is seen to need it.
@@ -201,4 +213,16 @@ Outcome: converged in round 3 with no meaningful finding (`gpt-6.1-sol`); rounds
 
 ## Result
 
-Empty until work starts.
+### Increment A (`card-show --agent`; built in a worktree, copied to the main tree and committed from there on 2026-12-03)
+
+- **Changed:** `engine/kb/__main__.py` (the option and its two rules), `engine/tests/test_cardmake.py` (`converted_book` takes a
+  `source`; two tests), `engine/README.md` (the usage line and the `card-show` paragraph).
+- **Tests first:** the two new tests failed before the change (1 failure, 1 error of 7 `card_show` tests) and pass after.
+- **Deliberate breaks: 3 of 3 caught:** the state check removed; the address rule removed; the rule put back to deciding from the card's
+  kept source.
+- **Verification in the worktree, run again after each review fix:** `engine/.venv/bin/python -B -m unittest engine.tests.test_cardmake`,
+  225 tests OK; `git diff --check` clean.
+- **Verification in the main tree:** the three files copied, each identical by `cmp`, onto a clean main tree whose three files equal
+  `fb7f7d3`'s; `test_cardmake` 225 tests OK; `git diff --stat fb7f7d3 -- engine/kb` shows `engine/kb/__main__.py` alone (10 insertions,
+  1 deletion); `git diff --check` clean.
+- **The crawl approval** is void from this change until the owner approves the crawl again in a Terminal.

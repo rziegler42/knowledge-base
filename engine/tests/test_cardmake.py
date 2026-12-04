@@ -1774,10 +1774,10 @@ class LibraryCase(StoreCase):
             n += 1
         return out
 
-    def converted_book(self, blocks=None, title="A paper on stopping", state="done", fetched=True, version_count=1):
+    def converted_book(self, blocks=None, title="A paper on stopping", state="done", fetched=True, version_count=1, source=None):
         book = self.store.create_book(title=title, kind="preprint")
         for number in range(version_count):
-            version = self.store.add_version(book, label=f"v{number + 1}", source={"retrieved": "2026-11-01T00:00:00+00:00"})
+            version = self.store.add_version(book, label=f"v{number + 1}", source=dict({"retrieved": "2026-11-01T00:00:00+00:00"}, **(source or {})))
             self.store.file_payload(book, version, "original", {"page.html": b"<html>x</html>"}, primary="page.html")
             if fetched:
                 stages.mark(self.store, book, version, "fetched", "done")
@@ -2357,6 +2357,38 @@ class CommandTest(LibraryCase):
         self.assertEqual((first["generation"], newest["generation"]), (1, 2))
         self.assertIn(LIMIT, first["text"])
         self.assertIn("The second limit.", newest["text"])
+
+    def test_card_show_for_an_agent_refuses_a_book_that_is_not_active_as_read_does(self):
+        book, _ = self.converted_book()
+        self.kb("cards", "--book", book)
+        self.assertEqual(self.kb("card-show", "--agent", book).returncode, 0)
+        for state in ("weeded", "removed", "duplicate"):
+            self.store.set_state(book, state)
+            r = self.kb("card-show", "--agent", book)
+            self.assertEqual(r.returncode, 2, state)
+            self.assertIn("the book is not active", r.stderr)
+            self.assertEqual(r.stdout, "")
+            self.assertEqual(self.kb("card-show", book).returncode, 0, state)   # the owner's own call is as it was
+
+    def test_card_show_for_an_agent_shows_only_the_address_a_citation_shows(self):
+        asked, final = "https://example.org/share?token=secret123", "https://example.com/paper"
+        redirected, _ = self.converted_book(source={"address_asked": asked, "address_final": final})
+        direct, _ = self.converted_book(title="Direct", source={"address_asked": "https://example.net/page"})
+        self.kb("cards", "--book", redirected)
+        self.kb("cards", "--book", direct)
+        agent = json.loads(self.kb("card-show", "--agent", redirected).stdout)["text"]
+        self.assertIn(final, agent)
+        self.assertNotIn("secret123", agent)
+        self.assertNotIn("address_asked", agent)
+        owner = json.loads(self.kb("card-show", redirected).stdout)["text"]
+        self.assertIn("secret123", owner)
+        self.assertIn(final, owner)
+        self.assertIn("https://example.net/page", json.loads(self.kb("card-show", "--agent", direct).stdout)["text"])
+        # a final address that the card does not keep (not a web address) still hides the address asked, as the citation does
+        odd, _ = self.converted_book(title="Odd", source={"address_asked": asked, "address_final": "ftp://example.com/paper"})
+        self.kb("cards", "--book", odd)
+        self.assertIn("secret123", json.loads(self.kb("card-show", odd).stdout)["text"])
+        self.assertNotIn("secret123", json.loads(self.kb("card-show", "--agent", odd).stdout)["text"])
 
     def test_card_show_refuses_what_is_not_there(self):
         book, _ = self.converted_book()

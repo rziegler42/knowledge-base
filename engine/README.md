@@ -528,7 +528,7 @@ name. It does not make one when a book is filed, and `process` does not make one
 ```sh
 cd engine
 python3 -m kb cards --book BOOK_ID [--book BOOK_ID ...] [--again] [--form earlier|sentences]
-python3 -m kb card-show BOOK_ID [--version v1] [--generation 1]
+python3 -m kb card-show BOOK_ID [--version v1] [--generation 1] [--agent]
 ```
 
 - **The form of the card.** `--form` chooses the form of the card call for the run: `earlier` (the default) asks the model for the
@@ -702,6 +702,10 @@ python3 -m kb card-show BOOK_ID [--version v1] [--generation 1]
   can weigh it. Cards made before 2026-11-07 for a flat PDF carry the older reason and stay as they were made.
 - **`card-show`.** It prints the facts that cannot hold free text (ids, shelf, the counts and the models used) as JSON, and the text
   of the card between the markers of a search result. A piece of text that holds the words of an untrusted-text marker is withheld.
+  With `--agent`, the form the `kb` helper asks for, it keeps the rules of `read`: a book that is not active is refused ("the book is
+  not active"), and the address asked is left out of the source whenever the version records a final address, as a citation would show
+  that one (the address asked before a redirect can hold a token); a capture with no final address shows the address asked. For an
+  arXiv paper the card can still show its abstract address, which a citation gives as the arXiv identifier.
 - **`cards` reports** one line of JSON for each book: carded, skipped or failed, the generation, whether the card is partial, the
   pieces and calls, the model of each kind of work, the reason, and `kept` (see below). It never prints card text. One book failing
   does not stop the others, and the exit code is 1 if any failed.

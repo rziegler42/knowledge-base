@@ -123,6 +123,8 @@ def main(argv=None):
     sw.add_argument("book_id")
     sw.add_argument("--version", help="the version (default: the book's current version)")
     sw.add_argument("--generation", type=int, help="the card to show (default: the newest)")
+    sw.add_argument("--agent", action="store_true", help="the card as the kb helper gives it to an agent: a book that is not active is refused, as read "
+                                                         "refuses it, and of the source only the address a citation shows (the final one when there is one)")
     sub.add_parser("card-index", help="build the catalog of cards again from the book folders (cards are not added to it as they are made)")
     cv = sub.add_parser("card-vectors", help="make the vectors of the cards (three neutral fields of each) with the embedding model that the config "
                                              "sets for card-embed; a vector whose text has not changed is kept; the text of those fields goes to that model")
@@ -520,10 +522,17 @@ def main(argv=None):
             return 1 if failed else 0
         if args.command == "card-show":
             store = Store.open(write=False)
-            version_id = args.version or store.read_book(args.book_id).get("current_version")
+            root = store.read_book(args.book_id)
+            if args.agent and root.get("state") != "active":
+                raise KbError(f"the book is not active ({textutil.clean(str(root.get('state')), 20)})")
+            version_id = args.version or root.get("current_version")
             if not version_id:
                 raise KbError("the book has no version")
             number, shown = card.read(store, args.book_id, version_id, generation=args.generation)
+            recorded = store.read_version(args.book_id, version_id).get("source") if args.agent else None
+            if args.agent and isinstance(recorded, dict) and isinstance(recorded.get("address_final"), str):
+                # decided from the version's record, as a citation decides, so a final address the card did not keep still hides the one asked
+                shown = dict(shown, source={k: v for k, v in shown["source"].items() if k != "address_asked"})
             print(json.dumps({"untrusted": True, "book_id": shown["book_id"], "version_id": shown["version_id"], "generation": number,
                               "shelf": shown["shelf"], "partial": shown["partial"], "scan_status": shown["scan"]["status"],
                               "made": shown["made"], "text": f"{search.MARKER}\n{card.render(shown)}\n{read.END_MARKER}"}, indent=1))
