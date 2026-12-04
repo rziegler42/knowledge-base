@@ -94,7 +94,17 @@ provides to that theme's needs, so a start that matched on its summary or its me
 about. For `alike`, a route has one step and nothing more on it, and `why` gives the summaries of the starting theme and of the lead. At
 `--level wide` its exploration lane gives the third band, the weaker links, first, and each start shows at most 3 leads there, so a nearer
 lead under the threshold can be held back (`held_back`). When you go on with `--from`, `matched` is null: those starts came from your choice, not from a question. The links match the words of a provides and a needs, not proof that one supplies the other: check that it would before you say
-so.
+so. Most do not: in a reading of 90 fit-together links drawn at random across all closeness, about one in ten supplied any part of
+the need. Judge each fit-together lead with one test: if you followed it, would you obtain the missing method, resource, model or
+input, or only another discussion of the same subject? Watch for the mistakes the earlier readings found:
+- one word read in two meanings: a list of sources for a source of light, or "information" in two senses;
+- a shared goal taken for a supplied method;
+- a related subject taken for a remedy;
+- a result offered where an input is needed.
+
+A stated mark and a high closeness do not settle it. A lead that fails the test supplies nothing: you may name it as a comparison,
+never as a provider.
+
 The `header` says what your questions found: the starting themes, and for each question the results passed over and why, as
 `skipped_without_link` (in the weave with no link), `skipped_not_yet_linked` (waiting to be linked; at most five of them named by `ref` in
 `not_yet_linked`) and `skipped_left_out` (left out of the weave). A ref in `not_yet_linked` is not in the weave yet: given now in `--from`,

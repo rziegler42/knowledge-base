@@ -1,6 +1,6 @@
 # Try the models on ned as judges of fit-together links
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-04
 Candidate: theme-weave#fit-together-check
 Specs: docs/specs/weave.md, docs/specs/theme-walk.md, docs/specs/models.md
@@ -328,11 +328,16 @@ above describe the plan before the revision; rules they name that the revision d
 - Round 2, noted for the owner: the Result now publishes about 180 theme titles and book keys of the library in the plan, as the
   approved plan requires.
 
-**Left for the owner now:**
-- the word on the candidate's rewording;
-- the new approval;
-- giving each batch to the reader;
-- the word to pause the crawl and send the calls to `ned`.
+**Increment B, the `reviewer` agent, 1 round of 3, "no blocking findings".** Six findings that were not blocking:
+- applied: the share of one in ten now says the draw was across all closeness;
+- applied: the mistakes are credited to the earlier readings;
+- applied: a sentence asking which part of the need a lead supplies was removed. Step 1 does not name it, and the candidate gives that
+  sentence to the branch with a model check;
+- applied: the spec sentence now gives both reasons, the trial and the owner's choice, and the following "It" is now "The command";
+- applied: the plan's record and status;
+- for the owner: the package's approval in the project that installs it.
+
+**Left for the owner now:** the package's approval and re-render in the project that installs it, in a terminal.
 
 ## Deferred work
 
@@ -596,3 +601,24 @@ nothing, so a model answering "none" to every link would agree on 65 percent.
 **The owner's choice, 2026-12-04.** The agent recommended Increment B, the skill: no check built into the walk, and the skill gives an
 agent the test and the mistakes the readings found. The owner answered: "go with your recommendation". So the way on is the skill, as
 Goal 3 says when no model passes. Increment B follows, and this plan completes the candidate when B is done.
+
+**Increment B, 2026-12-04, done.**
+- *What changed:*
+  - `package/kb/harness/neutral/skills/walk-from-themes/SKILL.md`, in "How to read a route of each kind", after the sentence that a
+    link is not proof. It gives the share of links that supplied anything in the random draw, about one in ten, across all closeness.
+    It gives the test of a fit-together lead and the four mistakes the earlier readings found. It says a stated mark and a high
+    closeness do not settle it, and that a lead which fails supplies nothing and may be named as a comparison, never as a provider.
+  - `docs/specs/theme-walk.md`, "Built": what the skill says, and that no model judges the leads, because none passed the trial and the
+    owner chose the skill.
+- *Verification:*
+  - the text was read back;
+  - `python -m unittest tests.test_package.WalkSkillTests`: 34 tests, OK, none skipped;
+  - the whole of `tests.test_package`: OK, with 108 skipped that need a workbench checkout;
+  - `wb run code-work check`: no problems;
+  - `git diff --check`: clean.
+- *No test was added,* since the affected areas name only the skill and the spec.
+- *Not run:* the package's approval and re-render in the project that installs it. That is the owner's, in a terminal. `wb verify`
+  here refuses, because the package folder has no `package.json` in this repository.
+- *Plan as a whole:* Increment A's recorded verification stands, since B changed none of its inputs. Every completion criterion is met:
+  the set, the scores and provenance in the spec, the owner's reading and choice, and the skill. So the plan is `Completed`, which
+  completes `theme-weave#fit-together-check`.
