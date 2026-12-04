@@ -107,7 +107,10 @@ never as a provider.
 
 The `header` says what your questions found: the starting themes, and for each question the results passed over and why, as
 `skipped_without_link` (in the weave with no link), `skipped_not_yet_linked` (waiting to be linked; at most five of them named by `ref` in
-`not_yet_linked`) and `skipped_left_out` (left out of the weave). A ref in `not_yet_linked` is not in the weave yet: given now in `--from`,
+`not_yet_linked`), `skipped_left_out` (left out of the weave) and, for fit together, `skipped_provider_only` (a theme that only
+provides, so it has no link to follow; one that waits to be linked again is counted as waiting instead). When a question passed over such a theme and you gave no `--from`, the note
+`found_provider_only` is given: ask about what is needed. When a `--from` REF only provides, the note `from_provider_only` is given:
+pass a theme that needs. A ref in `not_yet_linked` is not in the weave yet: given now in `--from`,
 `--seen` or `--drop` it is unknown to the walk, so do not pass it back; it can be walked from only after the owner has linked it. When a
 question passed over a theme that waits and you gave no `--from`, the note `found_not_yet_linked` is given, and `widen` holds a hint that
 names a command to link them; its command is for the owner too, so tell the owner and do not run it. The header also says the `defaults_used`, how many

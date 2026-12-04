@@ -105,7 +105,11 @@ though the cap of 3 leads of one start in a lane may hold some back (below). A w
   counts as linked for that walk only if something provides to it. The starting themes are found by the same search for every kind, which matches a theme on the closest of its
   texts, so a fit-together start may have matched the question on its summary or method and not its needs; the header says what each start matched on. The levels, bands,
   threshold, caps and lanes are the same for every kind: they were guessed for same mechanism and are provisional for the other kinds. A given link of fit together walks like an
-  earned one and falls in the lane its closeness gives, marked `given`.
+  earned one and falls in the lane its closeness gives, marked `given`. A theme of fit together that only provides has no link to
+  follow (plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`). A question that finds one, and it does not
+  wait to be linked again, counts it in `questions_found` as `skipped_provider_only`, and, when no `--from` was given, the note
+  `found_provider_only` says to ask about what is needed. A `--from` REF that only provides gets the note `from_provider_only`, which
+  asks for a theme that needs. A walk of another kind has none of these.
 - **The kind alike** (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`, choices the owner confirmed with the plan's approval). `--kind alike` walks the weave of
   similar subject, a reference for the agent's own field, never by default, and at `narrow` unless `--level` is given (plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`: the owner's
   answer of 2026-12-03 to the first question of the measured entry below). A link is followed both ways, a step shows its closeness and band
