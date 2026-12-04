@@ -219,6 +219,22 @@ head it expects, exactly its Affected areas and this plan, and its `Plan:` trail
 - **Round 3** (`gpt-6.1-sol`): no meaningful findings; converged.
 - The location class of the bridge's server was reported as `unknown`.
 
+### Increment A, review by the `reviewer` agent (read only; 2026-12-04), 2 rounds of 3, 2 exchanges of 6
+
+- **Round 1, no blocking finding.** Six not blocking:
+  - F1, applied: `_same_theme` asked whether a half has a usable vector only for a half recorded empty, so a half recorded by its hash
+    that lost its vector read as unchanged. It now compares each half with the value it would be recorded as now, as the plan says;
+    without the probe, a half counts as usable exactly when the weave recorded it by its hash. A test and a ninth break were added.
+  - F2, applied: the spec stated as current a rule that `status` does not apply until Increment B; it now says so.
+  - F3, deferred to Increment B, where the plan puts it: until B, `judge`, `status` and the repair take a theme whole, so a manual
+    repair of fit together on a file this increment built drops the one-half themes with their links. The crawl stays paused until
+    the owner approves it again after B.
+  - F4, applied: the build test asserts `pairs` against a count from the fixture, and the given links and `no_provider` against
+    `reference_given`.
+  - F5, applied: `_build_fit` no longer takes the three-field reasons it ignored.
+  - F6, applied: a stale comment on what the fit-together code shares.
+- **Round 2, no finding.** The six are resolved or covered; converged.
+
 ## Deferred work
 
 - The 342 themes with a problem and no method in the weave of same problem.
@@ -226,4 +242,23 @@ head it expects, exactly its Affected areas and this plan, and its `Plan:` trail
 
 ## Result
 
-Empty until work starts.
+Increment A (2026-12-04), built in a worktree and copied to the main checkout:
+
+- **Changed:** `engine/kb/weave.py` (`_unit`, `_prepare_fit`, `_fit_pairs`, `_roles`, `_fit_theme_row`, `_fit_halves`, `_fit_reasons`
+  new; `_ordered_passes`, `_directional_candidates`, `_give_incoming`, `select_fit_together`, `build`, `_build_fit`, `_read`,
+  `_check_rows_fit` and `_same_theme` by halves), `engine/tests/test_weave.py`, `docs/specs/weave.md` (the fit-together bullets on
+  bands and floor, the themes in the weave and given links), `engine/README.md` (the paragraph on the weave of fit together).
+- **Tests first:** the new tests, run against the weave module as committed: 37 tests, 33 failures and 4 errors. The test that any
+  missing vector left a theme out was replaced on purpose; `reference_fit` and `reference_given` take a missing half; the golden
+  test of fit together keeps its hash, with the new `halves` count asserted as all `both` before the hash.
+- **Breaks:** nine, each caught by the new tests: a provider-only theme given an incoming link; a needer-only theme given an
+  outgoing link; the median over every pair; a theme with neither half in the weave; an empty hash accepted for the summary; an
+  unchanged one-half theme read as changed; a half that gains a usable vector read as unchanged; a half that loses one read as
+  unchanged; a file with a link on a side it records as empty read without refusal.
+- **Verification as run** (Python 3.15.0, numpy 2.5.4, on f328f0b with the change): in the worktree, `engine.tests.test_weave` ran
+  288 tests, OK; in the main checkout, `engine/.venv/bin/python -B -m unittest engine.tests.test_weave` ran 288 tests, OK;
+  `git diff --check` printed nothing in both.
+- **Not run:** any test outside `engine.tests.test_weave`; nothing on the owner's library (Increment C).
+- **Not done here:** repair, status, show and the walk by halves (Increment B); until B, a manual repair of fit together would drop
+  one-half themes.
+- **Review:** the `reviewer` agent, 2 rounds, no blocking finding (the review record).

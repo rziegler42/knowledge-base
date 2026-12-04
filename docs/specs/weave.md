@@ -206,16 +206,35 @@ tested. It does not cover how themes are made or how the agent searches, which h
     closeness is provides(A)·needs(B), so it is stored as written and never put in key order. A→B and B→A are two links, each in its
     own slots.
   - *Bands and floor.* The bands are the quarters of the summary closeness over the unordered pairs of themes of different books, as
-    in the other weaves. The floor is the exact median of provides·needs over the **ordered** pairs.
+    in the other weaves. The floor is the exact median of provides·needs over the **ordered** pairs of a provider and a needer of
+    different books (below, "The themes in the weave"): the pairs that have a closeness of this kind. With every theme of both halves
+    this is every ordered pair, as before (plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`, its
+    reading of the `[agreed]` floor of strength, approved with the plan).
   - *Slots.* A theme keeps 3 outgoing and 3 incoming earned links in each band, one book per band at each end, so at most 24 earned
     links. The cut on the candidates is 300 per band, from both ends in a build; in a repair a theme puts forward its own from the
     side where it lost a link (below).
-  - *The themes in the weave.* A theme is in the weave only with a usable summary, provides and needs vector. Its row holds the
-    hashes of the three texts.
+  - *The themes in the weave.* By halves (plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`, which
+    replaced the rule that a theme needs all three vectors): a theme with a usable summary and a usable provides vector is a
+    **provider**, one with a usable summary and a usable needs vector a **needer**, one with both is both. A theme with no usable
+    summary, or with neither half, is left out. A link runs only from a provider to a needer, so a provider-only theme takes outgoing
+    slots only and a needer-only theme incoming slots only. A link reads only the provider's provides and the needer's needs, so the
+    half a theme lacks plays no part in any link it has. Its row holds the hash of the summary, and the hash of the provides and of the
+    needs where the theme was linked by that half (a text and a usable vector), the empty string where it was not; the file refuses
+    an empty summary hash, a row with both halves empty, an empty hash in the file of another kind, and a link from a theme whose
+    provides is recorded empty or to one whose needs is. A theme is the same theme while each half would be recorded as it is: a half
+    recorded empty that now has a text and a usable vector, or a half recorded by its hash whose text is gone or whose vector no
+    longer counts, is a change. Not yet built: `status` and the repair still take a theme whole, so they see only a change of text,
+    count a new one-half theme as left out, and a repair drops one-half themes with their links (that plan's Increment B). The build
+    counts the themes in the weave by halves (`halves`: `both`, `provider_only` and `needer_only`, apart, whose sum is
+    `themes_processed`), and gives each left-out theme one reason: `no_text` when it has no summary text or no text for either half,
+    and otherwise `no_usable_vector`. `pairs` counts the ordered pairs of a provider and a needer of different books.
   - *Given links.* Whether there are given links, K and the cap are the owner's (the `[agreed]` bullet below). The plan's choice 5
     places them: a given link takes an incoming slot of its band and ignores the provider's outgoing slots, and one book per band holds
     at both ends. So a theme holds at most 3 × 4 × 2 + 3 = 27 links, and a file with more is refused; the reachability rule asks for
-    such a cap on every weave. The file records K, the cap and the count of themes left under K (`no_provider`).
+    such a cap on every weave. The file records K, the cap and the count of needers left under K (`no_provider`). Only a needer is
+    given links, and only from a provider: a theme that only provides has no needs to be close to, so it is never under K and is
+    reached only by the links that run to it from the side of the needer (the plan of 2026-12-04's reading of the `[agreed]` rule of
+    given links, approved with that plan).
   - *What the reading of a file checks.* The file's K and cap must be this engine's. A given link sits only on a theme with fewer
     than K earned incoming links, and a theme has at most K of them. No given link may be there when K is 0.
   - *`show --kind fit-together`.* For each band it prints two lists, the outgoing (`out`) and the incoming (`in`) links. Each link has

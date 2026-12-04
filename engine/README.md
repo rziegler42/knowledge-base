@@ -1227,14 +1227,20 @@ The search is refused before the query is sent for a missing file, a link, a fil
   closeness is that of the provides vector of the first to the needs vector of the second. A link is stored as written, never put in
   key order, and A→B beside B→A is two links.
 - *Bands and floor.* The bands come from the summary closeness, as in the other weaves. The floor is the exact median of
-  provides·needs over the ordered pairs of themes of different books.
+  provides·needs over the ordered pairs of a provider and a needer of different books.
+- *By halves.* A theme with a usable summary and provides vector is a provider, one with a usable summary and needs vector a needer,
+  one with both is both; a theme with no usable summary or neither half is left out. A provider-only theme only links out and a
+  needer-only theme only links in. The build counts them (`halves`: `both`, `provider_only`, `needer_only`) and gives each left-out
+  theme one reason (`no_text`, no summary text or no text for either half; else `no_usable_vector`).
 - *Slots.* A theme keeps 3 outgoing and 3 incoming earned links in each band, one book per band at each end.
-- *Given links.* A theme with fewer than 2 incoming links is given links from the providers closest to its needs, below the floor
-  included. Each is marked `given`. K = 2 and a cap of 3 given links on a provider are the owner's choices (`docs/specs/weave.md`).
+- *Given links.* A needer with fewer than 2 incoming links is given links from the providers closest to its needs, below the floor
+  included; a theme that only provides is never given any. Each is marked `given`. K = 2 and a cap of 3 given links on a provider are the owner's choices (`docs/specs/weave.md`).
   A given link takes an incoming slot and ignores the provider's outgoing slots (the plan's choice), so a theme holds at most 27 links.
 - *The file.* It is `weave-fit-together.sqlite` (and `.previous.sqlite`). Its `links` table has a `given` column, its `themes` table
-  holds the hashes of the provides, needs and summary texts, and its meta holds K, the cap and `no_provider`, the count of themes left
-  under K. A file whose K or cap is not this engine's is refused, as is a given link on a theme that already has K earned ones.
+  holds the hashes of the provides, needs and summary texts (a half the theme was not linked by recorded as the empty string), and its
+  meta holds K, the cap and `no_provider`, the count of needers left under K. A file whose K or cap is not this engine's is refused, as
+  is a given link on a theme that already has K earned ones, an empty summary hash, a row with both halves empty, and a link on a side
+  the file records as empty.
 - *Show.* `show --kind fit-together` prints, for each band, the outgoing (`out`) and the incoming (`in`) links. Each has its direction,
   its given mark and the provides and needs texts of the two ends, cleaned as everywhere.
 - *Repair.* It drops given links whose needer has earned K, lets the themes that lost a link gather again, each only on the side

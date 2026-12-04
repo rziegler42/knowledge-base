@@ -2889,16 +2889,20 @@ def reference_fit(keys, books, summaries, provides, needs, slots=3, top=300):
     provides(A).needs(B). The bands are the quarters of the summary closeness over the unordered pairs of themes of different books; the floor is the median of the closeness
     over the ordered pairs. Each theme puts forward, as provider, its `top` closest needers in each band and, as needer, its `top` closest providers in each band (those above
     the floor). The links are taken strongest first, a tie to the provider's key and then the needer's; a theme keeps at most `slots` outgoing and `slots` incoming links in a
-    band, and links out to at most one theme of one book in a band and in from at most one theme of one book in a band."""
-    order = sorted(range(len(keys)), key=lambda i: keys[i])
+    band, and links out to at most one theme of one book in a band and in from at most one theme of one book in a band.
+    By halves (plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has): a provides or needs of `None` is a half the theme does not have; a theme with
+    no summary or neither half is not in the weave, a theme with no needs only provides, one with no provides only needs, and the ordered pairs are those of a provider and
+    a needer."""
+    order = [i for i in sorted(range(len(keys)), key=lambda i: keys[i])
+             if summaries[i] is not None and (provides[i] is not None or needs[i] is not None)]
     keys = [keys[i] for i in order]
     books = [books[i] for i in order]
     S = [unit(summaries[i]) for i in order]
-    P = [unit(provides[i]) for i in order]
-    N = [unit(needs[i]) for i in order]
+    P = [unit(provides[i]) if provides[i] is not None else None for i in order]
+    N = [unit(needs[i]) if needs[i] is not None else None for i in order]
     n = len(keys)
     unordered = [(a, b) for a, b in itertools.combinations(range(n), 2) if books[a] != books[b]]
-    ordered = [(a, b) for a in range(n) for b in range(n) if a != b and books[a] != books[b]]
+    ordered = [(a, b) for a in range(n) for b in range(n) if a != b and books[a] != books[b] and P[a] is not None and N[b] is not None]
     if not ordered:
         return None, None, []
     cs = {}
@@ -3043,14 +3047,75 @@ class SelectFitTogetherTest(unittest.TestCase):
         self.assertTrue(got["links"])
         self.assertEqual({band for *_, band in got["links"]}, {3})
 
-    def test_a_theme_missing_any_of_its_three_vectors_is_left_out_and_named(self):
+    def test_a_theme_with_no_summary_or_neither_half_is_left_out_and_one_with_a_half_is_not(self):
+        # this replaced, on purpose, the test that any missing vector left a theme out (plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has)
         keys, books, S, P, N = self.themes(6, n=10)
-        S[1], P[2], N[3] = None, [0, 0, 0], [float("nan"), 0, 1]
+        S[1] = None                                       # no summary: out
+        P[2], N[2] = [0, 0, 0], None                      # a provides with no length and no needs: neither half, out
+        P[3] = None                                       # no provides: a needer
+        N[4] = [float("nan"), 0, 1]                       # a needs that is not finite: a provider
         got = self.run_select(keys, books, S, P, N)
-        self.assertEqual(sorted(got["left_out"]), sorted([keys[1], keys[2], keys[3]]))
+        self.assertEqual(sorted(got["left_out"]), sorted([keys[1], keys[2]]))
+        self.assertEqual((got["halves"][keys[3]], got["halves"][keys[4]], got["halves"][keys[0]]), ((False, True), (True, False), (True, True)))
+        self.assertNotIn(keys[1], got["halves"])
         for a, b, *_ in got["links"]:
             self.assertNotIn(a, got["left_out"])
             self.assertNotIn(b, got["left_out"])
+
+    def halved(self, seed, n=30, books=5):
+        """Random themes of which about one in five has no needs and one in seven no provides."""
+        keys, book, S, P, N = self.themes(seed, n=n, books=books)
+        rng = random.Random(seed + 7)
+        for i in range(n):
+            r = rng.random()
+            if r < 0.2:
+                N[i] = None
+            elif r < 0.35:
+                P[i] = None
+        return keys, book, S, P, N
+
+    def test_by_halves_the_links_are_those_of_the_plain_rule(self):
+        for seed in range(5):
+            for top in (300, 2):
+                with self.subTest(seed=seed, top=top):
+                    keys, books, S, P, N = self.halved(seed)
+                    got = self.run_select(keys, books, S, P, N, top=top)
+                    edges, median, links = reference_fit(keys, books, S, P, N, top=top)
+                    self.assertGreater(len(links), 0)
+                    self.assertEqual((got["edges"], got["median"]), (edges, median))
+                    self.assertEqual(got["links"], sorted(links, key=lambda link: (-link[2], link[0], link[1])))
+                    self.assertEqual(got["left_out"], [])
+
+    def test_a_theme_with_one_half_is_linked_on_its_own_side_and_never_on_the_other(self):
+        provider_out = needer_in = 0
+        for seed in range(5):
+            keys, books, S, P, N = self.halved(seed, n=40)
+            got = weave.select_fit_together(keys, books, S, P, N, least=4)
+            at = dict(zip(keys, range(len(keys))))
+            for a, b, *_ in got["links"]:
+                self.assertIsNotNone(P[at[a]], f"{a} has no provides and is the provider of a link")
+                self.assertIsNotNone(N[at[b]], f"{b} has no needs and is the needer of a link")
+                provider_out += N[at[a]] is None
+                needer_in += P[at[b]] is None
+            self.assertEqual(got["halves"], {k: (P[at[k]] is not None, N[at[k]] is not None) for k in keys})
+        self.assertGreater(provider_out, 0, "no theme with only provides was linked out")
+        self.assertGreater(needer_in, 0, "no theme with only needs was linked in")
+
+    def test_the_median_and_the_pairs_are_over_the_pairs_of_a_provider_and_a_needer(self):
+        keys, books, S, P, N = self.halved(4, n=16)
+        got = self.run_select(keys, books, S, P, N)
+        values = [closeness(unit(P[i]), unit(N[j])) for i in range(len(keys)) for j in range(len(keys))
+                  if books[i] != books[j] and P[i] is not None and N[j] is not None]
+        everything = sum(1 for i in range(len(keys)) for j in range(len(keys)) if books[i] != books[j])
+        self.assertLess(len(values), everything)
+        self.assertEqual(got["median"], quantile_of(values, 0.5))
+        self.assertEqual(got["pairs"], len(values))
+
+    def test_with_no_needer_there_is_no_pair_and_no_link(self):
+        keys, books, S, P, N = self.themes(8, n=6, books=3)
+        got = self.run_select(keys, books, S, P, [None] * 6)
+        self.assertEqual((got["links"], got["pairs"], got["median"], got["left_out"]), ([], 0, None, []))
+        self.assertEqual(set(got["halves"].values()), {(True, False)})
 
     def test_no_two_books_no_links(self):
         got = self.run_select([("a", "v1", "t1"), ("a", "v1", "t2")], ["a", "a"], [[1, 0], [0, 1]], [[1, 0], [0, 1]], [[1, 0], [0, 1]])
@@ -3092,13 +3157,15 @@ def reference_given(keys, books, summaries, provides, needs, earned, edges, slot
     band. A given link takes an incoming slot at the needer; it ignores the provider's outgoing slots, but a provider carries at most `cap` given links; one book per band
     holds at both ends (the provider's outgoing books count its earned and given links). The needers take providers strongest first by their best available candidate, a tie
     to the needer's key; a provider is chosen strongest first, a tie to its key. A needer that runs out of available providers while under `least` is counted. Returns the
-    given links as `(provider, needer, closeness, wording, band)` and the count of needers left without a provider."""
-    order = sorted(range(len(keys)), key=lambda i: keys[i])
+    given links as `(provider, needer, closeness, wording, band)` and the count of needers left without a provider. By halves: only a theme with needs is given links, and only
+    from a theme with provides (a `None` half is one the theme does not have)."""
+    order = [i for i in sorted(range(len(keys)), key=lambda i: keys[i])
+             if summaries[i] is not None and (provides[i] is not None or needs[i] is not None)]
     keys = [keys[i] for i in order]
     books = [books[i] for i in order]
     S = [unit(summaries[i]) for i in order]
-    P = [unit(provides[i]) for i in order]
-    N = [unit(needs[i]) for i in order]
+    P = [unit(provides[i]) if provides[i] is not None else None for i in order]
+    N = [unit(needs[i]) if needs[i] is not None else None for i in order]
     at = {k: i for i, k in enumerate(keys)}
     n = len(keys)
 
@@ -3114,11 +3181,12 @@ def reference_given(keys, books, summaries, provides, needs, earned, edges, slot
         out_books.add((a, bd, books[b]))
     cand = {}
     for j in range(n):
-        if have.get(j, 0) >= least:
+        if have.get(j, 0) >= least or N[j] is None:
             continue
         mine = set()
         for bd in range(4):
-            ps = sorted((p for p in range(n) if books[p] != books[j] and band(closeness(S[p], S[j])) == bd), key=lambda p: (-closeness(P[p], N[j]), p))
+            ps = sorted((p for p in range(n) if books[p] != books[j] and P[p] is not None and band(closeness(S[p], S[j])) == bd),
+                        key=lambda p: (-closeness(P[p], N[j]), p))
             mine.update(ps[:top])
         cand[j] = sorted(mine, key=lambda p: (-closeness(P[p], N[j]), p))
     given_on, given, starved = {}, [], 0
@@ -3229,6 +3297,34 @@ class FitTogetherFloorOnIncomingTest(unittest.TestCase):
                     self.assertEqual(sorted(link[:5] for link in got["links"] if link[5]), sorted(given))
                     self.assertEqual((got["given"], got["no_provider"]), (len(given), starved))
                     self.assertEqual(got["links"], sorted(got["links"], key=lambda link: (-link[2], link[0], link[1])))
+
+    def test_by_halves_only_a_needer_is_given_links_and_only_from_a_provider(self):
+        for seed in range(6):
+            for least, cap in ((6, 3), (7, 1)):
+                with self.subTest(seed=seed, least=least, cap=cap):
+                    keys, books, S, P, N = SelectFitTogetherTest.halved(SelectFitTogetherTest(), seed, n=24, books=6)
+                    got = weave.select_fit_together(keys, books, S, P, N, least=least, given_cap=cap)
+                    earned = [link[:5] for link in got["links"] if not link[5]]
+                    self.assertEqual(sorted(earned), sorted(reference_fit(keys, books, S, P, N)[2]))
+                    given, starved = reference_given(keys, books, S, P, N, earned, got["edges"], least=least, cap=cap)
+                    self.assertGreater(len(given), 0)
+                    self.assertEqual(sorted(link[:5] for link in got["links"] if link[5]), sorted(given))
+                    self.assertEqual((got["given"], got["no_provider"]), (len(given), starved))
+                    at = dict(zip(keys, range(len(keys))))
+                    for a, b, c, w, band, g in got["links"]:
+                        if g:
+                            self.assertIsNotNone(N[at[b]])
+                            self.assertIsNotNone(P[at[a]])
+
+    def test_a_theme_that_only_provides_is_never_under_the_floor_and_never_counted_as_without_a_provider(self):
+        # three themes of three books: A only provides, B and C only need; nothing reaches B or C above the floor, and A is never a needer
+        keys = [("a", "v1", "t"), ("b", "v1", "t"), ("c", "v1", "t")]
+        got = weave.select_fit_together(keys, ["a", "b", "c"], [[1, 0], [1, 0], [1, 0]], [[1, 0], None, None], [None, [1, 0], [0, 1]], least=2)
+        self.assertEqual(got["halves"], {keys[0]: (True, False), keys[1]: (False, True), keys[2]: (False, True)})
+        self.assertEqual(got["pairs"], 2)
+        self.assertTrue(all(b != keys[0] for a, b, *_ in got["links"]))
+        self.assertTrue(all(a == keys[0] for a, b, *_ in got["links"]))
+        self.assertEqual(got["no_provider"], 2)          # B and C end under K, each with its one provider taken; A is not counted
 
     def test_the_rules_hold_at_both_ends_and_the_same_book_is_never_linked(self):
         for seed in range(4):
@@ -3570,6 +3666,189 @@ class FitTogetherCheckRowsTest(unittest.TestCase):
         weave.check_rows(self.meta(), [{"key": k, "links": v} for k, v in degree.items()], links, kind=FIT)
 
 
+class FitHalvesCase(FitCase):
+    """As `FitCase`, with themes that have one half (plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has): a `None` in SPEC is a part the model left
+    empty ("none"), so the theme has no text for it. D3 has neither half."""
+
+    SPEC = {"A": [(0, 10, None), (40, None, 30), (20, 50, 60)], "B": [(10, 30, 40), (80, None, 70), (5, 15, None)],
+            "C": [(20, 5, 15), (60, 50, None), (30, None, 20)], "D": [(70, 20, 10), (50, 60, 30), (15, 25, 35), (35, None, None)]}
+
+    def themes_of(self, name, n):
+        rows = super().themes_of(name, n)
+        for i, r in enumerate(rows):
+            _, provides, needs = self.SPEC[name][i]
+            if provides is None:
+                r["provides"] = "none"
+            if needs is None:
+                r["needs"] = "none"
+        return rows
+
+    def vectorize(self):
+        self.build()
+        away, table = [0.0, 0.0, 1.0, 0.0], {}
+        for r in self.themes_read():
+            texts = themevectors.texts_of(r["theme"])
+            for text in texts.values():
+                table[text] = away
+            name = r["theme"]["title"].split()[-1]
+            for field, degrees in zip(("summary", "provides", "needs"), self.SPEC[name[0]][int(name[1:])]):
+                if degrees is not None:
+                    table[texts[field]] = deg4(degrees)
+        self.plan(table=table)
+        self.build(again=True)
+
+    def inputs(self, names=None):
+        keyed = self.keyed()
+        spec = {f"{b}{i}": triple for b, themes in self.SPEC.items() for i, triple in enumerate(themes)}
+        keys = sorted(keyed[n] for n in (names if names is not None else keyed))
+        by_key = {k: n for n, k in keyed.items()}
+        pick = lambda j: [as_stored(deg4(spec[by_key[k]][j])) if spec[by_key[k]][j] is not None else None for k in keys]
+        return keys, [k[0] for k in keys], pick(0), pick(1), pick(2)
+
+    def halves_of(self, name):
+        _, provides, needs = self.SPEC[name[0]][int(name[1:])]
+        return provides is not None, needs is not None
+
+
+@needs_numpy
+class FitTogetherHalvesBuildTest(FitHalvesCase):
+    def test_the_parts_the_model_left_empty_have_no_text(self):
+        texts = {r["theme"]["title"].split()[-1]: themevectors.texts_of(r["theme"]) for r in self.themes_read()}
+        self.assertNotIn("needs", texts["A0"])
+        self.assertNotIn("provides", texts["A1"])
+        self.assertFalse({"provides", "needs"} & set(texts["D3"]))
+        self.assertTrue({"provides", "needs"} <= set(texts["A2"]))
+
+    def test_a_build_links_a_theme_by_the_half_it_has_and_counts_the_themes_by_halves(self):
+        counts = self.build_fit()
+        want = weave.select_fit_together(*self.inputs())
+        got = self.read_fit()
+        self.assertEqual(got["links"], want["links"])
+        names = {key: name for name, key in self.keyed().items()}
+        provider_out = needer_in = 0
+        for a, b, *_ in got["links"]:
+            self.assertTrue(self.halves_of(names[a])[0], f"{names[a]} has no provides and is the provider of a link")
+            self.assertTrue(self.halves_of(names[b])[1], f"{names[b]} has no needs and is the needer of a link")
+            provider_out += not self.halves_of(names[a])[1]
+            needer_in += not self.halves_of(names[b])[0]
+        self.assertGreater(provider_out, 0)
+        self.assertGreater(needer_in, 0)
+        self.assertEqual(counts["halves"], {"both": 6, "provider_only": 3, "needer_only": 3})
+        self.assertEqual((counts["themes_in_vectors_file"], counts["themes_processed"], counts["left_out"], counts["left_out_reasons"]),
+                         (13, 12, 1, {"no_text": 1, "no_usable_vector": 0}))
+        self.assertEqual(sum(counts["halves"].values()), counts["themes_processed"])
+        # the ordered pairs of a provider and a needer of different books, counted from SPEC: 9 providers and 9 needers, 6 of them both, over four books
+        spec = {f"{b}{i}": t for b, themes in self.SPEC.items() for i, t in enumerate(themes) if t[1] is not None or t[2] is not None}
+        pairs = sum(1 for a, ta in spec.items() for b, tb in spec.items() if a[0] != b[0] and ta[1] is not None and tb[2] is not None)
+        self.assertEqual(counts["pairs"], pairs)
+        self.assertEqual(got["meta"]["pairs"], pairs)
+        keys, books, S, P, N = self.inputs()
+        earned = [link[:5] for link in got["links"] if not link[5]]
+        given, starved = reference_given(keys, books, S, P, N, earned, got["meta"]["edges"])
+        self.assertEqual(sorted(link[:5] for link in got["links"] if link[5]), sorted(given))
+        self.assertEqual(got["meta"]["no_provider"], starved)
+        fit_invariants(self, got["links"], {k: k[0] for k in self.keyed().values()}, got["meta"])
+
+    def test_a_row_records_a_half_the_theme_was_not_linked_by_as_empty(self):
+        self.build_fit()
+        rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+        names = {key: name for name, key in self.keyed().items()}
+        made = self.read_fit()
+        self.assertEqual(len(made["themes"]), 12)
+        for t in made["themes"]:
+            provides, needs = self.halves_of(names[t["key"]])
+            self.assertEqual(t["provides_sha256"], rows[t["key"]]["hashes"]["provides"] if provides else "")
+            self.assertEqual(t["needs_sha256"], rows[t["key"]]["hashes"]["needs"] if needs else "")
+            self.assertEqual(t["summary_sha256"], rows[t["key"]]["hashes"]["summary"])
+
+    def test_a_half_with_a_text_and_no_usable_vector_is_recorded_empty_and_a_theme_left_with_none_is_counted_so(self):
+        keyed = self.keyed()
+        drop = [(keyed["B0"], "needs"), (keyed["B2"], "provides")]       # B0 keeps its provides; B2 had only provides, so it has a text and no usable half
+        self.vectors_sql(*[f"DELETE FROM vectors WHERE book_id = '{k[0]}' AND version_id = '{k[1]}' AND theme_id = '{k[2]}' AND field = '{f}'" for k, f in drop])
+        counts = self.build_fit()
+        made = {t["key"]: t for t in self.read_fit()["themes"]}
+        self.assertEqual(made[keyed["B0"]]["needs_sha256"], "")
+        self.assertNotEqual(made[keyed["B0"]]["provides_sha256"], "")
+        self.assertNotIn(keyed["B2"], made)
+        self.assertEqual((counts["left_out"], counts["left_out_reasons"]), (2, {"no_text": 1, "no_usable_vector": 1}))
+        self.assertEqual(counts["halves"], {"both": 5, "provider_only": 3, "needer_only": 3})
+
+    def test_status_reads_an_unchanged_theme_of_one_half_as_unchanged(self):
+        self.build_fit()
+        state = self.status_fit()
+        self.assertEqual((state["waiting"], state["gone"], state["left_out"]), ({"new": 0, "changed": 0, "total": 0}, 0, 1))
+        self.assertFalse(state["repair_due"] or state["full_build_needed"])
+
+    def edit_row(self, name, **columns):
+        key = self.keyed()[name]
+        with closing_sqlite(self.fit_path()) as conn:
+            for column, value in columns.items():
+                conn.execute(f"UPDATE themes SET {column} = ? WHERE book_id = ? AND version_id = ? AND theme_id = ?", (value, *key))
+
+    def test_the_file_refuses_an_empty_summary_and_a_theme_with_neither_half(self):
+        for name, columns in (("A2", {"summary_sha256": ""}), ("A0", {"provides_sha256": ""}), ("A1", {"needs_sha256": ""})):
+            with self.subTest(name=name, columns=columns):
+                self.build_fit()
+                self.edit_row(name, **columns)
+                with self.assertRaises(KbError):
+                    self.read_fit()
+
+    def test_the_file_refuses_a_link_on_a_side_it_records_as_empty(self):
+        self.build_fit()
+        made = self.read_fit()
+        names = {key: name for name, key in self.keyed().items()}
+        a, b, *_ = next(link for link in made["links"] if all(self.halves_of(names[x]) == (True, True) for x in link[:2]))
+        for name, column in ((names[a], "provides_sha256"), (names[b], "needs_sha256")):
+            with self.subTest(name=name, column=column):
+                self.build_fit()
+                self.edit_row(name, **{column: ""})
+                with self.assertRaises(KbError) as cm:
+                    self.read_fit()
+                self.assertIn("not linked as a provider", str(cm.exception))
+
+    def test_an_empty_hash_is_refused_in_the_file_of_another_kind(self):
+        self.build_weave()
+        key = self.keyed()["A2"]
+        with closing_sqlite(self.weave_path()) as conn:
+            conn.execute("UPDATE themes SET method_sha256 = '' WHERE book_id = ? AND version_id = ? AND theme_id = ?", key)
+        with self.assertRaises(KbError):
+            weave.read(self.weave_path())
+
+
+@needs_numpy
+class FitSameThemeByHalvesTest(unittest.TestCase):
+    """`_same_theme` for "fit together": a half is compared by the value it would be recorded as now."""
+
+    H = {"provides": "p" * 64, "needs": "n" * 64, "summary": "s" * 64}
+
+    def recorded(self, **over):
+        return {"theme_generation": 1, "provides_sha256": self.H["provides"], "needs_sha256": self.H["needs"], "summary_sha256": self.H["summary"], **over}
+
+    def row(self, *missing):
+        return {"theme_generation": 1, "hashes": {k: v for k, v in self.H.items() if k not in missing}}
+
+    def test_a_theme_linked_by_one_half_whose_other_half_has_no_text_is_the_same(self):
+        self.assertTrue(weave._same_theme(self.row("needs"), self.recorded(needs_sha256=""), FIT))
+        self.assertTrue(weave._same_theme(self.row("provides"), self.recorded(provides_sha256=""), FIT, usable=lambda field: True))
+
+    def test_a_half_recorded_empty_that_now_has_a_usable_vector_is_a_change_and_one_with_no_usable_vector_is_not(self):
+        self.assertFalse(weave._same_theme(self.row(), self.recorded(needs_sha256=""), FIT, usable=lambda field: True))
+        self.assertTrue(weave._same_theme(self.row(), self.recorded(needs_sha256=""), FIT, usable=lambda field: field != "needs"))
+
+    def test_a_half_recorded_by_its_hash_whose_text_is_gone_is_a_change(self):
+        self.assertFalse(weave._same_theme(self.row("needs"), self.recorded(), FIT))
+
+    def test_a_half_recorded_by_its_hash_that_loses_its_usable_vector_is_a_change(self):
+        self.assertFalse(weave._same_theme(self.row(), self.recorded(), FIT, usable=lambda field: field != "needs"))
+        self.assertTrue(weave._same_theme(self.row(), self.recorded(), FIT, usable=lambda field: True))
+        self.assertTrue(weave._same_theme(self.row(), self.recorded(), FIT))
+
+    def test_the_other_kinds_compare_as_before(self):
+        recorded = {"theme_generation": 1, "method_sha256": "m" * 64, "summary_sha256": "s" * 64}
+        self.assertTrue(weave._same_theme({"theme_generation": 1, "hashes": {"method": "m" * 64, "summary": "s" * 64}}, recorded))
+        self.assertFalse(weave._same_theme({"theme_generation": 1, "hashes": {"summary": "s" * 64}}, recorded))
+
+
 @needs_numpy
 class FitTogetherShowTest(FitCase):
     def setUp(self):
@@ -3850,10 +4129,10 @@ class FitTogetherRepairSidesTest(unittest.TestCase):
     def gathers(self, themes, old, gone=(), added=(), slots=3, least=0):
         calls, real = [], weave._directional_candidates
 
-        def recording(np_, S, P, N, book, edges, floor, top, block, providers=None, needers=None):
+        def recording(np_, S, P, N, book, edges, floor, top, block, providers=None, needers=None, **roles):
             if floor is not None:
                 calls.append((sorted(names[i] for i in providers), sorted(names[i] for i in needers)))
-            return real(np_, S, P, N, book, edges, floor, top, block, providers=providers, needers=needers)
+            return real(np_, S, P, N, book, edges, floor, top, block, providers=providers, needers=needers, **roles)
 
         themes = sorted(themes, key=lambda t: ((t[1] or t[0]), t[0]))      # the order the repair numbers the themes in: by key, the book first
         names = [name for name, *_ in themes]
@@ -4097,7 +4376,11 @@ class FitFilesGoldenTest(FitCase):
         return {"links": links, "themes": themes, "meta": meta}
 
     def test_the_file_of_fit_together_is_as_it_was(self):
-        out = {"counts": self.build_fit(), "built": self.snapshot()}
+        counts = self.build_fit()
+        # the count of the themes by halves came after the hash was recorded (plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has): with every
+        # theme of both halves it is all `both`, and the rest of the output is as it was
+        self.assertEqual(counts.pop("halves"), {"both": counts["themes_processed"], "provider_only": 0, "needer_only": 0})
+        out = {"counts": counts, "built": self.snapshot()}
         self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
         out["repair"] = weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=FIT)
         out["repaired"] = self.snapshot()

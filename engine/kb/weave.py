@@ -212,6 +212,67 @@ def _prepare(np, keys, books, summaries, methods, extras=None):
     return kept, order, left_out, rows_s, rows_m, rows_x
 
 
+def _unit(np, vector):
+    """`vector` as a unit vector in double precision, or `None` if it is missing, not a flat list of numbers, has no length or is not finite (as `_prepare` takes a vector)."""
+    if vector is None:
+        return None
+    try:
+        arr = np.asarray(vector, dtype=np.float64)
+    except (TypeError, ValueError):
+        return None
+    if arr.ndim != 1 or not arr.size or not np.isfinite(arr).all():
+        return None
+    largest = float(np.abs(arr).max())
+    if not largest > 0:
+        return None
+    scaled = arr / largest
+    return scaled / float(np.sqrt((scaled * scaled).sum()))
+
+
+def _prepare_fit(np, keys, books, summaries, provides, needs):
+    """`_prepare` for "fit together", by halves (the plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`): a theme with a usable summary and a
+    usable provides vector is a provider, one with a usable summary and a usable needs vector a needer, one with both is both; a theme with no usable summary, or with neither
+    half, is left out. The half a theme does not have is a row of zeros, which no link reads: `can_p` and `can_n` (arrays of booleans, one for each kept theme) say which
+    themes may provide and which may need. Returns `(kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n)`."""
+    if not (len(keys) == len(books) == len(summaries) == len(provides) == len(needs)):
+        raise KbError("the keys, the books and the vectors must be of the same number")
+    try:
+        if len(set(keys)) != len(keys):
+            raise KbError("two themes have the same key")
+        order = sorted(range(len(keys)), key=lambda i: keys[i])
+    except TypeError:
+        raise KbError("the keys of the themes cannot be put in an order") from None
+    kept, left_out, rows_s, halves, roles = [], [], [], [], []
+    for i in order:
+        s, p, n = _unit(np, summaries[i]), _unit(np, provides[i]), _unit(np, needs[i])
+        if s is None or (p is None and n is None):
+            left_out.append(keys[i])
+            continue
+        kept.append(i)
+        rows_s.append(s)
+        halves.append((p, n))
+        roles.append((p is not None, n is not None))
+    lengths = {len(r) for r in rows_s} | {len(h) for pair in halves for h in pair if h is not None}
+    if len(lengths) > 1:
+        raise KbError("the vectors are not all of one length")
+    width = lengths.pop() if lengths else 0
+    zero = np.zeros(width, dtype=np.float64)
+    rows_p = [p if p is not None else zero for p, _ in halves]
+    rows_n = [n if n is not None else zero for _, n in halves]
+    can_p = np.array([r[0] for r in roles], dtype=bool)
+    can_n = np.array([r[1] for r in roles], dtype=bool)
+    return kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n
+
+
+def _fit_pairs(np, book, can_p, can_n):
+    """The number of ordered pairs of a provider and a needer of different books (a theme of both halves counts on each side): the pairs the floor of strength is taken over."""
+    if not len(book):
+        return 0
+    providers = np.bincount(book[can_p], minlength=int(book.max()) + 1)
+    needers = np.bincount(book[can_n], minlength=int(book.max()) + 1)
+    return int(providers.sum()) * int(needers.sum()) - int((providers * needers).sum())
+
+
 
 def _closeness_of_rows(np, A, rows):
     """The closeness, in billionths, of each theme of `rows` (indexes) to every theme."""
@@ -334,7 +395,8 @@ def select_same_problem(keys, books, summaries, problems, methods, slots=SLOTS, 
 # --- the weave of "fit together": a link has a direction (plan `2026-12-02-link-what-one-theme-provides-to-what-another-needs`)
 #
 # Everything here is its own code and not a mode of `select`, because every piece of the symmetric selection assumes one matrix and unordered pairs (a pair is put in key
-# order, put forward once from both ends, and counted over `cols > rows`). Only what has no idea of order is shared: `_prepare`, `exact_ranks` / `exact_quantiles`.
+# order, put forward once from both ends, and counted over `cols > rows`). Only what has no idea of order is shared: `exact_ranks` / `exact_quantiles`, and `_prepare` for
+# the repair (the build takes the themes by halves with `_prepare_fit`; plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`).
 
 def _closeness_between(np, A, B, rows):
     """The closeness, in billionths, of each row `rows` (indexes) of `A` to every row of `B`."""
@@ -354,25 +416,38 @@ def _unordered_passes(np, S, book, block):
     return passes
 
 
-def _ordered_passes(np, P, N, book, block):
-    """The blocks of provides·needs over the ordered pairs of themes of different books: every provider row against every needer."""
+def _roles(np, n, can_p, can_n):
+    """The masks of the themes that may provide and that may need: every theme, when the caller names none."""
+    every = np.ones(n, dtype=bool)
+    return (every if can_p is None else np.asarray(can_p, dtype=bool)), (every if can_n is None else np.asarray(can_n, dtype=bool))
+
+
+def _ordered_passes(np, P, N, book, block, can_p=None, can_n=None):
+    """The blocks of provides·needs over the ordered pairs of a provider and a needer of different books (`can_p` and `can_n` say which themes are which; every theme is both
+    when they are not given)."""
     n = len(book)
+    can_p, can_n = _roles(np, n, can_p, can_n)
 
     def passes():
         for start in range(0, n, block):
             stop = min(start + block, n)
-            eligible = book[start:stop, None] != book[None, :]
+            eligible = (book[start:stop, None] != book[None, :]) & can_p[start:stop, None] & can_n[None, :]
             yield _closeness_between(np, P, N, np.arange(start, stop))[eligible]
     return passes
 
 
-def _directional_candidates(np, S, P, N, book, edges, floor, top, block, providers=None, needers=None):
+def _directional_candidates(np, S, P, N, book, edges, floor, top, block, providers=None, needers=None, can_p=None, can_n=None):
     """The ordered pairs (provider, needer) put forward: each theme of `providers` (indexes, in order) puts forward its `top` closest needers in each band, and each theme of
     `needers` its `top` closest providers in each band, of other books and above `floor` if it is not `None`, the closest first and a tie to the lower index. A pair put forward
-    from both ends is one, in its own direction, with the value its provider worked out. Returns `(a, b, closeness, wording, band)` as arrays, `a` the provider."""
+    from both ends is one, in its own direction, with the value its provider worked out. Only a theme that may provide (`can_p`) is a provider and only one that may need
+    (`can_n`) a needer, at either end: a theme of `providers` that may not provide, or of `needers` that may not need, puts nothing forward. Returns `(a, b, closeness,
+    wording, band)` as arrays, `a` the provider."""
     n = len(book)
-    providers = np.arange(n, dtype=np.int64) if providers is None else np.asarray(providers, dtype=np.int64)
-    needers = np.arange(n, dtype=np.int64) if needers is None else np.asarray(needers, dtype=np.int64)
+    can_p, can_n = _roles(np, n, can_p, can_n)
+    providers = np.nonzero(can_p)[0].astype(np.int64) if providers is None else np.asarray(providers, dtype=np.int64)
+    needers = np.nonzero(can_n)[0].astype(np.int64) if needers is None else np.asarray(needers, dtype=np.int64)
+    providers = providers[can_p[providers]] if len(providers) else providers
+    needers = needers[can_n[needers]] if len(needers) else needers
     found = ([], [], [], [], [])
     for side, sources in (("provider", providers), ("needer", needers)):
         for start in range(0, len(sources), block):
@@ -383,9 +458,10 @@ def _directional_candidates(np, S, P, N, book, edges, floor, top, block, provide
                 cf = _closeness_between(np, N, P, rows)        # row r, column k: k provides, rows[r] needs
             cs = _closeness_between(np, S, S, rows)
             band = np.digitize(cs, edges)
+            other_end = can_n if side == "provider" else can_p
             for r, i in enumerate(rows.tolist()):
                 row_cf = cf[r]
-                allowed = book != book[i]
+                allowed = (book != book[i]) & other_end
                 if floor is not None:
                     allowed = allowed & (row_cf > floor)
                 for b in range(BANDS):
@@ -411,15 +487,18 @@ LEAST_IN = 2      # the floor on incoming links of "fit together": a theme with 
 GIVEN_CAP = 3     # the most given links one provider carries (the owner, 2026-12-02)
 
 
-def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, cap, kept_given=()):
+def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, cap, kept_given=(), can_p=None, can_n=None):
     """The floor on incoming links: after the earned links `earned` (a list of `(provider, needer, closeness, wording, band)` by index), each theme with fewer than `least`
     incoming links is given links from its own `top` closest providers in each band, **below the floor of strength included** (the owner's answer to 5a), by a gather of its
     own from those needers alone. A given link takes an incoming slot at the needer; it ignores the provider's outgoing slots, but a provider carries at most `cap` given
     links; one book per band holds at both ends. The needers take providers strongest first by their best available candidate, a tie to the needer; a needer's provider is its
     strongest available, a tie to the provider. `kept_given` are given links a repair keeps: they count as incoming links, take their slots and their books, and count
-    against their provider's cap. Returns the new given links, in the form of `earned`, and the number of needers left under `least` with no available provider."""
+    against their provider's cap. Only a theme that may need (`can_n`) is given links, and only from a theme that may provide (`can_p`); a theme that only provides has no
+    needs to be close to, and is never under the floor. Returns the new given links, in the form of `earned`, and the number of needers left under `least` with no
+    available provider."""
     import heapq
     n = len(book)
+    can_p, can_n = _roles(np, n, can_p, can_n)
     have = [0] * n
     in_slot = {}
     in_books, out_books = set(), set()
@@ -431,10 +510,10 @@ def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, c
         out_books.add((x, bd, int(book[y])))
         if number >= len(earned):
             given_on[x] += 1
-    short = [j for j in range(n) if have[j] < least]
+    short = [j for j in range(n) if have[j] < least and can_n[j]]
     if not short:
         return [], 0
-    a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, None, top, block, providers=[], needers=short)
+    a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, None, top, block, providers=[], needers=short, can_p=can_p, can_n=can_n)
     cand = {j: [] for j in short}
     by_needer = np.lexsort((a, -c, b))
     for x, y, closer, wording, where in zip(*(v[by_needer].tolist() for v in (a, b, c, s, bd))):
@@ -485,40 +564,42 @@ def _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, c
 
 
 def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, top=TOP, block=BLOCK, least=LEAST_IN, given_cap=GIVEN_CAP):
-    """The links of the weave of "fit together", earned and given, for the themes `keys` (each with a key that can be put in an order, a book, and a summary, a provides and a needs vector;
-    a theme with any of the three missing, zero or not finite is left out and named). A link runs **from** a provider A **to** a needer B of another book, and its closeness is
-    provides(A)·needs(B) in billionths. The bands are the quarters of the summary closeness over the unordered pairs of themes of different books; the floor is the median of
-    the closeness over the ordered pairs, and a pair exactly at it is not linked. Each theme has `slots` outgoing and `slots` incoming links in each band; a link takes an
-    outgoing slot at A and an incoming slot at B; a theme links out to at most one theme of one book in a band and in from at most one theme of one book in a band; links are
-    taken strongest first, a tie to the provider's key and then the needer's. A→B and B→A are separate links.
-    Then the floor on incoming links (`_give_incoming`, with `least` and `given_cap`; `least` of 0 turns it off).
-    Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top", "least", "given_cap", "given", "no_provider"}`: `links` is a list of
+    """The links of the weave of "fit together", earned and given, for the themes `keys` (each with a key that can be put in an order, a book, and a summary, a provides and a
+    needs vector, a missing one `None`). A theme is taken by halves (`_prepare_fit`): with a usable summary and provides vector it is a provider, with a usable summary and
+    needs vector a needer, with both both; one with no usable summary or neither half is left out and named. A link runs **from** a provider A **to** a needer B of another
+    book, and its closeness is provides(A)·needs(B) in billionths. The bands are the quarters of the summary closeness over the unordered pairs of themes of different books;
+    the floor is the median of the closeness over the ordered pairs of a provider and a needer of different books, and a pair exactly at it is not linked. Each theme has
+    `slots` outgoing and `slots` incoming links in each band; a link takes an outgoing slot at A and an incoming slot at B; a theme links out to at most one theme of one book
+    in a band and in from at most one theme of one book in a band; links are taken strongest first, a tie to the provider's key and then the needer's. A→B and B→A are separate
+    links. Then the floor on incoming links (`_give_incoming`, with `least` and `given_cap`; `least` of 0 turns it off), for needers only.
+    Returns `{"links", "edges", "median", "pairs", "left_out", "slots", "top", "least", "given_cap", "given", "no_provider", "halves"}`: `links` is a list of
     `(provider_key, needer_key, closeness, wording, band, given)`, `given` 1 for a link the floor gave and 0 for an earned one, strongest first and then by the keys; `pairs`
-    is the number of ordered pairs of themes of different books; `given` the number of given links and `no_provider` the number of needers left under `least`."""
+    is the number of ordered pairs of a provider and a needer of different books; `given` the number of given links and `no_provider` the number of needers left under
+    `least`; `halves` is `{key: (may provide, may need)}` for each theme in the weave."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
     least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
     np = _np()
-    kept, order, left_out, rows_s, rows_p, rows_n = _prepare(np, keys, books, summaries, provides, needs)
+    kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n = _prepare_fit(np, keys, books, summaries, provides, needs)
     n = len(kept)
+    K = [keys[i] for i in kept]
     result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top, "least": least, "given_cap": given_cap,
-              "given": 0, "no_provider": n if least else 0}   # until a pair of themes of different books is found, every theme is under K with no provider
+              "given": 0, "no_provider": int(can_n.sum()) if least else 0,   # until a pair is found, every needer is under K with no provider
+              "halves": {k: (bool(p), bool(q)) for k, p, q in zip(K, can_p.tolist(), can_n.tolist())}}
     if n < 2:
         return result
-    K = [keys[i] for i in kept]
     ids = {}
     try:
         book = np.array([ids.setdefault(books[i], len(ids)) for i in kept], dtype=np.int64)
     except TypeError:
         raise KbError("the books of the themes must be values that can be compared for equality, such as text") from None
     S, P, N = np.stack(rows_s), np.stack(rows_p), np.stack(rows_n)
-    per_book = np.bincount(book)
-    result["pairs"] = pairs = n * n - int((per_book * per_book).sum())
+    result["pairs"] = pairs = _fit_pairs(np, book, can_p, can_n)
     if pairs == 0:
         return result
     edges = exact_quantiles(_unordered_passes(np, S, book, block), (0.25, 0.5, 0.75))
-    median = exact_quantiles(_ordered_passes(np, P, N, book, block), (0.5,))[0]
+    median = exact_quantiles(_ordered_passes(np, P, N, book, block, can_p, can_n), (0.5,))[0]
     result["edges"], result["median"] = edges, median
-    a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block)
+    a, b, c, s, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, can_p=can_p, can_n=can_n)
     strongest = np.lexsort((b, a, -c))
     outs = [[0] * BANDS for _ in range(n)]
     ins = [[0] * BANDS for _ in range(n)]
@@ -534,7 +615,7 @@ def select_fit_together(keys, books, summaries, provides, needs, slots=SLOTS, to
         taken.add(("in", y, where, bx))
         earned.append((x, y, closer, wording, where))
     del a, b, c, s, bd, strongest
-    given, starved = _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap) if least else ([], 0)
+    given, starved = _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap, can_p=can_p, can_n=can_n) if least else ([], 0)
     links = [(K[x], K[y], closer, wording, where, 0) for x, y, closer, wording, where in earned]
     links += [(K[x], K[y], closer, wording, where, 1) for x, y, closer, wording, where in given]
     result["links"] = sorted(links, key=lambda link: (-link[2], link[0], link[1]))
@@ -1071,11 +1152,14 @@ def _check_rows_fit(meta, themes, links):
     `BANDS * slots * 2 + given_cap` links on a theme in all; and the number of links of a theme (in and out) is the number it has. The floor on incoming links needs the
     vectors and is not checked here, but what the file alone shows of it is: a theme with a given link has fewer than `least` earned incoming links and at most `least`
     given ones (none when `least` is 0). (`meta` needs `slots`, `median`, `edges`, `least` and `given_cap`.)"""
-    have = {}
+    have, without = {}, set()
     for t in themes:
         if t["key"] in have:
             raise _bad("holds a theme twice")
         have[t["key"]] = t["links"]
+        for half in ("provides", "needs"):            # a half the theme was not linked by is recorded empty; a row given without the hash says nothing of it
+            if t.get(f"{half}_sha256") == "":
+                without.add((t["key"], half))
     if links and (meta["median"] is None or meta["edges"] is None):
         raise _bad("holds links but no edges or median")
     slots, cap = meta["slots"], meta["given_cap"]
@@ -1086,6 +1170,8 @@ def _check_rows_fit(meta, themes, links):
         a, b, closeness, wording, band, given = row
         if a not in have or b not in have or a == b or a[0] == b[0] or (a, b) in seen:
             raise _bad("holds a link that is not between two different themes of different books, once in its direction")
+        if (a, "provides") in without or (b, "needs") in without:
+            raise _bad("holds a link from a theme that was not linked as a provider, or to one that was not linked as a needer")
         seen.add((a, b))
         _whole_number(closeness, -SCALE, SCALE)
         _whole_number(wording, -SCALE, SCALE)
@@ -1140,9 +1226,12 @@ def _read(path, kind):
             raise KbError(f"the file of the weave cannot be read ({e}): {_AGAIN}") from None
     hexset = themevectors._HEX
     themes = []
+    halves = {h for h in hashes if kind == FIT and h in ("provides", "needs")}     # the columns that may be empty: a half of "fit together" the theme was not linked by
     for book, version, theme_id, generation, *shas, n in theme_rows:
-        if not all(isinstance(sha, str) and len(sha) == 64 and not set(sha) - hexset for sha in shas):
+        if not all(isinstance(sha, str) and ((len(sha) == 64 and not set(sha) - hexset) or (sha == "" and h in halves)) for h, sha in zip(hashes, shas)):
             raise _bad("holds a row that is not what this engine writes")
+        if halves and all(sha == "" for h, sha in zip(hashes, shas) if h in halves):
+            raise _bad("holds a theme with neither half")
         themes.append({"key": _key(book, version, theme_id), "theme_generation": _whole_number(generation, 1, 10 ** 9),
                        **{f"{h}_sha256": sha for h, sha in zip(hashes, shas)}, "links": _whole_number(n, 0, 10 ** 6)})
     links = [(_key(*row[0:3]), _key(*row[3:6]), *row[6:]) for row in link_rows]
@@ -1306,16 +1395,16 @@ def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
     with _vectors_file(index_root, cfg) as (conn, entry, vmeta, by_theme):
         wanted = _usable_vectors(np, conn, entry, by_theme, fields)
     keys = sorted(by_theme)
+    vectors_of = {f: [wanted.get((k, f)) for k in keys] for f in fields}
+    books = [k[0] for k in keys]
+    if kind == FIT:
+        return _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of)
     reasons = {"no_text": 0, "no_usable_vector": 0}
     for key in keys:
         if any(f not in by_theme[key]["hashes"] for f in fields):
             reasons["no_text"] += 1
         elif any((key, f) not in wanted for f in fields):
             reasons["no_usable_vector"] += 1
-    vectors_of = {f: [wanted.get((k, f)) for k in keys] for f in fields}
-    books = [k[0] for k in keys]
-    if kind == FIT:
-        return _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of, reasons)
 
     def choose(**kw):
         if kind == KIND:
@@ -1364,7 +1453,34 @@ def _fit_degree(links):
     return degree, incoming
 
 
-def _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of, reasons):
+def _fit_theme_row(key, row, halves, links):
+    """The row of a theme in the file of "fit together": the hash of the provides and of the needs text where the theme was linked by that half (a text and a usable vector),
+    and the empty string where it was not, then the hash of the summary (the plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`, "How a row
+    records an absent half")."""
+    provides, needs = halves
+    return (key[0], key[1], key[2], row["theme_generation"], row["hashes"]["provides"] if provides else "", row["hashes"]["needs"] if needs else "",
+            row["hashes"]["summary"], links)
+
+
+def _fit_halves(halves):
+    """`{"both", "provider_only", "needer_only"}`: three counts of the themes in the weave of "fit together", apart, whose sum is the number of its themes."""
+    out = {"both": 0, "provider_only": 0, "needer_only": 0}
+    for provides, needs in halves.values():
+        out["both" if provides and needs else "provider_only" if provides else "needer_only"] += 1
+    return out
+
+
+def _fit_reasons(left_out, by_theme):
+    """Why each theme left out of "fit together" was, one reason each, in this order: `no_text` when it has no summary text or no text for either half, and otherwise
+    `no_usable_vector` (it has a summary text and a text for a half, but not a usable summary and a usable half)."""
+    reasons = {"no_text": 0, "no_usable_vector": 0}
+    for key in left_out:
+        hashes = by_theme[key]["hashes"]
+        reasons["no_text" if "summary" not in hashes or ("provides" not in hashes and "needs" not in hashes) else "no_usable_vector"] += 1
+    return reasons
+
+
+def _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of):
     """The build of "fit together": one selection (`select_fit_together`, earned and given links), not a second one without the floor; what the floor leaves out is not
     counted here (the plan, choice 8)."""
     chosen = select_fit_together(keys, books, vectors_of["summary"], vectors_of["provides"], vectors_of["needs"], slots=slots, top=top, block=block)
@@ -1372,12 +1488,12 @@ def _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, 
     processed = [k for k in keys if k not in left_out]
     degree, incoming = _fit_degree(chosen["links"])
     meta = _fit_meta(vmeta, chosen["edges"], chosen["median"], chosen["pairs"], slots, top, chosen["least"], chosen["given_cap"], chosen["no_provider"], np)
-    spec = _SPECS[FIT]
-    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in processed]
+    theme_rows = [_fit_theme_row(k, by_theme[k], chosen["halves"][k], degree.get(k, 0)) for k in processed]
     link_rows = [(*a, *b, *rest) for a, b, *rest in chosen["links"]]
     generation, replaced = _publish(index_root, meta, theme_rows, link_rows, kind=FIT)
     return {"themes_in_vectors_file": len(keys), "themes_processed": len(processed), "themes_with_links": len(degree),
-            "themes_with_no_link": len(processed) - len(degree), "left_out": len(left_out), "left_out_reasons": reasons, "links": len(chosen["links"]),
+            "themes_with_no_link": len(processed) - len(degree), "halves": _fit_halves(chosen["halves"]), "left_out": len(left_out),
+            "left_out_reasons": _fit_reasons(sorted(left_out), by_theme), "links": len(chosen["links"]),
             "given": chosen["given"], "no_provider": chosen["no_provider"], "themes_with_no_incoming_link": len(processed) - len(incoming),
             "edges": chosen["edges"], "median": chosen["median"], "pairs": chosen["pairs"], "least": chosen["least"], "given_cap": chosen["given_cap"],
             "generation": generation, "replaced": replaced}
@@ -1389,10 +1505,22 @@ REPAIR_SHARE = Fraction(1, 20)   # a repair is due when the themes waiting reach
 REPAIR_DAYS = 30                 # or when the oldest waiting book was added this many days ago
 
 
-def _same_theme(row, recorded, kind=KIND):
-    """Whether the theme of the vectors file is the one the weave recorded: its generation and the hashes of the texts that the kind records."""
+def _same_theme(row, recorded, kind=KIND, usable=None):
+    """Whether the theme of the vectors file is the one the weave recorded: its generation and the hashes of the texts that the kind records. For "fit together" a half is
+    compared by the value it would be recorded as now: the hash of its text if it has a text and a usable vector, and the empty string if not, so that a theme the weave
+    linked by one half is the same theme while nothing changes, and one whose half gains or loses a usable vector is not. `usable(field)` says whether the half has a usable
+    vector now and is asked of each half with a text; without it, a half is taken to have a usable vector exactly when the weave recorded it by its hash, so only a change
+    of text is seen."""
     hashes = _SPECS[kind]["hashes"]
-    return ((row["theme_generation"], *(row["hashes"].get(h) for h in hashes))
+
+    def now(h):
+        value = row["hashes"].get(h)
+        if kind != FIT or h not in ("provides", "needs"):
+            return value
+        if value is None:
+            return ""
+        return value if (usable(h) if usable is not None else recorded[f"{h}_sha256"] != "") else ""
+    return ((row["theme_generation"], *(now(h) for h in hashes))
             == (recorded["theme_generation"], *(recorded[f"{h}_sha256"] for h in hashes)))
 
 
