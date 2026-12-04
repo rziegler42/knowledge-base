@@ -439,6 +439,26 @@ is planned. Before any wider run, the owner is told what could break outside the
     it alone writes the counters; Increment E edits `crawl-status`. The test of blocked against whole scores compares the function
     with itself at two block sizes; values set by hand are tested separately.
   - The fixes of round 2 were not reviewed again.
+- **Increment E, steps 1 and 2, by the `reviewer` agent** (model not reported): 2 rounds of 3, outcome "no blocking findings" in both.
+  - Applied, round 1:
+    - the status opened the store of agent topics read-write; it now reads it once, read-only, refusing a link or a store others can
+      write, as the crawl does, and names such a store while the seed list stands;
+    - the status read the record of the decay without the crawl's check; a record the crawl would refuse now shows the starting
+      weights with the reason;
+    - the helper now passes each text as one argument (`--topic=TEXT`), so a text that starts with a dash is not taken for an option;
+    - the period is counted exactly as the command counts it; the helper's module text names `crawl-topic`; blank lines between
+      classes.
+  - The owner's choice on a security finding of round 1 (2026-12-04, "Hide it"): through the helper, `list` shows a removed topic with
+    its status and dates and no text, so that a topic removed because its text leaked something is not read by other projects. The
+    engine already refuses it if it is added again. The skill says so.
+  - Applied, round 2: a test that the status's rows are those of the engine's `list`, since the status now reads the store itself.
+  - Left, not blocking:
+    - the project an agent gives is its own claim, and a renewal keeps the project of the add (the design of B);
+    - text one project's agent writes is read by others' agents through `list`, framed as untrusted data, as the skill says;
+    - with a store the crawl would not use, the status shows no agent topic and no limit, only the reason; the engine's own `list`
+      still shows the store;
+    - the second argument of `topicdecay._check` is not used.
+  - The change made for the owner's choice was not reviewed again.
 
 ## Deferred work
 
@@ -527,3 +547,23 @@ is planned. Before any wider run, the owner is told what could break outside the
   - The diff against C's tree is kept outside the repository, sha256
     `7b8439f525239532ff12609e2962f3b9734723369026014ec71191fc9e4a00e3`, and the state after D is git tree
     `b72e46cac1b70c0d80620c649157170ae28b7324`.
+- **Increment E, steps 1 and 2, 2026-12-04, done in the second checkout; step 3, the copy to `main`, not begun.**
+  - Changes, in the worktree `wt-agent-topics`, over D's tree:
+    - `engine/kb/crawlstatus.py`: the part `topics` (every topic as one list, with weights, novelty, books, an agent topic's project,
+      reason, dates and whether the crawl uses it today, the limit used), and the decay's two counters named in discovery's;
+    - `package/kb/helper/kb`: `crawl-topic add`, `renew` and `list`, `remove` refused, `list` with text, status and dates only;
+    - `package/kb/module.json`: the argument `crawl-topic`;
+    - `package/kb/harness/neutral/skills/suggest-topics/SKILL.md`: rewritten to add a topic through the helper;
+    - `engine/README.md`;
+    - tests in `test_crawlstatus` and `test_package`, among them one where the helper runs the worktree's real engine against a plan
+      approved in a temporary home, and an add is in the next day's list of the crawl.
+  - Verification, from the root of the worktree as `engine.tests.*`, with `KB_WORKBENCH_CHECKOUT` naming the workbench checkout (the
+    helper's tests skip without it): `test_crawlstatus` and `test_package`: 550 tests OK (534 before E). `git diff --check`: clean.
+    The new tests were written first and failed, except the test that the status's rows equal the engine's `list`, which guards a
+    copy of that reading and passed at once.
+  - Also run, read only, `crawl-status` from the worktree's engine on the real index: 118 seed topics, no agent topic, the limit at 0
+    of 5, no record of the decay.
+  - Not run: the other engine test modules. The package has not been installed again in the workbench.
+  - The diff against D's tree is kept outside the repository, sha256
+    `b28fe252157ae79492a0d3b81ae27eced010d74066715d5426adabdaa96b443d`, and the state after E is git tree
+    `fcb6adc64d3e215dc646718135892aba15ffadc7`.
