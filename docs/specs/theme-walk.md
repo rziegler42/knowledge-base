@@ -281,6 +281,21 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
     measured entry above expects of `wide`, where that lane is nearly always the third band.
   - *The same walk at same mechanism,* the agent's comparison, gave mostly leads it already had and one partial one it did not add.
   - This is one agent's reading of one session; it bears on the questions for the owner above and decides none of them.
+- **Reported, not measured:** a second use by an agent in the same project, 2026-12-04, through the `kb` helper of the package at
+  `13f2855`, the first with `card`. The owner pasted the agent's report; the list of its calls was read, read only, from the session's own
+  record on the owner's machine, and nothing else in the report was checked here.
+  - *The calls:* 11 between 13:16 and 13:17 UTC, all of which finished: one `problem-search`, two `card`, four `search`, three `read`
+    and one `theme-walk` at same mechanism.
+  - *One idea the project had not considered,* from the problem search and the walk: testing each new version of the agent against an
+    opponent built only to beat it (local best response, Lisy and Bowling; adversarial policies, Wang and others 2023, with its follow-up,
+    Tseng and others 2024). The agent says it checked each against a passage of its book, and marks the application as its own.
+  - *The cards* were read for the two books of the problem search, before any passage: one kept, one set aside (the agent's reason, a
+    need of 128 GB of memory, is of the kind a card states; the record does not show where it came from). No card was read for a lead of
+    the walk: the agent read one passage after it and dropped the rest unread.
+  - *The exploration lane was all noise* in the agent's words (solid-geometry modelling, network benchmarks, digital humanities), as in
+    the first use.
+  - *The weave:* the agent reports 1,043 themes left out of the links of same mechanism, so no lead could come from them.
+  - The other three sub-problems returned only what the project already had. One session again; it decides nothing.
 
 ## Acceptance criteria
 
