@@ -66,6 +66,7 @@ MAX_URLHAUS_BYTES = 64 * 1024 * 1024  # the most of URLhaus's state file that is
 REASON_ROWS = 10                  # the most recent rows of each status that are shown, and the commonest reasons
 HOLD_FILES = 5                    # the most log files looked through for holds
 HOLD_LIMIT = 10                   # and the most holds shown
+DECAY_COUNTERS = ("topic_decay_measured", "topic_decay_noted")   # discovery's counters of the UTC day for the decay (`crawlrefill.MEASURED`, `NOTED`)
 # What the plan says when there is no approved plan to say it: the spec's defaults (the ceilings have none: they are shown as not known).
 DEFAULT_VALUES = {"bulk_floor_gb": 50, "index_floor_gb": 10, "phishing_domains": True, "urlhaus_recent": False}
 MAX_RUN_FILES = 60                # the most log files `last_run` looks through for a run (it stops at the newest file that has one)
@@ -595,13 +596,14 @@ def state(index_root):
 
 # --- the approved plan, the disk, the runs --------------------------------------------------------------------------------------------------
 
-def approved_plan(index_root, read_plan):
+def approved_plan(index_root, read_plan, whole=False):
     """The approved plan's values. `crawl/approved/current` holds one line, a digest of 32 hexadecimal characters; the copy is
     `crawl/approved/<digest>/plan.txt`, read through `read_plan(path)` (the runner plan's `crawlplan.read_plan`, given by the caller: this module
     has no reader of its own). `{"status": "approved"|"none"|"unreadable", "digest", "values", "reason"}`: `none` when there is no approved plan
     (every case: no folder, no `current`, a line that is not one digest, no folder or no `plan.txt` of that digest, a link where a plain file or
     folder is expected), `unreadable` when the reader fails (its message is cleaned). `values` has only the keys of `PLAN_VALUES` that the plan
-    gives, and only plain values (a number, a text or a yes/no); a key the plan lacks is absent and never guessed."""
+    gives, and only plain values (a number, a text or a yes/no); a key the plan lacks is absent and never guessed. With `whole`, an approved plan
+    also gives `full`, the whole plan as the reader gave it, and `folder`, the folder of the approved copy, for the topics part; neither is printed."""
     def none(why):
         return {"status": "none", "digest": None, "values": None, "reason": why}
 
@@ -636,7 +638,7 @@ def approved_plan(index_root, read_plan):
         return {"status": "unreadable", "digest": digest, "values": None, "reason": "the reader gave no plan"}
     values = {key: plan[key] for key in PLAN_VALUES
               if key in plan and type(plan[key]) in (int, float, str, bool) and (type(plan[key]) is not float or math.isfinite(plan[key]))}
-    return {"status": "approved", "digest": digest, "values": values, "reason": None}
+    return {"status": "approved", "digest": digest, "values": values, "reason": None, **({"full": plan, "folder": str(copy)} if whole else {})}
 
 
 def zone_of(plan):
@@ -951,9 +953,14 @@ def counters_report(conn, plan_day, utc_day, values):
     truncated = len(rows) > MAX_COUNTER_ROWS
     fetch = card = bad = web_search = 0
     domains, other, sources_off = {}, [], set()
+    decay = dict.fromkeys(("measured", "noted"), False)
     for day, key, n in named + rows[:MAX_COUNTER_ROWS]:
         if not isinstance(key, str) or type(n) is not int or n < 0:
             bad += 1
+            continue
+        if key in DECAY_COUNTERS:        # by the UTC day, as discovery keeps them; a row of another day is not today's
+            if day == utc_day and n > 0:
+                decay["measured" if key == DECAY_COUNTERS[0] else "noted"] = True
             continue
         if day == utc_day and (key == "web_search_queries" or key.startswith("source_off:")):
             if key == "web_search_queries":
@@ -983,8 +990,97 @@ def counters_report(conn, plan_day, utc_day, values):
         "domains_total": len(domains), "domain_refusals": _limit(values, "domain_refusals"),
         "other": [{"key": key, "n": n} for key, n in sorted(other, key=lambda item: (-item[1], item[0]))[:MAX_LISTED]], "other_total": len(other),
         "discovery": {"day": utc_day, "sources_off": sorted(sources_off)[:MAX_LISTED], "sources_off_total": len(sources_off),
-                      "web_search_queries": web_search, "walked": walked},
+                      "web_search_queries": web_search, "walked": walked, "topic_decay": decay},
         "bad_rows": bad, "truncated": truncated}
+
+
+def _agent_store(index_root, now, bound):
+    """What the status shows of the store of agent topics, read only (`mode=ro`, and refused when it is a link or someone other than its
+    owner can write it, as the crawl refuses it): `(topics, limit)`. `topics` is every topic ever added, as `agenttopics.listing` gives
+    it; `limit` is the adds and renewals of the period that ends at `now`, counted as the command counts them when it refuses one
+    (`agenttopics._room`), and when the next is allowed (None with no `bound`). A missing store is no topic and makes no file."""
+    from . import agenttopics
+    t = agenttopics._seconds(now)
+    rows, times = [], []
+    conn = agenttopics._connect(index_root, create=False, read_only=True)
+    if conn is not None:
+        try:
+            if agenttopics._shape(conn) != "empty":
+                agenttopics._check_values(conn)
+                for topic_id, text, project, reason, added, expires, removed in conn.execute(
+                        "SELECT id, topic, project, reason, added, expires, removed FROM topics ORDER BY added, id").fetchall():
+                    renewals = [r[0] for r in conn.execute(
+                        "SELECT at FROM events WHERE topic_id = ? AND kind = 'renew' AND at >= ? ORDER BY at", (topic_id, added))]
+                    status = "removed" if removed is not None else "live" if expires > t else "expired"
+                    rows.append({"topic": text, "status": status, "project": project, "reason": reason, "added": agenttopics._stamp(added),
+                                 "expires": agenttopics._stamp(expires), "removed": None if removed is None else agenttopics._stamp(removed),
+                                 "renewals": [agenttopics._stamp(r) for r in renewals]})
+                if bound is not None:
+                    times = [r[0] for r in conn.execute("SELECT at FROM events WHERE at > ? ORDER BY at", (t - bound["period_days"] * agenttopics.DAY,))]
+        except sqlite3.Error as e:
+            raise KbError(f"the store of agent topics cannot be read ({e})") from None
+        except (OverflowError, OSError, ValueError):
+            raise KbError("the store of agent topics holds a time that is not a time") from None
+        finally:
+            conn.close()
+    if bound is None:
+        return rows, None
+    full = len(times) >= bound["per_period"]
+    return rows, {"used": len(times), "per_period": bound["per_period"], "period_days": bound["period_days"],
+                  "next_allowed": agenttopics._stamp(times[len(times) - bound["per_period"]] + bound["period_days"] * agenttopics.DAY) if full else None}
+
+
+def topics_report(index_root, plan, now):
+    """Every crawl topic as one list (`docs/specs/crawl-topics.md`): the seed topics of the approved copy, then every agent topic ever added, each
+    marked `seed` or `agent`, with its starting weight and its weight today, its novelty and books from the day's record of the decay, and, for an
+    agent topic, its status, project, reason and dates and whether the crawl uses it today (as the crawl reads the store: `agenttopics.for_day`);
+    then how much of the agents' limit the current period holds. Every text is shown cleaned, as literal text. With no approved plan the agent
+    topics are listed and what the plan sets (the seed, the bound, the weights, the crawl's reading) is not known. Reads only."""
+    from . import agenttopics, crawlplan, crawltopics, topicdecay
+    utc_day = now.astimezone(datetime.timezone.utc).date().isoformat()
+    notes, full = [], plan.get("full") if plan.get("status") == "approved" else None
+    seed, bound, settings, agent_weight, in_crawl, day = [], None, None, None, None, {"dropped": [], "unusable": None}
+    if full is not None:
+        seed = crawltopics.read_topics(os.path.join(plan["folder"], "topics.txt"))
+        bound, settings, agent_weight = crawlplan.agent_bound(full), crawlplan.decay_settings(full), full["agent_topics_weight"]
+        day = agenttopics.for_day(index_root, now=now, bound=bound, seed=[t for t, _, _ in seed], weight=agent_weight)
+        in_crawl = {t[0] for t in day["topics"]}
+    else:
+        notes.append("no approved plan: the seed topics, the bound, the weights and whether the crawl uses an agent topic today are not known")
+    try:
+        agents, limit = _agent_store(index_root, now, bound)
+        store_fault = None
+    except KbError as e:       # a store the crawl would not use either: named, and the seed list stands
+        agents, limit, store_fault = [], None, clean(str(e), 300)
+    decay = {"day": None, "today": False, "fallback": None}
+    try:
+        record = topicdecay._read(index_root)
+        if record is not None:
+            topicdecay._check(record, utc_day)          # as the crawl checks it: a record it refuses gives the starting weights
+    except KbError as e:
+        record, decay["fallback"] = None, clean(str(e), 300)
+    if record is not None:
+        decay = {"day": record["day"], "today": record["day"] == utc_day, "fallback": None if record["fallback"] is None else clean(record["fallback"], 300)}
+    measured = record["topics"] if record is not None and decay["today"] else {}
+    if not decay["today"]:
+        notes.append("the weights of today are set at the first refill of the day; until then each topic is shown at its starting weight")
+
+    def weights(text, start, used):
+        entry = measured.get(text) or {}
+        now_weight = None
+        if settings is not None and used:
+            now_weight = round(topicdecay.weight(start, measured.get(text), settings["floor"]) / topicdecay.SCALE, 2)
+        return {"start_weight": start, "weight": now_weight, "novelty": entry.get("novelty"), "books": entry.get("books")}
+
+    rows = [{"kind": "seed", "topic": clean(text, 300), "section": clean(section, 100), **weights(text, w, True)} for text, w, section in seed]
+    for t in agents:
+        used = None if in_crawl is None else t["topic"] in in_crawl
+        rows.append({"kind": "agent", "topic": clean(t["topic"], 300), "status": t["status"], "in_crawl_today": used,
+                     "project": clean(t["project"], 100), "reason": clean(t["reason"], 600), "added": t["added"], "expires": t["expires"],
+                     "removed": t["removed"], "renewals": t["renewals"], **weights(t["topic"], agent_weight, bool(used))})
+    return {"day": utc_day, "list": rows, "limit": limit, "decay": decay, "notes": notes,
+            "left_out": [{"id": d["id"], "reason": clean(d["reason"], 200)} for d in day["dropped"]],
+            "unusable": store_fault or (None if day["unusable"] is None else clean(day["unusable"], 300))}
 
 
 def _object(data):
@@ -1317,12 +1413,13 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
     """Everything `crawl-status` prints, as plain data: the plan (approved or not, its zone and any problem with it), the state and the facts behind it,
     the queue (its counts for the plan's day and in all, the counters against the ceilings, the reasons of the recent rejections, failures and blocks),
     the books the crawl filed against its ceiling, the last run and the runs of today, the idle windows of today (what they made), the disk against the floors, the lists and URLhaus, the recent
-    holds and the bad lines of the log. **A part that fails puts its own error in its place and the others stand.** With no approved plan the ceilings
+    holds, every crawl topic (`topics_report`) and the bad lines of the log. **A part that fails puts its own error in its place and the others stand.** With no approved plan the ceilings
     are not known and the spec's defaults are used for the floors, the lists and the zone, and `notes` says so. `read_plan` is the reader of the
     approved plan (the runner plan's `crawlplan.read_plan`); `now` is a time with a zone. Reads only."""
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
         raise _refuse("now is a time with a zone")
-    plan = _part(approved_plan, index_root, read_plan)
+    plan = _part(approved_plan, index_root, read_plan, True)
+    whole = {"status": plan.get("status"), "full": plan.pop("full", None), "folder": plan.pop("folder", None)}
     if "error" in plan:
         plan = {"status": "unreadable", "digest": None, "values": None, "reason": plan["error"]}
     zone, zone_problem = zone_of(plan)
@@ -1344,6 +1441,7 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
     idle = _part(idle_counts, index_root, today, zone)
     last = _part(last_run, index_root, now)
     holds = _part(recent_holds, index_root)
+    topics = _part(topics_report, index_root, whole, now)
     return {
         "generated": now.astimezone(datetime.timezone.utc).strftime(_TS_FORMAT), "notes": notes,
         "plan": {"status": plan["status"], "digest": plan["digest"][:12] if plan["digest"] else None, "reason": plan["reason"], "zone": zone,
@@ -1358,6 +1456,7 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
         "disk": _part(disk, bulk_root, index_root, {k: effective.get(k) for k in ("bulk_floor_gb", "index_floor_gb")}, statvfs),
         "lists": {"public": _part(public_lists, index_root, effective, now), "urlhaus": _part(urlhaus_state, index_root, effective, now)},
         "holds": holds,
+        "topics": topics,
         "log": {"bad_lines": sum(_bad_of(runs).values()), "by_kind": _bad_of(runs), "cut": bool(isinstance(runs, dict) and runs.get("cut")),
                 "last_run_files": {"bad": _bad_of(last), "cut": bool(isinstance(last, dict) and last.get("cut"))},
                 "hold_files": {"bad": _bad_of(holds), "cut": bool(isinstance(holds, dict) and holds.get("cut"))}},

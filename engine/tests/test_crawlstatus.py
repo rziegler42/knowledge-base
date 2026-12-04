@@ -30,7 +30,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests import test_crawlapprove as crawlapprove_tests
 from engine.tests.test_store import StoreCase
 
-from kb import KbError, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlstate, crawlstatus as cs, textutil
+from kb import KbError, agenttopics, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlstate, crawlstatus as cs, crawltopics, textutil
 
 REPO = Path(ENGINE_DIR).parent
 SPEC = REPO / "docs" / "specs" / "population.md"
@@ -2079,7 +2079,8 @@ class CountersTest(QueueBase):
     def test_the_rows_of_discovery_are_shown_as_discoverys_and_walked_rows_are_only_counted(self):
         self.fill()
         got = self.report()
-        self.assertEqual(got["discovery"], {"day": "2026-11-16", "sources_off": ["arxiv"], "sources_off_total": 1, "web_search_queries": 7, "walked": 3})
+        self.assertEqual(got["discovery"], {"day": "2026-11-16", "sources_off": ["arxiv"], "sources_off_total": 1, "web_search_queries": 7, "walked": 3,
+                                                    "topic_decay": {"measured": False, "noted": False}})
         self.assertNotIn("source_off:arxiv", [o["key"] for o in got["other"]])
         self.assertNotIn("walked", repr(got["other"]))
 
@@ -3390,6 +3391,182 @@ class WiringTest(crawlapprove_tests.Case):
                     self.assertEqual(cs.today_in_zone(when, zone).isoformat(), day)
                     low, high = cs.day_bounds(datetime.date.fromisoformat(day), zone)
                     self.assertTrue(low <= when < high)
+
+
+
+class TopicsTest(crawlapprove_tests.Case):
+    """Increment E of the plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`: `crawl-status` lists every topic, seed and agent,
+    with its weights, its novelty and its books, an agent topic with its project, reason and dates, and how much of the limit is used. The approval
+    is the real one, the plan is read by the real reader, and the agent topics are written by the real store."""
+    NOW = crawlapprove_tests.NOW
+    DAY = datetime.timedelta(days=1)
+
+    def runTest(self):
+        pass
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.approved()
+        self.values = self.load()["plan"]
+        self.bound = crawlplan.agent_bound(self.values)
+        self.seed = [t for t, _, _ in crawltopics.read_topics(self.values["topics"])]
+
+    def add(self, topic, when, project="cribbage", reason="a gap the project met"):
+        return agenttopics.add(self.index, topic=topic, reason=reason, project=project, seed=self.seed, bound=self.bound, now=when)
+
+    def topic_part(self, now=None):
+        store = types.SimpleNamespace(list_books=lambda: [])
+        got = cs.status(self.index, self.dir, read_plan=crawlplan.read_plan, store=store, now=now or self.NOW,
+                        statvfs=lambda path: types.SimpleNamespace(f_bavail=10 ** 9, f_frsize=4096))
+        self.assertEqual(json.loads(json.dumps(got)), got)
+        return got["topics"]
+
+    def by_text(self, got):
+        return {e["topic"]: e for e in got["list"]}
+
+    def test_seed_and_agent_topics_are_one_list_each_marked_with_its_weights(self):
+        self.add("Belief-state search for games with hidden information", self.NOW - 2 * self.DAY)
+        got = self.topic_part()
+        kinds = [(e["kind"], e["topic"]) for e in got["list"]]
+        self.assertEqual(kinds[:4], [("seed", "verification"), ("seed", "formal methods"), ("seed", "quantum error correction"), ("seed", "systemverilog")])
+        self.assertEqual(kinds[4:], [("agent", "Belief-state search for games with hidden information")])
+        seed = self.by_text(got)["quantum error correction"]
+        self.assertEqual((seed["start_weight"], seed["weight"], seed["novelty"], seed["books"]), (5, 5.0, None, None))
+        self.assertNotIn("project", seed)
+        agent = self.by_text(got)["Belief-state search for games with hidden information"]
+        self.assertEqual((agent["status"], agent["in_crawl_today"], agent["project"], agent["reason"]), ("live", True, "cribbage", "a gap the project met"))
+        self.assertEqual((agent["start_weight"], agent["weight"]), (self.values["agent_topics_weight"], float(self.values["agent_topics_weight"])))
+        self.assertEqual((agent["added"], agent["expires"]), ("2026-11-14T12:00:00Z", "2026-12-14T12:00:00Z"))
+
+    def test_an_expired_a_removed_and_a_new_topic_show_their_status_and_whether_the_crawl_uses_them_today(self):
+        self.add("Topic that has expired by now", self.NOW - 40 * self.DAY)
+        self.add("Topic the owner removed", self.NOW - 3 * self.DAY)
+        agenttopics.remove(self.index, topic="Topic the owner removed", now=self.NOW - 2 * self.DAY)
+        self.add("Topic added this very day", self.NOW - datetime.timedelta(hours=1))
+        got = self.by_text(self.topic_part())
+        self.assertEqual((got["Topic that has expired by now"]["status"], got["Topic that has expired by now"]["in_crawl_today"]), ("expired", False))
+        self.assertEqual((got["Topic the owner removed"]["status"], got["Topic the owner removed"]["in_crawl_today"]), ("removed", False))
+        self.assertEqual(got["Topic the owner removed"]["removed"], "2026-11-14T12:00:00Z")
+        new = got["Topic added this very day"]
+        self.assertEqual((new["status"], new["in_crawl_today"], new["weight"]), ("live", False, None))     # it counts from the next day
+        tomorrow = self.by_text(self.topic_part(now=self.NOW + self.DAY))["Topic added this very day"]
+        self.assertTrue(tomorrow["in_crawl_today"])
+
+    def test_the_limit_says_how_many_adds_and_renewals_the_period_holds_and_when_the_next_is_allowed(self):
+        self.add("First topic of the period", self.NOW - 10 * self.DAY)          # outside the period of 7 days
+        for n, back in enumerate((6, 5, 4, 3, 2)):
+            self.add(f"Topic number {n} of the period", self.NOW - back * self.DAY)
+        got = self.topic_part()["limit"]
+        self.assertEqual((got["used"], got["per_period"], got["period_days"]), (5, self.bound["per_period"], self.bound["period_days"]))
+        self.assertEqual(got["next_allowed"], "2026-11-17T12:00:00Z")
+        self.assertEqual(self.topic_part(now=self.NOW + 2 * self.DAY)["limit"]["used"], 3)
+
+    def test_a_reason_or_a_project_with_control_characters_written_by_other_means_is_shown_as_literal_text(self):
+        self.add("Topic whose record was changed", self.NOW - 2 * self.DAY)
+        with closing(sqlite3.connect(os.path.join(self.index, "crawl", "agent-topics.sqlite"))) as conn:
+            conn.execute("UPDATE topics SET reason = ?, project = ?", ("red " + chr(0x1b) + "[31m alarm" + RLO + "x", "pro" + chr(0) + "ject\nnext"))
+            conn.commit()
+        entry = self.by_text(self.topic_part())["Topic whose record was changed"]
+        for text in (entry["reason"], entry["project"]):
+            self.assertTrue(all(unicodedata.category(c)[0] != "C" for c in text), repr(text))
+        self.assertIn("alarm", entry["reason"])
+
+    def test_the_days_record_of_the_decay_gives_each_topics_novelty_books_and_current_weight(self):
+        from kb import topicdecay
+        topicdecay.for_day(self.index, "2026-11-16", lambda: {"verification": {"novelty": 0.0, "books": 12}, "formal methods": {"novelty": 0.5, "books": 10}})
+        got = self.topic_part()
+        rows = self.by_text(got)
+        self.assertEqual((rows["verification"]["weight"], rows["verification"]["novelty"], rows["verification"]["books"]), (2.5, 0.0, 12))
+        self.assertEqual((rows["formal methods"]["weight"], rows["formal methods"]["novelty"]), (5.0, 0.5))
+        self.assertEqual(rows["systemverilog"]["weight"], 1.0)
+        self.assertEqual((got["decay"]["day"], got["decay"]["today"], got["decay"]["fallback"]), ("2026-11-16", True, None))
+        later = self.topic_part(now=self.NOW + self.DAY)
+        self.assertFalse(later["decay"]["today"])
+        self.assertEqual(self.by_text(later)["verification"]["weight"], 10.0)          # today's weights are set at the first refill of the day
+
+    def test_with_no_approved_plan_the_agent_topics_are_listed_and_what_the_plan_sets_is_not_known(self):
+        self.add("Topic kept while no plan is approved", self.NOW - 2 * self.DAY)
+        os.unlink(self.crawl("approved", "current"))
+        got = self.topic_part()
+        self.assertEqual([e["kind"] for e in got["list"]], ["agent"])
+        entry = got["list"][0]
+        self.assertEqual((entry["status"], entry["in_crawl_today"], entry["weight"]), ("live", None, None))
+        self.assertIsNone(got["limit"])
+        self.assertTrue(any("no approved plan" in n for n in got["notes"]))
+
+    def test_a_store_that_cannot_be_read_is_named_in_the_topics_part_and_the_seed_list_and_the_rest_stand(self):
+        with open(os.path.join(self.index, "crawl", "agent-topics.sqlite"), "wb") as f:
+            f.write(b"not a database at all, just bytes" * 10)
+        store = types.SimpleNamespace(list_books=lambda: [])
+        got = cs.status(self.index, self.dir, read_plan=crawlplan.read_plan, store=store, now=self.NOW,
+                        statvfs=lambda path: types.SimpleNamespace(f_bavail=10 ** 9, f_frsize=4096))
+        self.assertIn("cannot be", got["topics"]["unusable"])
+        self.assertEqual([e["kind"] for e in got["topics"]["list"]], ["seed"] * 4)
+        self.assertEqual(got["plan"]["status"], "approved")
+
+    def test_the_two_counters_of_the_decay_are_named_and_not_listed_among_the_others(self):
+        conn = crawlqueue.connect(self.index)
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO counters (day, key, n) VALUES ('2026-11-16', 'topic_decay_measured', 1), ('2026-11-16', 'topic_decay_noted', 1)")
+        from kb import crawlrefill
+        self.assertEqual(cs.DECAY_COUNTERS, (crawlrefill.MEASURED, crawlrefill.NOTED))
+        report = cs.counters_report(conn, "2026-11-16", "2026-11-16", None)
+        self.assertEqual(report["other"], [])
+        self.assertEqual(report["discovery"]["topic_decay"], {"measured": True, "noted": True})
+        self.assertEqual(cs.counters_report(conn, "2026-11-17", "2026-11-17", None)["discovery"]["topic_decay"], {"measured": False, "noted": False})
+
+    def test_a_decay_record_the_crawl_would_refuse_gives_the_starting_weights_and_says_why_and_the_list_stands(self):
+        path = os.path.join(self.index, "crawl", "topic-decay.json")
+        for record in ({"format": 1, "day": "2026-11-16", "topics": {"verification": {"novelty": 0.0, "books": 12}}, "fallback": None, "extra": 1},
+                       {"format": 1, "day": "2026-11-16", "topics": {"verification": {"novelty": "x", "books": 12}}, "fallback": None},
+                       {"format": 1, "day": "2026-11-16", "topics": {"verification": {"novelty": 7.0, "books": 12}}, "fallback": None},
+                       ["not", "an", "object"]):
+            with self.subTest(record=str(record)[:60]):
+                with open(path, "w") as f:
+                    json.dump(record, f)
+                os.chmod(path, 0o600)
+                got = self.topic_part()
+                self.assertEqual(self.by_text(got)["verification"]["weight"], 10.0)
+                self.assertIsNone(self.by_text(got)["verification"]["novelty"])
+                self.assertIn("not one this engine writes", got["decay"]["fallback"])
+
+    def test_a_store_the_crawl_would_not_use_is_named_and_the_seed_list_and_the_crawl_reading_stand(self):
+        self.add("Topic in a store others can write", self.NOW - 2 * self.DAY)
+        store = os.path.join(self.index, "crawl", "agent-topics.sqlite")
+        os.chmod(store, 0o620)
+        got = self.topic_part()
+        self.assertEqual([e["kind"] for e in got["list"]], ["seed"] * 4)
+        self.assertIn("someone other than its owner", got["unusable"])
+        os.chmod(store, 0o600)
+        os.rename(store, store + ".real")
+        os.symlink(store + ".real", store)
+        got = self.topic_part()
+        self.assertEqual([e["kind"] for e in got["list"]], ["seed"] * 4)
+        self.assertIn("link", got["unusable"])
+
+    def test_the_rows_of_the_status_are_those_of_the_engines_list(self):
+        self.add("Topic that has expired by now", self.NOW - 40 * self.DAY)
+        self.add("Topic the owner removed", self.NOW - 3 * self.DAY)
+        agenttopics.remove(self.index, topic="Topic the owner removed", now=self.NOW - 2 * self.DAY)
+        self.add("Topic renewed once", self.NOW - 6 * self.DAY)
+        agenttopics.renew(self.index, topic="Topic renewed once", bound=self.bound, now=self.NOW - self.DAY)
+        rows, _ = cs._agent_store(self.index, self.NOW, self.bound)
+        self.assertEqual(rows, agenttopics.listing(self.index, now=self.NOW))
+
+    def test_the_status_opens_the_store_read_only(self):
+        self.add("Topic read by the status", self.NOW - 2 * self.DAY)
+        real = sqlite3.connect
+        opened = []
+
+        def connect(target, *a, **kw):
+            opened.append((str(target), kw.get("uri", False)))
+            return real(target, *a, **kw)
+        with mock.patch.object(sqlite3, "connect", connect):
+            self.topic_part()
+        stores = [o for o in opened if "agent-topics" in o[0]]
+        self.assertTrue(stores)
+        self.assertTrue(all(uri and "mode=ro" in target for target, uri in stores), stores)
 
 
 class BooksContractTest(StoreCase):

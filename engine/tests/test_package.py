@@ -1215,8 +1215,140 @@ class LauncherSettingsTests(LauncherCase):
         self.assertNotIn("--launcher", self.calls()[0]["argv"])
 
 
+
+LISTED = {"topics": [{"topic": "Belief-state search for games with hidden information", "status": "live", "project": "secret-project-name",
+                      "reason": "private reason of another project", "added": "2026-12-01T10:00:00Z", "expires": "2026-12-31T10:00:00Z",
+                      "removed": None, "renewals": ["2026-12-03T10:00:00Z"]}]}
+
+
+class CrawlTopicTests(HelperCase):
+    """Increment E of the plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`: the helper passes `crawl-topic add`, `renew` and
+    `list` to the engine, refuses `remove`, and shows of `list` only each topic's text, status and dates."""
+
+    def test_add_passes_the_three_texts_to_the_engine_in_a_fixed_argument_list(self):
+        self.control({"stdout": '{"added": "Belief-state search"}'})
+        code, out, err = self.run_helper("crawl-topic", "add", "--topic", "Belief-state search", "--reason", "a words search found two pages", "--project", "games")
+        self.assertEqual((code, err), (0, ""))
+        (call,) = self.calls()
+        self.assertEqual(call["argv"], ["crawl-topic", "add", "--topic=Belief-state search", "--reason=a words search found two pages", "--project=games"])
+        self.assertIn("<<library-data", out)
+
+    def test_renew_passes_the_topic(self):
+        self.run_helper("crawl-topic", "renew", "--topic", "Belief-state search")
+        self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "renew", "--topic=Belief-state search"])
+
+    def test_a_text_that_starts_with_a_dash_is_passed_whole_and_never_as_an_option(self):
+        self.run_helper("crawl-topic", "add", "--topic", "-omics in plant biology", "--reason", "--help", "--project", "-x")
+        self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "add", "--topic=-omics in plant biology", "--reason=--help", "--project=-x"])
+
+    def test_remove_is_refused_because_only_the_owner_removes_a_topic(self):
+        self.refused("crawl-topic", "remove", "--topic", "Belief-state search", words="owner")
+
+    def test_list_shows_each_topics_text_status_and_dates_and_no_project_or_reason(self):
+        self.control({"stdout": json.dumps(LISTED)})
+        code, out, err = self.run_helper("crawl-topic", "list")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "list"])
+        for shown in ("Belief-state search for games with hidden information", "live", "2026-12-01T10:00:00Z", "2026-12-31T10:00:00Z", "2026-12-03T10:00:00Z"):
+            self.assertIn(shown, out)
+        for hidden in ("secret-project-name", "private reason", "project", "reason"):
+            self.assertNotIn(hidden, out)
+
+    def test_the_text_of_a_removed_topic_is_not_shown_on_the_owners_word(self):
+        removed = dict(LISTED["topics"][0], topic="Leaked private words", status="removed", removed="2026-12-02T10:00:00Z")
+        self.control({"stdout": json.dumps({"topics": LISTED["topics"] + [removed]})})
+        code, out, err = self.run_helper("crawl-topic", "list")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("Leaked private words", out)
+        self.assertIn("Belief-state search for games with hidden information", out)
+        self.assertIn("2026-12-02T10:00:00Z", out)
+        self.assertIn('"removed"', out)
+
+    def test_a_list_the_helper_cannot_read_is_a_failure_and_shows_nothing_of_it(self):
+        for bad in ("not json", '{"topics": "x"}', '{"topics": [{"topic": 3}]}', json.dumps({"topics": [{"status": "live"}]})):
+            with self.subTest(bad=bad):
+                self.control({"stdout": bad + "secret-project-name"})
+                code, out, err = self.run_helper("crawl-topic", "list")
+                self.assertEqual(code, 1)
+                self.assertTrue(err.startswith("failed: "), err)
+                self.assertNotIn("secret-project-name", out + err)
+
+    def test_the_texts_are_checked_before_the_engine_is_started(self):
+        good = {"--topic": "Belief-state search", "--reason": "a gap", "--project": "games"}
+        for name, limit in (("--topic", 300), ("--reason", 500), ("--project", 80)):
+            for bad in ("", " ", "x" * (limit + 1), "a\nb", "a" + chr(0x1b) + "b", "a" + chr(0x202e) + "b"):
+                with self.subTest(name=name, bad=bad[:12]):
+                    values = dict(good, **{name: bad})
+                    self.refused("crawl-topic", "add", *[x for k, v in values.items() for x in (k, v)], words=name)
+        self.refused("crawl-topic", "add", "--topic", "x", "--reason", "y", words="--project")
+        self.refused("crawl-topic", "add", "--topic", "x", "--reason", "y", "--project", "z", "extra", words="usage")
+        self.refused("crawl-topic", "renew", "--topic", "x", "--reason", "y", words="not an option")
+        self.refused("crawl-topic", "list", "--topic", "x", words="not an option")
+        self.refused("crawl-topic", "list", "extra", words="usage")
+        self.refused("crawl-topic", "drop", words="usage")
+        self.refused("crawl-topic", words="usage")
+
+
+@unittest.skipUnless(CHECKOUT and os.path.isdir(CHECKOUT), "KB_WORKBENCH_CHECKOUT does not name a workbench checkout")
+class CrawlTopicThroughTheRealEngineTests(HelperCase):
+    """The plan's step: through the helper, `add` stores a topic that the next day's list of the crawl holds. The helper starts the real engine of this
+    checkout, with a config and an approved plan made in a temporary home; nothing is sent out (an add calls no model and no service)."""
+
+    def setUp(self):
+        super().setUp()
+        import datetime
+        from engine.tests import ENGINE_DIR
+        from engine.tests import test_crawlapprove as approval
+        from kb import crawlapprove
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.index = os.path.join(os.path.dirname(self.home), "index")
+        os.makedirs(os.path.join(self.index, "crawl"))
+        cfg = dict(approval.config(), index_root=self.index, bulk_root=os.path.join(os.path.dirname(self.home), "bulk"))
+        config_dir = os.path.join(self.home, ".config", "knowledge-base")
+        with open(os.path.join(config_dir, "config.json"), "w") as f:
+            json.dump(cfg, f)
+        os.chmod(os.path.join(config_dir, "config.json"), 0o600)
+        files = os.path.join(os.path.dirname(self.home), "files")
+        os.makedirs(files)
+        paths = {}
+        for name, text in (("topics.txt", approval.TOPICS_TEXT), ("allow.txt", approval.ALLOW_TEXT), ("black.txt", "evil.example\n")):
+            paths[name] = os.path.join(files, name)
+            with open(paths[name], "w") as f:
+                f.write(text)
+        plan = os.path.join(files, "plan.txt")
+        with open(plan, "w") as f:
+            f.write(approval.PLAN_TEXT + "[files]\ntopics = %s\nblacklist = %s\nallow = %s\n" % (paths["topics.txt"], paths["black.txt"], paths["allow.txt"]))
+        now = datetime.datetime.now(datetime.timezone.utc)
+        kb_root = os.path.join(ENGINE_DIR, "kb")
+        digest = crawlapprove.approve(self.index, cfg, plan, kb_root=kb_root, is_tty=lambda: True, say=lambda *_: None, now=now)[1]
+        crawlapprove.approve(self.index, cfg, plan, digest=digest, kb_root=kb_root, is_tty=lambda: True, say=lambda *_: None, now=now)
+        self.write_settings({"engine": ENGINE_DIR, "python": sys.executable})
+
+    def test_an_add_through_the_helper_is_in_the_next_days_list_of_the_crawl_and_the_list_shows_it_without_its_project(self):
+        import datetime
+        from kb import agenttopics, crawlapprove, crawlplan, crawltopics
+        code, out, err = self.run_helper("crawl-topic", "add", "--topic", "Belief-state search for games with hidden information",
+                                         "--reason", "a words search found two encyclopedia pages", "--project", "boardgames")
+        self.assertEqual((code, err), (0, ""), out)
+        with open(os.path.join(self.home, ".config", "knowledge-base", "config.json")) as f:
+            cfg = json.load(f)
+        approved = crawlapprove.load_approved(self.index, cfg,
+                                              os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb"))
+        plan = approved["plan"]
+        seed = [t for t, _, _ in crawltopics.read_topics(plan["topics"])]
+        tomorrow = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
+        day = agenttopics.for_day(self.index, now=tomorrow, bound=crawlplan.agent_bound(plan), seed=seed, weight=plan["agent_topics_weight"])
+        self.assertEqual([t[0] for t in day["topics"]], ["Belief-state search for games with hidden information"])
+        code, out, err = self.run_helper("crawl-topic", "list")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Belief-state search for games with hidden information", out)
+        self.assertNotIn("boardgames", out)
+        self.assertNotIn("encyclopedia", out)
+        self.refused("crawl-topic", "remove", "--topic", "Belief-state search for games with hidden information", words="owner")
+
+
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_five_commands(self):
+    def test_the_package_declares_one_module_with_the_six_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1225,7 +1357,8 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "problem-search", "theme-walk", "card"])
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "problem-search", "theme-walk", "card", "crawl-topic"])
+        self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
         self.assertEqual(module["ships"], ["helper/kb"])
@@ -1780,8 +1913,9 @@ TOPICS_SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".
 
 
 class SuggestTopicsSkillTests(unittest.TestCase):
-    """The skill that tells an agent how to propose topics for the owner's crawl after it found a gap (Increment B of the plan `2026-11-20-add-the-skills-find-a-passage-and-suggest-topics-to-the-package`).
-    It needs no workbench checkout: it is a Markdown file of the package, and its example is read by the crawl's own reader of the file of topics."""
+    """The skill that tells an agent how to add a topic for the owner's crawl after it found a gap: through the helper, within the owner's bound, in
+    general words, renewing rather than adding again (Increment E of the plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`;
+    before it, the skill only proposed lines for the owner's file). It needs no workbench checkout."""
 
     def setUp(self):
         with open(TOPICS_SKILL, encoding="utf-8") as f:
@@ -1789,12 +1923,8 @@ class SuggestTopicsSkillTests(unittest.TestCase):
         self.head, _, self.body = self.text.partition("\n---\n")
         self.lower = " ".join(self.body.lower().split())  # a phrase may be wrapped over two lines
 
-    def example(self):
-        """The text of the one fenced block of the skill that opens a section of the file of topics."""
-        import re
-        blocks = [b for b in re.findall(r"```\n(.*?)```", self.body, re.S) if b.lstrip().startswith("[")]
-        self.assertEqual(len(blocks), 1)
-        return blocks[0]
+    def step(self, number):
+        return self.lower.split("## %d." % number, 1)[1].split("## %d." % (number + 1), 1)[0]
 
     def test_the_skill_is_a_neutral_skill_with_a_name_and_a_description(self):
         lines = self.head.splitlines()
@@ -1803,109 +1933,56 @@ class SuggestTopicsSkillTests(unittest.TestCase):
         self.assertEqual(sorted(fields), ["description", "name"])
         self.assertEqual(fields["name"], "suggest-topics")
         self.assertTrue(30 <= len(fields["description"]) <= 300)
+        self.assertIn("through the helper", fields["description"])
         self.assertEqual(os.path.basename(os.path.dirname(TOPICS_SKILL)), fields["name"])
 
-    def test_it_says_to_use_it_only_for_a_gap_found_by_searching_and_to_write_nothing(self):
-        for phrase in ("only when you have found a gap in the library by searching in this conversation", "a search that covered little of the library (the coverage numbers of `pose-a-problem`)", "a search where nothing fit", "only encyclopedia or reference pages",
-                       "you write nothing", "the file of topics is the owner's", "you cannot see it",
+    def test_it_says_to_use_it_only_for_a_gap_found_by_searching(self):
+        for phrase in ("only when you have found a gap in the library by searching in this conversation", "a search that covered little of the library (the coverage numbers of `pose-a-problem`)",
+                       "a search where nothing fit", "only encyclopedia or reference pages",
                        "a search that covered little is a gap only when the words search of step 1 confirms it"):
             self.assertIn(phrase, self.lower)
+        self.assertNotIn("you write nothing", self.lower)
 
-    def test_it_says_to_check_the_gap_with_a_search_by_words_in_plain_words_and_to_propose_nothing_when_the_library_holds_plenty(self):
-        step1 = self.lower.split("## 1.", 1)[1].split("## 2.", 1)[0]
+    def test_it_says_to_check_the_gap_with_a_search_by_words_in_plain_words_and_to_add_nothing_when_the_library_holds_plenty(self):
+        step1 = self.step(1)
         for phrase in ("wb run kb search [--limit <1-20>] -- '", "use only plain words (letters, digits and spaces)",
                        "leave out every apostrophe and quotation mark, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`, `)`, `\\` and any other character that a shell reads",
-                       "at most three searches", "changes nothing", "nothing is sent out", "if the library holds plenty, there is no gap: say so and propose nothing",
-                       "put the words in single quotes, never double quotes", "at most 1000 characters, of at most 20 words, each of at most 100 characters",
-                       "stop and tell the owner what it said; do not try another way"):
+                       "at most three searches", "if the library holds plenty, there is no gap: say so and add nothing",
+                       "put the words in single quotes, never double quotes", "stop and tell the owner what it said; do not try another way"):
             self.assertIn(phrase, step1)
-        self.assertNotIn('--limit <1-20>] -- "', self.body)
 
-    def test_it_says_that_the_crawl_sends_every_topic_to_outside_services_and_what_a_topic_may_not_hold(self):
-        step2 = self.lower.split("## 2.", 1)[1].split("## 3.", 1)[0]
-        for phrase in ("the crawl turns every topic into search queries and sends them to outside search services", "openalex, arxiv, wikipedia and a web search, each only if the owner's plan has it on",
-                       "the topics also go to the model server of the owner's config, which writes the queries", "no secret, no credential, no private text from the project",
+    def test_it_says_that_the_topic_is_sent_out_and_what_a_topic_may_not_hold(self):
+        step2 = self.step(2)
+        for phrase in ("the crawl turns every topic into search queries and sends them to outside search services", "the topics also go to the model server of the owner's config, which writes the queries",
+                       "no secret, no credential, no private text from the project",
                        "no name that points at the owner: not the owner's own project, product, company or team, not an employer, a client or a colleague, not an unpublished or internal tool or a private repository, and not a person that the conversation was about",
-                       "a topic may name a public thing when it is about that thing itself (a method, a standard, a published work or tool, a public organisation, or a person only as the name of a method or work)",
-                       "public means that anyone can find it without this project or this conversation; if you are not sure that a name is public, leave it out",
-                       "if you cannot put the subject in general words, do not propose it, and tell the owner why",
-                       "the comments of evidence hold no private text either: they are kept in the owner's file and covered by the digest of the approval, but the summary of the approval shows counts and not text, so the owner reads the block you show"):
+                       "a topic may name a public thing when it is about that thing itself",
+                       "if you are not sure that a name is public, leave it out", "if you cannot put the subject in general words, do not add it, and tell the owner why",
+                       "the reason and the project are not sent out", "the owner reads them"):
             self.assertIn(phrase, step2)
-        self.assertNotIn("in what the owner approves", self.lower)
-        self.assertNotIn("no name of a project, product, company or person", self.lower)      # the rule was wider than its purpose (plan 2026-11-20-let-suggest-topics-name-public-things)
 
-    def test_it_says_how_to_write_the_proposal_in_the_form_of_the_file_and_never_a_weight_or_a_section_of_its_own(self):
-        from kb import crawltopics
-        step3 = self.lower.split("## 3.", 1)[1].split("## 4.", 1)[0]
-        for phrase in ("at most five topics", "one idea to a line", "at most %d characters" % crawltopics.MAX_TOPIC, "`[core weight=10]`", "`[exploratory weight=5]`", "`[low weight=1]`",
-                       "never write a weight of your own and never a section of your own", "a comment is a line whose first character is `#`, and the crawl skips it", "evidence goes in a comment line above its topic",
-                       "never as a plain line", "the crawl would read it as one more topic, and queries made from it would be sent out",
-                       "keep each comment to one line, and start every line of a comment with `#`", "a topic never starts with `[` or `#`",
-                       "nothing else is a comment: a `#` after a topic on the same line stays part of the topic and is sent out with it, so never put evidence or a `#` after a topic",
-                       "write the proposal in plain characters: no invisible or control character, because one before a `#` or a `[` makes the line a topic, and no text copied raw from a result",
-                       "put the subject and the evidence in your own words",
-                       "write each topic on one line and never wrap it over two, because the second line would be a topic of its own, and let no two topics be alike, even in case or spacing, because the crawl refuses a file that holds a repeat",
-                       "say in a sentence of your own, outside the block, why you propose it and that the sections are your guess",
-                       "these three sections and their weights are the owner's as an example: if the owner's file names other sections or weights, the owner pastes the topic lines under the owner's own section header"):
+    def test_it_says_to_list_first_and_to_renew_rather_than_add_again(self):
+        step3 = self.step(3)
+        for phrase in ("wb run kb crawl-topic list", "text, status and dates", "no project and no reason",
+                       "renew it instead of adding", "wb run kb crawl-topic renew --topic '", "a renewal counts against the limit like an add",
+                       "a removed topic shows no text", "the owner took it out", "never add a subject again in other words after the engine refuses it",
+                       "an expired topic may be added again"):
             self.assertIn(phrase, step3)
-        self.assertNotIn("a `#` starts a comment", self.lower)
 
-    def test_a_hash_after_a_topic_is_part_of_the_topic_which_is_why_the_skill_forbids_evidence_after_a_topic(self):
-        from kb import crawltopics
-        self.assertEqual(crawltopics.parse_topics("[core weight=1]\nA topic # gap: private evidence\n"), [("A topic # gap: private evidence", 1, "core")])
-
-    def test_a_topic_wrapped_over_two_lines_is_two_topics_and_a_repeat_in_case_or_spacing_refuses_the_file_which_is_why_the_skill_says_so(self):
-        from kb import crawltopics
-        wrapped = crawltopics.parse_topics("[core weight=1]\nHierarchical planning with learned\nsubgoals for long-horizon tasks\n")
-        self.assertEqual([t for t, _, _ in wrapped], ["Hierarchical planning with learned", "subgoals for long-horizon tasks"])
-        with self.assertRaises(Exception) as caught:
-            crawltopics.parse_topics("[core weight=1]\nBelief state search\nbelief  STATE search\n")
-        self.assertIn("repeat", str(caught.exception))
-
-    def test_an_invisible_character_before_a_hash_or_a_bracket_makes_the_line_a_topic_which_is_why_the_skill_forbids_it(self):
-        from kb import crawltopics
-        for invisible in (chr(0x200b), chr(0xfeff), chr(0x200e)):
-            with self.subTest(character=hex(ord(invisible))):
-                comment = crawltopics.parse_topics("[core weight=1]\nReal topic\n" + invisible + "# gap: evidence\n")
-                self.assertEqual([t for t, _, _ in comment], ["Real topic", "# gap: evidence"])
-                section = crawltopics.parse_topics("[core weight=1]\nReal topic\n" + invisible + "[low weight=1]\nOther\n")
-                self.assertEqual([(t, s) for t, _, s in section], [("Real topic", "core"), ("[low weight=1]", "core"), ("Other", "core")])
-
-    def test_it_says_the_owner_compares_for_repeats_and_that_a_change_of_the_file_needs_the_crawl_to_be_approved_again_and_what_could_not_be_told(self):
-        step4 = self.lower.split("## 4.", 1)[1]
-        for phrase in ("you cannot see the owner's file, so you cannot tell a repeat", "ask the owner to compare", "approves the crawl again after any change to the file",
-                       "say what you could not tell (for example how much of the library your searches covered)"):
+    def test_it_says_how_to_add_within_the_bound_and_what_to_do_on_a_refusal(self):
+        step4 = self.step(4)
+        for phrase in ("wb run kb crawl-topic add --topic '<topic>' --reason '<reason>' --project '<project>'",
+                       "one topic for each gap", "the limit is one for the whole library, shared by every project of the owner",
+                       "at most 300 characters", "at most 500 characters", "at most 80 characters", "put each text in single quotes, never double quotes",
+                       "the refusal names the time when the next add is allowed: stop and tell the owner; do not try again",
+                       "never reword a topic to get past a check", "no approved crawl plan"):
             self.assertIn(phrase, step4)
+        self.assertNotIn("crawl-topic remove", self.lower)
 
-    def test_the_example_is_read_by_the_real_reader_of_the_file_and_yields_exactly_its_topics_and_no_evidence_line(self):
-        from kb import crawltopics
-        block = self.example()
-        topics = crawltopics.parse_topics(block)
-        plain_lines = [l.strip() for l in block.splitlines() if l.strip() and not l.strip().startswith("#") and not l.strip().startswith("[")]
-        self.assertEqual([t for t, _, _ in topics], plain_lines)             # every plain line is a topic and no evidence is among them
-        self.assertTrue(1 <= len(topics) <= 5)
-        self.assertTrue(all(len(t) <= crawltopics.MAX_TOPIC for t, _, _ in topics))
-        lines = [l.strip() for l in block.splitlines() if l.strip()]
-        for number, line in enumerate(lines):
-            if not line.startswith("#") and not line.startswith("["):
-                self.assertTrue(lines[number - 1].startswith("#"), line)       # the evidence of each topic is a comment line directly above it, never a plain line
-        self.assertEqual(sum(1 for l in lines if l.startswith("#")), len(topics))     # one comment of evidence for each topic
-        sections = {(s, w) for _, w, s in topics}
-        self.assertTrue(sections <= {("core", 10), ("exploratory", 5), ("low", 1)})   # only the owner's three sections, with their weights
-
-    def test_an_evidence_line_written_as_a_plain_line_inside_the_block_would_be_one_more_topic_which_is_why_the_skill_forbids_it(self):
-        from kb import crawltopics
-        block = self.example()
-        before = len(crawltopics.parse_topics(block))
-        lines = block.rstrip("\n").split("\n")
-        plain_evidence = "\n".join(lines[:2] + ["a search found two encyclopedia pages and no paper"] + lines[2:]) + "\n"
-        self.assertEqual(len(crawltopics.parse_topics(plain_evidence)), before + 1)
-
-    def test_the_three_section_lines_the_skill_gives_are_those_the_reader_takes(self):
-        from kb import crawltopics
-        for line, name, weight in (("[core weight=10]", "core", 10), ("[exploratory weight=5]", "exploratory", 5), ("[low weight=1]", "low", 1)):
-            self.assertIn("`%s`" % line, self.body)
-            self.assertEqual(crawltopics.parse_topics(line + "\na topic\n"), [("a topic", weight, name)])
+    def test_it_says_what_to_tell_the_owner(self):
+        step5 = self.step(5)
+        for phrase in ("the crawl uses it from the next day (utc)", "only the owner removes a topic", "`crawl-status`", "say what you could not tell"):
+            self.assertIn(phrase, step5)
 
     def test_it_holds_no_marker_no_control_character_and_no_other_file_beside_it(self):
         from kb import read as reading

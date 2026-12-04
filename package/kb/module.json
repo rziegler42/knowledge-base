@@ -2,7 +2,7 @@
   "name": "kb",
   "version": "0.1.0",
   "type": "module",
-  "description": "Search the owner's library of outside sources by keyword or by meaning, walk from themes along the links of the weave, and read a book's card or a passage back; the owner builds the library.",
+  "description": "Search the owner's library by keyword or by meaning, walk from themes along the weave, read a card or a passage, and add a crawl topic within the owner's bound.",
   "provides": [
     "kb:knowledge-search"
   ],
@@ -19,7 +19,8 @@
         "read",
         "problem-search",
         "theme-walk",
-        "card"
+        "card",
+        "crawl-topic"
       ]
     }
   }

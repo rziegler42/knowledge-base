@@ -1539,7 +1539,7 @@ plan (the `[agents]` keys).
 - *renew.* A live topic, at most once a period: its expiry becomes the time of the renewal plus the expiry, and it counts against the
   limit. An expired topic cannot be renewed.
 - *remove.* The owner's alone: the topic leaves the crawl, and its record and its slots stay. An agent reaches the engine through the
-  package's helper, which will not pass `remove` (Increment E).
+  package's helper, which will not pass `remove`.
 - *list.* Every topic ever added, oldest first, as JSON (so any character outside ASCII is escaped): its text, `status` (`live`,
   `expired` or `removed`), project, reason, when it was added, when it expires, when it was removed and its renewals. With no store
   it lists nothing and makes no file.
@@ -1551,7 +1551,7 @@ plan (the `[agents]` keys).
   topic or another agent topic, and a topic with no add. The limit is replayed under the approved plan's bound, so lowering it leaves
   out topics added within the old one. These lines are written only when a refill asks the sources. A store that cannot be used is a
   log line and no agent topic, and the seed refills as before. `crawl-topic list` shows the store as written, so a topic it calls
-  `live` may still be one the crawl leaves out.
+  `live` may still be one the crawl leaves out; `crawl-status` shows the crawl's own reading beside it.
 - *The share.* The agent topics share `agent_topics_share` (0.2) of a day's topic queries, and the seed topics the rest; within each
   part a topic's share is its weight over the part's weights, and every agent topic is at `agent_topics_weight` (5)
   (`crawltopics.day_quota`). With no agent topic the picks are exactly those of before. A queue row found from an agent topic
@@ -1568,3 +1568,23 @@ plan (the `[agents]` keys).
   refill says so, once a day, before the summary line of the first refill of the day that ends well. A record lost after the day's
   measure, or one that cannot be written, also gives the starting weights for the rest of the day, so the weights never change within
   a day, and no error of the measure stops the refill. Each book is compared only with the books before it, in blocks.
+- *In `crawl-status`* (`crawlstatus.topics_report`, Increment E). The part `topics` lists every topic as one list: the seed topics of
+  the approved copy, then every agent topic ever added, each marked `seed` or `agent`, with its starting weight, its weight today, its
+  novelty and its books from the day's record of the decay (before the first refill of a day, the starting weight, with a note). An
+  agent topic also shows its status, project, reason and dates, and `in_crawl_today`, which is the crawl's own reading
+  (`agenttopics.for_day`), so it says whether the crawl uses the topic today even where `list` calls it `live`; its weight is shown only
+  when the crawl uses it. The part says how much of the limit the current period holds and when the next add is allowed, which topics the
+  crawl leaves out (by number and reason) and whether the store can be used. The store is opened read-only and, as the crawl does, not
+  used when it is a link or someone other than its owner can write it; the record of the decay is checked as the crawl checks it, and
+  one it would refuse shows the starting weights with the reason. Either fault is named and the seed list stands. Every text is shown cleaned, as literal text. With no
+  approved plan the agent topics are listed and what the plan sets is not known. The discovery counters show the decay's two counters of
+  the UTC day as `topic_decay` (the measure ran, its note is in the log), not among the other counters.
+- *Through the `kb` helper* (`wb run kb crawl-topic add --topic TEXT --reason TEXT --project NAME`, `renew --topic TEXT`, `list`;
+  Increment E). The helper checks each text (one line, the engine's lengths, no control or invisible character) and starts the engine's
+  command with a fixed argument shape, each text as one argument (`--topic=TEXT`), so that a text that starts with a dash is never taken
+  for an option. **`add` and `renew` write** to the store, and the topic's text is sent out from the next day, as
+  search words, by the crawl. `list` shows each topic's text, status and dates and never its project or reason, so one project does not
+  read another's, and a removed topic with no text at all (the owner's choice of 2026-12-04); it is read from the engine's JSON, and a list the helper cannot read is a failure that shows none of it. `remove` is
+  refused. The package's skill `suggest-topics` tells an agent to check a gap by searching, to list the topics first, to renew rather
+  than add again, and to add one topic for a gap in general words that name no project, person or anything private. The package must be
+  installed again in the workbench before `wb run kb crawl-topic` exists.
