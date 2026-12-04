@@ -122,6 +122,85 @@ not objected to, which the builder may change with a reason.
 - **[owner]** The owner removes any topic. A seed is removed by editing the seed file, which needs a new approval as today. An agent
   topic is removed with a command (working name `crawl-topic remove`), which needs no new approval.
 
+### Measured: novelty by topic on the library, 2026-12-04
+
+- **Provenance:**
+  - Run: plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment A, at commit `ee9f83f`.
+  - Tools: Python 3.15.0 and numpy 2.5.4, in the engine's environment.
+  - Scripts:
+    - the measure, sha256 `f9aa49bf155c5685b9adda2d560928ce51c79fbf2736857d0bed77cc4ff786b2`, which reads the books' `book.json` and
+      `events.jsonl` and `vectors.sqlite`;
+    - the spot check, sha256 `0ff9dc48cd5976739956b3c43d07521895e3c09700dcd97ab3e3cd809a57da1e`, which reads the same files and
+      `cards.sqlite` for titles.
+  - Both open the databases read-only. Nothing was sent out and nothing was written.
+  - Two runs of the measure gave the same output, sha256 `e53746791fe8c6a36e5ae2a5bd92cfe66f823bb26fc365975e19ad9b877d485e`, with
+    its line of time left out.
+- **The method:**
+  - A book is a book whose state is `active`, as every reader of the engine takes it. The library held 2,072 active books, 1,386
+    weeded and 1 duplicate, and none removed. Every book was at version `v1`, and the measure uses only each book's current version.
+  - The order is the time of its first `filed` event. Five active books have none and fall back to the time the book was added.
+  - Its topic is the one of its `crawl_found` event. A book with no topic still counts as an earlier book.
+  - The closeness of two books is the highest, over the neutral fields both have, of the cosine of their vectors.
+  - A book's score is its highest closeness to any book filed before it. One book shares no field with any earlier book; it is not
+    measured and is left out.
+- **Coverage:**
+  - Of the 2,072 active books, 1,975 have a vector for at least one field and 97 have none. 76 of those 97 have a topic.
+  - Only 1,158 of the 1,975 have all three fields. A measure that needs all three would leave out 44% of the active books, so the
+    measure uses the fields both books have. Why a field is missing (an empty field of the card, or a vector not yet built) was not
+    measured.
+  - Of the measured books, 1,522 have a topic, across 98 topics. 453 have none: owner-loaded, or found by following citations.
+  - Topic sizes: median 16, largest 35. 74 topics have at least 10 books, and 10 have at least 25.
+- **The scores over all measured books:**
+  - Quantiles at 10, 25, 50, 75, 90 and 99%: 0.595, 0.645, 0.709, 0.784, 0.855 and 0.940.
+  - The share over 0.80 is 20.6%, over 0.85 is 10.8%, and over 0.90 is 3.9%.
+  - On the problem field alone, the numbers are a little lower: 17.7%, 9.4% and 3.6%.
+- **What a close pair is:** pairs were drawn with a fixed seed and read by title.
+  - Over 0.90 (77 books), five pairs:
+    - variational inference and Markov chain Monte Carlo;
+    - two papers on game-playing agents for StarCraft and microRTS;
+    - the same page on Landauer's principle, captured twice as two books;
+    - MCMC and the Metropolis–Hastings algorithm;
+    - expert iteration and MuZero.
+  - Between 0.85 and 0.90 (137 books), eight pairs:
+    - a book on game theory in management and Nash equilibrium;
+    - evolutionary game theory, twice from two sites;
+    - compiler design and compilers;
+    - the same book on axiomatic set theory, twice;
+    - IMPALA and asynchronous methods for deep reinforcement learning;
+    - two papers on real-time strategy game agents;
+    - semidefinite programming and convex optimization;
+    - Crazy Stone's Monte Carlo tree search and a thesis on learning search decisions.
+  - Over 0.85, then, a book is on the same subject as a book already held, or a closely related method, and sometimes the same work
+    captured twice.
+- **By topic**, for the 74 topics with at least 10 books, the share of the last 10 books over each threshold:
+
+  | Threshold | Topics over 0.2 | Topics over 0.4 |
+  |---|---|---|
+  | 0.80 | 15 | 4 |
+  | 0.85 | 2 | 1 |
+  | 0.90 | 1 | 0 |
+
+  - The one topic over 0.4 at 0.85 is Formal verification of hardware, the largest topic with 35 books. 0 of its first 10 books
+    are over 0.85, 6 of its last 10, and 6 of its last 25.
+  - The pooled trend over 0.85, by window of 10 books in filing order, is 0.04 for the first window (74 topics), 0.01 for the second
+    (35 topics) and 0.20 for the third (1 topic). Too few topics have more than two windows to read a trend: the library is too young.
+- **Cost:** 1.4 seconds and 0.45 GB peak resident for 1,975 books, all pairs at once. One n-by-n matrix of float64 is 31 MB at this
+  size, and grows with the square of the books. The rest of the peak, by estimate and not measured, is mostly the vectors themselves,
+  which grow with the books. Increment D
+  can instead compare only each new book with the books before it.
+- **Limits:**
+  - The closeness of card texts says that two books are on the same subject, not that the second adds nothing.
+  - There is no ground truth for "full".
+  - The 97 books with no vector, and new books whose vectors are not built yet, are left out.
+  - The two samples are small: 13 pairs in all.
+- **What the owner sets from this** (the agent's suggestion, not decided):
+  - the threshold: 0.85;
+  - the window: the last 10 books of a topic;
+  - the factor: one minus the share of the window over the threshold, never under the floor.
+
+  At this setting, Formal verification of hardware would fall to 0.4 of its weight. Of the other 73 topics with at least 10 books,
+  one would fall below 0.8, and the rest would stay at 0.8 or more.
+
 ## Acceptance criteria
 
 1. An agent adds a topic through the helper, and the next day's quota includes it in the list it draws from. It is picked on the

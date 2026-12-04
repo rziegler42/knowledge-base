@@ -309,6 +309,23 @@ is planned. Before any wider run, the owner is told what could break outside the
   - the security review of the agent text that goes out, asked about once, when B is reviewed;
   - the decay's numbers, after A;
   - the crawl approval and the package re-render, after E.
+- **Increment A, by the `reviewer` agent** (model not reported): 2 rounds of 3, outcome "no blocking findings".
+  - Round 1: one blocking finding, applied. The set of books was "not weeded" rather than `active` as the engine reads it. The rerun
+    found 1 duplicate with no vector and no removed books, so no number changed.
+  - Round 1, not blocking, all applied:
+    - only each book's current version is used;
+    - unmeasured books are counted and left out;
+    - pairs between 0.85 and 0.90 were read before 0.85 is suggested;
+    - every topic is counted, not the 25 largest;
+    - the bases of the coverage figures;
+    - tool versions;
+    - the memory figure without an unsupported extrapolation.
+  - Round 2, applied: a missing pair in the list; the memory split marked as an estimate.
+  - Round 2, not acted on:
+    - the spot-check script's docstring still describes only the first sample. The script is untracked and cited by hash, and a
+      change would change its hash without changing what it does.
+    - A book with neither a `filed` event nor an `added` time would sort first. All five books without a `filed` event fall back to
+      `added`, and the case is likely zero.
 
 ## Deferred work
 
@@ -316,4 +333,14 @@ is planned. Before any wider run, the owner is told what could break outside the
 
 ## Result
 
-Empty until work starts.
+- **Increment A, 2026-12-04, done.**
+  - Changes: `docs/specs/crawl-topics.md` gains the measured entry "Measured: novelty by topic on the library, 2026-12-04". No engine
+    file changed.
+  - Verification:
+    - the measure ran twice with the same output apart from its time line;
+    - spot checks of 5 pairs over 0.90 and 8 between 0.85 and 0.90 were read by title;
+    - `wb run code-work check` reported no problems;
+    - `git diff --check` was clean.
+  - Found along the way, not fixed: two pairs of active books hold the same work. This went to the owner's list.
+  - Next: the owner sets the window, the threshold and the factor of the decay, or chooses the fallback (then D is rewritten and the
+    plan approved again). Increment B can start before that, since it does not use those numbers.
