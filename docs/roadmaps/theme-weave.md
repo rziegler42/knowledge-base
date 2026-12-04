@@ -154,8 +154,9 @@ not measure extrapolation. The weave spec (`docs/specs/weave.md`) is a draft tha
 ### fit-together-check: Say which part of a need each fit-together lead supplies
 
 - ID: fit-together-check
-- Outcome: a trial first runs the models on `ned` on the links of fit together whose verdict a model of another vendor already gave (2026-12-02
-  and 2026-12-04), and counts how often their answer agrees with those readings. Only if it agrees on most of them is the check built
+- Outcome: a trial first runs the models on `ned` on links of fit together whose verdict, link by link, a model of another vendor has
+  given at the owner's request (the ten of 2026-12-04 and a random draw read for the trial), and counts how often their answer agrees
+  with those readings. Only if it agrees on most of them is the check built
   into the walk: each fit-together step an agent is offered then carries a model's sentence saying which part of the needer's need the
   provider supplies, or that it supplies none, with the model, prompt version and date recorded, read beside the closeness. If it does
   not agree, nothing is built into the walk, and the skill `walk-from-themes` tells the agent how to judge a fit-together lead itself:
