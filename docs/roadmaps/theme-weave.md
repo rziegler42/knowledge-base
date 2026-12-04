@@ -1,7 +1,7 @@
 # Theme weave
 
 Status: Active
-Updated: 2026-11-13
+Updated: 2026-12-04
 
 ## Purpose
 
@@ -151,12 +151,30 @@ not measure extrapolation. The weave spec (`docs/specs/weave.md`) is a draft tha
   lanes sort its links. Out, a walk that mixes kinds, changing the alike weave's bands or slots, and a separate command to show links.
 - Trigger: the owner asks for a plan.
 
+### fit-together-check: Say which part of a need each fit-together lead supplies
+
+- ID: fit-together-check
+- Outcome: a trial first runs the models on `ned` on the 20 links of fit together already read by a model of another vendor (2026-12-02
+  and 2026-12-04), and counts how often their answer agrees with those readings. Only if it agrees on most of them is the check built
+  into the walk: each fit-together step an agent is offered then carries a model's sentence saying which part of the needer's need the
+  provider supplies, or that it supplies none, with the model, prompt version and date recorded, read beside the closeness. If it does
+  not agree, nothing is built into the walk, and the skill `walk-from-themes` tells the agent how to judge a fit-together lead itself:
+  whether the provider supplies the missing thing or only shares a word with it. No link is dropped or reordered, and the stored weave
+  is unchanged.
+- Dependencies: walk-other-kinds; the models on `ned`.
+- Boundary: in, the trial, and then either the check at the time of the walk of the fit-together steps it offers (Stage 1 of the weave
+  spec) with its prompt, what it records, the walk's output and the skill's text, or the skill's text alone. Out, judging every stored
+  link (Stage 2), dropping or ranking links by the check, the other kinds of weave, the wording of the needs and provides texts on the
+  cards (`cards.md`), and any measure of novelty.
+- Trigger: the owner asks for a plan.
+
 ## Deferred work
 
 - Which stage of judged threads to build, stored or made at the time of the query: open until a measure of extrapolation exists
   (`docs/specs/weave.md`). Links that no model judges are stored and precomputed, by the owner's decision of 2026-11-13.
-- Judging pairs by a model: not part of this scope until the trial says it would add anything. The weaves that need it,
-  *incompatible* and *disagrees*, wait for that.
+- Judging pairs by a model: for fit together, tried first at the time of the walk (`fit-together-check`), after two readings by a model
+  of another vendor found its links match words, not needs; for the other kinds, not until a trial says it would add anything. The
+  weaves that need it, *incompatible* and *disagrees*, wait for that.
 - The weave of *builds on*: it needs reference lists between books, which the library does not hold yet.
 - The variety of fields in the library: a limit that no setting removes. Adding sources is the owner's, and the crawler and the
   classification of sources are a different scope.
