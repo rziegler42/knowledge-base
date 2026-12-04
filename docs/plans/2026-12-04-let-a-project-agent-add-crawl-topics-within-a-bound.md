@@ -171,9 +171,13 @@ in the second checkout.
 - Each part (seed and agent) gets its share of the day's topic queries, split within the part by weight.
 - A queue row found from an agent topic carries it, as a seed topic's does.
 - The dry run of discovery (`discover.check`, under `crawl-discover`) finds the store from the index root and shows the agent topics it would use.
+- The `crawl-topic` command reads its bound (limit, period, expiry) from the approved crawl plan, as the crawl does, in place of B's
+  defaults. It compares a new topic against the approved seed topics, not the copy in the config folder, so the command and the crawl
+  agree. With no approved plan, `add` and `renew` are refused. (Added on the owner's word after the review of B.)
 
 **Dependencies:** B.
 **Affected areas:**
+- `engine/kb/__main__.py` (the `crawl-topic` command) and `engine/kb/agenttopics.py`, if the bound's reading needs it;
 - `engine/kb/crawlplan.py` (`PLAN`, `parse_plan`);
 - `engine/kb/crawltopics.py` (`shares`, `quota`);
 - `engine/kb/crawlrefill.py` (where the topics are read);
@@ -193,11 +197,17 @@ Built in the second checkout.
    - an expired topic, a removed one, an entry that fails the checks and an entry over the limit get no picks, and are noted;
    - a bad value of each key is refused, and no new key clashes with an old one;
    - the summary names the keys;
-   - a change to the seed file still changes the digest, while a change to the store does not.
-2. Change the share rule, the plan reader, the refill and the dry run of discovery. The digest stays over the plan, seed and allow files.
+   - a change to the seed file still changes the digest, while a change to the store does not;
+   - the `crawl-topic` command takes its bound from the approved plan, and the crawl's re-check uses the same bound;
+   - its seed is the approved seed;
+   - with no approved plan, it refuses `add` and `renew`.
+2. Change the share rule, the plan reader, the refill, the dry run of discovery and the `crawl-topic` command. The digest stays over
+   the plan, seed and allow files.
 3. Rewrite the passage of `population.md` on the topics, and the README.
 **Verification:** `tests.test_crawltopics`, `tests.test_crawlplan`, `tests.test_crawlrefill`, `tests.test_discover`,
-`tests.test_crawlapprove` and the tests of B, from `engine/`, in the second checkout.
+`tests.test_crawlapprove` and the tests of B (`tests.test_agenttopics`), from `engine/`, in the second checkout. Then, as the owner
+decided after B, a security review by the `security-reviewer` agent, on a copy, of the agent text that goes out: the command's checks
+and the crawl's re-check of the store.
 **Evidence:** the one local commit, with the trailer `Plan: 2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound#C`.
 
 ### Increment D — The decay of weights with a floor
@@ -326,6 +336,28 @@ is planned. Before any wider run, the owner is told what could break outside the
       change would change its hash without changing what it does.
     - A book with neither a `filed` event nor an `added` time would sort first. All five books without a `filed` event fall back to
       `added`, and the case is likely zero.
+- **Increment B, by the `reviewer` agent** (model not reported): 2 rounds of 3, outcome "no blocking findings" at round 2.
+  - Round 1, blocking: no increment made the `crawl-topic` command read its bound from the crawl plan. On the owner's word, C was
+    amended to own it, and to compare against the approved seed. The plan was approved again.
+  - Round 1, not blocking, applied:
+    - a process race for the last slot;
+    - a test that adding an expired topic again takes a slot;
+    - more tests: a removed topic matched without case, a control character in the project, a naive time, a planted control
+      character printed escaped;
+    - fewer false refusals;
+    - more addresses refused, with compatibility forms folded first;
+    - a store that is not SQLite, or holds a value of the wrong type, refused;
+    - the README no longer overclaims.
+  - Round 1, kept as built: an add exactly a period old no longer counts. The code, the test and the next-allowed time agree.
+  - Round 1, left to C and to the owner's security review after C: the approved seed, and the fact that the patterns cannot stop
+    every private word.
+  - Round 2, all applied:
+    - a host name with a capital is refused;
+    - standards, times, metrics such as `recall@k` and lists of words with slashes pass;
+    - a Windows drive with a forward slash and a path from a system folder are refused;
+    - the test guard moved to the end of the file;
+    - a null kind is refused.
+  - The patterns of rounds 1 and 2 were written before their tests, so those tests did not fail first.
 
 ## Deferred work
 
@@ -344,3 +376,24 @@ is planned. Before any wider run, the owner is told what could break outside the
   - Found along the way, not fixed: two pairs of active books hold the same work. This went to the owner's list.
   - Next: the owner sets the window, the threshold and the factor of the decay, or chooses the fallback (then D is rewritten and the
     plan approved again). Increment B can start before that, since it does not use those numbers.
+  - The owner's choice, 2026-12-04: "accept the decay settings". Those are a threshold of 0.85, a window of a topic's last 10 books,
+    and a factor of one minus the share of the window over the threshold, never under the floor. Increment D writes them into the
+    spec.
+- **Increment B, 2026-12-04, done in the second checkout; not yet on `main`.**
+  - Changes, in the worktree `wt-agent-topics` (branch `agent-topics`, from `d8c1597`):
+    - `engine/kb/agenttopics.py`, new: the store and its rules;
+    - `engine/tests/test_agenttopics.py`, new: 43 tests;
+    - `engine/kb/__main__.py`: the `crawl-topic` command with `add`, `renew`, `remove` and `list`;
+    - `engine/README.md`: the section "Crawl topics added by agents".
+  - Deviation, owner-approved: the command passes the spec's guesses as its bound (5 in 7 days, 30 days). The plan keys are added
+    in C, and the amended C wires them.
+  - Verification, from `engine/` in the worktree:
+    - `python -m unittest tests.test_agenttopics tests.test_crawltopics`: 82 tests OK, with two ResourceWarnings from existing
+      `test_crawltopics` code;
+    - `crawl-topic --help`, and `crawl-topic list` on the real index, which printed an empty list and made no file;
+    - `git diff --check`: clean.
+    - The tests were written first and failed on the missing module.
+  - The diff against `d8c1597` is kept outside the repository. Its sha256 is
+    `0b44d9fa2085652af6ff07f0607a606748de8c70d3d867584af0c237b75bfb82`, and the state after B is git tree
+    `9760a5215aa1abd07a8bb55f0f37767c549d2aba`.
+  - Not run: nothing on `main`. The crawl is untouched.
