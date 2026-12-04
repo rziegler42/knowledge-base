@@ -640,13 +640,17 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
       * the floor on incoming links is run again over **every** theme under `least` (a provider freed elsewhere can serve an unchanged theme), the given links kept counting
         against their providers' cap.
     With `both_sides` (for the tests, as the reference) every theme that lost or took a link gathers again on both sides, as the repair did before 2026-12-02.
-    Returns `{"links", "dropped", "added", "touched", "given", "no_provider"}`; `touched` counts every theme at an end of a dropped link."""
+    By halves (plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`): the themes are taken as `select_fit_together` takes them (`_prepare_fit`), a
+    candidate runs only from a provider to a needer, the floor gives links only to needers, and a kept link whose provider is no longer a provider or whose needer is no
+    longer a needer is dropped like the link of a changed theme.
+    Returns `{"links", "dropped", "added", "touched", "given", "no_provider", "pairs", "halves"}`; `touched` counts every theme at an end of a dropped link, `pairs` the
+    ordered pairs of a provider and a needer of different books and `halves` is `{key: (may provide, may need)}` as `select_fit_together` gives it."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
     least, given_cap = _whole(least, "the floor on incoming links", least=0), _whole(given_cap, "the cap on given links")
     np = _np()
     if edges is None or median is None:
         raise KbError("the weave has no edges or median to repair with: it needs a full build")
-    kept, order, left_out, rows_s, rows_p, rows_n = _prepare(np, keys, books, summaries, provides, needs)
+    kept, order, left_out, rows_s, rows_p, rows_n, can_p, can_n = _prepare_fit(np, keys, books, summaries, provides, needs)
     removed, added = set(removed), set(added)
     K = [keys[i] for i in kept]
     index = {k: i for i, k in enumerate(K)}
@@ -671,7 +675,8 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
 
     lost_out, lost_in = set(), set()       # the themes that lost an outgoing link, and an incoming one
     for a, b, c, w, band, given in old_links:
-        if a in removed or b in removed or a not in index or b not in index:
+        if (a in removed or b in removed or a not in index or b not in index
+                or not can_p[index[a]] or not can_n[index[b]]):        # an end no longer of its side: dropped as the link of a changed theme
             touched.update(index[t] for t in (a, b) if t in index and t not in removed)
             if a in index and a not in removed:
                 lost_out.add(index[a])
@@ -680,7 +685,7 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
         else:
             put(index[a], index[b], c, w, band, given)
     n = len(K)
-    given_new, starved = [], (n if least else 0)
+    given_new, starved = [], (int(can_n.sum()) if least else 0)
     if n >= 2:
         S, P, N = np.stack(rows_s), np.stack(rows_p), np.stack(rows_n)
 
@@ -690,7 +695,7 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
 
         news = sorted(index[k] for k in added if k in index)
         if news:
-            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=news, needers=news)
+            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=news, needers=news, can_p=can_p, can_n=can_n)
             strongest = np.lexsort((b, a, -c))
             for x, y, closer, wording, where in zip(*(v[strongest].tolist() for v in (a, b, c, s_, bd))):
                 if (x, y) in links:
@@ -727,7 +732,7 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
         def fill(providers, needers):
             """The earned candidates of the themes `providers` as provider and of the themes `needers` as needer, taken strongest first into free slots only. A given
             link that is now an earned candidate with a free earned slot at its provider becomes earned, as a full build would mark it."""
-            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=providers, needers=needers)
+            a, b, c, s_, bd = _directional_candidates(np, S, P, N, book, edges, median, top, block, providers=providers, needers=needers, can_p=can_p, can_n=can_n)
             strongest = np.lexsort((b, a, -c))
             for x, y, closer, wording, where in zip(*(v[strongest].tolist() for v in (a, b, c, s_, bd))):
                 outs, ins = out_idx.get((x, where), {}), in_idx.get((y, where), {})
@@ -766,13 +771,15 @@ def repair_fit_links(keys, books, summaries, provides, needs, old_links, edges, 
                 outs = ins = outs | ins
         earned = [(x, y, c, w, band) for (x, y), (c, w, band, g) in links.items() if not g]
         kept_given = [(x, y, c, w, band) for (x, y), (c, w, band, g) in links.items() if g]
-        given_new, starved = _give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap, kept_given) if least else ([], 0)
+        given_new, starved = (_give_incoming(np, S, P, N, book, edges, slots, top, block, earned, least, given_cap, kept_given, can_p=can_p, can_n=can_n)
+                              if least else ([], 0))
         for x, y, c, w, band in given_new:
             put(x, y, c, w, band, 1)
     out = sorted(((K[a], K[b], c, w, band, given) for (a, b), (c, w, band, given) in links.items()), key=lambda link: (-link[2], link[0], link[1]))
     now = {(a, b) for a, b, *_ in out}
     return {"links": out, "dropped": len(old_pairs - now), "added": len(now - old_pairs), "touched": len(touched),
-            "given": sum(1 for link in out if link[5]), "no_provider": starved}
+            "given": sum(1 for link in out if link[5]), "no_provider": starved, "pairs": _fit_pairs(np, book, can_p, can_n),
+            "halves": {k: (bool(p), bool(q)) for k, p, q in zip(K, can_p.tolist(), can_n.tolist())}}
 
 
 def repair_links(keys, books, summaries, methods, old_links, edges, median, removed, added, slots=SLOTS, top=TOP, block=BLOCK, extras=None):
@@ -1567,9 +1574,29 @@ def judge(conn, entry, vmeta, by_theme, made, store, now=None, kind=KIND, wanted
     for key in sorted(by_theme):
         if key in in_weave:
             continue
-        usable = all((key, f) in wanted for f in fields) if wanted is not None else _has_usable_vectors(conn, by_theme[key], entry["dimension"], fields)
+        have = {f for f in fields if (key, f) in wanted} if wanted is not None else _usable_fields(conn, by_theme[key], entry["dimension"], fields)
+        usable = _in_fit(have) if kind == FIT else have == set(fields)
         (new if usable else left_out).append(key)
-    changed = [k for k, t in sorted(in_weave.items()) if k in by_theme and not _same_theme(by_theme[k], t, kind)]
+
+    def usable_now(key, recorded):
+        """For "fit together", whether a half of a theme of the weave has a usable vector now (`_same_theme`), asked the same way by `status`, `show`, the walk and the
+        repair, so that they agree on which themes changed: a half recorded by its hash is taken as usable while its text is the same, and only a half recorded empty that
+        now has a text is looked up (in `wanted` when a repair has every vector, else one query for the theme). So a half that gains a usable vector is a change, and the
+        loss of a vector under an unchanged text is not: the repair finds it apart and links the theme again by its halves (`themes_lost_vectors`), as for the other kinds,
+        since looking up every vector would add seconds to every call."""
+        found = []
+
+        def probe(h):
+            if recorded[f"{h}_sha256"] != "":
+                return True
+            if wanted is not None:
+                return (key, h) in wanted
+            if not found:
+                found.append(_usable_fields(conn, by_theme[key], entry["dimension"], ("provides", "needs")))
+            return h in found[0]
+        return probe
+    changed = [k for k, t in sorted(in_weave.items())
+               if k in by_theme and not _same_theme(by_theme[k], t, kind, usable=usable_now(k, t) if kind == FIT else None)]
     gone = [k for k in sorted(in_weave) if k not in by_theme]
     wmeta = made["meta"]
     processed = len(in_weave)
@@ -1600,6 +1627,8 @@ def judge(conn, entry, vmeta, by_theme, made, store, now=None, kind=KIND, wanted
               "next": (f"a full build is needed: run `{_command(kind)}`" if full else
                        f"a repair is due: run `{_command(kind, 'repair')}`" if due else
                        "nothing is due" if not waiting else "themes are waiting, but a repair is not due yet (`repair --now` goes on)")}
+    if kind == FIT:
+        status["halves"] = _fit_halves({t["key"]: _recorded_halves(t) for t in made["themes"]})
     return {"new": new, "changed": changed, "gone": gone, "left_out": left_out, "status": status}
 
 
@@ -1627,7 +1656,7 @@ def link_hint(state, kind=KIND):
 def status(index_root, cfg, store, now=None, kind=KIND):
     """What is waiting to be linked, and whether a repair is due or a full build is needed. Reads the file of the vectors, the weave and (for the age of a book, which it
     asks of `store`: `read_book` only) the library, all read-only; sends nothing to any model and needs no numpy. A theme the weave processed that ended with no link is counted
-    apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable vector of each of the kind's texts (`_SPECS`: the summary and the method; for "same problem" the problem too; for "fit together" the summary, provides and needs; for "alike" the summary alone) is counted apart too (`left_out`) and never waits.
+    apart (`themes_with_no_link`) and never waits; a theme it could not link because it has no usable vector of each of the kind's texts (`_SPECS`: the summary and the method; for "same problem" the problem too; for "fit together" the summary and at least one of the provides and the needs, by halves; for "alike" the summary alone) is counted apart too (`left_out`) and never waits.
     The themes that wait are the new ones and those whose generation or text changed (a changed book is removed and added again); the themes that are gone are counted and
     alone make nothing due. A repair is due when the waiting themes are 5 percent or more of the themes of the weave, or the oldest waiting book was added 30 days ago or more;
     a full build is needed instead when more than 5 percent of the themes of the weave changed or are gone, or the vectors are of another model, dimension or prefix."""
@@ -1655,30 +1684,41 @@ def repair(index_root, cfg, store, now=None, force=False, kind=KIND):
     made, by_theme, wanted = info["made"], info["by_theme"], info["wanted"]
     meta = made["meta"]
     _refuse_the_last_generation(meta["generation"], path_of(index_root, kind), os.path.basename(previous_path_of(index_root, kind)))
-    keys = [k for k in sorted(by_theme) if all((k, f) in wanted for f in fields)]
-    unusable_changed = [k for k in info["changed"] if k not in set(keys)]
+    if kind == FIT:       # by halves: a usable summary and at least one usable half (the repair puts each half in or leaves it out as `_prepare_fit` does)
+        keys = [k for k in sorted(by_theme) if _in_fit({f for f in fields if (k, f) in wanted})]
+    else:
+        keys = [k for k in sorted(by_theme) if all((k, f) in wanted for f in fields)]
+    kept, changed = set(keys), set(info["changed"])
+    unusable_changed = [k for k in info["changed"] if k not in kept]
     old_keys = {t["key"] for t in made["themes"]}
-    lost_vectors = [k for k in sorted(old_keys) if k in by_theme and k not in set(keys) and k not in set(info["changed"])]   # unchanged, but a vector of one of the kind's texts no longer counts
-    removed = set(info["changed"]) | set(info["gone"])      # a theme that lost its vectors is not in `keys`, so its links are dropped with the others
-    added = set(info["new"]) | {k for k in info["changed"] if k in set(keys)}
-    vectors_of = {f: [wanted[(k, f)] for k in keys] for f in fields}
+    lost_vectors = [k for k in sorted(old_keys) if k in by_theme and k not in kept and k not in changed]   # unchanged, but a vector of one of the kind's texts no longer counts
+    removed = changed | set(info["gone"])      # a theme that lost its vectors is not in `keys`, so its links are dropped with the others
+    added = set(info["new"]) | (changed & kept)
+    if kind == FIT:      # unchanged and still in the weave, but a half recorded by its hash no longer has a usable vector: linked again by the halves it has now
+        lost_half = [t["key"] for t in made["themes"] if t["key"] in kept and t["key"] not in changed
+                     and any(t[f"{h}_sha256"] != "" and (t["key"], h) not in wanted for h in ("provides", "needs"))]
+        moved = len(changed) + len(info["gone"]) + len(lost_half)       # a theme linked again counts toward the share of a full build, as a changed one does
+        if old_keys and Fraction(moved, len(old_keys)) > REPAIR_SHARE:
+            raise KbError(f"a full build is needed, not a repair ({moved} of the {len(old_keys)} themes of the weave changed, are gone or lost the vector of a half, "
+                          f"more than {float(REPAIR_SHARE) * 100:g} percent): run `{_command(kind)}`")
+        lost_vectors += lost_half
+        removed |= set(lost_half)
+        added |= set(lost_half)
+    vectors_of = {f: [wanted.get((k, f)) for k in keys] for f in fields}
     if kind == FIT:
         result = repair_fit_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["provides"], vectors_of["needs"], made["links"], meta["edges"],
                                   meta["median"], removed, added, slots=meta["slots"], top=meta["top"], least=meta["least"], given_cap=meta["given_cap"])
         degree, _ = _fit_degree(result["links"])
-        per_book = {}
-        for k in keys:
-            per_book[k[0]] = per_book.get(k[0], 0) + 1
-        new_meta = _fit_meta(info["vmeta"], meta["edges"], meta["median"], len(keys) ** 2 - sum(c * c for c in per_book.values()), meta["slots"], meta["top"],
+        new_meta = _fit_meta(info["vmeta"], meta["edges"], meta["median"], result["pairs"], meta["slots"], meta["top"],
                              meta["least"], meta["given_cap"], result["no_provider"], np)
-        theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in keys]
+        theme_rows = [_fit_theme_row(k, by_theme[k], result["halves"][k], degree.get(k, 0)) for k in keys]
         link_rows = [(*a, *b, *rest) for a, b, *rest in result["links"]]
         generation, _ = _publish(index_root, new_meta, theme_rows, link_rows, expect_generation=meta["generation"], kind=kind)
         return {"generation": generation, "themes_in_weave": len(keys), "themes_added": len(info["new"]), "themes_changed": len(info["changed"]),
                 "themes_gone": len(info["gone"]), "themes_left_out_now": len(info["left_out"]) + len(unusable_changed), "themes_lost_vectors": len(lost_vectors),
                 "links_before": len(made["links"]), "links": len(result["links"]), "links_dropped": result["dropped"], "links_added": result["added"],
                 "themes_that_lost_a_link": result["touched"], "given": result["given"], "no_provider": result["no_provider"],
-                "repair_due_because": state["repair_due_because"] or ["told to go on"]}
+                "halves": _fit_halves(result["halves"]), "repair_due_because": state["repair_due_because"] or ["told to go on"]}
     if kind == KIND:
         result = repair_links(keys, [k[0] for k in keys], vectors_of["summary"], vectors_of["method"], made["links"],
                               meta["edges"], meta["median"], removed, added, slots=meta["slots"], top=meta["top"])
@@ -1759,9 +1799,20 @@ def _method_of(row):
     return _text_of(row, "method")
 
 
-def _has_usable_vectors(conn, row, dimension, fields=("summary", "method")):
-    """Whether the file of theme vectors holds, for this theme, a vector of each of `fields` (the summary and the method by default) that counts: of the text the theme still
-    has, and of the right length."""
+def _in_fit(have):
+    """Whether a theme whose vectors that count are the fields `have` is in the weave of "fit together": a usable summary and at least one usable half (plan
+    `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`)."""
+    return "summary" in have and ("provides" in have or "needs" in have)
+
+
+def _recorded_halves(theme):
+    """`(may provide, may need)` of a theme of the file of "fit together", as its row records them: a half is recorded empty where the theme was not linked by it."""
+    return theme["provides_sha256"] != "", theme["needs_sha256"] != ""
+
+
+def _usable_fields(conn, row, dimension, fields):
+    """The fields of `fields` for which the file of theme vectors holds, for this theme, a vector that counts (of the text the theme still has, of the right length, finite and
+    not all zero): one query."""
     have = set()
     try:
         for field, sha, blob in conn.execute(f"SELECT field, text_sha256, vector FROM vectors WHERE book_id = ? AND version_id = ? AND theme_id = ? "
@@ -1774,14 +1825,14 @@ def _has_usable_vectors(conn, row, dimension, fields=("summary", "method")):
                     pass
     except sqlite3.Error as e:
         raise KbError(f"the file of theme vectors cannot be read ({e})") from None
-    return have == set(fields)
+    return have
 
 
 def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, now=None):
     """The links of one theme in the weave, by band, each with the other theme as the search shows a theme and what the link is (its kind, the method closeness, the wording
     closeness and the texts that were matched). Reads the file of the theme vectors and the weave read-only, sends nothing to any model and needs no numpy. A theme that is not
     in the weave, or not in the file of vectors, is a refusal that says which: no such theme (the ids are those `theme-search` prints), one that came after the weave (not yet
-    linked: build again), one the build left out because it has no usable summary or method vector (a build cannot help: the vectors must be made), or one that is no longer in
+    linked: build again), one the build left out because it has no usable vector of each of the kind's texts (for fit together: no usable summary, or neither half; a build cannot help: the vectors must be made), or one that is no longer in
     the file of vectors. Where the weave stands is the rule of `status` (`judge`), worked out from what is read here and from the library `store`, asked only for the date a
     waiting book was added: `weave` says how many themes wait and how many are left out, and a `warning`, first in what is printed, is given only when a repair is due or a full
     build is needed, with the reasons and the command (`now` stands for the time in tests). The numbers of the weave are not worked out again from the vectors here. The theme is
@@ -1814,8 +1865,10 @@ def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, 
         if key not in by_key:
             raise KbError(f"the theme is in the weave but no longer in the file of theme vectors: {again}")
         if key not in in_weave:
-            if not _has_usable_vectors(conn, by_key[key], entry["dimension"], fields):
-                names = " vector or ".join(fields) + " vector"
+            have = _usable_fields(conn, by_key[key], entry["dimension"], fields)
+            if not (_in_fit(have) if kind == FIT else have == set(fields)):
+                names = ("summary vector, or neither a usable provides nor a usable needs vector" if kind == FIT
+                         else " vector or ".join(fields) + " vector")
                 raise KbError(f"the theme was left out of the weave: it has no usable {names} (its text is missing, or its vector is stale or not "
                               "usable), and building the weave again does not change that; the vectors are made by `python3 -m kb theme-vectors`")
             raise KbError(f"the theme is not yet linked: the weave was made before it was in the file of theme vectors: {again}")
@@ -1825,6 +1878,11 @@ def show(index_root, cfg, store, book_id, theme_id, version_id=None, kind=KIND, 
     centre = _theme_result(by_key[key], None, first)
     if kind == FIT:
         centre["provides"], centre["needs"] = _text_of(by_key[key], "provides"), _text_of(by_key[key], "needs")
+        may_provide, may_need = _recorded_halves(in_weave[key])
+        centre["halves"] = "both" if may_provide and may_need else "provider_only" if may_provide else "needer_only"
+        centre["halves_note"] = {"both": "it provides and needs, so it has links out and links in",
+                                 "provider_only": "it only provides (it has no usable needs), so it has links out only",
+                                 "needer_only": "it only needs (it has no usable provides), so it has links in only"}[centre["halves"]]
     elif kind == PROBLEM:
         centre["method"] = _method_of(by_key[key])
     bands = [({"band": b, "name": BAND_NAMES[b], "out": [], "in": []} if kind == FIT else {"band": b, "name": BAND_NAMES[b], "links": []}) for b in range(BANDS)]

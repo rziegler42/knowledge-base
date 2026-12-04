@@ -292,7 +292,7 @@ def _page_keys(page):
     return keys
 
 
-def starting_themes(search, questions, linked, visible=None, wanted=WANTED_STARTS, size=ORDINARY_SIZE, waiting=None, left_out=None):
+def starting_themes(search, questions, linked, visible=None, wanted=WANTED_STARTS, size=ORDINARY_SIZE, waiting=None, left_out=None, provider_only=None):
     """For each question, the search by meaning is asked once (`search(question, limit)` gives the page `themevectors.search` returns, with its own limit of themes of one book, which is not changed here).
     The results outside `visible` are dropped from the page first. `linked` must be the themes that have a link that can be followed, that is `set(build_graph(links, visible))`: a visible theme whose
     only links go to hidden themes is then not linked, and so not a starting theme. **A known limit:** the search applies its own limit of themes of one book, and
@@ -304,7 +304,9 @@ def starting_themes(search, questions, linked, visible=None, wanted=WANTED_START
     best (the earlier question on a tie), and `questions` a list with one dict for each question (`found`, `starts`, `skipped_without_link`, `found_nothing`, `fewer_than_wanted`). All the questions must be answered from one build of the vectors by one model, or the walk refuses. When `waiting` and `left_out` are given (the themes
     not yet in the weave that wait to be linked, and those left out of it for having no usable vectors), a result passed over is counted by why: `skipped_not_yet_linked` (one
     that waits, the first `NAMED_WAITING` of them named by ref in `not_yet_linked`, best ranked first), `skipped_left_out`, and `skipped_without_link` for the rest (in the weave
-    with no link); without them every result passed over is `skipped_without_link`, as before the weave's rule was given to the walk."""
+    with no link); without them every result passed over is `skipped_without_link`, as before the weave's rule was given to the walk. When `provider_only` is given (a walk of
+    fit together: the themes of the weave that only provide, which have no link to follow since a step goes from a theme to those that provide what it needs), a result passed
+    over that is one of them, and does not wait, is counted as `skipped_provider_only` (plan `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`)."""
     questions = _checked_questions(questions)
     if type(wanted) is not int or wanted < 1 or type(size) is not int or size < 1:
         raise KbError("the numbers of starting themes and of the ordinary set are whole numbers from 1")
@@ -325,10 +327,11 @@ def starting_themes(search, questions, linked, visible=None, wanted=WANTED_START
         pages.append([(k, m) for k, m in keys if visible_set is None or k in visible_set])
     by_why = waiting is not None and left_out is not None
     waiting_set, left_out_set = (set(map(tuple, waiting)), set(map(tuple, left_out))) if by_why else (set(), set())
+    provider_set = set(map(tuple, provider_only)) if provider_only is not None else set()
     best, matched, starts, per_question = {}, {}, set(), []
     for index, page in enumerate(pages):
         keys = [k for k, _ in page]
-        chosen, skipped, not_yet, left = [], 0, [], 0
+        chosen, skipped, not_yet, left, provider = [], 0, [], 0, 0
         for rank, (key, field) in enumerate(page, 1):
             if key not in best or (rank, index) < best[key]:
                 best[key], matched[key] = (rank, index), field
@@ -337,6 +340,8 @@ def starting_themes(search, questions, linked, visible=None, wanted=WANTED_START
                     chosen.append(key)
                 elif key in waiting_set:
                     not_yet.append(key)
+                elif key in provider_set:
+                    provider += 1
                 elif key in left_out_set:
                     left += 1
                 else:
@@ -345,6 +350,8 @@ def starting_themes(search, questions, linked, visible=None, wanted=WANTED_START
         counts = {"skipped_without_link": skipped}
         if by_why:
             counts.update({"skipped_not_yet_linked": len(not_yet), "not_yet_linked": [ref_of(k) for k in not_yet[:NAMED_WAITING]], "skipped_left_out": left})
+        if provider_only is not None:
+            counts["skipped_provider_only"] = provider
         per_question.append({"found": len(keys), "starts": [ref_of(k) for k in chosen], **counts, "found_nothing": not keys, "fewer_than_wanted": len(chosen) < wanted})
     merged = sorted(best.items(), key=lambda item: (item[1][0], item[1][1], item[0]))[:size]
     return {"starts": sorted(starts), "ordinary": {key: rank for key, (rank, _) in merged}, "matched": {key: matched[key] for key in starts}, "model": meta["model"], "query_prefix": meta["query_prefix"], "built": meta["built"],
@@ -366,6 +373,10 @@ HINTS = {
     "everything_reached_is_seen_or_dropped": "everything the walk reached was in --seen or --drop: pass fewer, widen the level, or ask another question",
     "everything_reached_is_in_the_ordinary_set": "everything the walk reached is what an ordinary search of the questions returns: a wider level, or another way to put the problem",
     "from_refs_unknown": "none of the --from REFs is a theme of the weave: pass the refs of leads from the last call, or leave --from out to start from the questions",
+    "from_provider_only": "some --from REFs are themes that only provide (they have no usable needs), so they have no link to follow: a walk of fit together goes "
+                          "from what a theme needs to the themes that provide it; pass a theme that needs",
+    "found_provider_only": "some themes the questions found only provide (they have no usable needs), so they have no link to follow: a walk of fit together goes from "
+                           "what a theme needs to the themes that provide it; ask about what is needed (they are counted in `questions_found` as `skipped_provider_only`)",
 }
 
 
@@ -513,7 +524,8 @@ def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), dr
         linked = set(build_graph(links, kind=kind))
         # with no stand-in, every question is searched in one pass over the file this connection holds, with the rows read on it above
         searcher = search or _answers(questions, themevectors.search_open(conn, cfg, rows, questions, limit=SEARCH_LIMIT, launcher=launcher))
-    found = starting_themes(searcher, questions, linked, waiting=judged["new"] + judged["changed"], left_out=judged["left_out"])
+    provider_only = [t["key"] for t in made["themes"] if t["needs_sha256"] == ""] if kind == weave.FIT else None
+    found = starting_themes(searcher, questions, linked, waiting=judged["new"] + judged["changed"], left_out=judged["left_out"], provider_only=provider_only)
     if (found["model"], found["built"]) != (vmeta["model"], vmeta["built"]):
         raise KbError("the file of theme vectors was replaced while the walk was running: ask again")
     starts = sorted(set(known(from_keys))) if from_keys else found["starts"]
@@ -528,6 +540,10 @@ def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), dr
     notes = ["from_refs_unknown" if (n == "no_starting_theme" and from_keys) else n for n in result["notes"]]          # with --from, no starting theme means that no REF was a theme of the weave
     if not from_keys and any(q["skipped_not_yet_linked"] for q in found["questions"]):
         notes.append("found_not_yet_linked")
+    if not from_keys and any(q.get("skipped_provider_only") for q in found["questions"]):
+        notes.append("found_provider_only")
+    if from_keys and provider_only is not None and set(known(from_keys)) & (set(provider_only) - set(judged["new"] + judged["changed"])):   # one that waits has gained its needs
+        notes.append("from_provider_only")
     hints = {**HINTS, "found_not_yet_linked": f"some themes the questions found are not yet linked in the weave (`not_yet_linked` in `questions_found`): {weave.link_hint(state, kind)} "
                                               "to link them, then ask again"}
     header = {"questions": [_shown(q, QUESTION_CLIP) for q in questions], "level": level, "steps": steps_used, "limit": limit, "defaults_used": defaults,

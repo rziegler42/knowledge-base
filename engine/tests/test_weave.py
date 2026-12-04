@@ -3420,7 +3420,7 @@ def no_needer_left_with_an_available_provider(test, keys, books, S, P, N, links,
     """Every theme under K has no available provider left among its own `top` closest providers of other books in each band, below the floor included: the floor on incoming
     links was run over every theme under K (the case of a provider freed elsewhere included)."""
     at = {k: i for i, k in enumerate(keys)}
-    Su, Pu, Nu = [unit(v) for v in S], [unit(v) for v in P], [unit(v) for v in N]
+    Su, Pu, Nu = [unit(v) for v in S], [unit(v) if v is not None else None for v in P], [unit(v) if v is not None else None for v in N]
     edges = meta["edges"]
     band_of = lambda w: sum(1 for e in edges if w >= e)
     have, in_slot, books_in, books_out, given_on = {}, {}, set(), set(), {}
@@ -3432,10 +3432,10 @@ def no_needer_left_with_an_available_provider(test, keys, books, S, P, N, links,
         if given:
             given_on[a] = given_on.get(a, 0) + 1
     for j in keys:
-        if have.get(j, 0) >= meta["least"]:
+        if have.get(j, 0) >= meta["least"] or Nu[at[j]] is None:          # by halves: only a needer is under K, and only a provider gives
             continue
         for bd in range(weave.BANDS):
-            ps = sorted((p for p in keys if p[0] != j[0] and band_of(closeness(Su[at[p]], Su[at[j]])) == bd),
+            ps = sorted((p for p in keys if p[0] != j[0] and Pu[at[p]] is not None and band_of(closeness(Su[at[p]], Su[at[j]])) == bd),
                         key=lambda p: (-closeness(Pu[at[p]], Nu[at[j]]), p))[:meta["top"]]
             for p in ps:
                 open_ = (given_on.get(p, 0) < meta["given_cap"] and in_slot.get((j, bd), 0) < meta["slots"]
@@ -3447,7 +3447,7 @@ def no_earned_pair_that_fits_is_left_out(test, keys, books, S, P, N, links, meta
     """With `top` above the number of themes: every pair of themes of different books above the median that is not linked is kept out by a full slot (the provider's
     earned outgoing slots in the band, or the needer's incoming slots in the band) or by a link of one of its ends to the other's book in that band."""
     at = {k: i for i, k in enumerate(keys)}
-    Su, Pu, Nu = [unit(v) for v in S], [unit(v) for v in P], [unit(v) for v in N]
+    Su, Pu, Nu = [unit(v) for v in S], [unit(v) if v is not None else None for v in P], [unit(v) if v is not None else None for v in N]
     band_of = lambda w: sum(1 for e in meta["edges"] if w >= e)
     linked, outs, ins, books_in, books_out = set(), {}, {}, set(), set()
     for a, b, c, w, band, given in links:
@@ -3462,7 +3462,8 @@ def no_earned_pair_that_fits_is_left_out(test, keys, books, S, P, N, links, meta
             test.assertGreaterEqual(outs.get((a, band), 0), meta["slots"], f"the given link {a} -> {b} is above the median and its provider has a free earned slot")
     for p in keys:
         for n in keys:
-            if p[0] == n[0] or (p, n) in linked or closeness(Pu[at[p]], Nu[at[n]]) <= meta["median"]:
+            if (p[0] == n[0] or (p, n) in linked or Pu[at[p]] is None or Nu[at[n]] is None
+                    or closeness(Pu[at[p]], Nu[at[n]]) <= meta["median"]):
                 continue
             bd = band_of(closeness(Su[at[p]], Su[at[n]]))
             test.assertTrue(outs.get((p, bd), 0) >= meta["slots"] or ins.get((n, bd), 0) >= meta["slots"] or (n, bd, p[0]) in books_in or (p, bd, n[0]) in books_out,
@@ -3683,9 +3684,11 @@ class FitHalvesCase(FitCase):
                 r["needs"] = "none"
         return rows
 
+    EXTRA_TEXTS = {}          # texts besides those of the themes, with their vectors (a question, for the walk)
+
     def vectorize(self):
         self.build()
-        away, table = [0.0, 0.0, 1.0, 0.0], {}
+        away, table = [0.0, 0.0, 1.0, 0.0], dict(self.EXTRA_TEXTS)
         for r in self.themes_read():
             texts = themevectors.texts_of(r["theme"])
             for text in texts.values():
@@ -3813,6 +3816,122 @@ class FitTogetherHalvesBuildTest(FitHalvesCase):
             conn.execute("UPDATE themes SET method_sha256 = '' WHERE book_id = ? AND version_id = ? AND theme_id = ?", key)
         with self.assertRaises(KbError):
             weave.read(self.weave_path())
+
+
+@needs_numpy
+class FitTogetherHalvesRepairTest(FitHalvesCase):
+    """Increment B of the plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has: the repair, `status` and `show` by halves."""
+
+    def drop_vector(self, name, field):
+        k = self.keyed()[name]
+        self.vectors_sql(f"DELETE FROM vectors WHERE book_id = '{k[0]}' AND version_id = '{k[1]}' AND theme_id = '{k[2]}' AND field = '{field}'")
+
+    def sides(self):
+        """`{name: (links out, links in)}` in the file in place."""
+        names = {key: name for name, key in self.keyed().items()}
+        out = {name: [0, 0] for name in names.values()}
+        for a, b, *_ in self.read_fit()["links"]:
+            out[names[a]][0] += 1
+            out[names[b]][1] += 1
+        return {name: tuple(v) for name, v in out.items()}
+
+    def spec_pairs(self):
+        spec = {f"{b}{i}": t for b, themes in self.SPEC.items() for i, t in enumerate(themes) if t[1] is not None or t[2] is not None}
+        return sum(1 for a, ta in spec.items() for b, tb in spec.items() if a[0] != b[0] and ta[1] is not None and tb[2] is not None)
+
+    def test_status_counts_the_themes_by_halves_and_a_new_theme_of_one_half_waits(self):
+        self.build_fit()
+        state = self.status_fit()
+        self.assertEqual((state["halves"], state["themes_in_weave"], state["left_out"]), ({"both": 6, "provider_only": 3, "needer_only": 3}, 12, 1))
+        self.add_books({"E": [(25, 35, None), (45, None, 55), (65, None, None)]})
+        state = self.status_fit()
+        self.assertEqual((state["waiting"], state["left_out"]), ({"new": 2, "changed": 0, "total": 2}, 2))     # E2 has neither half: left out with D3
+
+    def test_a_repair_links_a_new_theme_of_one_half_on_its_side_only_and_records_the_other_half_empty(self):
+        self.build_fit()
+        self.add_books({"E": [(25, 35, None), (45, None, 55)]})
+        out = self.repair_fit(force=True)
+        sides = self.sides()
+        self.assertEqual(sides["E0"][1], 0)                 # E0 only provides: nothing runs to it
+        self.assertEqual(sides["E1"][0], 0)                 # E1 only needs: nothing runs from it
+        self.assertGreater(sides["E0"][0], 0)
+        self.assertGreater(sides["E1"][1], 0)
+        for name, (outs, ins) in sides.items():
+            provides, needs = self.halves_of(name) if name in sum(([f"{b}{i}" for i in range(len(t))] for b, t in self.SPEC.items()), []) else (True, True)
+            self.assertTrue(provides or not outs, name)
+            self.assertTrue(needs or not ins, name)
+        made = self.read_fit()
+        rows = {t["key"]: t for t in made["themes"]}
+        keyed = self.keyed()
+        self.assertEqual((rows[keyed["E0"]]["needs_sha256"], rows[keyed["E1"]]["provides_sha256"]), ("", ""))
+        self.assertNotEqual(rows[keyed["E0"]]["provides_sha256"], "")
+        self.assertEqual(out["halves"], {"both": 6, "provider_only": 4, "needer_only": 4})
+        self.assertEqual((out["themes_in_weave"], out["themes_added"], out["generation"]), (14, 2, 2))
+        self.assertEqual(made["meta"]["pairs"], self.spec_pairs())
+        fit_invariants(self, made["links"], {k: k[0] for k in keyed.values()}, made["meta"])
+        self.assertEqual(self.status_fit()["waiting"]["total"], 0)
+
+    def test_a_half_that_gains_a_usable_vector_waits_in_status_and_a_repair_links_it(self):
+        self.drop_vector("B0", "needs")
+        self.build_fit()
+        keyed = self.keyed()
+        self.assertEqual({t["key"]: t for t in self.read_fit()["themes"]}[keyed["B0"]]["needs_sha256"], "")
+        state = self.status_fit()
+        self.assertEqual(state["waiting"]["total"], 0)                    # nothing changed yet: B0 is the same theme
+        self.assertEqual(state["halves"], {"both": 5, "provider_only": 4, "needer_only": 3})      # B0, of both halves in SPEC, went in as a provider only
+        self.build()                                                      # the vector of B0's needs is made again
+        state = self.status_fit()
+        self.assertEqual(state["waiting"], {"new": 0, "changed": 1, "total": 1})
+        with unittest.mock.patch.object(weave, "REPAIR_SHARE", Fraction(1, 2)):         # one theme of twelve is more than the share of a small fixture
+            self.repair_fit(force=True)
+        row = {t["key"]: t for t in self.read_fit()["themes"]}[keyed["B0"]]
+        self.assertNotEqual(row["needs_sha256"], "")
+        self.assertEqual(self.status_fit()["halves"], {"both": 6, "provider_only": 3, "needer_only": 3})
+
+    def test_a_repair_drops_the_links_on_the_side_a_theme_lost_and_status_and_the_repair_agree_it_did_not_change(self):
+        self.build_fit()
+        self.add_books({"E": [(25, 35, None)]})            # a new theme, so that a repair is due; the vectors are made again before one is dropped below
+        before = self.sides()
+        name = max((n for n in before if self.halves_of(n) == (True, True)), key=lambda n: (before[n][1], n))
+        self.assertGreater(before[name][1], 0)
+        self.drop_vector(name, "needs")                   # its needs text is the same; its vector no longer counts
+        state = self.status_fit()
+        self.assertEqual((state["waiting"], state["full_build_needed"]), ({"new": 1, "changed": 0, "total": 1}, False))
+        with unittest.mock.patch.object(weave, "REPAIR_SHARE", Fraction(1, 2)):         # one theme linked again of twelve is over the share of a small fixture
+            out = self.repair_fit(force=True)              # status and the repair agree: no theme changed
+        self.assertEqual((out["themes_changed"], out["themes_lost_vectors"], out["themes_added"]), (0, 1, 1))
+        after = self.sides()
+        self.assertEqual(after[name][1], 0)
+        row = {t["key"]: t for t in self.read_fit()["themes"]}[self.keyed()[name]]
+        self.assertEqual(row["needs_sha256"], "")
+        self.assertNotEqual(row["provides_sha256"], "")
+        self.assertEqual(out["halves"], {"both": 5, "provider_only": 5, "needer_only": 3})
+        self.assertEqual(self.status_fit()["waiting"]["total"], 0)
+
+    def test_themes_that_lost_a_half_count_toward_the_share_of_a_full_build_and_the_repair_refuses_over_it(self):
+        self.build_fit()
+        self.add_books({"E": [(25, 35, None)]})
+        self.drop_vector("A2", "needs")                    # one of the twelve themes of the weave: over five percent
+        def file_bytes():
+            with open(self.fit_path(), "rb") as f:
+                return f.read()
+        before = file_bytes()
+        self.assertFalse(self.status_fit()["full_build_needed"])
+        with self.assertRaisesRegex(KbError, "a full build is needed.*lost the vector of a half"):
+            self.repair_fit(force=True)
+        self.assertEqual(file_bytes(), before)
+
+    def test_show_says_which_half_a_theme_has_and_why_one_was_left_out(self):
+        self.build_fit()
+        keyed = self.keyed()
+        for name, halves in (("A0", "provider_only"), ("A1", "needer_only"), ("A2", "both")):
+            got = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), keyed[name][0], keyed[name][2], kind=FIT)
+            self.assertEqual(got["theme"]["halves"], halves, name)
+            self.assertIn({"provider_only": "only provides", "needer_only": "only needs", "both": "provides and needs"}[halves], got["theme"]["halves_note"])
+            directions = {d for b in got["bands"] for d in ("out", "in") if b[d]}
+            self.assertTrue(directions <= {"provider_only": {"out"}, "needer_only": {"in"}, "both": {"out", "in"}}[halves], name)
+        with self.assertRaisesRegex(KbError, "neither a usable provides nor a usable needs"):
+            weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), keyed["D3"][0], keyed["D3"][2], kind=FIT)
 
 
 @needs_numpy
@@ -4011,6 +4130,42 @@ class FitTogetherRepairLinksTest(unittest.TestCase):
                                                  least=least)
                     self.assertGreater(out["touched"], 0)
                     no_earned_pair_that_fits_is_left_out(self, pick(keys), None, pick(S), pick(P), pick(N), out["links"], meta)
+
+    def test_by_halves_a_repair_links_each_theme_on_its_own_side_and_keeps_the_rules(self):
+        # plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has, Increment B: themes with one half, some added and some changed
+        for seed in range(6):
+            for least in (0, 2, 8):
+                with self.subTest(seed=seed, least=least):
+                    keys, books, S, P, N = SelectFitTogetherTest.halved(SelectFitTogetherTest(), seed, n=30, books=6)
+                    got, meta = self.built(keys[:-4], books[:-4], S[:-4], P[:-4], N[:-4], least=least)
+                    changed = keys[3]
+                    N2, P2 = list(N), list(P)
+                    if N2[3] is not None and P2[3] is not None:
+                        N2[3] = None                                   # the changed theme lost its needs
+                    out = weave.repair_fit_links(keys, books, S, P2, N2, got["links"], meta["edges"], meta["median"], {changed}, set(keys[-4:]) | {changed},
+                                                 least=least)
+                    at = dict(zip(keys, range(len(keys))))
+                    for a, b, *_ in out["links"]:
+                        self.assertIsNotNone(P2[at[a]], f"{a} has no provides and is the provider of a link")
+                        self.assertIsNotNone(N2[at[b]], f"{b} has no needs and is the needer of a link")
+                    self.assertEqual(out["halves"], {k: (P2[at[k]] is not None, N2[at[k]] is not None) for k in keys})
+                    self.assertEqual(out["pairs"], sum(1 for i in range(30) for j in range(30)
+                                                       if books[i] != books[j] and P2[i] is not None and N2[j] is not None))
+                    fit_invariants(self, out["links"], dict(zip(keys, books)), {**meta, "least": least})
+                    no_earned_pair_that_fits_is_left_out(self, keys, books, S, P2, N2, out["links"], meta)
+                    if least:
+                        no_needer_left_with_an_available_provider(self, keys, books, S, P2, N2, out["links"], {**meta, "least": least})
+
+    def test_a_kept_link_whose_end_is_no_longer_of_its_side_is_dropped(self):
+        keys, books, S, P, N = self.themes(3, n=20, books=4)
+        got, meta = self.built(keys, books, S, P, N, least=0)
+        a, b, *_ = got["links"][0]
+        at = dict(zip(keys, range(len(keys))))
+        P2 = list(P)
+        P2[at[a]] = None                       # a is no longer a provider, though the repair is not told it changed
+        out = weave.repair_fit_links(keys, books, S, P2, N, got["links"], meta["edges"], meta["median"], set(), set(), least=0)
+        self.assertFalse(any(x == a for x, *_ in out["links"]))
+        self.assertGreater(out["dropped"], 0)
 
 
 E1, E2, E3 = [1, 0, 0], [0, 1, 0], [0, 0, 1]
@@ -4383,6 +4538,8 @@ class FitFilesGoldenTest(FitCase):
         out = {"counts": counts, "built": self.snapshot()}
         self.add_books({"F": [(20, 30, 40), (100, 110, 120)]})
         out["repair"] = weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=FIT)
+        # likewise the count by halves of the repair (Increment B of that plan)
+        self.assertEqual(out["repair"].pop("halves"), {"both": out["repair"]["themes_in_weave"], "provider_only": 0, "needer_only": 0})
         out["repaired"] = self.snapshot()
         self.assertEqual((out["repair"]["generation"], out["repair"]["themes_added"]), (2, 2))
         self.assertGreater(len(out["built"]["links"]), 0)

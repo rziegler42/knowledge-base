@@ -20,7 +20,7 @@ import unittest.mock
 from fractions import Fraction
 
 from engine.tests.test_themevectors import HOSTILE_HEADING, PerBookCase, strings_of, with_embedding
-from engine.tests.test_weave import FitCase, OnlyReads, ProblemCase, WeaveCase, deg4, grid, needs_numpy
+from engine.tests.test_weave import FitCase, FitHalvesCase, OnlyReads, ProblemCase, WeaveCase, deg4, grid, needs_numpy
 from kb import KbError, card, models, textutil, theme, themevectors, walk, weave
 from kb import __main__ as kbmain
 from kb import config as kbconfig
@@ -729,6 +729,13 @@ class Searcher:
 class StartingThemesTest(unittest.TestCase):
     def keys(self, tags):
         return [K(t) for t in tags]
+
+    def test_a_theme_recorded_as_only_providing_that_waits_is_counted_as_waiting(self):
+        # plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has, Increment B: c was linked only as a provider and has since gained a usable needs
+        ks = self.keys("abcde")
+        got = walk.starting_themes(Searcher({"q": ks}), ["q"], {K("a")}, wanted=5, waiting=[K("c")], left_out=[], provider_only=[K("b"), K("c")])
+        q = got["questions"][0]
+        self.assertEqual((q["skipped_provider_only"], q["skipped_not_yet_linked"], q["skipped_without_link"]), (1, 1, 2))
 
     def test_the_starting_themes_are_the_first_five_results_that_have_a_link(self):
         ks = self.keys("abcdefghij")
@@ -2186,6 +2193,66 @@ class FitWalkCase(FitCase):
 
     def walk(self, **kw):
         return walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=self.ask, **kw)
+
+
+@needs_numpy
+class FitHalvesWalkTest(FitHalvesCase):
+    """A walk of fit together over themes with one half (plan 2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has, Increment B): the question is at
+    the angle 0, nearest the summaries of A0 and B2, which only provide."""
+
+    QUESTION = WalkCase.QUESTION
+    EXTRA_TEXTS = {WalkCase.QUESTION: deg4(0)}
+
+    def setUp(self):
+        super().setUp()
+        self.build_fit()
+
+    def walk(self, **kw):
+        return walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=lambda q, limit: self.search(q, limit=limit), kind=FIT, **kw)
+
+    def test_a_theme_that_only_provides_found_by_a_question_is_counted_with_no_link_to_follow_and_the_hint_says_so(self):
+        out = self.walk()
+        q = out["header"]["questions_found"][0]
+        keyed = self.keyed()
+        provider_only = {walk.ref_of(keyed[n]) for n in keyed if self.halves_of(n) == (True, False)}
+        self.assertGreater(q["skipped_provider_only"], 0)
+        self.assertFalse(provider_only & set(q["starts"]))
+        self.assertIn("found_provider_only", out["header"]["notes"])
+        self.assertTrue(any("only provide" in h and "no link to follow" in h for h in out["header"]["widen"]))
+
+    def test_a_walk_from_a_theme_that_only_needs_reaches_one_that_only_provides(self):
+        keyed = self.keyed()
+        names = {k: n for n, k in keyed.items()}
+        pair = next(((a, b) for a, b, *_ in self.read_fit()["links"]
+                     if self.halves_of(names[a]) == (True, False) and self.halves_of(names[b]) == (False, True)), None)
+        self.assertIsNotNone(pair, "the fixture holds a link from a theme that only provides to one that only needs")
+        provider, needer = pair
+        others = [walk.ref_of(k) for k in keyed.values() if k not in pair]
+        out = self.walk(from_refs=[walk.ref_of(needer)], seen_refs=others, steps=1, level="wide", limit=20)
+        refs = [lead["ref"] for lead in out["follow_through"] + out["exploration"]]
+        self.assertIn(walk.ref_of(provider), refs)
+
+    def test_a_theme_that_only_provides_given_with_from_is_told_it_has_no_link_to_follow(self):
+        keyed = self.keyed()
+        out = self.walk(from_refs=[walk.ref_of(keyed["A0"])], limit=20)
+        self.assertIn("from_provider_only", out["header"]["notes"])
+        self.assertTrue(any("only provide" in h and "pass a theme that needs" in h for h in out["header"]["widen"]))
+        self.assertNotIn("from_provider_only", self.walk(from_refs=[walk.ref_of(keyed["A1"])], limit=20)["header"]["notes"])
+
+    def test_a_theme_recorded_as_only_providing_that_waits_given_with_from_has_no_provider_only_hint(self):
+        k = self.keyed()["B0"]
+        self.vectors_sql(f"DELETE FROM vectors WHERE book_id = '{k[0]}' AND version_id = '{k[1]}' AND theme_id = '{k[2]}' AND field = 'needs'")
+        self.build_fit()                                   # B0 goes in as a provider only
+        self.build()                                       # its needs vector is made again: B0 now waits
+        out = self.walk(from_refs=[walk.ref_of(k)], limit=20)
+        self.assertEqual(out["header"]["weave"]["waiting"], 1)
+        self.assertNotIn("from_provider_only", out["header"]["notes"])
+
+    def test_a_walk_of_another_kind_has_no_count_of_themes_that_only_provide(self):
+        self.build_weave()
+        out = walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=lambda q, limit: self.search(q, limit=limit))
+        self.assertNotIn("skipped_provider_only", out["header"]["questions_found"][0])
+        self.assertNotIn("found_provider_only", out["header"]["notes"])
 
 
 @needs_numpy

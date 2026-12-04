@@ -222,12 +222,22 @@ tested. It does not cover how themes are made or how the agent searches, which h
     needs where the theme was linked by that half (a text and a usable vector), the empty string where it was not; the file refuses
     an empty summary hash, a row with both halves empty, an empty hash in the file of another kind, and a link from a theme whose
     provides is recorded empty or to one whose needs is. A theme is the same theme while each half would be recorded as it is: a half
-    recorded empty that now has a text and a usable vector, or a half recorded by its hash whose text is gone or whose vector no
-    longer counts, is a change. Not yet built: `status` and the repair still take a theme whole, so they see only a change of text,
-    count a new one-half theme as left out, and a repair drops one-half themes with their links (that plan's Increment B). The build
-    counts the themes in the weave by halves (`halves`: `both`, `provider_only` and `needer_only`, apart, whose sum is
-    `themes_processed`), and gives each left-out theme one reason: `no_text` when it has no summary text or no text for either half,
-    and otherwise `no_usable_vector`. `pairs` counts the ordered pairs of a provider and a needer of different books.
+    recorded empty that now has a text and a usable vector, or a half recorded by its hash whose text is gone, is a change. A half
+    recorded by its hash whose text is the same is taken as usable, by `status`, `show`, the walk and the repair alike, so that they
+    agree on which themes changed; only a half recorded empty that now has a text is looked up. A repair, which reads every vector,
+    finds apart a theme whose half lost its vector under an unchanged text, counts it in `themes_lost_vectors` as the other kinds do,
+    and links it again by the halves it has now; `status` does not see it, and it alone makes no repair due. Since it is linked again,
+    it counts with the changed and the gone themes toward the share of a full build, and a repair over that share refuses and asks
+    for a build, though `status` said only that a repair was due. Looking up every half
+    in `status` would add about 3 to 11 seconds to each of those calls (measured read only on the owner's library of 22,932 themes on
+    2026-12-04, with Python 3.15.0 at commit 9312313, by a scratch script that opened the file of theme vectors as `status` does and
+    timed one query a theme for the provides and the needs (as `_usable_fields` makes it), 10.8 s, and one query of the key and hash of every
+    provides and needs row, 3.3 s; opening the file took about 9 s; conclusion: neither belongs in every call). The build, the repair and `status` count the themes in the weave by halves (`halves`: `both`, `provider_only` and
+    `needer_only`, apart, whose sum is `themes_processed` in a build and `themes_in_weave` in a repair and in `status`, read in
+    `status` from the hashes the file records). The build gives each left-out theme one reason: `no_text` when it has no summary text
+    or no text for either half, and otherwise `no_usable_vector`; `status` counts a theme not in the weave as waiting when it has a
+    usable summary and a usable half, and as left out otherwise. `pairs` counts the ordered pairs of a provider and a needer of
+    different books.
   - *Given links.* Whether there are given links, K and the cap are the owner's (the `[agreed]` bullet below). The plan's choice 5
     places them: a given link takes an incoming slot of its band and ignores the provider's outgoing slots, and one book per band holds
     at both ends. So a theme holds at most 3 × 4 × 2 + 3 = 27 links, and a file with more is refused; the reachability rule asks for
@@ -238,7 +248,14 @@ tested. It does not cover how themes are made or how the agent searches, which h
   - *What the reading of a file checks.* The file's K and cap must be this engine's. A given link sits only on a theme with fewer
     than K earned incoming links, and a theme has at most K of them. No given link may be there when K is 0.
   - *`show --kind fit-together`.* For each band it prints two lists, the outgoing (`out`) and the incoming (`in`) links. Each link has
-    its direction, its given mark and the provides and needs texts of the two ends.
+    its direction, its given mark and the provides and needs texts of the two ends. The theme itself has `halves` (`both`,
+    `provider_only` or `needer_only`) and a note of what that means for its links; a theme left out is refused with the words that
+    it has no usable summary vector, or neither a usable provides nor a usable needs vector.
+  - *The walk.* A step goes from a theme to the themes that provide what it needs, so a walk starts only from a needer with a link
+    and reaches providers, a provider-only theme included. A provider-only theme that a question finds is counted in
+    `questions_found` as `skipped_provider_only` (unless it waits to be linked again), and the hint `found_provider_only` says it only
+    provides and so has no link to follow; one given with `--from` gets the hint `from_provider_only`, which says the same and asks
+    for a theme that needs. A walk of another kind has none of these.
   - *The repair.* It drops the links of changed and gone themes in both directions, and takes new themes as provider and as needer. A
     candidate replaces the weakest link of a full slot only if it is strictly stronger; a given link at the same book frees no earned
     slot. Then, in turn until nothing changes, it drops the given links of needers that now have K earned links and lets each theme that
@@ -246,7 +263,11 @@ tested. It does not cover how themes are made or how the agent searches, which h
     only on the side where it lost the link: as provider if it lost an outgoing link, as needer if it lost an incoming one. The theme
     that took a candidate in place of a link it displaced lost nothing and does not gather. Then it runs the floor on incoming links
     over every theme under K, the kept given links counting against their providers' cap. Because of the cut on the candidates, a
-    repair can leave out a pair that a gather from the other end would have found (see "Evidence").
+    repair can leave out a pair that a gather from the other end would have found (see "Evidence"). By halves (plan
+    `2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has`): it takes the themes as a build does, a candidate
+    and a given link run only from a provider to a needer, a theme whose half gained a usable vector is changed and one whose half
+    lost it is a lost vector, each linked again by the halves it has now, and a kept link whose end is no longer of its side is
+    dropped.
   - *The idle window.* It repairs the three weaves in turn, the third logged under `weave-fit-together` (`docs/specs/population.md`).
   - *Limits.* A full build peaks at about 10.1 GB on a 16 GB machine at 17,292 themes, and grows with the themes. A due repair takes
     about 80 seconds and 6 GB at that size (see "Evidence"). The links match the provides and needs texts, not whether one supplies the other; the

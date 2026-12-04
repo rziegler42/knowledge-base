@@ -235,6 +235,22 @@ head it expects, exactly its Affected areas and this plan, and its `Plan:` trail
   - F6, applied: a stale comment on what the fit-together code shares.
 - **Round 2, no finding.** The six are resolved or covered; converged.
 
+### Increment B, review by the `reviewer` agent (read only; 2026-12-04), 3 rounds of 3, 3 exchanges of 6
+
+- **Round 1, no blocking finding.** Six not blocking:
+  - F1, applied: with every vector the repair read a half that lost its vector under an unchanged text as changed, so `status` and
+    the repair could disagree on whether a full build is needed. Now all of them ask the same probe; the repair finds such a theme
+    apart, counts it in `themes_lost_vectors` and links it again by its halves.
+  - F2, applied by recording it here (the Result): the plan's rule that a half that loses its vector reads as changed is narrowed.
+  - F3, applied: the walk counted a theme recorded as only providing that now waits as provider-only; waiting is checked first.
+  - F4, applied: a provider-only theme given with `--from` now has the hint `from_provider_only`.
+  - F5, deferred to the owner's list: the engine README and the walk-from-themes skill, outside this increment's Affected areas.
+  - F6, applied: the helper no caller used removed, the docstring of `show` corrected, two sets built once in the repair.
+- **Round 2, no blocking finding.** Three not blocking, applied: N1, themes linked again for a lost half count toward the share
+  of a full build and a repair over it refuses before writing; N2, the `--from` hint leaves out a theme that waits; N3, the spec
+  names the function of the current code.
+- **Round 3, no finding.** Converged. The reviewer asked that the trade-off of N1 be shown to the owner with F2 (the Result).
+
 ## Deferred work
 
 - The 342 themes with a problem and no method in the weave of same problem.
@@ -262,3 +278,40 @@ Increment A (2026-12-04), built in a worktree and copied to the main checkout:
 - **Not done here:** repair, status, show and the walk by halves (Increment B); until B, a manual repair of fit together would drop
   one-half themes.
 - **Review:** the `reviewer` agent, 2 rounds, no blocking finding (the review record).
+
+Increment B (2026-12-04), built in the worktree and copied to the main checkout:
+
+- **Changed:** `engine/kb/weave.py` (`_in_fit`, `_recorded_halves`, `_usable_fields` new, `_has_usable_vectors` removed; `judge`,
+  `repair_fit_links`, `repair` and `show` by halves; the docstrings of `status` and `show`), `engine/kb/walk.py` (`starting_themes`
+  counts `skipped_provider_only`; the notes and hints `found_provider_only` and `from_provider_only`), `engine/tests/test_weave.py`,
+  `engine/tests/test_walk.py`, `docs/specs/weave.md` (the fit-together bullets on the themes in the weave, `show`, the walk, which is
+  new, and the repair).
+- **Changed on purpose in the tests:** `no_needer_left_with_an_available_provider` and `no_earned_pair_that_fits_is_left_out` take a
+  missing half; the golden test of fit together asserts the repair's new `halves` count as all `both` and keeps its hash, so a
+  repair with every theme of both halves gives the same file as before.
+- **A reading the owner should see (F2 and N1 of the review).** The plan says a half that loses its usable vector reads as changed.
+  Looking up every half in `status`, `show` and the walk would add about 3 to 11 seconds to each call on the owner's library
+  (measured read only; the spec gives the provenance), so they take a half recorded by its hash as usable while its text is the
+  same, and only a repair, which reads every vector, finds a half that lost its vector, counts it in `themes_lost_vectors` as the
+  other kinds do and links the theme again by its halves. A half that gains a usable vector is still seen by `status`. The
+  consequences: `status` does not show a lost half, and a lost half alone makes no repair due; and when lost halves with the changed
+  and gone themes pass 5 percent, the repair refuses and asks for a full build while `status` says only that a repair is due, so the
+  idle window would log the refusal each time until the owner builds.
+- **Tests first:** the new tests run against Increment A's `weave.py` and `walk.py`: 17 tests, 25 errors (subtests counted); two new
+  tests pass on A's code (the walk from a needer-only theme to a provider-only one, and a kept link whose end is no longer of its
+  side, since A's repair left such a theme out whole).
+- **Breaks:** fourteen, each caught: a repair taking only themes of both halves; a provider-only theme given an incoming link in a
+  repair; the floor of a repair giving links to a provider-only theme; a kept link whose end is no longer of its side kept; a repair
+  not seeing a lost half; a repair reading a lost half as a change; `status` not seeing a half that gained a usable vector; a
+  repaired row recording every half; `show` naming a one-half theme as of both; lost halves not counted toward the share; the walk
+  not counting a provider-only theme; the walk counting a waiting theme as provider-only; a waiting theme given with `--from` told
+  it only provides; a provider-only theme given with `--from` with no hint. Increment A's nine breaks, rerun, are each still caught.
+- **Verification as run** (Python 3.15.0, numpy 2.5.4, on 9312313 with the change): in the worktree,
+  `engine.tests.test_weave engine.tests.test_walk` ran 502 tests, OK; in the main checkout,
+  `engine/.venv/bin/python -B -m unittest engine.tests.test_weave engine.tests.test_walk` ran 502 tests, OK; `git diff --check`
+  printed nothing in both.
+- **Not run:** any test outside those two modules; nothing on the owner's library but the read-only timings (Increment C).
+- **Deferred:** the engine README and the walk-from-themes skill, and the theme-walk spec, for the new counts and hints (the owner's
+  list).
+- **Next:** the crawl stays paused until the owner approves it again in a Terminal; Increment C runs on the owner's word.
+- **Review:** the `reviewer` agent, 3 rounds, no blocking finding (the review record).
