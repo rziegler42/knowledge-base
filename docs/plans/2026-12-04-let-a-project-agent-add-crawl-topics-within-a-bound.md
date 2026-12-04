@@ -1,6 +1,6 @@
 # Let a project agent add crawl topics within a bound, with weights that fall as a field fills
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-04
 Candidate: library-growth#agent-topics
 Specs: docs/specs/crawl-topics.md, docs/specs/population.md
@@ -567,3 +567,18 @@ is planned. Before any wider run, the owner is told what could break outside the
   - The diff against D's tree is kept outside the repository, sha256
     `b28fe252157ae79492a0d3b81ae27eced010d74066715d5426adabdaa96b443d`, and the state after E is git tree
     `fcb6adc64d3e215dc646718135892aba15ffadc7`.
+- **Increment E, step 3, the copy to `main`, 2026-12-04, on the owner's word.**
+  - The owner was told that the copy voids the approval; the stop file was made, and the run that held the lock ended about 20
+    seconds later.
+  - `main` held no change to the 26 copied files since the worktree's base `d8c1597` (only this plan had changed), and the four diffs
+    matched their recorded sha256.
+  - The diffs were applied in order and committed through the helper: B `c22a90b`, C `e9cd5ac`, D `28e2f3e`, E `3a317f2`. After E,
+    `main` differs from E's reviewed tree in this plan file alone.
+  - The tests of B to E, once on `main`, as `engine.tests.*` from the root with `KB_WORKBENCH_CHECKOUT` set: `test_agenttopics`,
+    `test_crawltopics`, `test_crawlplan`, `test_crawlapprove`, `test_discover`, `test_crawlrefill`, `test_crawlqueries`,
+    `test_topicdecay`, `test_crawlstatus` and `test_package`: 1157 tests OK.
+  - The new approval summary was printed for the owner (digest `dbd84082a0dc453b2aeac8a9c4792288`, fingerprint `60a0c595e5a5`). The
+    approval, the removal of the stop file and the new install of the package are the owner's.
+  - The owner approved the crawl at a terminal with that digest, and `crawl-status` then read the plan as approved under
+    `dbd84082a0dc`, with 118 topics and the agents' limit at 0 of 5. On the owner's word the stop file was removed. The new install
+    of the package in the workbench is still the owner's.
