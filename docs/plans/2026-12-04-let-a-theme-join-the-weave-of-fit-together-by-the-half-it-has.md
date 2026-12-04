@@ -315,3 +315,17 @@ Increment B (2026-12-04), built in the worktree and copied to the main checkout:
   list).
 - **Next:** the crawl stays paused until the owner approves it again in a Terminal; Increment C runs on the owner's word.
 - **Review:** the `reviewer` agent, 3 rounds, no blocking finding (the review record).
+
+Increment C (2026-12-04), stopped by its stop line:
+
+- **Before** (`theme-links status --kind fit-together`, read only, at 7ed4b21): generation 3, 22,932 themes in the file of vectors,
+  21,098 in the weave (all of both halves), 1,329 waiting (new: the themes with one half), 505 left out, a repair due.
+- **The build**, on the owner's word, with the crawl paused for it (`crawl.stop`, the owner's choice, removed after): the full build
+  of fit together under a watchdog (a scratch script, SHA-256 `10b9605d72c87efb5b12c330c47689181df9f22751f49aa95eb3557e81835d67`)
+  that sampled `footprint` every 5 seconds, under `/usr/bin/time -l`, at 7ed4b21 with Python 3.15.0, numpy 2.5.4, macOS 26.7.1.
+  The footprint rose to 9.6 GB at 146 s, fell to about 6.8 GB, then rose to 10.7 GiB at 167 s and 12 GiB at 172 s (as `footprint`
+  rounds it, at least 12.35 billion bytes), past the stop line of 12,000,000,000 bytes, and the watchdog ended the build at 177 s.
+- **Nothing written:** the weave in place is generation 3 as before, no build folder is left, and `status` reads as before.
+- **As the plan says, the increment stops here:** bounding the candidates of the build comes first (plan
+  `2026-12-04-hold-the-candidates-of-fit-together-in-less-memory`). The crawl
+  runs again; its idle window may repair the weave of fit together, which is due, by halves (Increment B).
