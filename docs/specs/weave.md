@@ -660,6 +660,20 @@ tested. It does not cover how themes are made or how the agent searches, which h
     "multiple tasks", "heat", "supplies") and not a need. Two of the five themes that only provide are bibliographies ("A list of sources
     for further study") and one an author's biography; such themes provide nothing a need can use. The 983 themes that only provide
     start 9,063 links between them; how many of those themes are lists of sources or biographies was not counted.
+  - *The owner's reading* of the same ten links, shown in full with both summaries on 2026-12-04. The owner had them read by a model of
+    another vendor, because an LLM will be what uses the library, and pasted its answer. The owner did not name the model, and it is
+    not recorded. Its verdict, in short:
+    - "I would accept none of these ten as a demonstrated provider-to-needer fit on the supplied cards", whether of high closeness or
+      in band 3.
+    - Kept as comparisons, not fits: Braess's paradox and the battle of the sexes ("potentially retain as a game-theory comparison"),
+      chemical kinetics and force-field parameterization ("a reasonable subject-area lead"), and the link of electricity markets to
+      the risks of just-in-time supply ("Potentially useful analogy, insufficient fit").
+    - The errors it names: "ambiguous words ('source,' 'information'), shared goals mistaken for supplied methods (reducing costs
+      versus tracking costs), and related subject matter mistaken for a remedy". Two links "plainly confuse different meanings of
+      'source'".
+    - "The 'stated' labels do not rescue these links", and neither the band nor being above the median "establishes that the
+      required thing is supplied".
+    - Its conclusion: "earning a link under the current scoring rule does not yet demonstrate a provider-to-needer relationship."
 - **[measured]** The weave of *alike* over the real library, on 2026-12-03 (Python 3.15.0, numpy 2.5.4, repository at `8d434b4`, a 16 GB
   machine; the library is the owner's and is not in this repository; no call to any model by the engine; plan
   `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment C).

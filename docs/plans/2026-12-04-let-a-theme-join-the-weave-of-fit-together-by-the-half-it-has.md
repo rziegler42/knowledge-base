@@ -341,12 +341,13 @@ Increment C, run again (2026-12-04), after the plan `2026-12-04-hold-the-candida
   folder is left.
 - **Step 3**, ten links that touch a theme with one half (5 from a provider-only theme, 5 to a needer-only theme, seed 20261204), read
   by the agent: none reads as a fit; most share a word, not a need, and three of the five provider-only themes are bibliographies or
-  a biography. The owner has not read them.
+  a biography. The owner then had the ten, shown in full, read by a model of another vendor (not named), which accepted none of
+  them as a demonstrated fit and kept three only as comparisons or analogies; its answer is recorded in the spec's measured entry.
 - **Step 4:** the measured entry in `docs/specs/weave.md`.
 - **Changed:** `docs/specs/weave.md` (the measured entry) and this Result.
 - **Verification:** `theme-links status --kind fit-together` as above (generation 5, halves 21,374, 983 and 70, 505 left out, nothing
   due); `wb run code-work check`: 102 plans, no problems; `git diff --check`: clean.
-- **Not run:** the owner's own reading of the ten links; a count of the provider-only themes that are lists of sources or
+- **Not run:** a count of the provider-only themes that are lists of sources or
   biographies (deferred).
 - **Review:** the `reviewer` agent, 1 round, no blocking finding. Applied: the verification results written out; the Changed, Not run
   and Review lines; the scripts of the reading cited by hash; an unsupported clause on fewer candidates dropped; the claim on the
