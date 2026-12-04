@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-04-try-the-models-on-ned-as-judges-of-fit-together-links.md:97-104, 129-145, 161-168",
+      "problem": "The plan permits unresolved 2026-12-02 pairs to be dropped and still scores models and chooses the candidate’s outcome on the reduced set. That conflicts with the Candidate outcome, which calls for a trial on the links whose verdicts are on record, and with the plan’s own stated 23-link trial. The only floor is eight positive links, so an incomplete and differently balanced set can determine whether the check is built or the candidate is completed.",
+      "severity": "major",
+      "suggestion": "Require all 23 recorded-verdict links to resolve before using the pass line or selecting a way on. If any cannot resolve, record the blocked/incomplete trial and stop for owner direction (or make a separately approved direction change); update the fixed 23-link call/count language accordingly."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "One material scope gap remains: an incomplete trial can currently decide the roadmap candidate.",
+  "verdict": "changes_needed"
+}

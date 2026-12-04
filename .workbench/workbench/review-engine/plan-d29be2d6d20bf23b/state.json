@@ -1,0 +1,123 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-04T16:38:57Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "The weave spec requires a judging prompt to mark theme text as data and output checked for shape and length; the plan now states both and tests the parser and the prompt builder for them."
+    },
+    {
+      "at": "2026-12-04T16:39:22Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The owner chose to correct the roadmap candidate so it names the links with a verdict on record instead of a count; the plan keeps its set of 23 and now cites that correction."
+    },
+    {
+      "at": "2026-12-04T16:40:58Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "A reduced set could decide the candidate; the plan now requires all 23 links to resolve and stops before any call otherwise, leaving a smaller set to the owner through a revised plan."
+    }
+  ],
+  "format": 1,
+  "generation": 7,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-04-try-the-models-on-ned-as-judges-of-fit-together-links.md",
+  "rounds": [
+    {
+      "at": "2026-12-04T16:38:40Z",
+      "bridge": "ask-codex",
+      "document_sha256": "b2158d33d058b176a371f838b52cc1755961ecd77cf54b3630626ca27a6ac9a3",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "f55704adb2c5dd336e661756b2a2cdcb0780e22e409f6ee2a4bbf209327e1c4f",
+      "usage": {
+        "input_tokens": 491920,
+        "output_tokens": 3411,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T16:40:40Z",
+      "bridge": "ask-codex",
+      "document_sha256": "b98cd611bddca6f7c0bf3e1b265acd58ad865ae4c85c8e319db24d8a19ebe222",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "22bd4a806d21c7832193fb8918e4c4b4bafa5b5b57627a623ac1358c537d2a83",
+      "usage": {
+        "input_tokens": 459159,
+        "output_tokens": 2564,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T16:41:37Z",
+      "bridge": "ask-codex",
+      "document_sha256": "53faad860e2ba8365685a8ecfe07daef70b9afa99b46ec3b7fb581f29acae7b1",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "fce0db2751bdbceea9deed47f0ac0bdbbeafbc9d01548e3dd3a8a9f646f783fb",
+      "usage": {
+        "input_tokens": 186551,
+        "output_tokens": 515,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "f34bf99e91363e4f346d43a5ac65b9a1c7bd8992267d3491ae82c4a08a5036fe",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
