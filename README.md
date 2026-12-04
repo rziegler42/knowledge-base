@@ -12,8 +12,9 @@ they would not otherwise reach.
 > skills that say how (see [Where the work stands](#where-the-work-stands)). Themes (the ideas of a book, each described in words of
 > no field) are made for each book with `themes-run`. They can be searched by meaning from the engine's command line (`theme-search`,
 > which the package does not offer) and are linked in three weaves, of same mechanism, same problem and fit together, which the walk
-> follows (a fourth, of alike, links themes of a similar subject as a reference, which the walk follows only on request and one step): the one way an agent in another project reaches themes. Not built yet: a trial on problems you choose that shows how often
-> it finds a source from another field, and the program that adds sources by itself.
+> follows (a fourth, of alike, links themes of a similar subject as a reference, which the walk follows only on request and one step): the one way an agent in another project reaches themes. An unattended crawl adds
+> sources by itself, at the pace your crawl plan sets, and a trial of cross-field search and a trial of the walk on problems you chose
+> have been run (see [Where the work stands](#where-the-work-stands)). Not built yet: judging pairs of ideas that a search returned.
 
 **The library is not in this repository.** The books, cards, themes and indexes it holds are the owner's local data, kept outside this
 clone (`docs/specs/knowledge-base.md`, "Where things live"). A clone of this repository has none of them. Where a document here gives a
@@ -64,10 +65,11 @@ the date the document gives, and nothing in the repository holds the data behind
 - **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `card`,
   `problem-search` and `theme-walk` to an agent in a project you install it into, and four skills that tell the agent how to use them:
   - `pose-a-problem`: put a problem in general terms, split it, set aside the books of its own field or keep them, as the owner asked
-    (step 5 of the skill), give a reason from the matched text and read the book before relying on it;
-  - `find-a-passage`: search by words, read the passage back and quote it with its citation;
+    (step 5 of the skill), give a reason from the matched text, read the book's card first and then a passage before relying on it;
+  - `find-a-passage`: search by words, read the passage back and quote it with its citation (and `card` for what a book is about);
   - `walk-from-themes`: walk from the themes that match a problem along one kind of link, chosen with
-    `--kind same-mechanism|same-problem|fit-together|alike`, to leads from other fields (or, with `alike`, from your own), and read them as leads and not findings;
+    `--kind same-mechanism|same-problem|fit-together|alike`, to leads from other fields (or, with `alike`, from your own), read a lead's
+    card first, and read them as leads and not findings;
   - `suggest-topics`: when a search found a gap, propose topics for your crawl, writing nothing itself.
 
   The package must be installed again in a project before its agents get a changed skill or helper. The package finds the engine only
@@ -78,11 +80,15 @@ the date the document gives, and nothing in the repository holds the data behind
   `-c 'import os, sys, numpy; print(os.path.realpath(sys.executable) == sys.executable, sys.prefix, numpy.__version__)'` prints `True`;
   check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
   make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
-  anything out: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else. `problem-search` was run once through the package, from a scratch project; `theme-walk` has not been.
+  anything out: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
+  (`docs/specs/theme-walk.md`, "Reported, not measured").
 
-Planned, not built: a trial on problems you choose that compares keyword search, search by meaning and the problem search, judging
-pairs of ideas that a search returned, and a scheduled program that adds sources unattended. The roadmaps are in
-[docs/roadmaps/](docs/roadmaps/).
+Built since: a trial on problems chosen ahead that compared a keyword search of the text and of the cards, search by meaning and the problem search (the plan
+`2026-11-10-trial-of-cross-field-search`; on its result you decided not to go on to judging pairs of ideas now), and an unattended crawl
+that adds sources at the pace your crawl plan sets (`docs/specs/population.md`). A trial of the walk from themes on five problems you
+chose was run too (the plan `2026-11-14-try-the-walk-on-the-owners-problems`): whether a wide walk adds anything over asking an ordinary
+search for more came out unclear (`docs/specs/theme-walk.md`, "The agent trial was run"). Planned, not built: judging pairs of ideas that a
+search returned. The roadmaps are in [docs/roadmaps/](docs/roadmaps/).
 
 The design and its reasons are in [docs/specs/knowledge-base.md](docs/specs/knowledge-base.md).
 
@@ -180,6 +186,8 @@ the books and their cards before the agent is left to run with it.
 - **The index folder** is checked to be a real folder that is yours and that others cannot write, but not its parent folders, and not an access list that grants write to someone else.
 
 ## Where the work stands
+
+The table lists the plans up to 2026-11-10. The plans after it, each with its status and result, are in [docs/plans/](docs/plans/).
 
 | Plan | What it covers | State |
 |---|---|---|

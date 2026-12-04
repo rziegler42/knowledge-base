@@ -86,7 +86,7 @@ an MCP door onto the reading interface.
   plan `2026-11-13-let-an-agent-walk-from-themes-along-the-links`, Increment E-A, where the owner answered "Yes, allow it" to the question whether `theme-walk` may send an
   agent's questions out through the helper): the helper arguments `problem-search` and `theme-walk` send the sub-problems or questions an agent wrote to the embedding
   model that the owner's config names for the `card-embed` task, on the owner's server (on the owner's network, over plain HTTP: in the clear), and to nothing else; the
-  destination is not chosen by the caller, and `search` and `read` still send nothing out. The workbench's own `knowledge-tools` spec is outside this project and is not changed here: it is the
+  destination is not chosen by the caller, and `search`, `read` and `card` still send nothing out. The workbench's own `knowledge-tools` spec is outside this project and is not changed here: it is the
   owner's to reconcile with this exception.
 - The workbench decision `2026-10-20-fixed-store-location` explains why a store's location must not be changeable by an option, an
   environment variable or a committed file. The same reasoning is applied below to addresses, tokens and the model registry.

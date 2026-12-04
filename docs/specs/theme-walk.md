@@ -42,7 +42,8 @@ into sub-problems and restates it in other words); and output not shaped for a p
   Measured on the owner's library on 2026-12-03 (`weave.md`, the `[measured]` entry on the warning): the rule costs the walk about a quarter of a second for
   same mechanism, the walk's leads for three questions were the same before and after, and no warning was due.
 - A link joins two themes of different books and carries its closeness, its wording closeness, its band (0, the farthest in wording, to 3, the nearest) and the matched texts. A theme has at most 12 links, at most 3
-  in a band and at most one to a book in a band (`weave.md`, "The slot rule"). 52 of the 1,805 themes of the owner's library have none.
+  in a band and at most one to a book in a band (`weave.md`, "The slot rule"). In the first build of the weave of same mechanism, 52 of its 1,805 themes had none (`weave.md`, Evidence); that is not a count of
+  the weaves now.
 - The owner's reading of the first weave (2026-11-13): keep the farthest band sparse; keep weak links available for exploration; treat the median floor as a provisional filter (`weave.md`, "The floor of strength").
 - The agent sets a weighting on a short named scale and a distance in steps; the default leans wide; noise is expected and accepted if each item is cheap to skim (the owner, `weave.md`, "Problem").
 - Whether an ordinary search would also have returned a theme is worked out when the agent asks, from its question, and is shown with each theme; it is not stored in a link (the owner, `weave.md`, "Using the weave at

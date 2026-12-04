@@ -338,10 +338,14 @@ The schema is fixed, so shelves are not split or merged. The library may still s
   the books that the owner's answers would move (active, on `default`, with a current proposal and an answer that names a shelf the proposal offered; and, to finish a move whose line was not written, a book that is
   already on its answered shelf with no `reshelved` line, shown as `record only`), each with the shelf it leaves and the one it joins, and a digest
   of that exact text; `python3 -m kb place-apply --digest HEX` makes exactly those moves, only in the owner's terminal and only if the list, made again under the catalog lock, still has that digest, and appends one
-  `reshelved` line to each moved book's event log (the event `docs/specs/book.md` already lists). A move changes the book's `shelf` field and no other field of the root file (the store writes the file again in its own form, which for the 20 books moved so far differed from the old one in the shelf and nothing else, byte for byte), and changes no card, version or id.
+  `reshelved` line to each moved book's event log (the event `docs/specs/book.md` already lists). A move changes the book's `shelf` field and no other field of the root file (the store writes the file again in its own form, which for the first 20 books moved, on 2026-11-16, differed from the old one in the shelf and nothing else, byte for byte; the later
+  moves were not checked so), and changes no card, version or id.
   **It is the `block` level of the governed action `reshelve-approve` only** (the owner at a terminal, with a preview and a digest); the levels `ask`, `delegated` and `none` and the host's ceiling need the workbench to
-  declare the action and are not built, so the statement above that every governed action offers all four levels is not yet met for this one. The moves so far are the 20 books the owner had answered
-  (the plan's Result). Not built: moving books the owner has not answered, an undo, placement at capture, placement by an OpenAlex primary topic, the sampling and audit of choices, counts per shelf, the holding shelf
+  declare the action and are not built, so the statement above that every governed action offers all four levels is not yet met for this one. The first moves were the 20 books the owner had answered
+  (the plan's Result). Read from the books' event logs on 2026-12-04, read only: 1,923 books have been moved, 20 on 2026-11-16 by the
+  owner's answers one at a time, 419 on 2026-11-20 by the owner's taking of the model's picks (the plan
+  `2026-11-20-accept-the-models-picks-for-all-proposed-books-in-one-step`) and 1,484 by the crawl on the model's pick, under the crawl
+  plan's standing approval (`population.md`). Not built: moving books the owner has not answered (other than those the crawl fetched itself), an undo, placement at capture, placement by an OpenAlex primary topic, the sampling and audit of choices, counts per shelf, the holding shelf
   and the tie margin.
 - **[proposed]** What an owner's answer is, and what it is not: the confirmation command refuses unless its input is a terminal, which stops a pipe, a file and an argument, but it is an interlock of the
   command line and **not proof that a person typed** (a program that holds a pseudo-terminal passes it, and anything that can write the library as the owner can append the same line). **A

@@ -913,9 +913,10 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   The package also ships a skill, `pose-a-problem` (`package/kb/harness/neutral/skills/pose-a-problem/SKILL.md`), that tells an agent
   how to put a problem in general terms, split it, call this, set aside the books of the problem's own field, keep them as the answer or
   keep both groups, as the owner asked, give a reason made from
-  each kept book's matched text and read the book before relying on it. It is one of four skills the package ships: `find-a-passage`
-  tells an agent how to search by words with `wb run kb search`, read the passage back with `wb run kb read` and quote it with its
-  citation; `walk-from-themes` how to walk from themes with `wb run kb theme-walk` (below); and `suggest-topics` how to propose topics for
+  each kept book's matched text, read the book's card with `wb run kb card` first and then a passage before relying on it. It is one of
+  four skills the package ships: `find-a-passage` tells an agent how to search by words with `wb run kb search`, read the passage back with
+  `wb run kb read` and quote it with its citation, and names `card` for what a book is about; `walk-from-themes` how to walk from themes
+  with `wb run kb theme-walk` (below) and read a lead's card first; and `suggest-topics` how to propose topics for
   the owner's crawl when a search found a gap, writing nothing itself.
 - **Limits of the vectors that are known and not fixed** (from a security review of the search by meaning; the files are private to you
   and small, and a person who could change them is you or a program run as you).
