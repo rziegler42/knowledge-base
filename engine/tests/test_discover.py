@@ -1857,5 +1857,28 @@ class QueryRefusedTest(Case):
         self.assertTrue([f for f in self.log.of("discover", "skipped") if "no letter or digit" in str(f.get("reason"))])
 
 
+class QuotaWeightsTest(Case):
+    """The decayed weights set the day's quota, and a row keeps its topic's starting weight (increment D)."""
+
+    def test_the_quota_follows_the_weights_given_and_rows_keep_the_starting_weight(self):
+        plan = discover.normalize_plan({"discover_target": 400})
+        day = discover.date_of(NOW)
+        low = [1, 1000, 1000, 1000]               # the first topic decayed far
+        picks = discover._picks(plan, TOPICS, 360, day, (), low)
+        self.assertLess(picks.count(0), discover._picks(plan, TOPICS, 360, day).count(0))
+        self.fill({"discover_target": 400, "wander_share": 0.0}, quota_weights=[500, 1000, 500, 100])
+        weights = {(t, w) for _a, _s, t, w, *_ in self.rows() if t}
+        self.assertTrue(weights)
+        self.assertTrue(weights <= {(t, w) for t, w, _ in TOPICS})
+
+    def test_bad_quota_weights_are_refused_before_anything_is_asked(self):
+        sources = self.sources()
+        for bad in ([1, 2], [0, 1, 1, 1], ["1", 1, 1, 1], "x"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    self.fill(quota_weights=bad, sources=sources)
+        self.assertEqual([s.searches for s in sources.values()], [[], [], []])
+
+
 if __name__ == "__main__":
     unittest.main()

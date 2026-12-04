@@ -1556,3 +1556,15 @@ plan (the `[agents]` keys).
   part a topic's share is its weight over the part's weights, and every agent topic is at `agent_topics_weight` (5)
   (`crawltopics.day_quota`). With no agent topic the picks are exactly those of before. A queue row found from an agent topic
   carries its text and that weight, so the fetch order takes it in turn with the seed's rows by weight.
+- *The decay* (`kb/topicdecay.py`, Increment D). Once a UTC day, at the first refill, every topic's weight, seed or agent, is worked
+  out from its novelty on the library: of its last `decay_window` (10) measured books, the share whose closeness to an earlier active
+  book is at or under `decay_threshold` (0.85), never under `decay_floor` (0.25). The closeness is the highest cosine over the
+  neutral fields two books both have, at their current versions, in filing order: the method of Increment A, whose numbers the owner
+  set. A topic with fewer measured books than the window keeps its full weight. Weights are scaled by 100 so they stay whole numbers.
+  The record, `crawl/topic-decay.json` (mode 600), keeps each topic's novelty and books for the day; the weights are worked out from it
+  with the approved floor, so a record written by other means moves a weight only between its floor and its full weight. The decayed
+  weights set only the day's quota of queries: a queue row keeps the topic's starting weight, and the fetch order is unchanged. Without
+  numpy or a file of vectors made by the configured embedding model, the day keeps the starting weights, and the log line of the
+  refill says so, once a day, before the summary line of the first refill of the day that ends well. A record lost after the day's
+  measure, or one that cannot be written, also gives the starting weights for the rest of the day, so the weights never change within
+  a day, and no error of the measure stops the refill. Each book is compared only with the books before it, in blocks.

@@ -1173,5 +1173,13 @@ class AgentTopics(Case):
         self.command("add", "Card games")
 
 
+class DecaySummary(Case):
+    def test_the_summary_states_the_decay_values(self):
+        self.set_plan(PLAN_TEXT + "[decay]\ndecay_window = 12\ndecay_threshold = 0.8\ndecay_floor = 0.3\n")
+        line = [l for l in self.approve()[0].splitlines() if l.startswith("Decay:")][0]
+        for words in ("12", "0.8", "0.3", "decay_window", "decay_threshold", "decay_floor", "never under"):
+            self.assertIn(words, line)
+
+
 if __name__ == "__main__":
     unittest.main()

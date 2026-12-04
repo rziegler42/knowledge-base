@@ -25,7 +25,8 @@ import unicodedata
 from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex, textutil, urlhaus, webaddr, webclient
+from . import store as library_store
+from . import KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex, topicdecay, textutil, urlhaus, webaddr, webclient
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -233,7 +234,40 @@ def _stalled(conn, plan, now):
     return crawlstate.claim_stalled_refill(conn, plan, now)
 
 
-def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None):
+MEASURED = "topic_decay_measured"   # the counter of the day in the queue: the day's measure has run
+NOTED = "topic_decay_noted"         # and its note is in the log
+
+
+def _library_and_entry(ctx, open_store):
+    """The library, read only, and the embedding entry the config sets; a `KbError` when either cannot be had."""
+    try:
+        name, _ = models.choose(ctx.cfg, "card-embed")
+        entry = models.registry(ctx.cfg)[name]
+        store = (open_store or (lambda: library_store.Store(ctx.cfg, write=False)))()
+    except (KbError, KeyError, TypeError, OSError) as e:
+        raise KbError(f"the library or its embedding model cannot be read ({e})") from None
+    return store, entry
+
+
+def _day_weights(ctx, plan, now, seed, agent, open_store):
+    """The day's decayed weights of the seed and agent topics, for the quota (`topicdecay`), and the day's note for the log: how many
+    topics are under their starting weight, or why the starting weights are used. The measure runs at most once a UTC day."""
+    settings = crawlplan.decay_settings(plan)
+    day = topicdecay.day_of(now)
+
+    def compute():
+        discover._bump(ctx.conn, day, MEASURED)     # before the measure, so a record lost later in the day is known as lost
+        store, entry = _library_and_entry(ctx, open_store)
+        return topicdecay.measure(store, ctx.index_root, entry, window=settings["window"], threshold=settings["threshold"])
+
+    record = topicdecay.for_day(ctx.index_root, day, compute, measured_today=bool(discover._counter(ctx.conn, day, MEASURED)))
+    every = list(seed) + list(agent)
+    weights = [topicdecay.weight(t[1], record["topics"].get(t[0]), settings["floor"]) for t in every]
+    lowered = sum(1 for t, w in zip(every, weights) if w < t[1] * topicdecay.SCALE)
+    return weights, record["fallback"] or f"topic weights for {day}: {lowered} of {len(weights)} topics under their starting weight"
+
+
+def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None):
     plan, log, now = ctx.plan, ctx.log, ctx.clock()
     if ctx.matcher is None:
         raise crawlrun.StepRefused("the refill needs the matcher of the lists step, which did not run")
@@ -243,6 +277,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         raise crawlrun.StepRefused(f"the topics file cannot be used: {e}") from None
     agent = agenttopics.for_day(ctx.index_root, now=now, bound=crawlplan.agent_bound(plan), seed=[t[0] for t in topics],
                                 weight=plan["agent_topics_weight"])
+    weights, day_note = _day_weights(ctx, plan, now, topics, agent["topics"], open_store)
     suffixes = ctx.suffixes or None
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=crawllists.address_hook(ctx.index_root, ctx.matcher),
                               suffixes=suffixes, accept=ACCEPT)
@@ -362,7 +397,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
                                pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
-                               agent_topics=agent["topics"])
+                               agent_topics=agent["topics"], quota_weights=weights)
         if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
             if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                 log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)
@@ -384,14 +419,18 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         said = f"added {result['added']}, skipped {result['skipped']}, rejected {result['rejected']}, blocked {result['blocked']}"
         said += "; the total cap was reached" if result.get("capped") else ""
         said += f"; {notes.left_out} lines left out" if notes.left_out else ""
+        noted_day = topicdecay.day_of(now)
+        if not discover._counter(ctx.conn, noted_day, NOTED):    # the day's weights, once a day, on the first refill that ends well
+            log.write("discover", "ok", reason=log.safe(day_note), now=now)
+            discover._bump(ctx.conn, noted_day, NOTED)
         log.write("discover", "ok", reason=said, n=result["added"], now=now)
 
 
-def make_step(fetch=None, sources=None, call=None, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None):
+def make_step(fetch=None, sources=None, call=None, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None):
     """The step for the `refill` point. `fetch` is `webclient.get` or a stand-in with its signature, `sources` replaces the source modules (tests), `call` is `models.call` or a stand-in, `rss_reader` reads the
     memory of a process group (`crawlfetch.pdf_limit`: with PDFs on and the memory readable, a work whose only text is a PDF is queued, and otherwise rejected for its type)."""
     def step(ctx):
-        _run(ctx, fetch or webclient.get, sources, call or models.call, rss_reader, openalex_key_path, post, langsearch_key_path)
+        _run(ctx, fetch or webclient.get, sources, call or models.call, rss_reader, openalex_key_path, post, langsearch_key_path, open_store)
     return step
 
 

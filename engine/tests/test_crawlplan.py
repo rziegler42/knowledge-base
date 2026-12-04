@@ -76,6 +76,7 @@ class Defaults(Files):
             "phishing_domains": True, "urlhaus_recent": False, "phishing_domains_format": "domains", "refresh_hours": 12, "list_max_mb": 50, "list_min_share": 0.5, "list_max_change": 0.3,
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
             "agent_topics_share": 0.2, "agent_topics_per_period": 5, "agent_topics_period_days": 7, "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
+            "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "threshold": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
@@ -571,6 +572,21 @@ class AgentKeys(Files):
         self.assertEqual(len(names), 5)
         self.assertTrue(all(crawlplan.PLAN[k][0] == "agents" for k in names))
         self.assertEqual(len(set(crawlplan.PLAN)), len(crawlplan.PLAN))
+
+
+class DecayKeys(Files):
+    """The decay of topic weights in the plan (increment D)."""
+
+    def test_the_keys_are_read_in_their_section(self):
+        plan = self.read("[decay]\ndecay_window = 20\ndecay_threshold = 0.9\ndecay_floor = 0.5\n")
+        self.assertEqual(crawlplan.decay_settings(plan), {"window": 20, "threshold": 0.9, "floor": 0.5})
+
+    def test_a_bad_value_of_each_key_is_refused(self):
+        for key, value in (("decay_window", "0"), ("decay_window", "1001"), ("decay_threshold", "1.5"), ("decay_threshold", "x"),
+                           ("decay_floor", "0"), ("decay_floor", "1.1")):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(KbError):
+                    self.read(f"[decay]\n{key} = {value}\n")
 
 
 if __name__ == "__main__":

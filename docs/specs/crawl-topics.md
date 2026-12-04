@@ -87,8 +87,9 @@ not objected to, which the builder may change with a reason.
 - **[builder]** The crawl reads the store strictly, as it reads the seed file. It applies the text checks again and drops, with a
   note in the log, any entry that fails them or goes over the limit. The store is outside the digest, so anything that can write
   the index root could write it, and the command's checks alone would not hold.
-- **[builder]** The topics of a day are fixed at its first refill. A topic added later that day is eligible from the next day, so a
-  second refill on the same day makes the same picks.
+- **[builder]** The topics of a day are those live at the start of its UTC day. A topic added, renewed or removed during a day
+  counts from the next day, and one that expires during a day keeps its place until the day ends, so every refill of a day makes the
+  same picks.
 - **[builder]** The bound's keys (the limit, the period, the share, the expiry, the agent topics' starting weight) and the decay's
   keys (the window, the threshold, the floor) are in the crawl plan. The owner approves
   them with the plan, once. The approval summary says, in plain words, that agents may add topics within them without asking. The
@@ -100,19 +101,31 @@ not objected to, which the builder may change with a reason.
 - **[builder]** The measure is **novelty**: of the last books kept from a topic (the window), the share that are not close in meaning
   to a book the library held before them. Closeness of two books is taken from the vectors of their three neutral fields, combined
   as the measurement of the first step chooses, and a book is close when it is over a threshold.
-  - A topic's weight is its starting weight times a factor that follows novelty and never goes under the floor. The guess for the
-    floor is a quarter of the starting weight.
+  - A topic's weight is its starting weight times a factor that follows novelty and never goes under the floor. The floor is a
+    quarter of the starting weight (`decay_floor`, 0.25; a guess the owner approves with the plan).
+  - **[owner]** The numbers, set by the owner after the measurement below (2026-12-04): the threshold is 0.85 (`decay_threshold`),
+    the window is a topic's last 10 measured books (`decay_window`), and the factor is the share of the window at or under the
+    threshold, never under the floor. All three are keys of the crawl plan, in its `[decay]` section, and the approval summary
+    states them.
+  - **[owner]** The decayed weights set only each topic's share of the day's queries. A queue row keeps its topic's starting weight,
+    so the order in which queued rows are fetched is unchanged (the owner's choice, 2026-12-04, because the fetch order counts each
+    weight a topic has had as a group of its own).
   - Weights stay whole numbers. All weights are scaled by a fixed factor before the decay (for example 100, so that a seed weight of
     1 becomes 100 and its floor 25), and the decayed weight is rounded to a whole number of at least 1.
   - A kept book with no vector yet is left out of its topic's window until it has one.
   - A topic with fewer books in its window than the window size keeps its full weight. A topic that finds nothing is handled by
     expiry, for agent topics, and by the floor, for seeds.
-- **[builder]** The window, the threshold and the shape of the factor are guesses until they are measured on the library. The first
-  step of the work measures them on the books already kept, by topic, before any weight changes.
+- **[builder]** The window, the threshold and the shape of the factor were measured on the books already kept, by topic, before any
+  weight changed (the measured entry below), and the owner set them from it (above).
 - **[builder]** The fallback if novelty proves too costly is a target count of kept books for each topic, with the weight falling as
   the count nears it. It is cheaper but cannot tell a full field from a large one.
-- **[builder]** The factor is computed once a day, before the day's queries, and recorded. The weights of a day never change within
-  the day, so the day's quota stays reproducible (`crawltopics.quota`).
+- **[builder]** The factor is computed once a UTC day, before the day's queries, and recorded with each topic's novelty and number of
+  books (`kb/topicdecay.py`). The weights of a day never change within the day, so the day's quota stays reproducible
+  (`crawltopics.day_quota`). The record is outside what the approval covers, so the weights are worked out from it with the approved
+  plan's floor, and a record written by other means can move a weight only between its floor and its full weight. The day keeps the
+  starting weights, and the log says so once a day, when the measure cannot run or fails (no numpy, no file of vectors made by the
+  configured embedding model, any other error), when the record cannot be written, and when it is lost after the day's measure; a
+  record that cannot be read gives the starting weights until the owner removes it. No failure of the measure stops the refill.
 
 ### What the owner sees and does
 
@@ -193,7 +206,7 @@ not objected to, which the builder may change with a reason.
   - There is no ground truth for "full".
   - The 97 books with no vector, and new books whose vectors are not built yet, are left out.
   - The two samples are small: 13 pairs in all.
-- **What the owner sets from this** (the agent's suggestion, not decided):
+- **What the owner sets from this** (the agent's suggestion, which the owner accepted on 2026-12-04):
   - the threshold: 0.85;
   - the window: the last 10 books of a topic;
   - the factor: one minus the share of the window over the threshold, never under the floor.

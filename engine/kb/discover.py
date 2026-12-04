@@ -218,16 +218,29 @@ def _parts(plan, queued=0):
     return budget - wander, wander
 
 
-def _picks(plan, topics, topic_part, day, agent=()):
-    """The day's picks, as indexes into the seed topics followed by the agent topics."""
+def _quota_weights(weights, length):
+    if weights is None:
+        return None
+    if (not isinstance(weights, (list, tuple)) or len(weights) != length
+            or not all(type(w) is int and w >= 1 for w in weights)):
+        raise _refuse("the weights of the quota are one whole number of at least 1 for each seed and agent topic")
+    return list(weights)
+
+
+def _picks(plan, topics, topic_part, day, agent=(), weights=None):
+    """The day's picks, as indexes into the seed topics followed by the agent topics. `weights`, when given, are the day's decayed
+    weights of the same topics (`topicdecay`): they set the quota in place of the topics' own."""
     if not topic_part or not (topics or agent):
         return []
+    if weights is not None:
+        topics = [(t[0], w, t[2]) for t, w in zip(topics, weights[:len(topics)])]
+        agent = [(t[0], w, t[2]) for t, w in zip(agent, weights[len(topics):])]
     count = min(MAX_PICKS, max(1, math.ceil(topic_part / PAGE)))
     return _in_turn(crawltopics.day_quota(topics, agent, plan["agent_topics_share"], count, (day - datetime.date(1970, 1, 1)).days))
 
 
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
-         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=()):
+         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None):
     """Refill the queue. Returns early with nothing added when the queue holds `queue_low` rows or more that are queued (a `queue_low` of
     nothing means the queue is never refilled), unless `stalled()` says that those rows cannot be taken (a function of no arguments that the caller gives: true once a day when fewer than `queue_low` rows can be taken now, see `crawlstate.takeable_count`); otherwise adds up to `discover_target` rows, never more, and never past the total cap of
     the queue (which ends the refill; a registrable domain at its own cap only leaves that row): `1 - wander_share` of them from queries made from the topics (the
@@ -250,6 +263,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     key_day = day.isoformat()
     agent_topics = list(crawltopics._checked(agent_topics))   # `(topic, weight, section)`, as the seed's; the caller reads them from the store
     every = list(topics) + agent_topics     # the seed topics, then the agent topics: the picks index this list
+    quota_weights = _quota_weights(quota_weights, len(every))   # the day's decayed weights: the quota only; a row keeps the topic's own weight
     checks = {"get": get, "clock": clock, "sleep": sleep}
     for name, function in list(checks.items()) + [("chat", chat), ("log", log), ("is_blocked", is_blocked)]:
         if function is not None and not callable(function):
@@ -374,7 +388,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     asking = [name for name in SOURCES if plan[name] and name in registry]
     if topic_part and every and asking:
         queries, uses = {}, {}
-        for index in _picks(plan, topics, topic_part, day, agent_topics):
+        for index in _picks(plan, topics, topic_part, day, agent_topics, quota_weights):
             if result["capped"] or state["topic"] >= topic_part:
                 break
             topic, weight, _ = every[index]

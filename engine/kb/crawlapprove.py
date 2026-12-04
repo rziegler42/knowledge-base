@@ -231,6 +231,9 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         "Their text goes out as search words to the sources above and to the query model. They are kept apart from what this approval covers, "
         "so adding one does not stop the crawl; the crawl checks them again, and you remove one with crawl-topic remove. "
         "(The keys, in [agents]: agent_topics_per_period, agent_topics_period_days, agent_topics_expiry_days, agent_topics_share, agent_topics_weight.)",
+        f"Decay: once a day each topic's weight, seed or agent, falls as its field fills: of its last {plan['decay_window']} kept books, those closer than "
+        f"{plan['decay_threshold']} to a book held before them are not new, and its weight is its starting weight times the share that are new, never under "
+        f"{plan['decay_floor']} of it. This changes only how many of the day's queries a topic gets. (The keys, in [decay]: decay_window, decay_threshold, decay_floor.)",
     ]
     if plan["openalex"] and plan["openalex_key"]:
         lines.append("  OpenAlex requests carry your key from the file openalex.key in your config folder, in the address of each request: its terms are for you to have read.")

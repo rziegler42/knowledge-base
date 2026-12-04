@@ -1271,5 +1271,69 @@ class AgentTopics(Case):
         self.assertFalse([l for l in self.lines() if "agent topic" in (l.get("reason") or "")])
 
 
+class Decay(Case):
+    """The day's topic weights (increment D)."""
+
+    def capture(self):
+        from kb import discover
+        seen = {}
+        real = discover.fill
+
+        def spy(*a, **kw):
+            seen.update(kw)
+            return real(*a, **kw)
+        return seen, mock.patch.object(crawlrefill.discover, "fill", side_effect=spy)
+
+    def test_a_planted_record_of_today_sets_the_quota_and_rows_keep_the_starting_weight(self):
+        from kb import topicdecay
+        with open(topicdecay.path_of(self.index), "w", encoding="utf-8") as f:
+            json.dump({"format": 1, "day": "2026-11-16", "topics": {"verification": {"novelty": 0.0, "books": 10}}, "fallback": None}, f)
+        os.chmod(topicdecay.path_of(self.index), 0o600)
+        seen, patch = self.capture()
+        with patch:
+            self.step()
+        self.assertEqual(seen["quota_weights"], [250, 1000, 500])
+        weights = {w for (w,) in self.conn.execute("SELECT DISTINCT weight FROM candidates WHERE topic IS NOT NULL")}
+        self.assertTrue(weights)
+        self.assertTrue(weights <= {10, 5})
+
+    def test_a_measure_that_cannot_run_gives_the_starting_weights_and_a_log_line(self):
+        seen, patch = self.capture()
+        with patch:
+            self.step()                     # no file of vectors in this index: the measure cannot run
+        self.assertEqual(seen["quota_weights"], [1000, 1000, 500])
+        self.assertTrue([l for l in self.lines() if "starting weights" in (l.get("reason") or "")])
+
+
+class DecayFailures(Case):
+    """Cases from the first review of increment D: the weights never stop the refill."""
+
+    def reachable(self):
+        """The measure is reached: the store and the embedding entry are given."""
+        return mock.patch.object(crawlrefill, "_library_and_entry", return_value=(object(), {"model": "m", "dimension": 4}))
+
+    def test_an_unexpected_error_of_the_measure_gives_the_starting_weights_and_the_refill_goes_on(self):
+        from kb import topicdecay
+        calls = []
+
+        def boom(*a, **k):
+            calls.append(1)
+            raise MemoryError()
+        with self.reachable(), mock.patch.object(topicdecay, "measure", side_effect=boom):
+            ctx = self.step()
+        self.assertEqual(calls, [1])
+        self.assertGreater(ctx.refill_report["added"], 0)
+        self.assertTrue([l for l in self.lines() if "starting weights" in (l.get("reason") or "")])
+
+    def test_a_lost_record_after_the_days_measure_gives_the_starting_weights(self):
+        from kb import topicdecay
+        calls = []
+        with self.reachable(), mock.patch.object(topicdecay, "measure", side_effect=lambda *a, **k: calls.append(1) or {}):
+            self.step()
+            os.unlink(topicdecay.path_of(self.index))
+            self.step()
+        self.assertEqual(calls, [1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -71,6 +71,10 @@ PLAN.update({
     "agent_topics_period_days": ("agents", "int", 7, 1, 365),
     "agent_topics_expiry_days": ("agents", "int", 30, 1, 365),  # an agent topic lasts this long from its add or its last renewal
     "agent_topics_weight": ("agents", "int", 5, 1, 999_999),    # the weight every agent topic starts at, within the agents' part
+    # the decay of topic weights as a field fills (`docs/specs/crawl-topics.md`; the owner's numbers after increment A of its plan)
+    "decay_window": ("decay", "int", 10, 1, 1000),               # a topic's last kept books that its novelty is measured on
+    "decay_threshold": ("decay", "number", 0.85, 0, 1),          # a book closer than this to an earlier book is not new
+    "decay_floor": ("decay", "share_over_zero", 0.25, 0, 1),     # the least share of its starting weight a topic keeps
     "topics": ("files", "path", HOME + "crawl-topics.txt", None, None),
     "blacklist": ("files", "path", HOME + "crawl-blacklist.txt", None, None),
     "allow": ("files", "path", HOME + "crawl-allow.txt", None, None),
@@ -239,6 +243,11 @@ def lists_plan(plan):
 def agent_bound(plan):
     """The bound of the agent topics, as `agenttopics` takes it."""
     return {"per_period": plan["agent_topics_per_period"], "period_days": plan["agent_topics_period_days"], "expiry_days": plan["agent_topics_expiry_days"]}
+
+
+def decay_settings(plan):
+    """The decay of topic weights, as `topicdecay` takes it."""
+    return {"window": plan["decay_window"], "threshold": plan["decay_threshold"], "floor": plan["decay_floor"]}
 
 
 def discovery_plan(plan):
