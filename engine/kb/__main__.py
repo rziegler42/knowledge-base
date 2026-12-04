@@ -10,7 +10,7 @@ from . import cardmarks, cardqueue
 from . import placeapply, placement, placereview, shelfbuild, shelfschema, shelfvectors, themerun, themereflag, themevectors, walk, weave
 from . import cardsample
 from . import discover
-from . import crawlapprove, crawlguard, crawlrun, crawlschedule
+from . import agenttopics, crawlapprove, crawlguard, crawlrun, crawlschedule
 from . import problem
 from . import problemtrial
 from . import vectors
@@ -238,6 +238,20 @@ def main(argv=None):
     cst = sub.add_parser("crawl-schedule-text", help=said, description=said)
     cst.add_argument("--python", metavar="PATH", default="python3", help="the python program the agent runs: python3 (the default) or a full path, which launchd may need")
     cst.add_argument("--path", metavar="FOLDER", default=None, help="the folder that holds wb, which the agent's PATH gets (default: the folder of the wb found on your own PATH)")
+    said = ("the crawl topics that agents add beside the owner's seed topics, within a bound (docs/specs/crawl-topics.md): add, renew or list "
+            "them, or, the owner's alone, remove one; the store is crawl/agent-topics.sqlite in the index root; prints one JSON object")
+    ctp = sub.add_parser("crawl-topic", help=said, description=said)
+    ctsub = ctp.add_subparsers(dest="action", required=True)
+    cta = ctsub.add_parser("add", help="add a topic for the crawl, in general words that name no project, person or anything private: "
+                                       "the topic is sent out as search words; refused over the limit of topics added or renewed in a period")
+    cta.add_argument("--topic", required=True, help=f"the topic, at most {agenttopics.MAX_TOPIC} characters")
+    cta.add_argument("--reason", required=True, help=f"why it is needed, at most {agenttopics.MAX_REASON} characters")
+    cta.add_argument("--project", required=True, help=f"the project that needs it, at most {agenttopics.MAX_PROJECT} characters")
+    ctr = ctsub.add_parser("renew", help="renew a live topic before it expires, at most once a period; it counts against the limit")
+    ctr.add_argument("--topic", required=True)
+    ctm = ctsub.add_parser("remove", help="the owner's: take an agent topic out of the crawl; its record stays")
+    ctm.add_argument("--topic", required=True)
+    ctsub.add_parser("list", help="every agent topic ever added, with its status, project, reason and dates")
     cx = sub.add_parser("card-search", help="keyword search of the cards; every word of the query must match in one card")
     cx.add_argument("query")
     cx.add_argument("--book", metavar="BOOK_ID", help="only the cards of this book")
@@ -482,6 +496,24 @@ def main(argv=None):
                 found = shutil.which("wb")
                 wb_dir = os.path.dirname(os.path.abspath(found)) if found else None
             sys.stdout.write(crawlschedule.text(config.load()["index_root"], os.path.dirname(os.path.dirname(os.path.realpath(__file__))), args.python, wb_dir))
+            return 0
+        if args.command == "crawl-topic":
+            import datetime
+            from . import crawlplan, crawltopics
+            root = config.load()["index_root"]
+            now = datetime.datetime.now(datetime.timezone.utc)
+            bound = dict(agenttopics.DEFAULT_BOUND)  # read from the crawl plan from increment C of the plan on
+            if args.action == "add":
+                plan = crawlplan.read_plan(os.path.join(config.config_dir(), "crawl-plan.txt"))
+                seed = [t[0] for t in crawltopics.read_topics(plan["topics"])]
+                out = agenttopics.add(root, topic=args.topic, reason=args.reason, project=args.project, seed=seed, bound=bound, now=now)
+            elif args.action == "renew":
+                out = agenttopics.renew(root, topic=args.topic, bound=bound, now=now)
+            elif args.action == "remove":
+                out = agenttopics.remove(root, topic=args.topic, now=now)
+            else:
+                out = {"topics": agenttopics.listing(root, now=now)}
+            print(json.dumps(out, indent=1))
             return 0
         if args.command in ("crawl-status", "crawl-report"):
             import datetime

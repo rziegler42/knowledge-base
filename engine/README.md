@@ -1495,3 +1495,41 @@ reported with how many, and the first is named. A passage that is gone is "not f
   or `<aside>` hides the rest of the page from the plain extractor, as the HTML rules put the rest of the page inside it.
 - The text match of a locator looks inside one block at a time, so a passage that a different conversion splits across two blocks
   is not found by text.
+
+## Crawl topics added by agents
+
+**The store and its commands** (`kb/agenttopics.py`; `python3 -m kb crawl-topic add|renew|remove|list`; the design is
+`docs/specs/crawl-topics.md`, the decision `2026-12-04-agents-add-crawl-topics-within-a-bound`, the plan
+`2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, Increment B). An agent in a project session adds a topic for the
+crawl beside the owner's seed topics, with no approval for that topic, within a bound. The crawl does not read these topics yet
+(Increment C).
+- *The store.* `crawl/agent-topics.sqlite` in the index root, mode 600, outside what the crawl approval covers, so adding a topic does
+  not stop the crawl. It keeps every topic ever added and every add and renewal. A link, a file that is not SQLite, a file of
+  another shape, or one holding a value of the wrong type, is refused.
+- *add.* `--topic`, `--reason` and `--project`. Compatibility forms are folded first (a fullwidth letter or dot becomes the plain
+  one). The topic is refused if it is empty, over 300 characters, or holds:
+  - a line break or a control character;
+  - an e-mail address: `@` before a name of at least three characters that starts with a letter (`admin@intranet`);
+  - an address: a scheme (`https://`), `www.`, a host name of either case ending in a common top-level domain in small letters (a fixed
+    list, so a host on another one is missed), an IP address, `localhost`, or a host that starts with a letter, with a port;
+  - a path: one that starts with `/`, `~/` or `./`, a Windows drive (with either slash) or share, a run of segments with a file name
+    in it (`docs/specs/x.md`), or one that starts at a folder of the system (`Users/name/...`).
+
+  These pass: a product name whose last part is in capitals (`ASP.NET`, `Socket.IO`), slashes between words (`TCP/IP`,
+  `read/write/execute`), a metric such as `recall@k`, and a standard or a time with a colon (`ISO 9001:2015`, `10:30`). A name on a
+  listed domain (`fast.ai`) is refused. The checks are patterns, not a guarantee that nothing private goes out. It
+  is also refused if it repeats a seed topic, a live agent topic or a topic the owner removed, compared without case or spacing. The
+  reason (at most 500 characters) and the project (at most 80) are refused if empty or holding a line break or control character.
+  All three are cleaned of hidden characters. An expired topic may be added again, and that is an add.
+  The seed topics compared against are those of the default crawl plan in the config folder, not the approved copy.
+- *The limit.* At most 5 adds and renewals together in any 7 days, counted from a history that a removal does not erase. The check
+  and the write are one transaction, so two adds at once cannot both take the last slot. A refusal names the time of the next add
+  allowed. A topic expires 30 days after it is added. These are the spec's guesses and the engine's defaults until the bound is read
+  from the crawl plan (Increment C).
+- *renew.* A live topic, at most once in 7 days: its expiry becomes the time of the renewal plus 30 days, and it counts against the
+  limit. An expired topic cannot be renewed.
+- *remove.* The owner's alone: the topic leaves the crawl, and its record and its slots stay. An agent reaches the engine through the
+  package's helper, which will not pass `remove` (Increment E).
+- *list.* Every topic ever added, oldest first, as JSON (so any character outside ASCII is escaped): its text, `status` (`live`,
+  `expired` or `removed`), project, reason, when it was added, when it expires, when it was removed and its renewals. With no store
+  it lists nothing and makes no file.
