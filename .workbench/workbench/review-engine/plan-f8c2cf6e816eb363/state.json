@@ -1,0 +1,123 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-04T13:53:35Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Goal 6 now names each count field, its meaning and whether the role counts overlap, and the tests assert each field on a fixture"
+    },
+    {
+      "at": "2026-12-04T13:53:36Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "The sample in Increment C now takes links from provider-only themes and links to needer-only themes"
+    },
+    {
+      "at": "2026-12-04T13:55:07Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Goal 6 now gives the two reasons an order that classifies every left-out theme once, and the fixture includes the mixed case"
+    }
+  ],
+  "format": 1,
+  "generation": 7,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-04-let-a-theme-join-the-weave-of-fit-together-by-the-half-it-has.md",
+  "rounds": [
+    {
+      "at": "2026-12-04T13:53:21Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5a12547b5c32143c43ea18e029f7b195231389e572abaeb80b3ec1fe454872ff",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "2fa20740273db328adea3d91974e0899d3a1e06461915159756aabe95f8720bc",
+      "usage": {
+        "input_tokens": 552201,
+        "output_tokens": 5438,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T13:55:00Z",
+      "bridge": "ask-codex",
+      "document_sha256": "942084a1745757b64c0bece115351289756d974284737bb83fed4dcc9650e9b8",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "b9db068b796558d4fdf04c280932e3c1e1e5bcf8bed86391b249516dd48134d8",
+      "usage": {
+        "input_tokens": 343803,
+        "output_tokens": 2685,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-04T13:55:24Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5c8ddfb63255c4cf980d90d7b6c5645264b91e6bcbaba4c7e5561f64620b2f72",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "b1bad80926f440afc3aa0b7f211c50ee1f9f195d43aa1ae0539d8efba4aa606d",
+      "usage": {
+        "input_tokens": 117292,
+        "output_tokens": 236,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "541b12d8df05c1d2e1a63c6ae0e6c19a2c60a08154126748f4f978bb08fef7d1",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

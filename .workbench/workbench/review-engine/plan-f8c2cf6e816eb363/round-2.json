@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Goal 6, lines 33-35",
+      "problem": "`left_out_reasons` is required to sum to `left_out`, but its two reason definitions do not classify mixed cases. For example, a theme with a summary and one role text, where that role's vector is unusable and the other role text is absent, is left out because it has neither usable half; it has neither “texts are there” nor clearly “no text for either half.” The plan therefore cannot produce the required exhaustive counts for all inputs.",
+      "severity": "major",
+      "suggestion": "Define a disjoint, exhaustive precedence for the two keys (for example, `no_text` for no summary or no role texts; otherwise `no_usable_vector` for themes with text but no usable role), and add a fixture assertion for the mixed missing-text/unusable-vector case."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan addresses the prior role-count and sampling findings, but its required left-out-reason accounting remains incomplete for mixed invalid inputs.",
+  "verdict": "changes_needed"
+}
