@@ -319,5 +319,24 @@ class InputTest(unittest.TestCase):
         self.assertEqual(prompt, crawlqueries.build_prompt("Control theory", 3))
 
 
+class TopicChecks(unittest.TestCase):
+    """A model line or a cached query passes the checks of an agent topic (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`,
+    increment C, after its security review)."""
+
+    BAD = ("acme.com opponent modelling", "192.168.1.10 opponent notes", "docs/specs/plan.md opponent", "ned.local server notes",
+           "AKIAIOSFODNN7EXAMPLE opponent")
+
+    def test_a_model_line_that_fails_the_checks_is_dropped(self):
+        reply = "\n".join(self.BAD + ("opponent modelling in card games",))
+        got = crawlqueries.make_queries("Opponent modelling", 3, lambda prompt: reply, {}, crawlqueries.PROMPT_VERSION)
+        self.assertEqual(got, ["opponent modelling in card games"])
+
+    def test_a_cached_query_that_fails_the_checks_is_not_used(self):
+        key = f"{crawlqueries.PROMPT_VERSION}|3|Opponent modelling"
+        cache = {key: ["acme.com opponent modelling"]}
+        got = crawlqueries.make_queries("Opponent modelling", 3, None, cache, crawlqueries.PROMPT_VERSION)
+        self.assertNotIn("acme.com opponent modelling", got)
+
+
 if __name__ == "__main__":
     unittest.main()

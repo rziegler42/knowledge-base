@@ -393,5 +393,234 @@ class ReviewRoundTwo(StoreCase):
             agenttopics.listing(self.root, now=T0)
 
 
+class ForDay(StoreCase):
+    """The crawl's strict reading of the store (increment C): the agent topics of a day."""
+
+    MIDNIGHT = datetime.datetime(2026, 12, 6, 0, 0, 0, tzinfo=datetime.timezone.utc)   # the start of the day after T0
+
+    def day(self, now, bound=BOUND, seed=SEED, weight=5):
+        return agenttopics.for_day(self.root, now=now, bound=bound, seed=seed, weight=weight)
+
+    def used(self, now, **kw):
+        return [t[0] for t in self.day(now, **kw)["topics"]]
+
+    def sql(self, statement, args=()):
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        conn.execute(statement, args)
+        conn.commit()
+        conn.close()
+
+    def test_a_missing_store_is_no_topic_and_makes_no_file(self):
+        got = self.day(T0)
+        self.assertEqual((got["topics"], got["dropped"], got["unusable"]), ([], [], None))
+        self.assertFalse(os.path.exists(agenttopics.path_of(self.root)))
+
+    def test_a_topic_added_today_is_in_the_list_of_tomorrow_and_not_of_today(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.used(at(60)), [])
+        self.assertEqual(self.used(self.MIDNIGHT + datetime.timedelta(seconds=1)), ["Opponent modelling"])
+
+    def test_the_list_is_the_same_all_day(self):
+        self.add("Opponent modelling")
+        tomorrow = self.MIDNIGHT + datetime.timedelta(hours=1)
+        first = self.day(tomorrow)
+        self.add("Card games", now=tomorrow + datetime.timedelta(minutes=5))
+        later = self.day(tomorrow + datetime.timedelta(hours=10))
+        self.assertEqual(first["topics"], later["topics"])
+        self.assertEqual([t[0] for t in later["topics"]], ["Opponent modelling"])
+
+    def test_the_topics_carry_the_plan_weight_and_the_agent_section(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.day(self.MIDNIGHT, weight=7)["topics"], [("Opponent modelling", 7, "agent")])
+
+    def test_an_expired_topic_gets_no_place(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.used(at(31 * DAY)), [])
+
+    def test_the_plan_expiry_governs_not_the_stored_one(self):
+        self.add("Opponent modelling")
+        short = dict(BOUND, expiry_days=2)
+        self.assertEqual(self.used(at(3 * DAY), bound=short), [])
+        self.assertEqual(self.used(at(DAY), bound=short), ["Opponent modelling"])
+
+    def test_a_renewal_keeps_it_going(self):
+        self.add("Opponent modelling")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(25 * DAY))
+        self.assertEqual(self.used(at(40 * DAY)), ["Opponent modelling"])
+
+    def test_a_removed_topic_is_gone_from_the_next_day(self):
+        self.add("Opponent modelling")
+        tomorrow = self.MIDNIGHT + datetime.timedelta(hours=1)
+        agenttopics.remove(self.root, topic="Opponent modelling", now=tomorrow)
+        self.assertEqual(self.used(tomorrow + datetime.timedelta(minutes=1)), ["Opponent modelling"])   # the day's list stays
+        self.assertEqual(self.used(tomorrow + datetime.timedelta(days=1)), [])
+
+    def test_a_row_with_no_add_is_dropped_and_noted(self):
+        self.add("Opponent modelling")
+        self.sql("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES ('Card games', 'cardgames', 'p', 'r', ?, ?, NULL)",
+                 (int(T0.timestamp()), int(T0.timestamp()) + 30 * DAY))
+        got = self.day(at(2 * DAY))
+        self.assertEqual([t[0] for t in got["topics"]], ["Opponent modelling"])
+        self.assertEqual(got["dropped"], [{"id": 2, "reason": "has no add"}])
+
+    def test_a_lower_limit_in_the_plan_drops_topics_added_within_the_old_one(self):
+        for n in range(3):
+            self.add(f"Topic {n}", now=at(n))
+        got = self.day(at(2 * DAY), bound=dict(BOUND, per_period=2))
+        self.assertEqual([t[0] for t in got["topics"]], ["Topic 0", "Topic 1"])
+        self.assertEqual(len(got["dropped"]), 1)
+
+    def test_text_that_fails_the_checks_is_dropped_and_noted(self):
+        self.add("Opponent modelling")
+        self.sql("UPDATE topics SET topic = ?", ("see https://example.org/x",))
+        got = self.day(at(2 * DAY))
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+        self.assertNotIn("example", json.dumps(got["dropped"]))
+
+    def test_an_entry_that_repeats_a_seed_topic_is_dropped(self):
+        self.add("Opponent modelling")
+        got = self.day(at(2 * DAY), seed=SEED + ["opponent  MODELLING"])
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+
+    def test_entries_over_the_limit_are_dropped(self):
+        for n in range(3):
+            self.add(f"Topic {n}", now=at(n))
+        for n in range(3, 5):  # written by other means, past the limit of 3 in 7 days
+            self.sql("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES (?, ?, 'p', 'r', ?, ?, NULL)",
+                     (f"Topic {n}", agenttopics.key_of(f"Topic {n}"), int(T0.timestamp()) + n, int(T0.timestamp()) + 30 * DAY))
+            self.sql("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (?, 'add', ?, 'p', 'r')", (n + 1, int(T0.timestamp()) + n))
+        got = self.day(at(2 * DAY))
+        self.assertEqual([t[0] for t in got["topics"]], ["Topic 0", "Topic 1", "Topic 2"])
+        self.assertEqual(len(got["dropped"]), 2)
+
+    def test_a_renewal_over_the_limit_does_not_extend(self):
+        self.add("Opponent modelling")
+        self.sql("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (1, 'renew', ?, 'p', 'r')", (int(T0.timestamp()) + DAY,))
+        later = at(30 * DAY + DAY // 2)   # a day that starts past the add's expiry and before the renewal's
+        self.assertEqual(self.used(later), ["Opponent modelling"])          # 2 in 7 days is within a limit of 3
+        got = self.day(later, bound=dict(BOUND, per_period=1))               # at 1 in 7 days the renewal is over it
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+
+    def test_an_event_after_now_is_dropped(self):
+        self.add("Opponent modelling")
+        self.sql("UPDATE events SET at = ?", (int(T0.timestamp()) + 400 * DAY,))
+        got = self.day(at(2 * DAY))
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+
+    def test_a_store_that_cannot_be_used_is_no_topic_and_a_reason(self):
+        with open(agenttopics.path_of(self.root), "wb") as f:
+            f.write(b"not a database" * 100)
+        got = self.day(T0)
+        self.assertEqual(got["topics"], [])
+        self.assertIsInstance(got["unusable"], str)
+
+    def test_reading_writes_nothing(self):
+        self.add("Opponent modelling")
+        path = agenttopics.path_of(self.root)
+        def state():
+            with open(path, "rb") as f:
+                return f.read(), os.stat(path).st_mtime_ns
+        before = state()
+        self.day(at(2 * DAY))
+        self.assertEqual(state(), before)
+
+
+class SecurityReview(StoreCase):
+    """Cases from the security review after increment C."""
+
+    def test_a_topic_with_no_letter_or_digit_is_refused(self):
+        for text in ("\u2605\u2605\u2605", "___", "+++", "...", "\u2211 \u222b \u2202"):
+            with self.subTest(text=text):
+                with self.assertRaises(KbError):
+                    agenttopics.check_topic(text)
+
+    def test_more_hosts_and_secrets_are_refused(self):
+        for text in ("secret_host.com notes", "\u00e9example.com", "acme.internal roadmap", "ned.local server", "intranet.lan",
+                     "acme\u3002org", "acme\uff61org", "fe80::1 routing", "sk-ant-api03-abcdefghijklmnop", "AKIAIOSFODNN7EXAMPLE",
+                     "ghp_abcdefghijklmnopqrstuvwxyz0123", "token 9f8e7d6c5b4a39281706f5e4d3c2b1a0"):
+            with self.subTest(text=text):
+                with self.assertRaises(KbError):
+                    agenttopics.check_topic(text)
+
+    def test_ordinary_topics_still_pass(self):
+        for text in ("Opponent modelling", "C++ templates", "IPv6 routing", "SHA-256 collisions", "COVID-19 epidemiology", "GPT-4 evaluation",
+                     "home/office ergonomics", "read/write/execute permissions", "ISO 9001:2015 quality management", "E. coli genetics"):
+            with self.subTest(text=text):
+                self.assertEqual(agenttopics.check_topic(text), text)
+
+    def test_near_spellings_of_a_removed_topic_are_the_same_topic(self):
+        self.add("Opponent modelling")
+        agenttopics.remove(self.root, topic="Opponent modelling", now=at(60))
+        for text in ("Opponent modelling.", "Opponent-modelling", "Opp\u00f3nent modelling"):
+            with self.subTest(text=text):
+                with self.assertRaises(KbError) as caught:
+                    self.add(text, now=at(40 * DAY))
+                self.assertIn("removed", str(caught.exception))
+
+    def handmade(self, pk):
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        key = "PRIMARY KEY" if pk else ""
+        conn.execute(f"CREATE TABLE topics (id INTEGER {key}, topic TEXT, key TEXT, project TEXT, reason TEXT, added INTEGER, expires INTEGER, removed INTEGER)")
+        conn.execute(f"CREATE TABLE events (id INTEGER {key}, topic_id INTEGER, kind TEXT, at INTEGER, project TEXT, reason TEXT)")
+        conn.execute("PRAGMA user_version = 1")
+        t = int(T0.timestamp())
+        for n in range(30):
+            conn.execute("INSERT INTO topics VALUES (1, ?, ?, 'p', 'r', ?, ?, NULL)", (f"Topic {n}", f"topic{n}", t, t + 30 * DAY))
+        conn.execute("INSERT INTO events VALUES (1, 1, 'add', ?, 'p', 'r')", (t,))
+        conn.commit()
+        conn.close()
+        os.chmod(agenttopics.path_of(self.root), 0o600)
+
+    def test_a_store_whose_ids_are_not_keys_is_refused(self):
+        self.handmade(pk=False)
+        got = agenttopics.for_day(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["topics"], [])
+        self.assertIsInstance(got["unusable"], str)
+
+    def test_a_store_others_can_write_is_not_used(self):
+        self.add("Opponent modelling")
+        os.chmod(agenttopics.path_of(self.root), 0o666)
+        got = agenttopics.for_day(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["topics"], [])
+        self.assertIsInstance(got["unusable"], str)
+
+
+class ReviewRoundTwoOfC(StoreCase):
+    """Cases from the second review of increment C."""
+
+    def test_model_and_product_names_pass(self):
+        for text in ("text-embedding-3-large", "Mixtral-8x7B-Instruct", "Qwen2.5-Coder-32B-Instruct", "SARS-CoV-2-infection",
+                     "stable-diffusion-xl-1", "ASIA-PACIFIC trade", "sk-learn pipelines"):
+            with self.subTest(text=text):
+                self.assertEqual(agenttopics.check_topic(text), text)
+
+    def test_an_ipv6_address_that_starts_with_two_colons_is_refused(self):
+        for text in ("::1 loopback", "::ffff:10.0.0.1 mapping"):
+            with self.subTest(text=text):
+                with self.assertRaises(KbError):
+                    agenttopics.check_topic(text)
+
+    def test_kana_that_differ_by_voicing_are_different_topics(self):
+        self.assertNotEqual(agenttopics.key_of("\u30d0\u30b9"), agenttopics.key_of("\u30cf\u30b9"))
+        self.assertEqual(agenttopics.key_of("Opp\u00f3nent"), agenttopics.key_of("Opponent"))
+
+    def test_a_row_with_only_renewals_is_dropped_and_noted(self):
+        import sqlite3
+        self.add("Opponent modelling")
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        conn.execute("UPDATE events SET kind = 'renew'")
+        conn.commit()
+        conn.close()
+        got = agenttopics.for_day(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(got["dropped"], [{"id": 1, "reason": "has no add"}])
+
+
 if __name__ == "__main__":
     unittest.main()

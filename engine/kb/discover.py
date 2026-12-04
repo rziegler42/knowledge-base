@@ -28,6 +28,7 @@ SOURCES = ("openalex", "arxiv", "wikipedia", "web_search")  # the order in which
 PAGE = 10  # works asked for in one request
 MAX_PICKS = 50  # queries made in one refill, whatever the target
 PERMANENT = "permanent"
+_ASKABLE = re.compile(r"[^\W_]")   # what the sources take as a query: at least one letter or digit
 _INT, _SHARE, _SECONDS, _SWITCH, _CHOICE = "int", "share", "seconds", "switch", "choice"
 # key: (section of the plan file, kind, default, lowest, highest)
 PLAN = {
@@ -50,6 +51,7 @@ PLAN = {
     "gap_wikipedia_s": ("sources", _SECONDS, 1, 0, 3600),
     "gap_web_search_s": ("sources", _SECONDS, 30, 0, 3600),
     "web_search_per_day": ("sources", _INT, 20, 0, 1000),
+    "agent_topics_share": ("agents", _SHARE, 0.2, 0, 1),   # the part of the topic queries that the agent topics share (`docs/specs/crawl-topics.md`)
 }
 _NOW = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _SECTION = re.compile(r"\[([a-z_]+)\]")
@@ -216,15 +218,16 @@ def _parts(plan, queued=0):
     return budget - wander, wander
 
 
-def _picks(plan, topics, topic_part, day):
-    if not topic_part or not topics:
+def _picks(plan, topics, topic_part, day, agent=()):
+    """The day's picks, as indexes into the seed topics followed by the agent topics."""
+    if not topic_part or not (topics or agent):
         return []
     count = min(MAX_PICKS, max(1, math.ceil(topic_part / PAGE)))
-    return _in_turn(crawltopics.quota(topics, count, (day - datetime.date(1970, 1, 1)).days))
+    return _in_turn(crawltopics.day_quota(topics, agent, plan["agent_topics_share"], count, (day - datetime.date(1970, 1, 1)).days))
 
 
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
-         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None):
+         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=()):
     """Refill the queue. Returns early with nothing added when the queue holds `queue_low` rows or more that are queued (a `queue_low` of
     nothing means the queue is never refilled), unless `stalled()` says that those rows cannot be taken (a function of no arguments that the caller gives: true once a day when fewer than `queue_low` rows can be taken now, see `crawlstate.takeable_count`); otherwise adds up to `discover_target` rows, never more, and never past the total cap of
     the queue (which ends the refill; a registrable domain at its own cap only leaves that row): `1 - wander_share` of them from queries made from the topics (the
@@ -245,6 +248,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     plan = normalize_plan(plan)
     day = date_of(now)
     key_day = day.isoformat()
+    agent_topics = list(crawltopics._checked(agent_topics))   # `(topic, weight, section)`, as the seed's; the caller reads them from the store
+    every = list(topics) + agent_topics     # the seed topics, then the agent topics: the picks index this list
     checks = {"get": get, "clock": clock, "sleep": sleep}
     for name, function in list(checks.items()) + [("chat", chat), ("log", log), ("is_blocked", is_blocked)]:
         if function is not None and not callable(function):
@@ -367,16 +372,19 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         return found
 
     asking = [name for name in SOURCES if plan[name] and name in registry]
-    if topic_part and topics and asking:
+    if topic_part and every and asking:
         queries, uses = {}, {}
-        for index in _picks(plan, topics, topic_part, day):
+        for index in _picks(plan, topics, topic_part, day, agent_topics):
             if result["capped"] or state["topic"] >= topic_part:
                 break
-            topic, weight, _ = topics[index]
+            topic, weight, _ = every[index]
             if index not in queries:
                 queries[index] = crawlqueries.make_queries(topic, plan["queries_per_topic"], chat, cache, crawlqueries.PROMPT_VERSION)
             query = queries[index][uses.get(index, 0) % len(queries[index])]
             uses[index] = uses.get(index, 0) + 1
+            if not _ASKABLE.search(query):   # every source refuses a query with no letter or digit, and that refusal would end the refill
+                note("discover", "skipped", reason="a query with no letter or digit")
+                continue
             for name in asking:
                 if name in off:
                     continue
@@ -433,7 +441,7 @@ def _model_state(load_config):
     return {"configured": True, "would_call": True, "calls": 0, "why": "tasks.crawl-query names a chat entry"}
 
 
-def check(plan_path, topics_path, *, now=None, load_config=config.load):
+def check(plan_path, topics_path, *, now=None, load_config=config.load, agent=None):
     """What a refill would send, from a plan file and a topics file, and nothing sent and nothing written: no request is made, no model is
     called, the queue is not opened (so how many rows are queued, and which kept works there are to walk, are not known) and no cache is
     kept. The queries are shown when no model would make them."""
@@ -442,7 +450,10 @@ def check(plan_path, topics_path, *, now=None, load_config=config.load):
     moment = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     day = date_of(moment)
     topic_part, wander_part = _parts(plan)
-    order = _picks(plan, topics, topic_part, day)
+    agent = agent or {"topics": [], "dropped": [], "unusable": None}
+    agent_topics = list(agent["topics"])
+    every = list(topics) + agent_topics
+    order = _picks(plan, topics, topic_part, day, agent_topics)
     model = _model_state(load_config)
     if model["would_call"]:
         model["calls"] = len({i for i in order})
@@ -451,7 +462,7 @@ def check(plan_path, topics_path, *, now=None, load_config=config.load):
         made, uses, queries = {}, {}, []
         for index in order:
             if index not in made:
-                made[index] = crawlqueries.make_queries(topics[index][0], plan["queries_per_topic"], None, {}, crawlqueries.PROMPT_VERSION)
+                made[index] = crawlqueries.make_queries(every[index][0], plan["queries_per_topic"], None, {}, crawlqueries.PROMPT_VERSION)
             queries.append(made[index][uses.get(index, 0) % len(made[index])])
             uses[index] = uses.get(index, 0) + 1
     shown = {}
@@ -462,7 +473,9 @@ def check(plan_path, topics_path, *, now=None, load_config=config.load):
         shown[name] = {"on": plan[name], "requests": asked, "gap_s": plan[f"gap_{name}_s"],
                        "queries": queries[:asked] if queries is not None and asked else ([] if queries is not None else None)}
     works = max(1, wander_part // plan["wander_per_work"]) if wander_part and plan["openalex"] else 0
-    return {"check": True, "day": day.isoformat(), "plan": plan, "topics": len(topics), "picks": len(order), "model": model, "sources": shown,
+    shown_agents = {"used": [t[0] for t in agent_topics], "dropped": len(agent["dropped"]), "unusable": agent["unusable"],
+                    "share": plan["agent_topics_share"], "picks": sum(1 for i in order if i >= len(topics))}
+    return {"check": True, "day": day.isoformat(), "plan": plan, "topics": len(topics), "agent_topics": shown_agents, "picks": len(order), "model": model, "sources": shown,
             "wander": {"on": bool(works), "rows": wander_part, "kept_works_at_most": works, "requests_per_kept_work": 3,
                        "per_work": plan["wander_per_work"], "depth": plan["wander_depth"],
                        "note": "the queue is not read here, so the kept works to walk from are not known"},

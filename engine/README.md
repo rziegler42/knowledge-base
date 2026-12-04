@@ -1500,36 +1500,59 @@ reported with how many, and the first is named. A passage that is gone is "not f
 
 **The store and its commands** (`kb/agenttopics.py`; `python3 -m kb crawl-topic add|renew|remove|list`; the design is
 `docs/specs/crawl-topics.md`, the decision `2026-12-04-agents-add-crawl-topics-within-a-bound`, the plan
-`2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, Increment B). An agent in a project session adds a topic for the
-crawl beside the owner's seed topics, with no approval for that topic, within a bound. The crawl does not read these topics yet
-(Increment C).
+`2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, Increments B and C). An agent in a project session adds a topic
+for the crawl beside the owner's seed topics, with no approval for that topic, within the bound that the owner approved with the crawl
+plan (the `[agents]` keys).
 - *The store.* `crawl/agent-topics.sqlite` in the index root, mode 600, outside what the crawl approval covers, so adding a topic does
   not stop the crawl. It keeps every topic ever added and every add and renewal. A link, a file that is not SQLite, a file of
-  another shape, or one holding a value of the wrong type, is refused.
-- *add.* `--topic`, `--reason` and `--project`. Compatibility forms are folded first (a fullwidth letter or dot becomes the plain
-  one). The topic is refused if it is empty, over 300 characters, or holds:
+  another shape (its `id` columns must be the tables' keys), or one holding a value of the wrong type, is refused. The crawl does not
+  use a store that someone other than its owner can write.
+- *add.* `--topic`, `--reason` and `--project`. Compatibility forms are folded first (a fullwidth letter or dot, or an ideographic
+  full stop, becomes the plain one). The topic is refused if it is empty, over 300 characters, has no letter or digit (no source
+  takes such a query), or holds:
   - a line break or a control character;
+  - what looks like a key or a token: a known prefix (`sk-`, `ghp_`, `AKIA` and others) followed by a key's characters, or a run of 20
+    characters or more, with no hyphen, that mixes letters and digits (`text-embedding-3-large` is a name and passes);
   - an e-mail address: `@` before a name of at least three characters that starts with a letter (`admin@intranet`);
-  - an address: a scheme (`https://`), `www.`, a host name of either case ending in a common top-level domain in small letters (a fixed
-    list, so a host on another one is missed), an IP address, `localhost`, or a host that starts with a letter, with a port;
+  - an address: a scheme (`https://`), `www.`, a host name of either case ending in a common top-level domain in small letters or in
+    a name of a home or office network (`.local`, `.lan`, `.internal`, `.home`, `.corp`, `.arpa`; a fixed list, so a host on another
+    one is missed), an IPv4 or IPv6 address, `localhost`, or a host that starts with a letter, with a port;
   - a path: one that starts with `/`, `~/` or `./`, a Windows drive (with either slash) or share, a run of segments with a file name
     in it (`docs/specs/x.md`), or one that starts at a folder of the system (`Users/name/...`).
 
   These pass: a product name whose last part is in capitals (`ASP.NET`, `Socket.IO`), slashes between words (`TCP/IP`,
   `read/write/execute`), a metric such as `recall@k`, and a standard or a time with a colon (`ISO 9001:2015`, `10:30`). A name on a
   listed domain (`fast.ai`) is refused. The checks are patterns, not a guarantee that nothing private goes out. It
-  is also refused if it repeats a seed topic, a live agent topic or a topic the owner removed, compared without case or spacing. The
+  is also refused if it repeats a seed topic, a live agent topic or a topic the owner removed, compared without case, spacing,
+  punctuation or Latin accents (`Opponent-modelling.` is `Opponent modelling`). The
   reason (at most 500 characters) and the project (at most 80) are refused if empty or holding a line break or control character.
   All three are cleaned of hidden characters. An expired topic may be added again, and that is an add.
-  The seed topics compared against are those of the default crawl plan in the config folder, not the approved copy.
-- *The limit.* At most 5 adds and renewals together in any 7 days, counted from a history that a removal does not erase. The check
-  and the write are one transaction, so two adds at once cannot both take the last slot. A refusal names the time of the next add
-  allowed. A topic expires 30 days after it is added. These are the spec's guesses and the engine's defaults until the bound is read
-  from the crawl plan (Increment C).
-- *renew.* A live topic, at most once in 7 days: its expiry becomes the time of the renewal plus 30 days, and it counts against the
+  The seed topics compared against are the approved copy's, as the crawl uses them.
+- *The bound comes from the approved plan.* `add` and `renew` read `agent_topics_per_period`, `agent_topics_period_days` and
+  `agent_topics_expiry_days` from the approved crawl plan (`crawlapprove.load_approved`). With no approved plan they are refused, and
+  so they are whenever the crawl itself would not run: after any change to the engine's code or the model settings, until the owner
+  approves again. `remove` and `list` need no approval.
+- *The limit.* At most `agent_topics_per_period` adds and renewals together (5 by default) in any `agent_topics_period_days` days
+  (7), counted from a history that a removal does not erase. The check and the write are one transaction, so two adds at once cannot
+  both take the last slot. A refusal names the time of the next add allowed. A topic expires `agent_topics_expiry_days` days (30)
+  after it is added.
+- *renew.* A live topic, at most once a period: its expiry becomes the time of the renewal plus the expiry, and it counts against the
   limit. An expired topic cannot be renewed.
 - *remove.* The owner's alone: the topic leaves the crawl, and its record and its slots stay. An agent reaches the engine through the
   package's helper, which will not pass `remove` (Increment E).
 - *list.* Every topic ever added, oldest first, as JSON (so any character outside ASCII is escaped): its text, `status` (`live`,
   `expired` or `removed`), project, reason, when it was added, when it expires, when it was removed and its renewals. With no store
   it lists nothing and makes no file.
+- *In the crawl* (`agenttopics.for_day`, read by the refill and by `crawl-discover --check`). The topics of a day are those live at
+  the start of its UTC day, so a topic added, renewed or removed during a day counts from the next, one that expires during a day
+  keeps its place until the day ends, and every refill of a day picks the same. The store is opened read-only and never made. The crawl works each topic's life out again
+  from the events and the approved bound, not from the stored expiry, and leaves out, with a log line that gives its number and the
+  reason and never its text: an event after now or over the limit, text that fails the checks above, and a topic that repeats a seed
+  topic or another agent topic, and a topic with no add. The limit is replayed under the approved plan's bound, so lowering it leaves
+  out topics added within the old one. These lines are written only when a refill asks the sources. A store that cannot be used is a
+  log line and no agent topic, and the seed refills as before. `crawl-topic list` shows the store as written, so a topic it calls
+  `live` may still be one the crawl leaves out.
+- *The share.* The agent topics share `agent_topics_share` (0.2) of a day's topic queries, and the seed topics the rest; within each
+  part a topic's share is its weight over the part's weights, and every agent topic is at `agent_topics_weight` (5)
+  (`crawltopics.day_quota`). With no agent topic the picks are exactly those of before. A queue row found from an agent topic
+  carries its text and that weight, so the fetch order takes it in turn with the seed's rows by weight.

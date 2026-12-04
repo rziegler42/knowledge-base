@@ -276,5 +276,59 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(crawltopics.quota(a, 6, 2), crawltopics.quota(b, 6, 2))
 
 
+class DayQuota(unittest.TestCase):
+    """The parts of the seed and of the agent topics (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
+
+    SEED = [("Control theory", 10, "core"), ("Signal processing", 10, "core"), ("Category theory", 5, "exploratory"), ("SystemVerilog", 1, "low")]
+
+    def agents(self, n):
+        return [(f"Agent topic {i}", 5, "agent") for i in range(n)]
+
+    def test_the_agent_share_over_many_days(self):
+        for count in (1, 5, 50):
+            with self.subTest(agents=count):
+                agents = self.agents(count)
+                got = [0, 0]
+                for day in range(400):
+                    made = crawltopics.day_quota(self.SEED, agents, 0.2, 16, day)
+                    self.assertEqual(len(made), len(self.SEED) + count)
+                    self.assertEqual(sum(made), 16)
+                    got[0] += sum(made[:len(self.SEED)])
+                    got[1] += sum(made[len(self.SEED):])
+                self.assertAlmostEqual(got[1] / sum(got), 0.2, delta=0.005)
+
+    def test_within_the_agent_part_the_weights_share(self):
+        agents = [("Heavy", 3, "agent"), ("Light", 1, "agent")]
+        made = [0, 0]
+        for day in range(400):
+            q = crawltopics.day_quota(self.SEED, agents, 0.5, 16, day)
+            made[0] += q[-2]
+            made[1] += q[-1]
+        self.assertAlmostEqual(made[0] / sum(made), 0.75, delta=0.01)
+
+    def test_with_no_agent_topic_the_quota_is_the_one_of_before(self):
+        for day in (0, 1, 7, 365):
+            self.assertEqual(crawltopics.day_quota(self.SEED, [], 0.2, 16, day), crawltopics.quota(self.SEED, 16, day))
+
+    def test_a_share_of_nothing_gives_the_seed_every_query(self):
+        q = crawltopics.day_quota(self.SEED, self.agents(3), 0, 16, 4)
+        self.assertEqual(q, crawltopics.quota(self.SEED, 16, 4) + [0, 0, 0])
+
+    def test_a_share_of_one_gives_the_agents_every_query(self):
+        q = crawltopics.day_quota(self.SEED, self.agents(3), 1, 16, 4)
+        self.assertEqual(q[:4], [0, 0, 0, 0])
+        self.assertEqual(sum(q), 16)
+
+    def test_the_same_day_gives_the_same_answer(self):
+        agents = self.agents(5)
+        self.assertEqual(crawltopics.day_quota(self.SEED, agents, 0.2, 16, 9), crawltopics.day_quota(self.SEED, agents, 0.2, 16, 9))
+
+    def test_a_bad_share_is_refused(self):
+        for share in (-0.1, 1.5, "0.2", None, float("nan")):
+            with self.subTest(share=share):
+                with self.assertRaises(KbError):
+                    crawltopics.day_quota(self.SEED, self.agents(1), share, 16, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

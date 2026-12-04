@@ -214,7 +214,7 @@ def main(argv=None):
     sb.add_argument("--custom", required=True, metavar="FILE", help="the tracked file of custom shelves")
     sb.add_argument("--out", required=True, metavar="FILE", help="the schema file to write; it must not exist")
     cdi = sub.add_parser("crawl-discover", help="show what a refill of the candidate queue of the unattended crawl would send: the sources that are on, the "
-                         "topics, the requests and queries each source would get and whether a model would be called; reads the two files and the config, "
+                         "topics (the seed's and the agents' of the day), the requests and queries each source would get and whether a model would be called; reads the two files, the config and the store of agent topics (read-only), "
                          "sends nothing and writes nothing; a real refill is the runner's and needs the owner's word, so --check is required")
     cdi.add_argument("plan", help="the crawl plan file (its discovery keys are read; the rest are the runner's)")
     cdi.add_argument("topics", help="the topics file")
@@ -475,7 +475,22 @@ def main(argv=None):
         if args.command == "crawl-discover":
             if not args.check:
                 raise KbError("a real refill of the queue is the runner's and needs the owner's word: run with --check to see what it would send")
-            print(json.dumps(discover.check(args.plan, args.topics), indent=1))
+            import datetime
+            from . import crawlplan, crawltopics
+            try:
+                root = config.load()["index_root"]
+            except (KbError, KeyError, TypeError):
+                root = None   # no library set up: there is no store of agent topics to read
+            agent = None
+            if isinstance(root, str):
+                try:
+                    full = crawlplan.read_plan(args.plan)
+                except KbError as e:   # discovery's own reader is the tolerant one; the agent topics need the full plan's bound
+                    agent = {"topics": [], "dropped": [], "unusable": f"the full crawl plan cannot be read, so no agent topic is shown: {e}"}
+                else:
+                    agent = agenttopics.for_day(root, now=datetime.datetime.now(datetime.timezone.utc), bound=crawlplan.agent_bound(full),
+                                                seed=[t[0] for t in crawltopics.read_topics(args.topics)], weight=full["agent_topics_weight"])
+            print(json.dumps(discover.check(args.plan, args.topics, agent=agent), indent=1))
             return 0
         if args.command == "crawl-approve":
             cfg = config.load()
@@ -499,20 +514,9 @@ def main(argv=None):
             return 0
         if args.command == "crawl-topic":
             import datetime
-            from . import crawlplan, crawltopics
-            root = config.load()["index_root"]
-            now = datetime.datetime.now(datetime.timezone.utc)
-            bound = dict(agenttopics.DEFAULT_BOUND)  # read from the crawl plan from increment C of the plan on
-            if args.action == "add":
-                plan = crawlplan.read_plan(os.path.join(config.config_dir(), "crawl-plan.txt"))
-                seed = [t[0] for t in crawltopics.read_topics(plan["topics"])]
-                out = agenttopics.add(root, topic=args.topic, reason=args.reason, project=args.project, seed=seed, bound=bound, now=now)
-            elif args.action == "renew":
-                out = agenttopics.renew(root, topic=args.topic, bound=bound, now=now)
-            elif args.action == "remove":
-                out = agenttopics.remove(root, topic=args.topic, now=now)
-            else:
-                out = {"topics": agenttopics.listing(root, now=now)}
+            cfg = config.load()
+            out = agenttopics.command(cfg["index_root"], cfg, args.action, topic=getattr(args, "topic", None), reason=getattr(args, "reason", None),
+                                      project=getattr(args, "project", None), now=datetime.datetime.now(datetime.timezone.utc))
             print(json.dumps(out, indent=1))
             return 0
         if args.command in ("crawl-status", "crawl-report"):

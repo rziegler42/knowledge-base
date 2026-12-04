@@ -225,6 +225,12 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"Topics: {sum(count for _w, count in sections.values())} topics: " + ", ".join(f"{count} in {_clean(name, 40)} at weight {weight}" for name, (weight, count) in sections.items()) + ".",
         f"Sources: OpenAlex: {_switch(plan['openalex'])}{' (with your key)' if plan['openalex'] and plan['openalex_key'] else ''}; arXiv: {_switch(plan['arxiv'])}; Wikipedia: {_switch(plan['wikipedia'])}; web search: {_switch(plan['web_search'])}{' (LangSearch)' if plan['web_search'] and plan['web_search_engine'] == 'langsearch' else ''}; "
         f"{plan['wander_share']} of a batch from citation links, to depth {plan['wander_depth']}, {plan['wander_per_work']} per work.",
+        f"Agent topics: agents in your project sessions may add crawl topics without asking you, at most {plan['agent_topics_per_period']} adds and renewals "
+        f"together in any {plan['agent_topics_period_days']} days; each lasts {plan['agent_topics_expiry_days']} days from its add or its last renewal; "
+        f"together they get {plan['agent_topics_share']} of the topic queries of a day, each at weight {plan['agent_topics_weight']}, and the seed topics get the rest. "
+        "Their text goes out as search words to the sources above and to the query model. They are kept apart from what this approval covers, "
+        "so adding one does not stop the crawl; the crawl checks them again, and you remove one with crawl-topic remove. "
+        "(The keys, in [agents]: agent_topics_per_period, agent_topics_period_days, agent_topics_expiry_days, agent_topics_share, agent_topics_weight.)",
     ]
     if plan["openalex"] and plan["openalex_key"]:
         lines.append("  OpenAlex requests carry your key from the file openalex.key in your config folder, in the address of each request: its terms are for you to have read.")

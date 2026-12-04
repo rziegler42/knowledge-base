@@ -75,6 +75,7 @@ class Defaults(Files):
             "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30, "web_search_per_day": 20,
             "phishing_domains": True, "urlhaus_recent": False, "phishing_domains_format": "domains", "refresh_hours": 12, "list_max_mb": 50, "list_min_share": 0.5, "list_max_change": 0.3,
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
+            "agent_topics_share": 0.2, "agent_topics_per_period": 5, "agent_topics_period_days": 7, "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
             "threshold": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
@@ -540,6 +541,36 @@ class Days(unittest.TestCase):
             crawlplan.day_of("2026-11-16", "UTC")
         with self.assertRaises(KbError):
             crawlplan.day_of(datetime.datetime(2026, 11, 16, tzinfo=datetime.timezone.utc), "Mars/Base")
+
+
+class AgentKeys(Files):
+    """The bound of the agent topics in the plan (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
+
+    def test_the_keys_are_read_in_their_section(self):
+        plan = self.read("[agents]\nagent_topics_per_period = 2\nagent_topics_period_days = 14\nagent_topics_share = 0.1\n"
+                         "agent_topics_expiry_days = 60\nagent_topics_weight = 3\n")
+        self.assertEqual(crawlplan.agent_bound(plan), {"per_period": 2, "period_days": 14, "expiry_days": 60})
+        self.assertEqual((plan["agent_topics_share"], plan["agent_topics_weight"]), (0.1, 3))
+        self.assertEqual(crawlplan.discovery_plan(plan)["agent_topics_share"], 0.1)
+
+    def test_a_bad_value_of_each_key_is_refused(self):
+        for key, value in (("agent_topics_per_period", "0"), ("agent_topics_per_period", "1001"), ("agent_topics_period_days", "0"),
+                           ("agent_topics_period_days", "366"), ("agent_topics_share", "1.5"), ("agent_topics_share", "x"),
+                           ("agent_topics_expiry_days", "0"), ("agent_topics_expiry_days", "366"), ("agent_topics_weight", "0"),
+                           ("agent_topics_weight", "1000000")):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(KbError):
+                    self.read(f"[agents]\n{key} = {value}\n")
+
+    def test_a_key_in_another_section_is_refused(self):
+        with self.assertRaises(KbError):
+            self.read("[limits]\nagent_topics_share = 0.1\n")
+
+    def test_no_new_key_clashes_with_an_old_one(self):
+        names = [k for k in crawlplan.PLAN if k.startswith("agent_topics_")]
+        self.assertEqual(len(names), 5)
+        self.assertTrue(all(crawlplan.PLAN[k][0] == "agents" for k in names))
+        self.assertEqual(len(set(crawlplan.PLAN)), len(crawlplan.PLAN))
 
 
 if __name__ == "__main__":

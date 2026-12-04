@@ -1118,5 +1118,60 @@ class Wiring(Case):
                 cli.main(["crawl-approve", "--plan", self.plan, "--run"])
 
 
+class AgentTopics(Case):
+    """The grant to agents in the summary, the store outside the digest, and the `crawl-topic` command reading the approved plan
+    (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
+
+    def summary(self):
+        return self.approve()[0]
+
+    def test_the_summary_names_the_keys_in_plain_words(self):
+        self.set_plan(PLAN_TEXT + "[agents]\nagent_topics_per_period = 4\nagent_topics_period_days = 10\nagent_topics_share = 0.15\n"
+                      "agent_topics_expiry_days = 20\nagent_topics_weight = 3\n")
+        text = self.summary()
+        line = [l for l in text.splitlines() if l.startswith("Agent topics:")][0]
+        for words in ("without asking you", "4 ", "10 days", "0.15", "20 days", "weight 3", "does not stop the crawl", "agent_topics_per_period",
+                      "agent_topics_period_days", "agent_topics_expiry_days", "agent_topics_share", "agent_topics_weight"):
+            self.assertIn(words, line)
+
+    def test_a_change_to_the_seed_changes_the_digest_and_one_to_the_store_does_not(self):
+        from kb import agenttopics
+        first = self.digest()
+        os.makedirs(self.crawl(), exist_ok=True)
+        agenttopics.add(self.index, topic="Opponent modelling", reason="r", project="p", seed=[], bound=dict(agenttopics.DEFAULT_BOUND), now=NOW)
+        self.assertEqual(self.digest(), first)
+        self.put("topics.txt", TOPICS_TEXT + "card games\n")
+        self.assertNotEqual(self.digest(), first)
+
+    def command(self, action, topic=None, now=NOW):
+        from kb import agenttopics
+        return agenttopics.command(self.index, self.cfg, action, topic=topic, reason="a gap" if action == "add" else None,
+                                   project="cribbage" if action == "add" else None, now=now, kb_root=self.kb)
+
+    def test_with_no_approved_plan_add_and_renew_are_refused_and_list_works(self):
+        for action in ("add", "renew"):
+            with self.subTest(action=action):
+                with self.assertRaises(KbError) as caught:
+                    self.command(action, "Opponent modelling")
+                self.assertIn("approved", str(caught.exception))
+        self.assertEqual(self.command("list"), {"topics": []})
+
+    def test_the_command_takes_its_bound_from_the_approved_plan(self):
+        self.set_plan(PLAN_TEXT + "[agents]\nagent_topics_per_period = 1\nagent_topics_expiry_days = 9\n")
+        self.approved()
+        out = self.command("add", "Opponent modelling")
+        self.assertTrue(out["expires"].startswith("2026-11-25"))
+        with self.assertRaises(KbError) as caught:
+            self.command("add", "Card games", now=NOW + datetime.timedelta(minutes=1))
+        self.assertIn("limit of 1", str(caught.exception))
+
+    def test_its_seed_is_the_approved_seed(self):
+        self.approved()
+        with self.assertRaises(KbError):
+            self.command("add", "Formal  Methods")              # in the approved seed
+        self.put("topics.txt", TOPICS_TEXT + "card games\n")      # in the live file only, after the approval
+        self.command("add", "Card games")
+
+
 if __name__ == "__main__":
     unittest.main()

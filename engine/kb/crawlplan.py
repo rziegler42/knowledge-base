@@ -66,6 +66,11 @@ PLAN.update({
     "tool_rss_mb": ("pdf", "int", 2048, 64, 100_000),       # the most resident memory a scan or a converter may use before the sandbox kills it
     "themes_window_s": ("idle", "int", 600, 0, 3600),       # the seconds a run may spend after its fetch on themes, the vectors of the themes and the weave; 0 is off
     "themes_window_full_s": ("idle", "int", 3600, 0, 3600), # the same, in a run whose day has used up its fetches (never past the end of the day); 0 is the same as `themes_window_s`
+    # the bound of the topics that agents add (`docs/specs/crawl-topics.md`); `agent_topics_share` is discovery's
+    "agent_topics_per_period": ("agents", "int", 5, 1, 1000),   # adds and renewals together, by all agents, in any period
+    "agent_topics_period_days": ("agents", "int", 7, 1, 365),
+    "agent_topics_expiry_days": ("agents", "int", 30, 1, 365),  # an agent topic lasts this long from its add or its last renewal
+    "agent_topics_weight": ("agents", "int", 5, 1, 999_999),    # the weight every agent topic starts at, within the agents' part
     "topics": ("files", "path", HOME + "crawl-topics.txt", None, None),
     "blacklist": ("files", "path", HOME + "crawl-blacklist.txt", None, None),
     "allow": ("files", "path", HOME + "crawl-allow.txt", None, None),
@@ -229,6 +234,11 @@ def parse_plan(text):
 def lists_plan(plan):
     """The settings of the public lists as `weblists.Matcher.update` takes them: exactly its keys."""
     return {key: (list(plan[key]) if isinstance(plan[key], list) else plan[key]) for key in weblists.DEFAULTS}
+
+
+def agent_bound(plan):
+    """The bound of the agent topics, as `agenttopics` takes it."""
+    return {"per_period": plan["agent_topics_per_period"], "period_days": plan["agent_topics_period_days"], "expiry_days": plan["agent_topics_expiry_days"]}
 
 
 def discovery_plan(plan):

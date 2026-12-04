@@ -1204,5 +1204,72 @@ class KeyedLangSearch(Case):
         self.assertEqual(crawlrefill.MAX_POST_BODY, 4096)
 
 
+class AgentTopics(Case):
+    """The refill reads the store of agent topics (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
+
+    def add_agent(self, topic, days_ago=2):
+        from kb import agenttopics
+        agenttopics.add(self.index, topic=topic, reason="a gap", project="cribbage", seed=[], bound=dict(agenttopics.DEFAULT_BOUND),
+                        now=self.now - datetime.timedelta(days=days_ago))
+
+    def test_a_live_agent_topic_is_asked_and_its_rows_carry_it(self):
+        self.add_agent("Opponent modelling")
+        self.plan.update(agent_topics_share=0.5, agent_topics_weight=7, discover_target=200)
+        self.step()
+        asked = [q for q, _ in self.sources["openalex"].searches]
+        self.assertTrue(any("opponent modelling" in q.lower() for q in asked))
+        self.assertTrue(any(topic == "Opponent modelling" for _a, _s, topic, _src, _d in self.rows()))
+        weights = {w for (w,) in self.conn.execute("SELECT DISTINCT weight FROM candidates WHERE topic = 'Opponent modelling'")}
+        self.assertEqual(weights, {7})
+
+    def test_a_topic_added_today_is_not_asked_today(self):
+        self.add_agent("Opponent modelling", days_ago=0)
+        self.plan.update(agent_topics_share=0.5, discover_target=200)
+        self.step()
+        self.assertFalse(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
+
+    def test_a_dropped_entry_is_noted_without_its_text(self):
+        import sqlite3
+        from kb import agenttopics
+        self.add_agent("Opponent modelling")
+        conn = sqlite3.connect(agenttopics.path_of(self.index))
+        conn.execute("UPDATE topics SET topic = 'see https://example.org/secret-word'")
+        conn.commit()
+        conn.close()
+        self.plan.update(agent_topics_share=0.5)
+        self.step()
+        self.assertFalse(any("secret" in q for q, _ in self.sources["openalex"].searches))
+        notes = [l for l in self.lines() if l["step"] == "discover" and "agent topic" in (l.get("reason") or "")]
+        self.assertEqual(len(notes), 1)
+        self.assertNotIn("secret", json.dumps(self.lines()))
+
+    def test_a_store_that_cannot_be_used_is_noted_and_the_seed_refills(self):
+        from kb import agenttopics
+        with open(agenttopics.path_of(self.index), "wb") as f:
+            f.write(b"not a database" * 100)
+        ctx = self.step()
+        self.assertGreater(ctx.refill_report["added"], 0)
+        self.assertTrue([l for l in self.lines() if "store of agent topics" in (l.get("reason") or "")])
+
+    def test_with_no_store_nothing_is_made(self):
+        from kb import agenttopics
+        self.step()
+        self.assertFalse(os.path.exists(agenttopics.path_of(self.index)))
+
+    def test_the_refill_uses_the_plans_bound(self):
+        self.add_agent("Opponent modelling", days_ago=3)
+        self.plan.update(agent_topics_share=0.5, discover_target=200, agent_topics_expiry_days=2)
+        self.step()
+        self.assertFalse(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
+
+    def test_no_note_is_written_when_the_queue_holds_enough(self):
+        from kb import agenttopics
+        with open(agenttopics.path_of(self.index), "wb") as f:
+            f.write(b"not a database" * 100)
+        self.fill_queue(5)
+        self.step()
+        self.assertFalse([l for l in self.lines() if "agent topic" in (l.get("reason") or "")])
+
+
 if __name__ == "__main__":
     unittest.main()

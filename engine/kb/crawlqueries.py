@@ -9,7 +9,7 @@ import re
 import unicodedata
 from collections.abc import MutableMapping
 
-from . import KbError, textutil
+from . import KbError, agenttopics, textutil
 
 PROMPT_VERSION = "crawl-query-1"  # changes with the text below, so that the cache of a topic is asked again
 MAX_QUERIES = 10
@@ -57,7 +57,13 @@ def _plain(query):
     for word in query.split():  # a search source reads `-word`, `+word` and `field:word` as syntax: a query is free text
         if (len(word) > 1 and word[0] in "-+") or ":" in word[:-1]:
             return False
-    return all(c.isalnum() or c in _MARKS for c in query)
+    if not all(c.isalnum() or c in _MARKS for c in query):
+        return False
+    try:
+        agenttopics.check_topic(query)   # the checks of an agent topic: no address, path, e-mail address or key goes out from a model or a cache
+    except KbError:
+        return False
+    return True
 
 
 def _key(query):
@@ -99,8 +105,9 @@ def _cut(text, limit):
 
 def _fallback(topic, n):
     """The queries made without a model: the topic and one or two plain variants of it, each a query of at most 120 characters. The
-    topic is the owner's own text and goes out as written (a `C#` stays `C#`), not through the reader that a model's line must pass; a
-    source must put every query in its address as free text."""
+    topic goes out as written (a `C#` stays `C#`), not through the reader that a model's line must pass: it is the owner's own text, or
+    an agent's that `agenttopics.check_topic` passed when it was stored and again when the crawl read it. A source must put every query
+    in its address as free text."""
     base = _cut(topic, 120)
     return ([base] + [_cut(base, 120 - len(v)) + v for v in _FALLBACK_VARIANTS])[:n]
 

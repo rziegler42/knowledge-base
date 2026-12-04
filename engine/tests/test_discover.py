@@ -130,7 +130,7 @@ class PlanTest(unittest.TestCase):
             "queued_total": 20000, "queued_per_domain": 50, "queue_low": 100, "discover_target": 200, "queries_per_topic": 3,
             "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5, "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True,
             "web_search": False, "web_search_engine": "duckduckgo", "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30,
-            "web_search_per_day": 20})
+            "web_search_per_day": 20, "agent_topics_share": 0.2})
 
     def test_a_value_given_replaces_the_default_and_the_rest_stay(self):
         got = discover.normalize_plan({"queue_low": 5, "wikipedia": False, "wander_share": 0.5, "gap_arxiv_s": 10})
@@ -1685,6 +1685,25 @@ class CommandTest(unittest.TestCase):
         got = json.loads(self.run_command(self.plan, self.topics, "--check")[1])
         self.assertEqual([v["requests"] for v in got["sources"].values()], [0, 0, 0, 0])
 
+    def test_check_reads_the_agent_topics_from_the_index_root_and_writes_nothing(self):
+        import datetime
+        from kb import agenttopics
+        index = os.path.join(self.folder, "index")
+        os.makedirs(os.path.join(index, "crawl"))
+        past = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+        agenttopics.add(index, topic="Opponent modelling", reason="r", project="p", seed=[], bound=dict(agenttopics.DEFAULT_BOUND), now=past)
+        self.put_config(index_root=index)
+        before = self.tree()
+        code, out, err = self.run_command(self.plan, self.topics, "--check")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(json.loads(out)["agent_topics"]["used"], ["Opponent modelling"])
+
+    def test_check_without_a_config_shows_no_agent_topics(self):
+        code, out, err = self.run_command(self.plan, self.topics, "--check")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["agent_topics"]["used"], [])
+
     def test_without_check_the_command_is_refused_with_the_reason_and_does_nothing(self):
         before = self.tree()
         code, out, err = self.run_command(self.plan, self.topics)
@@ -1766,6 +1785,76 @@ class CommandTest(unittest.TestCase):
             cli.main(["crawl-discover", "--help"])
         self.assertIn("--check", out.getvalue())
         self.assertIn("plan", out.getvalue())
+
+
+AGENTS = [("Opponent modelling", 7, "agent"), ("Card games", 7, "agent")]
+
+
+class AgentTopicsTest(Case):
+    """Agent topics in a refill (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
+
+    def test_the_share_key_is_discoverys_with_its_default(self):
+        self.assertEqual(discover.normalize_plan({})["agent_topics_share"], 0.2)
+        for bad in (-0.1, 1.1):
+            with self.assertRaises(KbError):
+                discover.normalize_plan({"agent_topics_share": bad})
+
+    def test_rows_from_an_agent_topic_carry_it_and_its_weight(self):
+        got = self.fill({"discover_target": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, agent_topics=AGENTS)
+        self.assertGreater(got["added"], 0)
+        by_topic = {}
+        for _address, _source, topic, weight, *_ in self.rows():
+            by_topic.setdefault(topic, set()).add(weight)
+        agent = {t: w for t, w in by_topic.items() if t in ("Opponent modelling", "Card games")}
+        self.assertTrue(agent)
+        self.assertEqual(set().union(*agent.values()), {7})
+        self.assertTrue({t for t in by_topic} - set(agent))   # the seed was asked too
+
+    def test_with_no_agent_topics_the_picks_are_the_ones_of_before(self):
+        plan = discover.normalize_plan({"discover_target": 400})
+        day = discover.date_of(NOW)
+        self.assertEqual(discover._picks(plan, TOPICS, 360, day, ()), discover._picks(plan, TOPICS, 360, day))
+
+    def test_a_bad_agent_list_is_refused_before_anything_is_asked(self):
+        sources = self.sources()
+        for bad in ("Opponent modelling", [("x", 0, "agent")], [("x",)]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    self.fill(agent_topics=bad, sources=sources)
+        self.assertEqual([s.searches for s in sources.values()], [[], [], []])
+
+    def test_check_shows_the_agent_topics_it_would_use(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, folder)
+        plan, topics = os.path.join(folder, "plan.txt"), os.path.join(folder, "topics.txt")
+        with open(plan, "w", encoding="utf-8") as f:
+            f.write("[limits]\ndiscover_target = 400\n[sources]\nwander_share = 0\n[agents]\nagent_topics_share = 0.5\n")
+        with open(topics, "w", encoding="utf-8") as f:
+            f.write("[core weight=10]\nControl theory\n")
+        agent = {"topics": AGENTS, "dropped": [{"id": 3, "reason": "over the limit"}], "unusable": None}
+        got = discover.check(plan, topics, now=NOW, load_config=lambda: {}, agent=agent)
+        self.assertEqual(got["agent_topics"]["used"], ["Opponent modelling", "Card games"])
+        self.assertEqual(got["agent_topics"]["dropped"], 1)
+        self.assertEqual(got["agent_topics"]["share"], 0.5)
+        self.assertTrue(set(got["sources"]["openalex"]["queries"]) & {"Opponent modelling", "Opponent modelling survey", "Card games", "Card games survey"})
+
+
+class QueryRefusedTest(Case):
+    """A query no source takes (security review after increment C)."""
+
+    def test_a_query_with_no_letter_or_digit_is_skipped_and_the_refill_goes_on(self):
+        class Strict(Source):
+            def search(self, query, get, limit, *more):
+                self.searches.append((query, limit))
+                if not any(c.isalnum() for c in query):
+                    raise KbError("a query needs at least one letter or digit")    # as the real sources do
+                return {"candidates": [dict(c, found_from=query) for c in self.rows(query)], "rejected": []}
+        strict = Strict("arxiv", rows_for("arxiv"))
+        got = self.fill({"discover_target": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, sources=self.sources(arxiv=strict),
+                        agent_topics=[("\u2605\u2605\u2605", 5, "agent")])
+        self.assertGreater(got["added"], 0)
+        self.assertFalse([q for q, _ in strict.searches if not any(c.isalnum() for c in q)])
+        self.assertTrue([f for f in self.log.of("discover", "skipped") if "no letter or digit" in str(f.get("reason"))])
 
 
 if __name__ == "__main__":

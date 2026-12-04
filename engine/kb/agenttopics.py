@@ -16,11 +16,13 @@ Everything here is text from an agent and goes out later as search words, so it 
 crawl checks it again when it reads the store. The check of the limit and the write are one transaction (`BEGIN IMMEDIATE`), so two
 adds at once cannot both take the last slot. Times are whole seconds since the epoch, in UTC."""
 
+import collections
 import datetime
 import os
 import re
 import sqlite3
 import unicodedata
+import urllib.parse
 from contextlib import closing
 
 from . import KbError, textutil
@@ -31,7 +33,7 @@ MAX_TOPIC = 300  # the limit of a seed topic (`crawltopics.MAX_TOPIC`)
 MAX_PROJECT = 80
 MAX_REASON = 500
 DAY = 86400
-# The guesses of the spec, used until the bound is read from the crawl plan (increment C of the plan).
+# The guesses of the spec; the crawl and the `crawl-topic` command read the bound from the approved crawl plan (`crawlplan.agent_bound`).
 DEFAULT_BOUND = {"per_period": 5, "period_days": 7, "expiry_days": 30}
 
 _SCHEMA = (
@@ -47,12 +49,23 @@ _COLUMNS = {"topics": ["id", "topic", "key", "project", "reason", "added", "expi
 # `recall@k` or `nDCG@10` is not taken for one.
 _EMAIL = re.compile(r"\w[\w.+-]*@[A-Za-z][\w-]{2,}")
 _TLD = ("com|org|net|edu|gov|mil|int|io|ai|dev|app|co|uk|de|fr|info|biz|me|xyz|ly|us|ca|eu|jp|cn|ru|nl|au|in|ch|se|no|es|it|tv|gg|be|pl|"
-        "sh|br|at|dk|fi|ie|nz|kr|tw|hk|sg|za|mx|ar|cz|gr|pt|hu|ro|il|tr|ua|cc|ws|to|site|online|tech|cloud|page|blog")
+        "sh|br|at|dk|fi|ie|nz|kr|tw|hk|sg|za|mx|ar|cz|gr|pt|hu|ro|il|tr|ua|cc|ws|to|site|online|tech|cloud|page|blog|"
+        "local|lan|internal|home|corp|arpa")   # the last six: the names of a home or office network
 # A host name of letters of either case ending in a top-level domain in small letters (`example.org`, `GitHub.com`); a product name
 # whose last part is in capitals (`ASP.NET`, `Socket.IO`) is not taken for one. A host with a port starts with a letter, so that
 # `ISO 9001:2015` or a time is not taken for one.
-_ADDRESS = re.compile(r"(?i:\b[a-z][a-z0-9+.-]*://)|(?i:\bwww\.)|\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:" + _TLD + r")\b"
-                      r"|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?i:\blocalhost\b)|\b[A-Za-z][A-Za-z0-9-]*:\d{2,5}\b")
+# A host may follow an underscore or a letter outside ASCII (`secret_host.com`, `\u00e9example.com`), so its start is any character that
+# cannot be part of an ASCII host name. An IPv6 address has `::` or at least four groups.
+_ADDRESS = re.compile(r"(?i:\b[a-z][a-z0-9+.-]*://)|(?i:\bwww\.)|(?<![A-Za-z0-9.-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:" + _TLD + r")(?![A-Za-z0-9])"
+                      r"|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?i:\blocalhost\b)|\b[A-Za-z][A-Za-z0-9-]*:\d{2,5}\b"
+                      r"|(?i:(?<![\w:])[0-9a-f]{0,4}::[0-9a-f]{0,4}(?=[\s.:]|$)|\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b)")
+# A secret: a known prefix of a key, or a run of 20 characters or more that mixes letters and digits.
+_SECRET = re.compile(r"(?<![A-Za-z0-9])(?:(?:sk-|ghp_|gho_|ghs_|github_pat_|xox[abpr]-|glpat-)(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{12,}"
+                     r"|(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9]))"
+                     r"|(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_]*[0-9])(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{20,}")
+# (a run without a hyphen: `text-embedding-3-large` and `SARS-CoV-2-infection` are names, not keys)
+_WORD = re.compile(r"[^\W_]")
+_DOTS = str.maketrans({"\u3002": ".", "\uff61": ".", "\ufe52": "."})
 # An absolute, home or relative path; a Windows drive (with either slash) or share; a run of segments that holds a file name (a dot
 # or an underscore in a segment, `docs/specs/x.md`) or starts at a folder of the system (`Users/name/x`). Slashes between words
 # (`TCP/IP`, `read/write/execute`, `model/view/controller`) are not paths.
@@ -81,13 +94,15 @@ def _has_break(text):
 def _normal(text):
     """Compatibility forms folded (a fullwidth letter or dot becomes the plain one), so that a check and a comparison see what a
     search engine would."""
-    return unicodedata.normalize("NFKC", str(text))
+    return unicodedata.normalize("NFKC", str(text)).translate(_DOTS)
 
 
 def key_of(text):
     """A topic without case or spacing, compatibility forms folded: what two topics are compared by."""
     text = _normal(text)
-    return "".join(textutil.clean(text, len(text) + 1).casefold().split())
+    text = unicodedata.normalize("NFKD", textutil.clean(text, len(text) + 1).casefold())
+    # case, spacing, punctuation and Latin accents set aside; other combining marks (a kana's voicing) are kept, so distinct words stay distinct
+    return "".join(c for c in text if c.isalnum() or c in "+#" or (unicodedata.category(c).startswith("M") and not 0x300 <= ord(c) <= 0x36F))
 
 
 def check_topic(raw):
@@ -103,6 +118,10 @@ def check_topic(raw):
         raise KbError("the topic is empty once hidden characters are removed")
     if len(topic) > MAX_TOPIC:
         raise KbError(f"a topic is at most {MAX_TOPIC} characters")
+    if not _WORD.search(topic):
+        raise KbError("a topic holds at least one letter or digit")    # a source refuses a query without one
+    if _SECRET.search(topic):
+        raise KbError("a topic holds what looks like a key or a token: name a field in general words")
     if _EMAIL.search(topic):
         raise KbError("a topic holds an e-mail address: name a field in general words")
     if _ADDRESS.search(topic):
@@ -145,12 +164,13 @@ def _shape(conn):
     if tables != set(_COLUMNS):
         raise KbError(again)
     for table, columns in _COLUMNS.items():
-        if [r[1] for r in conn.execute(f"PRAGMA table_info({table})")] != columns:
-            raise KbError(again)
+        info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        if [r[1] for r in info] != columns or not (info[0][2].upper() == "INTEGER" and info[0][5] == 1):
+            raise KbError(again)       # the id is the table's key, so no two rows share one
     return "ok"
 
 
-def _connect(index_root, create):
+def _connect(index_root, create, read_only=False):
     path = path_of(index_root)
     if os.path.islink(path):
         raise KbError("the store of agent topics is a link, which is not followed")
@@ -163,8 +183,15 @@ def _connect(index_root, create):
         raise KbError("the store of agent topics is not a plain file")
     if create:
         os.chmod(path, 0o600, follow_symlinks=False)
+    if read_only:
+        st = os.stat(path, follow_symlinks=False)
+        if st.st_uid != os.getuid() or st.st_mode & 0o022:
+            raise KbError("the store of agent topics can be written by someone other than its owner, so it is not used")
     try:
-        conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+        if read_only:
+            conn = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=30, isolation_level=None)
+        else:
+            conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     except sqlite3.Error as e:
         raise KbError(f"the store of agent topics cannot be opened ({e})") from None
     return conn
@@ -278,7 +305,7 @@ def renew(index_root, *, topic, bound, now):
 
 
 def remove(index_root, *, topic, now):
-    """The owner's: take a topic out of the crawl from now on. Its record and its events stay, so its slots stay counted."""
+    """The owner's: take a topic out of the crawl from the next day (UTC). Its record and its events stay, so its slots stay counted."""
     t = _seconds(now)
     key = key_of(topic) if isinstance(topic, str) else ""
 
@@ -321,3 +348,118 @@ def listing(index_root, *, now):
             raise KbError(f"the store of agent topics cannot be read ({e})") from None
         except (OverflowError, OSError, ValueError):
             raise KbError("the store of agent topics holds a time that is not a time") from None
+
+
+def _limit_replay(events, bound):
+    """The ids of the events within the limit, taken in time order: an event is within it when fewer than `per_period` events already
+    taken fall in the period before it. What the command enforces, so an event over it was written by other means."""
+    period, taken, kept = bound["period_days"] * DAY, collections.deque(), set()
+    for event_id, _topic_id, _kind, at in events:
+        while taken and taken[0] <= at - period:
+            taken.popleft()
+        if len(taken) < bound["per_period"]:
+            taken.append(at)
+            kept.add(event_id)
+    return kept
+
+
+def for_day(index_root, *, now, bound, seed, weight):
+    """The agent topics a refill at `now` uses, read strictly and written nowhere: `{"topics": [(text, weight, "agent"), ...],
+    "dropped": [{"id", "reason"}, ...], "unusable": None or a reason}`. The topics of a day are those live at the start of its UTC day
+    (so a topic added, renewed or removed during the day counts from the next day, and every refill of a day picks the same; one that
+    expires during the day keeps its place until the day ends). Lives are worked out again from the events and the plan's `bound`, not from the stored expiry: an event after
+    `now` or over the limit is not counted, and a topic whose text fails `check_topic`, repeats a seed topic or another agent topic, or
+    has no live add, is left out. A reason never holds the topic's text. A missing store is no topic and makes no file; a store that
+    cannot be used is no topic and a reason, so a damaged store never stops the seed's refill."""
+    _check_bound(bound)
+    if type(weight) is not int or weight < 1:
+        raise KbError("the weight of the agent topics is a whole number from 1")
+    t = _seconds(now)
+    start = int(datetime.datetime.fromtimestamp(t, datetime.timezone.utc).replace(hour=0, minute=0, second=0).timestamp())
+    seed_keys = {key_of(s) for s in seed}
+    out = {"topics": [], "dropped": [], "unusable": None}
+    try:
+        conn = _connect(index_root, create=False, read_only=True)
+    except KbError as e:
+        out["unusable"] = str(e)
+        return out
+    if conn is None:
+        return out
+    with closing(conn):
+        try:
+            if _shape(conn) == "empty":
+                return out
+            _check_values(conn)
+            rows = conn.execute("SELECT id, topic, removed FROM topics ORDER BY id").fetchall()
+            events = conn.execute("SELECT id, topic_id, kind, at FROM events ORDER BY at, id").fetchall()
+        except sqlite3.Error as e:
+            out["unusable"] = f"the store of agent topics cannot be read ({e})"
+            return out
+        except KbError as e:
+            out["unusable"] = str(e)
+            return out
+    late = {e[0] for e in events if e[3] > t}
+    kept = _limit_replay([e for e in events if e[0] not in late], bound)
+    life = bound["expiry_days"] * DAY
+    seen = set(seed_keys)
+    by_topic = {}
+    for e in events:
+        by_topic.setdefault(e[1], []).append(e)
+    for topic_id, text, removed in rows:
+        mine = by_topic.get(topic_id, [])
+        expires, notes = None, []
+        for event_id, _tid, kind, at in mine:
+            if event_id in late:
+                notes.append("a time after now")
+            elif event_id not in kept:
+                notes.append("over the limit")
+            elif at >= start:
+                continue    # counted from the next day
+            elif kind == "add":
+                expires = at + life
+            elif expires is not None and expires > at:
+                expires = at + life
+        reason = None
+        try:
+            good = check_topic(text) == text
+        except KbError:
+            good = False
+        if not good:
+            reason = "fails the text checks"
+        elif key_of(text) in seen:
+            reason = "repeats a seed topic or another agent topic"
+        elif notes and (expires is None or expires <= start):
+            reason = notes[-1]
+        elif not any(e[2] == "add" for e in mine):
+            reason = "has no add"
+        if reason is not None:
+            out["dropped"].append({"id": topic_id, "reason": reason})
+            continue
+        seen.add(key_of(text))
+        if removed is not None and removed <= start:
+            continue    # a removal counts from the next day, so every refill of a day picks the same
+        if expires is not None and expires > start:
+            out["topics"].append((text, weight, "agent"))
+    return out
+
+
+def command(index_root, cfg, action, *, topic=None, reason=None, project=None, now, kb_root=None):
+    """The `crawl-topic` command. `add` and `renew` take the bound from the approved crawl plan, and `add` compares against its
+    approved seed topics, as the crawl does; with no approved plan (or one the engine's code or model settings no longer match) they
+    are refused. `remove` and `list` need no approval."""
+    if action in ("add", "renew"):
+        from . import crawlapprove, crawlplan, crawltopics
+        try:
+            approved = crawlapprove.load_approved(index_root, cfg, kb_root)
+        except crawlapprove.NotApproved as e:
+            raise KbError(f"agents add and renew topics only within an approved crawl plan: {e}") from None
+        bound = crawlplan.agent_bound(approved["plan"])
+        if action == "renew":
+            return renew(index_root, topic=topic, bound=bound, now=now)
+        seed = [t[0] for t in crawltopics.read_topics(approved["plan"]["topics"])]
+        return add(index_root, topic=topic, reason=reason, project=project, seed=seed, bound=bound, now=now)
+    if action == "remove":
+        return remove(index_root, topic=topic, now=now)
+    if action == "list":
+        return {"topics": listing(index_root, now=now)}
+    raise KbError("the action is add, renew, remove or list")

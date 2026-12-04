@@ -10,6 +10,8 @@ The file, `key = value` having no part in it:
 A hash inside a topic line stays in the topic (`C#`, `F#`)."""
 
 import bisect
+import fractions
+import math
 import os
 import re
 import stat
@@ -147,3 +149,27 @@ def quota(topics, n, day_index):
         point = (((day_index * n + k + 1) * _GOLDEN) & _WORD) * total >> 64
         made[bisect.bisect_right(ends, point)] += 1
     return made
+
+
+def _share(share):
+    if isinstance(share, bool) or not isinstance(share, (int, float, fractions.Fraction)) or not math.isfinite(share) or not 0 <= share <= 1:
+        raise _refuse("the share of the agent topics is a number from 0 to 1")
+    return fractions.Fraction(str(share)) if isinstance(share, float) else fractions.Fraction(share)
+
+
+def day_quota(seed, agent, share, n, day_index):
+    """`quota` over the seed topics and the agent topics together, in the order seed then agent: the agent topics take `share` of the
+    picks over the days and the seed the rest, and within each part a topic takes its weight over the part's weights (plan
+    `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, `docs/specs/crawl-topics.md`). With no agent topic, or a share
+    of 0, it is the seed's `quota` exactly, so a plan with no agent topic picks as before. The two parts are one list of rescaled
+    weights (each seed weight times the agent part's total and `1 - share`, each agent weight times the seed's total and `share`, in
+    whole numbers), so the picks are the same golden-ratio sequence, the same on every machine."""
+    seed, agent, part = _checked(seed), _checked(agent), _share(share)
+    if not agent or part == 0:
+        return quota(seed, n, day_index) + [0] * len(agent)
+    if part == 1 or not seed:
+        return [0] * len(seed) + quota(agent, n, day_index)
+    s_total, a_total = sum(t[1] for t in seed), sum(t[1] for t in agent)
+    p, q = part.numerator, part.denominator
+    scaled = [(t[0], t[1] * a_total * (q - p), t[2]) for t in seed] + [(t[0], t[1] * s_total * p, t[2]) for t in agent]
+    return quota(scaled, n, day_index)

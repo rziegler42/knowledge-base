@@ -25,7 +25,7 @@ import unicodedata
 from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from . import KbError, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex, textutil, urlhaus, webaddr, webclient
+from . import KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex, textutil, urlhaus, webaddr, webclient
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -241,6 +241,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         topics = crawltopics.read_topics(plan["topics"])
     except KbError as e:
         raise crawlrun.StepRefused(f"the topics file cannot be used: {e}") from None
+    agent = agenttopics.for_day(ctx.index_root, now=now, bound=crawlplan.agent_bound(plan), seed=[t[0] for t in topics],
+                                weight=plan["agent_topics_weight"])
     suffixes = ctx.suffixes or None
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=crawllists.address_hook(ctx.index_root, ctx.matcher),
                               suffixes=suffixes, accept=ACCEPT)
@@ -359,7 +361,13 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
     try:
         result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
-                               pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now))
+                               pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
+                               agent_topics=agent["topics"])
+        if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
+            if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
+                log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)
+            for dropped in agent["dropped"]:    # by its number and the reason, never its text
+                log.write("discover", "skipped", reason=log.safe(f"agent topic {dropped['id']} left out: {dropped['reason']}"), now=now)
     except _Stopped:
         result = {"status": "stopped", "added": 0}
         log.write("discover", "skipped", reason="the stop file is present", now=now)
