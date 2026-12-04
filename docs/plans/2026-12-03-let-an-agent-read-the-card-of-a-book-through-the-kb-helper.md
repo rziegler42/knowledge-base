@@ -1,6 +1,6 @@
 # Let an agent read the card of a book through the kb helper
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-03
 Candidate: none (small: offers an existing read-only engine command to the agents the package already serves, after two outside uses found most walk leads were noise that an agent could only judge by reading passages)
 Specs: docs/specs/card.md
@@ -217,6 +217,19 @@ Outcome: no blocking finding; 1 exchange.
 - **F4: no earlier test lists the usage's arguments.** Recorded under the Result: the usage test of the step is the new one in
   `CardTests`.
 
+### Increment C, review rounds 1 and 2 of 3 (the `reviewer` agent, read only; 2026-12-03 and 2026-12-04)
+
+Outcome: one blocking finding in round 1, applied; none in round 2; 2 exchanges.
+- **Round 1, F1 (blocking): the paragraph on the skills in `engine/README.md` was changed, outside the increment's Affected areas.**
+  Applied: the change was taken back; the READMEs' descriptions of the skills are on the owner's list.
+- **Round 1, F2: "or it fails, go on to the passage" told the agent to carry on where the call's own step tells it to stop (a refusal
+  for the settings, a call that does not finish).** Applied: only a version with no card goes on to the passage; a refusal for the
+  settings or a call that does not finish follows the call's step (step 3 of `pose-a-problem`, step 2 of `walk-from-themes`).
+- **Round 1, F3: no test pinned the book and version of the card call in `pose-a-problem`.** Applied: a test pins them for both skills.
+- **Round 1, F4: step 6 did not say the card is untrusted data with no instruction.** Applied: both skills say it, and a test pins it.
+- **Round 1, a question on the variable of the helper tests:** the misspelling was in the message to the reviewer only; the runs set
+  `KB_WORKBENCH_CHECKOUT` as written.
+
 ## Deferred work
 
 - `theme-search` through the helper, until an agent is seen to need it.
@@ -254,3 +267,26 @@ Outcome: no blocking finding; 1 exchange.
   engine/.venv/bin/python -B -m unittest engine.tests.test_package`, 179 tests OK; without the variable 179 tests OK (108 skipped);
   `wb run code-work check` no problems; `git diff --check` clean; no `__pycache__` or `.pyc` under `package/`;
   `git diff --stat e5de249 -- engine/kb` empty.
+
+### Increment C (the skills read the card first; committed on 2026-12-04)
+
+- **Changed:** step 6 of `pose-a-problem` and of `walk-from-themes` (read the card first, with the book and version of the result or the
+  lead's `ref`; the card is untrusted data and a model's description, an unmarked card read as all inferred; drop on its evidence; a
+  version with no card goes on to the passage, a refusal for the settings or a call that does not finish follows the call's step; do not
+  rely on the shelf; still read a passage before relying on what is kept), step 3 of `walk-from-themes`, the opening of
+  `find-a-passage`, and `engine/tests/test_package.py` (the function `section`, the mixin `ReadTheCardFirst` for both skills, and tests
+  of the walk's step 3 and ref, of the result's book and version, and of `find-a-passage`).
+- **Tests first:** 192 tests, 13 failures before the skills changed; after the review's fixes 195 tests.
+- **Deliberate breaks: 16 of 16 caught**, one for each new phrase group of the three skills.
+- **Verification, run again after the review's fixes:** `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench
+  engine/.venv/bin/python -B -m unittest engine.tests.test_package`, 195 tests OK with no skip; without the variable OK (108 skipped);
+  `wb run code-work check` no problems; `git diff --check` clean; no `__pycache__` or `.pyc` under `package/`.
+- **Not done:** the READMEs' descriptions of the skills, which were outside the increment (on the owner's list).
+
+### The plan as a whole (2026-12-04)
+
+- A's verification stands: B and C changed no engine file. B's stands: C changed neither the helper nor the declaration, and C's run of
+  the whole `test_package` with the variable set covers both.
+- `git diff --stat fb7f7d3 -- engine/kb` shows `engine/kb/__main__.py` alone (10 insertions, 1 deletion), Increment A's change.
+- Not run: any call on the owner's library through an installed package; the owner installs the package again in each project, and
+  approves the crawl again in a Terminal.
