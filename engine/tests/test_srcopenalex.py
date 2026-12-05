@@ -776,5 +776,27 @@ class WanderTest(unittest.TestCase):
                 self.assertEqual(crawlqueue.insert_rejected(conn, c, "type", **kw), "rejected", c)
 
 
+class PageTest(unittest.TestCase):
+    """A later page of a search (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment C): OpenAlex's basic paging,
+    `page` with `per_page`, page times per_page at most 10,000 (its documentation, read on 2026-12-05)."""
+
+    def test_the_first_page_asks_as_before_and_a_later_one_names_its_page(self):
+        first, later = Fake(ok(fixture("openalex_search.json"))), Fake(ok(fixture("openalex_search.json")))
+        srcopenalex.search("control theory", first, 10)
+        srcopenalex.search("control theory", later, 10, page=3)
+        self.assertNotIn("page", query(first.urls[0])[1])
+        self.assertEqual(query(later.urls[0])[1], {"search": "control theory", "filter": "open_access.is_oa:true", "per_page": "10",
+                                                   "select": SELECT, "page": "3"})
+
+    def test_a_page_past_the_depth_or_not_a_whole_number_asks_nothing(self):
+        srcopenalex.search("control theory", Fake(ok(fixture("openalex_search.json"))), 10, page=1000)   # exactly at the depth
+        for page, limit in ((0, 10), (1001, 10), (101, 100), ("2", 10), (True, 10)):
+            with self.subTest(page=page, limit=limit):
+                fake = Fake(ok(fixture("openalex_search.json")))
+                with self.assertRaises(KbError):
+                    srcopenalex.search("control theory", fake, limit, page=page)
+                self.assertEqual(fake.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

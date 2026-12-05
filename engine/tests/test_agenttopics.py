@@ -937,6 +937,35 @@ class ReviewRoundOneOfB(StoreCase):
                 self.assertTrue(agenttopics._over(most + 1, agenttopics._rate([], bound, 0), days))
 
 
+class OutstandingSince(StoreCase):
+    """When a topic last became outstanding, for the cursor of increment C: an add, or a renewal of a finished topic; a renewal of an
+    outstanding topic only moves its expiry, so its tries are kept (plan of 2026-12-05, increment C)."""
+
+    def since(self, now):
+        return agenttopics.for_refill(self.root, now=now, bound=WIDE, seed=SEED, weight=5)["since"]
+
+    def test_an_add_sets_it(self):
+        self.add("Opponent modelling", now=at(60))
+        self.assertEqual(self.since(at(120)), {"Opponent modelling": int(T0.timestamp()) + 60})
+
+    def test_a_renewal_of_an_outstanding_topic_keeps_it(self):
+        self.add("Opponent modelling")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(DAY))
+        self.assertEqual(self.since(at(DAY + 60)), {"Opponent modelling": int(T0.timestamp())})
+
+    def test_a_renewal_of_a_finished_topic_moves_it(self):
+        self.add("Opponent modelling")
+        agenttopics.finish(self.root, topic="Opponent modelling", state="unserved", now=at(60))
+        self.assertEqual(self.since(at(90)), {})                                # finished: not outstanding
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(120))
+        self.assertEqual(self.since(at(180)), {"Opponent modelling": int(T0.timestamp()) + 120})
+
+    def test_an_add_after_an_expiry_moves_it(self):
+        self.add("Opponent modelling")
+        self.add("Opponent modelling", now=at(31 * DAY))
+        self.assertEqual(self.since(at(31 * DAY + 60)), {"Opponent modelling": int(T0.timestamp()) + 31 * DAY})
+
+
 class ReviewRoundOneOfBOldShape(Upgrade):
     """The reads that may not write leave a store of the 2026-12-04 shape as it is; renew opens it first like add."""
 

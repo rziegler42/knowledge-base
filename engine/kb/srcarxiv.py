@@ -143,14 +143,20 @@ def _fetch(get, url):
     return root
 
 
-def search(query, get, limit, pacer):
-    """Candidate papers for a search of arXiv, at most `limit` entries (1 to 50) in one request, after the pause that `pacer` keeps.
+MAX_DEPTH = 30_000  # this engine's bound on how deep `start` reaches: the manual (read 2026-12-05) limits max_results to 30,000, taken in slices by start
+
+
+def search(query, get, limit, pacer, page=1):
+    """Candidate papers for a search of arXiv, at most `limit` entries (1 to 50) in one request, after the pause that `pacer` keeps,
+    from page `page` of the results (`start`, the index of the first result from 0, is `(page - 1) * limit`).
     Returns `{"candidates": [...], "rejected": []}` (the second list is empty: arXiv has no PDF-only paper), each candidate a row for
     `crawlqueue.enqueue` with `source` `arxiv` and the identity key `arxiv:<id without version>`. A refusal of the source is a
     `SourceRefused`; a wrong argument is a `KbError` and costs no request and no wait."""
     text = _text(query)
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise _refuse(f"limit must be a whole number from 1 to {MAX_LIMIT}")
+    if type(page) is not int or page < 1 or page * limit > MAX_DEPTH:
+        raise _refuse(f"page must be a whole number from 1 that reaches no further than result {MAX_DEPTH}")
     if not callable(get) or not callable(getattr(pacer, "wait", None)):
         raise _refuse("get is a function of the address and the pacer has a wait")
     words = _WORDS.findall(text)
@@ -159,7 +165,7 @@ def search(query, get, limit, pacer):
     kept = [w for w in words if w.lower() not in _STOP][:MAX_TERMS] or words[:1]  # a phrase of nothing but small words keeps its first word
     terms = " AND ".join(f"all:{w}" for w in kept)
     url = API + "?" + "&".join(f"{key}={quote(value, safe=safe)}" for key, value, safe in [
-        ("search_query", terms, ":"), ("start", "0", ""), ("max_results", str(limit), ""), ("sortBy", "relevance", ""),
+        ("search_query", terms, ":"), ("start", str((page - 1) * limit), ""), ("max_results", str(limit), ""), ("sortBy", "relevance", ""),
         ("sortOrder", "descending", "")])
     pacer.wait()
     root = _fetch(get, url)

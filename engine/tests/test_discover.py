@@ -19,7 +19,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_srcopenalex import fixture as openalex_fixture
 from engine.tests.test_srcopenalex import ok
 
-from kb import KbError, __main__ as cli, crawlqueries, crawlqueue, crawltopics, discover, srcarxiv, srcopenalex
+from kb import KbError, __main__ as cli, agenttopics, crawlqueries, crawlqueue, crawltopics, discover, srcarxiv, srcopenalex, topiccursor
 
 NOW = "2026-11-16T10:00:00Z"
 LATER = "2026-11-17T10:00:00Z"
@@ -38,10 +38,11 @@ class Source:
 
     def __init__(self, name, rows=None, refuse=None, for_day=True):
         self.name, self.rows, self.refuse, self.for_day = name, rows or (lambda q: []), refuse, for_day
-        self.searches, self.wanders = [], []
+        self.searches, self.wanders, self.pages = [], [], []
 
-    def search(self, query, get, limit, *more):
+    def search(self, query, get, limit, *more, page=1):
         self.searches.append((query, limit))
+        self.pages.append((query, page))
         if self.refuse:
             raise srcopenalex.SourceRefused(self.refuse, for_day=self.for_day)
         return {"candidates": [dict(c, found_from=query) for c in self.rows(query)], "rejected": []}
@@ -123,6 +124,11 @@ class Case(unittest.TestCase):
     def counters(self):
         return dict(((d, k), n) for d, k, n in self.conn.execute("SELECT day, key, n FROM counters"))
 
+    def drain(self):
+        """The queued rows taken, as fetches would take them: a later refill finds the queue low and has room under `queue_high`."""
+        self.conn.execute("UPDATE candidates SET status = 'failed' WHERE status = 'queued'")
+        self.conn.commit()
+
 
 class PlanTest(unittest.TestCase):
     def test_every_key_has_the_default_the_spec_gives(self):
@@ -189,38 +195,41 @@ class PlanEdgeTest(unittest.TestCase):
 
 
 class UnitTest(unittest.TestCase):
-    def test_the_picks_are_taken_one_topic_at_a_time_in_turn(self):
-        self.assertEqual(discover._in_turn([2, 1, 0, 3]), [0, 1, 3, 0, 3, 3])
-        self.assertEqual(discover._in_turn([]), [])
-        self.assertEqual(discover._in_turn([0, 0]), [])
-        self.assertEqual(discover._in_turn([3]), [0, 0, 0])
+    # the rows and searches of a refill (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment C)
 
-    def test_the_target_is_split_by_the_wander_share_and_the_room_the_queue_has(self):
-        plan = discover.normalize_plan({"discover_target": 30, "wander_share": 0.2})
-        self.assertEqual(discover._parts(plan), (24, 6))
-        self.assertEqual(discover._parts(dict(plan, queued_total=25), queued=15), (8, 2))  # room for ten rows
-        self.assertEqual(discover._parts(dict(plan, queued_total=10), queued=15), (0, 0))  # none
-        self.assertEqual(discover._parts(dict(plan, wander_share=1), queued=0), (0, 30))
-        self.assertEqual(discover._parts(dict(plan, wander_share=0), queued=0), (30, 0))
-        self.assertEqual(discover._parts(dict(plan, discover_target=11, wander_share=0.5)), (6, 5))  # the wander part is rounded down
+    def test_the_rows_wanted_are_up_to_the_high_or_for_a_stalled_queue_the_high_more_within_the_room(self):
+        plan = discover.normalize_plan({"queue_high": 30})
+        self.assertEqual(discover._rows_wanted(plan, 0, False), 30)
+        self.assertEqual(discover._rows_wanted(plan, 25, False), 5)
+        self.assertEqual(discover._rows_wanted(plan, 40, False), 0)
+        self.assertEqual(discover._rows_wanted(plan, 40, True), 30)
+        self.assertEqual(discover._rows_wanted(dict(plan, queued_total=50), 40, True), 10)      # room for ten rows
+        self.assertEqual(discover._rows_wanted(dict(plan, queued_total=10), 15, False), 0)       # none
 
-    def test_the_number_of_picks_is_the_topic_part_over_ten_at_least_one_and_at_most_fifty(self):
-        day = discover.date_of(NOW)
-        plan = discover.normalize_plan({})
-        for part, want in ((1, 1), (10, 1), (11, 2), (15, 2), (30, 3), (499, 50), (500, 50), (501, 50), (2000, 50)):
-            with self.subTest(part=part):
-                self.assertEqual(len(discover._picks(plan, TOPICS, part, day)), want)
-        self.assertEqual(discover._picks(plan, TOPICS, 0, day), [])
-        self.assertEqual(discover._picks(plan, [], 30, day), [])
+    def test_the_number_of_searches_is_the_rows_over_ten_at_least_one_and_at_most_fifty(self):
+        for rows, want in ((1, 1), (10, 1), (11, 2), (15, 2), (30, 3), (499, 50), (500, 50), (501, 50), (2000, 50)):
+            with self.subTest(rows=rows):
+                self.assertEqual(discover._slots(rows), want)
 
-    def test_the_picks_are_those_of_the_days_quota(self):
-        day = discover.date_of(NOW)
-        plan = discover.normalize_plan({})
-        quota = crawltopics.quota(TOPICS, 3, (day - discover.datetime.date(1970, 1, 1)).days)
-        self.assertEqual(discover._picks(plan, TOPICS, 30, day), discover._in_turn(quota))
-        many = [(f"Topic {i}", 1, "s") for i in range(5)]
-        days = (day - discover.datetime.date(1970, 1, 1)).days
-        self.assertEqual(discover._picks(plan, many, 300, day), discover._in_turn(crawltopics.quota(many, 30, days)))  # 30 picks for 300 rows
+    def test_the_seed_side_has_the_turn_while_the_day_owes_it(self):
+        plan = discover.normalize_plan({"seed_share": 0.2})
+        self.assertTrue(discover._seed_turn(plan, 0, 0, []))            # no agent topic outstanding: always the seed's
+        self.assertTrue(discover._seed_turn(plan, 0, 0, [4]))           # 0 of 1 is under a fifth
+        self.assertFalse(discover._seed_turn(plan, 4, 1, [4]))          # 1 of 5 is a fifth
+        self.assertTrue(discover._seed_turn(plan, 5, 1, [4]))           # 1 of 6 is not
+        self.assertFalse(discover._seed_turn(dict(plan, seed_share=0), 0, 0, [4]))
+        self.assertTrue(discover._seed_turn(dict(plan, seed_share=1), 9, 9, [4]))
+        self.assertEqual(discover._seed_owed(plan, 0, 0, 3, [4]), 1)
+        self.assertEqual(discover._seed_owed(plan, 10, 0, 3, [4]), 3)    # a day of agent searches: every slot is owed, at most the slots
+        self.assertEqual(discover._seed_owed(plan, 10, 5, 3, [4]), 0)
+        self.assertEqual(discover._seed_owed(plan, 10, 0, 3, []), 3)
+
+    def test_the_next_topic_is_the_least_searched_then_the_first_listed_and_on_the_seed_side_by_weight(self):
+        done = {0: 2, 1: 1, 2: 1}
+        self.assertEqual(discover._next([0, 1, 2], done.get), 1)
+        self.assertEqual(discover._next([2, 1, 0], done.get), 2)
+        weights = {0: 30, 1: 10, 2: 10}
+        self.assertEqual(discover._next([0, 1, 2], done.get, weights.get), 0)    # 2 of 30 under 1 of 10
 
     def test_a_time_is_a_utc_time_with_a_date_that_exists(self):
         self.assertEqual(discover.date_of("2026-11-16T10:00:00Z").isoformat(), "2026-11-16")
@@ -451,12 +460,12 @@ class FillTest(Case):
 
     def test_a_refill_for_a_stalled_queue_still_stays_within_the_real_total_of_the_queue(self):
         self.seed(5)
-        got = self.fill({"queue_low": 5, "discover_target": 40, "queued_total": 8, "wander_share": 0.0}, stalled=lambda: True)
+        got = self.fill({"queue_low": 5, "queue_high": 40, "queued_total": 8, "wander_share": 0.0}, stalled=lambda: True)
         self.assertGreater(got["added"], 0)
         self.assertLessEqual(got["added"], 3)                                # 8 in all, 5 queued: the room is the real count and not the takeable one
 
     def test_a_queue_below_the_mark_is_filled_with_rows_that_have_the_topic_and_its_weight(self):
-        got = self.fill({"queue_low": 100, "discover_target": 40, "wander_share": 0.0})
+        got = self.fill({"queue_low": 100, "queue_high": 40, "wander_share": 0.0})
         self.assertGreater(got["added"], 0)
         self.assertLessEqual(got["added"], 40)
         for address, source, topic, weight, depth, found_from, status, reason in self.rows():
@@ -466,7 +475,7 @@ class FillTest(Case):
         self.assertEqual(len({r[2] for r in self.rows()}) > 1, True)
 
     def test_it_adds_no_more_than_the_target_and_none_past_the_caps(self):
-        self.assertLessEqual(self.fill({"discover_target": 7, "wander_share": 0.0})["added"], 7)
+        self.assertLessEqual(self.fill({"queue_high": 7, "wander_share": 0.0})["added"], 7)
         with tempfile.TemporaryDirectory() as folder, closing(crawlqueue.connect(folder)) as conn:
             got = discover.fill(conn, {"queued_total": 4, "wander_share": 0.0}, TOPICS, now=NOW, get=lambda *a, **k: None,
                                 sources=self.sources(), clock=self.clock, sleep=self.clock.sleep, **KW)
@@ -477,7 +486,7 @@ class FillTest(Case):
         many = Source("openalex", lambda q: [candidate(f"https://same.example.org/{i}") for i in range(10)])
         other = Source("arxiv", lambda q: [candidate(f"https://other.example.net/{q.replace(' ', '')}/{i}", "arxiv") for i in range(2)])
         wiki = Source("wikipedia")
-        got = self.fill({"queued_per_domain": 3, "wander_share": 0.0, "discover_target": 40}, sources=self.sources(openalex=many, arxiv=other, wikipedia=wiki))
+        got = self.fill({"queued_per_domain": 3, "wander_share": 0.0, "queue_high": 40}, sources=self.sources(openalex=many, arxiv=other, wikipedia=wiki))
         self.assertFalse(got["capped"])
         self.assertEqual(len(self.rows("WHERE address LIKE 'https://same.example.org/%'")), 3)  # the domain's cap
         self.assertEqual(len(self.rows("WHERE address LIKE 'https://other.example.net/%'")), 3)  # another domain was asked, and has its own cap
@@ -489,7 +498,7 @@ class FillTest(Case):
 
     def test_the_topic_part_and_the_wander_part_are_the_target_split_by_wander_share(self):
         sources = self.sources()
-        got = self.fill({"discover_target": 30, "wander_share": 0.2, "queries_per_topic": 1}, sources=sources)
+        got = self.fill({"queue_high": 30, "wander_share": 0.2, "queries_per_topic": 1}, sources=sources)
         self.assertLessEqual(got["added"], 30 - 6)  # the wander part (6) is for the kept works, and there are none
         self.assertEqual(sources["openalex"].wanders, [])
 
@@ -497,12 +506,12 @@ class FillTest(Case):
         order = []
 
         class Ordered(Source):
-            def search(self, query, get, limit, *more):
+            def search(self, query, get, limit, *more, page=1):
                 order.append((self.name, query))
                 return super().search(query, get, limit, *more)
 
         sources = {n: Ordered(n, rows_for(n, 1)) for n in ("openalex", "arxiv", "wikipedia")}
-        self.fill({"discover_target": 3, "wander_share": 0.0, "queries_per_topic": 1}, sources=sources)
+        self.fill({"queue_high": 3, "wander_share": 0.0, "queries_per_topic": 1}, sources=sources)
         names = [n for n, _ in order]
         self.assertEqual(names[:3], ["openalex", "arxiv", "wikipedia"])
         self.assertEqual(len({q for _, q in order[:3]}), 1)  # the three sources are asked the same query
@@ -520,7 +529,7 @@ class FillTest(Case):
 
     def test_the_queries_are_the_topics_own_without_a_model_and_the_models_with_one(self):
         sources = self.sources()
-        self.fill({"discover_target": 6, "wander_share": 0.0, "queries_per_topic": 2}, sources=sources)
+        self.fill({"queue_high": 6, "wander_share": 0.0, "queries_per_topic": 2}, sources=sources)
         asked = {q for q, _ in sources["openalex"].searches}
         self.assertTrue(asked <= {t for t, _, _ in TOPICS} | {f"{t} {v}" for t, _, _ in TOPICS for v in ("survey", "introduction")})
         calls = []
@@ -530,7 +539,8 @@ class FillTest(Case):
             return "model query one\nmodel query two"
 
         sources = self.sources()
-        self.fill({"discover_target": 6, "wander_share": 0.0, "queries_per_topic": 2}, sources=sources, chat=chat, cache={})
+        self.drain()
+        self.fill({"queue_high": 6, "wander_share": 0.0, "queries_per_topic": 2}, sources=sources, chat=chat, cache={})
         self.assertTrue(calls)
         self.assertTrue({q for q, _ in sources["openalex"].searches} <= {"model query one", "model query two"})
 
@@ -541,34 +551,33 @@ class FillTest(Case):
             calls.append(prompt)
             return "model query one\nmodel query two"
 
-        self.fill({"discover_target": 6, "wander_share": 0.0}, chat=chat, cache=cache)
+        self.fill({"queue_high": 6, "wander_share": 0.0}, chat=chat, cache=cache)
         first = len(calls)
         self.assertGreater(first, 0)
-        self.fill({"discover_target": 6, "wander_share": 0.0}, chat=chat, cache=cache)
+        self.fill({"queue_high": 6, "wander_share": 0.0}, chat=chat, cache=cache)
         self.assertEqual(len(calls), first)
 
-    def test_the_topics_that_are_asked_are_those_of_the_days_quota_and_the_days_differ(self):
+    def test_refills_of_one_day_reach_other_topics_by_their_cursors(self):
         spread = [(f"Topic {i}", 1, "s") for i in range(40)]
-        asked = {}
-        for day in ("2026-11-16", "2026-11-17", "2026-11-18"):
+        cursor = topiccursor.Memory(queries_per_topic=1, max_pages=5)
+        asked = []
+        for _ in range(3):
             sources = self.sources()
-            self.fill({"discover_target": 20, "wander_share": 0.0, "queries_per_topic": 1, "queue_low": 10**5}, topics=spread, now=day + "T10:00:00Z",
-                      sources=sources)
-            asked[day] = {q for q, _ in sources["openalex"].searches}
-        self.assertEqual(len({frozenset(v) for v in asked.values()}), 3)
-        days = (discover.date_of("2026-11-17T10:00:00Z") - discover.date_of("2026-11-16T10:00:00Z")).days
-        self.assertEqual(days, 1)
-
+            self.drain()
+            self.fill({"queue_high": 20, "wander_share": 0.0, "queries_per_topic": 1, "queue_low": 10**5}, topics=spread, sources=sources, cursor=cursor)
+            asked.append({q for q, _ in sources["openalex"].searches})
+        self.assertTrue(all(asked))
+        self.assertEqual(len(asked[0] | asked[1] | asked[2]), sum(len(a) for a in asked))     # no topic twice: each refill goes on from the last
     def test_the_picks_are_taken_in_turn_so_that_a_refill_that_stops_early_has_reached_many_topics(self):
         sources = self.sources()
-        self.fill({"discover_target": 12, "wander_share": 0.0, "queries_per_topic": 1}, sources=sources)
+        self.fill({"queue_high": 12, "wander_share": 0.0, "queries_per_topic": 1}, sources=sources)
         self.assertGreater(len({q for q, _ in sources["openalex"].searches}), 1)
 
     def test_rows_that_are_blocked_are_recorded_as_blocked_and_never_queued(self):
         def is_blocked(address):
             return "owner" if "openalex.example.org" in address else None
 
-        got = self.fill({"discover_target": 20, "wander_share": 0.0}, is_blocked=is_blocked)
+        got = self.fill({"queue_high": 20, "wander_share": 0.0}, is_blocked=is_blocked)
         self.assertGreater(got["blocked"], 0)
         self.assertEqual({r[7] for r in self.rows("WHERE status = 'blocked'")}, {"owner"})
         self.assertFalse([r for r in self.rows("WHERE status = 'queued'") if "openalex.example.org" in r[0]])
@@ -578,12 +587,12 @@ class FillTest(Case):
         for reason in ("any old reason", "", "list:", 5):
             with self.subTest(reason=reason):
                 with self.assertRaises(KbError):
-                    self.fill({"discover_target": 20, "wander_share": 0.0}, is_blocked=lambda a, r=reason: r)
+                    self.fill({"queue_high": 20, "wander_share": 0.0}, is_blocked=lambda a, r=reason: r)
 
     def test_a_work_whose_only_text_is_a_pdf_is_recorded_as_rejected_for_its_type(self):
         source = Source("openalex")
         source.search = lambda q, get, limit, *m: {"candidates": [], "rejected": [candidate("https://repo.example.edu/a.pdf")]}
-        got = self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"),
+        got = self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"),
                                                                                          wikipedia=Source("wikipedia")))
         self.assertEqual(got["rejected"], 1)
         self.assertEqual(self.rows("WHERE status = 'rejected'")[0][7], "type")
@@ -594,7 +603,7 @@ class FillTest(Case):
         return self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia"))
 
     def test_with_pdfs_on_a_work_whose_only_text_is_a_pdf_is_queued_as_a_candidate_and_not_rejected(self):
-        got = self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.pdf_source("https://repo.example.edu/a.pdf", "https://repo.example.edu/b"), pdfs=True)
+        got = self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.pdf_source("https://repo.example.edu/a.pdf", "https://repo.example.edu/b"), pdfs=True)
         self.assertEqual((got["added"], got["rejected"]), (2, 0))
         self.assertEqual([(r[0], r[6], r[7]) for r in self.rows()], [("https://repo.example.edu/a.pdf", "queued", None), ("https://repo.example.edu/b", "queued", None)])
         self.assertEqual((len(self.log.of("enqueue", "ok")), self.log.of("enqueue", "rejected")), (2, []))
@@ -603,27 +612,27 @@ class FillTest(Case):
         for kw in ({}, {"pdfs": False}):
             with self.subTest(kw):
                 self.setUp()
-                got = self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.pdf_source("https://repo.example.edu/a.pdf"), **kw)
+                got = self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.pdf_source("https://repo.example.edu/a.pdf"), **kw)
                 self.assertEqual((got["added"], got["rejected"]), (0, 1))
                 self.assertEqual([(r[6], r[7]) for r in self.rows()], [("rejected", "type")])
 
     def test_a_pdf_work_that_the_owner_or_a_list_blocks_is_blocked_and_one_at_a_site_over_its_cap_is_left_out(self):
-        got = self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.pdf_source("https://repo.example.edu/a.pdf"), pdfs=True, is_blocked=lambda address: "owner")
+        got = self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.pdf_source("https://repo.example.edu/a.pdf"), pdfs=True, is_blocked=lambda address: "owner")
         self.assertEqual((got["added"], got["blocked"], got["rejected"]), (0, 1, 0))
         self.setUp()
-        got = self.fill({"discover_target": 5, "wander_share": 0.0, "queued_per_domain": 1}, sources=self.pdf_source("https://repo.example.edu/a.pdf", "https://repo.example.edu/b.pdf"), pdfs=True)
+        got = self.fill({"queue_high": 5, "wander_share": 0.0, "queued_per_domain": 1}, sources=self.pdf_source("https://repo.example.edu/a.pdf", "https://repo.example.edu/b.pdf"), pdfs=True)
         self.assertEqual((got["added"], got["skipped"], got["rejected"]), (1, 1, 0))
 
     def test_a_row_found_again_is_skipped_and_changes_nothing(self):
-        self.fill({"discover_target": 10, "wander_share": 0.0})
+        self.fill({"queue_high": 10, "wander_share": 0.0})
         before = self.rows()
-        got = self.fill({"discover_target": 10, "wander_share": 0.0, "queue_low": 10**5})
+        got = self.fill({"queue_high": 10, "wander_share": 0.0, "queue_low": 10**5})
         self.assertEqual(got["added"], 0)
         self.assertEqual(self.rows(), before)
         self.assertTrue(self.log.of("enqueue", "skipped"))
 
     def test_a_second_refill_in_the_same_day_adds_nothing_the_first_would_not(self):
-        plan = {"discover_target": 200, "wander_share": 0.0, "queue_low": 10**5}  # a target that the sources do not reach, so that nothing is cut off
+        plan = {"queue_high": 200, "wander_share": 0.0, "queue_low": 10**5}  # a target that the sources do not reach, so that nothing is cut off
         self.fill(plan)
         first = self.rows()
         self.assertGreater(len(first), 10)
@@ -632,14 +641,15 @@ class FillTest(Case):
         self.assertEqual(self.rows(), first)
 
     def test_a_refill_that_stopped_at_its_target_leaves_the_rest_for_the_next_one(self):
-        plan = {"discover_target": 15, "wander_share": 0.0, "queue_low": 10**5}
+        plan = {"queue_high": 15, "wander_share": 0.0, "queue_low": 10**5}
         self.assertEqual(self.fill(plan)["added"], 15)
+        self.drain()
         again = self.fill(plan)["added"]
         self.assertGreater(again, 0)  # the rows that the first target cut off
         self.assertLessEqual(again, 15)
 
     def test_every_row_it_adds_is_one_the_queue_would_take(self):
-        self.fill({"discover_target": 30, "wander_share": 0.0})
+        self.fill({"queue_high": 30, "wander_share": 0.0})
         for address, source, topic, weight, depth, found_from, status, reason in self.rows():
             self.assertRegex(address, r"^https://[a-z]+\.example\.org/")
             self.assertIn(source, ("openalex", "arxiv", "wikipedia"))
@@ -649,20 +659,20 @@ class FillTest(Case):
 class FillMoreTest(Case):
     def test_each_request_asks_for_ten_works_and_the_requests_are_counted(self):
         sources = self.sources()
-        got = self.fill({"discover_target": 30, "wander_share": 0.0}, sources=sources)
+        got = self.fill({"queue_high": 30, "wander_share": 0.0}, sources=sources)
         for name, source in sources.items():
             self.assertEqual({limit for _, limit in source.searches}, {10})
             self.assertEqual(got["requests"][name], len(source.searches))
 
     def test_a_refill_makes_at_most_fifty_picks_whatever_the_target(self):
         sources = self.sources()
-        self.fill({"discover_target": 2000, "wander_share": 0.0, "queue_low": 10**6, "queued_per_domain": 10**5}, sources=sources)
+        self.fill({"queue_high": 2000, "wander_share": 0.0, "queue_low": 10**6, "queued_per_domain": 10**5}, sources=sources)
         self.assertEqual(len(sources["openalex"].searches), 50)
 
     def test_the_budget_is_the_room_the_queue_has_and_no_more(self):
         for i in range(5):
             crawlqueue.enqueue(self.conn, candidate(f"https://seed{i}.example.org/x"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)
-        got = self.fill({"discover_target": 100, "wander_share": 0.0, "queued_total": 8, "queue_low": 100})
+        got = self.fill({"queue_high": 100, "wander_share": 0.0, "queued_total": 8, "queue_low": 100})
         self.assertEqual(got["added"], 3)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0], 8)
 
@@ -678,14 +688,14 @@ class FillMoreTest(Case):
             return 200, {}, b"{}"
 
         sources = {n: Keeping(n, rows_for(n)) for n in ("openalex", "arxiv", "wikipedia")}
-        self.fill({"discover_target": 10, "wander_share": 0.0}, sources=sources, get=get)
+        self.fill({"queue_high": 10, "wander_share": 0.0}, sources=sources, get=get)
         self.assertIs(seen["arxiv"], get)
         self.assertIsNot(seen["openalex"], get)
         self.assertIsNot(seen["wikipedia"], get)
 
     def test_a_topic_that_is_picked_more_than_once_goes_through_its_queries_in_turn(self):
         sources = self.sources()
-        self.fill({"discover_target": 30, "wander_share": 0.0, "queries_per_topic": 3}, topics=[("Control theory", 1, "core")], sources=sources)
+        self.fill({"queue_high": 30, "wander_share": 0.0, "queries_per_topic": 3}, topics=[("Control theory", 1, "core")], sources=sources)
         self.assertEqual([q for q, _ in sources["openalex"].searches], ["Control theory", "Control theory survey", "Control theory introduction"])
 
     def test_a_row_that_is_blocked_twice_or_rejected_twice_is_a_skip_the_second_time(self):
@@ -693,7 +703,7 @@ class FillMoreTest(Case):
         source.search = lambda q, get, limit, *m: {"candidates": [candidate("https://bad.example.org/a")],
                                                    "rejected": [candidate("https://repo.example.edu/a.pdf")]}
         sources = self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia"))
-        plan = {"discover_target": 10, "wander_share": 0.0, "queue_low": 10**5}
+        plan = {"queue_high": 10, "wander_share": 0.0, "queue_low": 10**5}
         self.fill(plan, sources=sources, is_blocked=lambda a: "owner" if "bad.example.org" in a else None)
         got = self.fill(plan, sources=sources, is_blocked=lambda a: "owner" if "bad.example.org" in a else None)
         self.assertEqual((got["blocked"], got["rejected"], got["added"], got["skipped"]), (0, 0, 0, 2))
@@ -706,7 +716,7 @@ class FillMoreTest(Case):
                           "VALUES ('k', 'https://k.example.org/1', 'openalex', 'openalex:W1', 0, 'kept', 'n', 'n')")
         many = self.crowded(40)
         many.wander = lambda *a, **k: (_ for _ in ()).throw(AssertionError("a walk after a cap"))
-        got = self.fill({"discover_target": 100, "wander_share": 0.5, "queued_total": 40, "queue_low": 10**5},
+        got = self.fill({"queue_high": 100, "wander_share": 0.5, "queued_total": 40, "queue_low": 10**5},
                         sources=self.sources(openalex=many, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertTrue(got["capped"])
 
@@ -714,7 +724,7 @@ class FillMoreTest(Case):
         for n in (1, 2):
             self.conn.execute("INSERT INTO candidates (identity_key, address, source, source_id, depth, status, added, updated) "
                               "VALUES (?, ?, 'openalex', ?, 0, 'kept', 'n', 'n')", (f"k{n}", f"https://k.example.org/{n}", f"openalex:W{n}"))
-        got = self.fill({"discover_target": 50, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources())
+        got = self.fill({"queue_high": 50, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources())
         self.assertEqual(got["walked"], 2)
 
     def test_what_the_caller_gives_is_checked_before_anything_is_asked(self):
@@ -731,34 +741,34 @@ class FillFurtherTest(Case):
         source = Source("openalex")
         source.search = lambda q, get, limit, *m: {"candidates": [candidate("https://a.example.org/1"), candidate("https://bad.example.org/1")],
                                                    "rejected": [candidate("https://repo.example.edu/a.pdf")]}
-        self.fill({"discover_target": 10, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")),
+        self.fill({"queue_high": 10, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")),
                   is_blocked=lambda a: "owner" if "bad.example.org" in a else None)
         stamps = self.conn.execute("SELECT status, added, updated FROM candidates ORDER BY id").fetchall()
         self.assertEqual({s for s, _, _ in stamps}, {"queued", "blocked", "rejected"})
         self.assertEqual({(a, u) for _, a, u in stamps}, {(NOW, NOW)})
 
     def test_a_blocked_row_is_never_also_offered_to_the_queue(self):
-        got = self.fill({"discover_target": 20, "wander_share": 0.0}, is_blocked=lambda a: "owner" if "openalex.example.org" in a else None)
+        got = self.fill({"queue_high": 20, "wander_share": 0.0}, is_blocked=lambda a: "owner" if "openalex.example.org" in a else None)
         self.assertEqual(got["skipped"], 0)
         self.assertFalse([f["candidate"] for f in self.log.of("enqueue") if "openalex.example.org" in f["candidate"]])
 
     def test_a_rejected_row_is_said_with_its_reason(self):
         source = Source("openalex")
         source.search = lambda q, get, limit, *m: {"candidates": [], "rejected": [candidate("https://repo.example.edu/a.pdf")]}
-        self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
+        self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertEqual([(f["candidate"], f["reason"]) for f in self.log.of("enqueue", "rejected")], [("https://repo.example.edu/a.pdf", "type")])
 
     def test_a_request_is_said_with_the_number_of_works_it_gave_the_candidates_and_the_rejected_together(self):
         source = Source("openalex")
         source.search = lambda q, get, limit, *m: {"candidates": [candidate("https://a.example.org/1"), candidate("https://a.example.org/2")],
                                                    "rejected": [candidate("https://repo.example.edu/a.pdf")]}
-        self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
+        self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertEqual({f["n"] for f in self.log.of("discover", "ok") if f["source"] == "openalex"}, {3})
 
     def test_a_row_found_again_is_counted_as_skipped(self):
-        self.fill({"discover_target": 10, "wander_share": 0.0})
+        self.fill({"queue_high": 10, "wander_share": 0.0})
         before = len(self.log.of("enqueue", "skipped"))
-        got = self.fill({"discover_target": 10, "wander_share": 0.0, "queue_low": 10**5})
+        got = self.fill({"queue_high": 10, "wander_share": 0.0, "queue_low": 10**5})
         self.assertGreater(got["skipped"], 0)
         self.assertEqual(got["skipped"], len(self.log.of("enqueue", "skipped")) - before)
 
@@ -772,7 +782,7 @@ class FillFurtherTest(Case):
         source = Source("openalex")
         source.search = lambda q, get, limit, *m: {"candidates": [candidate(f"https://c{i}.example{i}.org/a") for i in range(20)],
                                                    "rejected": [candidate("https://repo.example.edu/a.pdf")]}
-        got = self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
+        got = self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.sources(openalex=source, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertEqual((got["added"], got["rejected"]), (5, 1))
 
     def test_once_the_target_or_a_cap_is_reached_the_sources_after_it_are_not_asked(self):
@@ -780,10 +790,10 @@ class FillFurtherTest(Case):
             return [candidate(f"https://same.example.org/{q.replace(' ', '')}/{i}") for i in range(20)]
 
         arxiv, wiki = Source("arxiv"), Source("wikipedia")
-        self.fill({"discover_target": 10, "wander_share": 0.0}, sources=self.sources(openalex=Source("openalex", big), arxiv=arxiv, wikipedia=wiki))
+        self.fill({"queue_high": 10, "wander_share": 0.0}, sources=self.sources(openalex=Source("openalex", big), arxiv=arxiv, wikipedia=wiki))
         self.assertEqual((arxiv.searches, wiki.searches), ([], []))  # the target was met by the first source
         arxiv, wiki = Source("arxiv"), Source("wikipedia")
-        self.fill({"discover_target": 100, "wander_share": 0.0, "queued_total": 40, "queue_low": 10**5, "queued_per_domain": 10**5},
+        self.fill({"queue_high": 100, "wander_share": 0.0, "queued_total": 40, "queue_low": 10**5, "queued_per_domain": 10**5},
                   sources=self.sources(openalex=self.crowded(40), arxiv=arxiv, wikipedia=wiki))
         self.assertEqual((arxiv.searches, wiki.searches), ([], []))  # and a full queue, by the first
 
@@ -801,7 +811,7 @@ class FillFurtherTest(Case):
 
         spread = [(f"Topic {i}", 1, "s") for i in range(30)]
         big = Source("openalex", lambda q: [candidate(f"https://openalex.example.org/{i}") for i in range(20)])
-        self.fill({"discover_target": 15, "wander_share": 0.0, "queries_per_topic": 2}, topics=spread, chat=chat, cache={},
+        self.fill({"queue_high": 15, "wander_share": 0.0, "queries_per_topic": 2}, topics=spread, chat=chat, cache={},
                   sources=self.sources(openalex=big, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertEqual(len(calls), 1)
 
@@ -813,7 +823,7 @@ class FillFurtherTest(Case):
             return "model query one\nmodel query two"
 
         spread = [(f"Topic {i}", 1, "s") for i in range(30)]
-        got = self.fill({"discover_target": 200, "wander_share": 0.0, "queued_total": 40, "queued_per_domain": 10**5, "queries_per_topic": 2}, topics=spread,
+        got = self.fill({"queue_high": 200, "wander_share": 0.0, "queued_total": 40, "queued_per_domain": 10**5, "queries_per_topic": 2}, topics=spread,
                         chat=chat, cache={}, sources=self.sources(openalex=self.crowded(40), arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertTrue(got["capped"])
         self.assertEqual(len(calls), 1)
@@ -826,7 +836,7 @@ class FillFurtherTest(Case):
 
     def test_the_number_of_queries_a_topic_has_is_the_plans(self):
         sources = self.sources()
-        self.fill({"discover_target": 100, "wander_share": 0.0, "queries_per_topic": 1, "queue_low": 10**5}, sources=sources)
+        self.fill({"queue_high": 100, "wander_share": 0.0, "queries_per_topic": 1, "queue_low": 10**5}, sources=sources)
         self.assertTrue({q for q, _ in sources["openalex"].searches} <= {t for t, _, _ in TOPICS})
 
 
@@ -847,7 +857,7 @@ class GetsTest(Case):
         sources = {"openalex": Asking("openalex", rows_for("openalex")), "arxiv": Asking("arxiv", rows_for("arxiv")), "wikipedia": Asking("wikipedia", rows_for("wikipedia"))}
         shared = lambda url, headers=None, timeout=None: ("shared", url)  # noqa: E731
         own = lambda url, headers=None, timeout=None: ("own", url)  # noqa: E731
-        self.fill({"discover_target": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources, get=shared, gets={"openalex": own})
+        self.fill({"queue_high": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources, get=shared, gets={"openalex": own})
         self.assertTrue(sources["openalex"].got and {g[0] for g in sources["openalex"].got} == {"own"})
         for name in ("arxiv", "wikipedia"):
             self.assertTrue(sources[name].got and {g[0] for g in sources[name].got} == {"shared"}, name)
@@ -855,14 +865,14 @@ class GetsTest(Case):
     def test_no_gets_is_the_shared_get_for_everyone(self):
         sources = {"openalex": Asking("openalex", rows_for("openalex")), "arxiv": Asking("arxiv"), "wikipedia": Asking("wikipedia")}
         shared = lambda url, headers=None, timeout=None: ("shared", url)  # noqa: E731
-        self.fill({"discover_target": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources, get=shared)
+        self.fill({"queue_high": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources, get=shared)
         self.assertEqual({g[0] for name in sources for g in sources[name].got}, {"shared"})
 
     def test_a_get_of_none_for_a_source_means_the_shared_one_and_a_get_for_a_source_that_is_not_asked_is_not_used(self):
         sources = {"openalex": Asking("openalex", rows_for("openalex")), "arxiv": Asking("arxiv", rows_for("arxiv"))}
         shared = lambda url, headers=None, timeout=None: ("shared", url)  # noqa: E731
         own = lambda url, headers=None, timeout=None: ("own", url)  # noqa: E731
-        self.fill({"discover_target": 20, "wander_share": 0.0, "queue_low": 10**5, "wikipedia": False}, sources=sources, get=shared,
+        self.fill({"queue_high": 20, "wander_share": 0.0, "queue_low": 10**5, "wikipedia": False}, sources=sources, get=shared,
                   gets={"openalex": None, "arxiv": None, "wikipedia": own})
         self.assertEqual({g[0] for name in sources for g in sources[name].got}, {"shared"})
 
@@ -871,7 +881,7 @@ class WebSearchEngineTest(Case):
     """`web_search_engine` chooses the adapter: DuckDuckGo's page through the shared `get`, or LangSearch through the `post` that the caller gives for `web_search`."""
     DDG = (b'<html><body><div id="links" class="results"><div class="result web-result"><h2 class="result__title">'
            b'<a rel="nofollow" class="result__a" href="https://ddg.example/a">t</a></h2></div></div></body></html>')
-    PLAN = {"openalex": False, "arxiv": False, "wikipedia": False, "web_search": True, "wander_share": 0.0, "queue_low": 10**5, "discover_target": 100}
+    PLAN = {"openalex": False, "arxiv": False, "wikipedia": False, "web_search": True, "wander_share": 0.0, "queue_low": 10**5, "queue_high": 100}
 
     @staticmethod
     def answer(*urls):
@@ -968,7 +978,7 @@ class WebSearchEngineTest(Case):
 class RefusalTest(Case):
     def test_a_source_that_refuses_is_off_for_the_rest_of_the_day_and_the_others_go_on(self):
         sources = self.sources(arxiv=Source("arxiv", refuse="status 429"))
-        got = self.fill({"discover_target": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources)
+        got = self.fill({"queue_high": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources)
         self.assertEqual(len(sources["arxiv"].searches), 1)  # asked once, refused, not asked again
         self.assertGreater(len(sources["openalex"].searches), 1)
         self.assertGreater(len(sources["wikipedia"].searches), 1)
@@ -980,7 +990,7 @@ class RefusalTest(Case):
 
     def test_a_refusal_for_this_refill_only_stops_the_source_for_the_refill_and_writes_no_count_of_the_day(self):
         sources = self.sources(arxiv=Source("arxiv", refuse="status 429 (remaining 5, retry-after 2)", for_day=False))
-        got = self.fill({"discover_target": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources)
+        got = self.fill({"queue_high": 20, "wander_share": 0.0, "queue_low": 10**5}, sources=sources)
         self.assertEqual(len(sources["arxiv"].searches), 1)  # asked once, refused, not asked again in this refill
         self.assertGreater(len(sources["openalex"].searches), 1)
         self.assertGreater(len(sources["wikipedia"].searches), 1)
@@ -991,38 +1001,42 @@ class RefusalTest(Case):
         self.assertEqual((line["source"], line["reason"]), ("arxiv", "status 429 (remaining 5, retry-after 2)"))
 
     def test_a_source_refused_for_one_refill_is_asked_again_by_the_next_refill_of_the_same_day(self):
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429", for_day=False)))
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429", for_day=False)))
         later = self.sources()
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=later)
+        self.drain()
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=later)
         self.assertGreater(len(later["arxiv"].searches), 0)
         self.assertNotIn("arxiv", [f["source"] for f in self.log.of("discover", "skipped") if f.get("source")])
 
     def test_a_refusal_on_each_of_two_days_is_counted_for_each_day_alone(self):
         for now in (NOW, LATER):
-            self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429")),
+            self.drain()
+            self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429")),
                       now=now)
         counters = self.counters()
         self.assertEqual((counters[("2026-11-16", "source_off:arxiv")], counters[("2026-11-17", "source_off:arxiv")]), (1, 1))
 
     def test_a_source_that_the_plan_turns_off_says_nothing_even_when_it_is_off_for_the_day(self):
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429")))
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429")))
         self.log.lines.clear()
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5, "arxiv": False})
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5, "arxiv": False})
         self.assertNotIn("arxiv", [f.get("source") for f in self.log.of("discover", "skipped")])
 
     def test_a_source_that_the_plan_leaves_off_says_nothing_and_the_web_search_engine_is_left_off_by_default(self):
-        self.fill({"discover_target": 5, "wander_share": 0.0}, sources=self.sources())
+        self.fill({"queue_high": 5, "wander_share": 0.0}, sources=self.sources())
         self.assertEqual(self.log.of("discover", "skipped"), [])
         self.assertNotIn("web_search", [f.get("source") for _, _, f in self.log.lines])
 
     def test_it_stays_off_in_a_later_refill_of_the_same_day_and_is_asked_again_the_next_day(self):
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429")))
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=self.sources(arxiv=Source("arxiv", refuse="status 429")))
         later = self.sources()
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=later)
+        self.drain()
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=later)
         self.assertEqual(later["arxiv"].searches, [])
         self.assertIn("arxiv", [f["source"] for f in self.log.of("discover", "skipped")])
         nextday = self.sources()
-        self.fill({"discover_target": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=nextday, now=LATER)
+        self.drain()
+        self.fill({"queue_high": 5, "wander_share": 0.0, "queue_low": 10**5}, sources=nextday, now=LATER)
         self.assertTrue(nextday["arxiv"].searches)
 
     def test_every_source_refusing_ends_the_refill_with_what_there_is(self):
@@ -1082,7 +1096,7 @@ class WanderTest(Case):
         for n in (1, 2, 3):
             self.keep(n)
         source = self.wanderer()
-        self.fill({"discover_target": 100, "wander_share": 0.5, "wander_per_work": 5, "wander_depth": 2, "queue_low": 10**5},
+        self.fill({"queue_high": 100, "wander_share": 0.5, "wander_per_work": 5, "wander_depth": 2, "queue_low": 10**5},
                   sources=self.sources(openalex=source))
         (kept, per_work, depth, seen), = source.wanders
         self.assertEqual((kept, per_work, depth), ([("openalex:W1", 0), ("openalex:W2", 0), ("openalex:W3", 0)], 5, 2))
@@ -1092,17 +1106,17 @@ class WanderTest(Case):
         for n in range(1, 31):
             self.keep(n)
         source = self.wanderer()
-        self.fill({"discover_target": 20, "wander_share": 0.5, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 20, "wander_share": 0.5, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual(len(source.wanders[0][0]), 2)  # a wander part of 10 rows, 5 from each kept work
 
     def test_a_kept_work_is_walked_once_and_the_next_refill_goes_on_with_the_next(self):
         for n in range(1, 7):
             self.keep(n)
         source = self.wanderer()
-        plan = {"discover_target": 20, "wander_share": 0.5, "wander_per_work": 5, "queue_low": 10**5}
-        self.fill(plan, sources=self.sources(openalex=source))
-        self.fill(plan, sources=self.sources(openalex=source))
-        self.fill(plan, sources=self.sources(openalex=source))
+        plan = {"queue_high": 20, "wander_share": 0.5, "wander_per_work": 5, "queue_low": 10**5}
+        for _ in range(3):
+            self.drain()
+            self.fill(plan, sources=self.sources(openalex=source))
         walked = [[k[0] for k in w[0]] for w in source.wanders]
         self.assertEqual(walked, [["openalex:W1", "openalex:W2"], ["openalex:W3", "openalex:W4"], ["openalex:W5", "openalex:W6"]])
         self.fill(plan, sources=self.sources(openalex=source))
@@ -1113,7 +1127,7 @@ class WanderTest(Case):
         self.keep(1)
         found = {"candidates": [candidate("https://w.example.org/a", found_from="openalex:W1", depth=1, source_id="openalex:W2000001")],
                  "rejected": [candidate("https://w.example.org/b.pdf", found_from="openalex:W1", depth=1)]}
-        self.fill({"discover_target": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer(found)))
+        self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer(found)))
         row = self.rows("WHERE address = 'https://w.example.org/a'")[0]
         self.assertEqual((row[2], row[3], row[4], row[5], row[6]), (None, None, 1, "openalex:W1", "queued"))
         self.assertEqual(self.rows("WHERE address = 'https://w.example.org/b.pdf'")[0][6:], ("rejected", "type"))
@@ -1122,13 +1136,13 @@ class WanderTest(Case):
         self.keep(1, depth=2)
         self.keep(2, source="arxiv")
         source = self.wanderer()
-        self.fill({"discover_target": 50, "wander_share": 0.5, "wander_depth": 2, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 50, "wander_share": 0.5, "wander_depth": 2, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual(source.wanders, [])
 
     def test_with_the_source_off_or_refused_nothing_is_walked(self):
         self.keep(1)
         source = self.wanderer()
-        self.fill({"discover_target": 50, "wander_share": 0.5, "openalex": False, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 50, "wander_share": 0.5, "openalex": False, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual(source.wanders, [])
 
     def test_a_refusal_during_a_walk_keeps_what_was_found_and_does_not_mark_the_work_as_walked(self):
@@ -1142,7 +1156,7 @@ class WanderTest(Case):
             raise error
 
         source.wander = wander
-        got = self.fill({"discover_target": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        got = self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual(got["added"], 1)
         self.assertEqual(got["refused"], {"openalex": "status 429"})
         self.assertNotIn(("permanent", "walked:W1"), self.counters())
@@ -1159,7 +1173,7 @@ class WanderTest(Case):
             raise error
 
         source.wander = wander
-        got = self.fill({"discover_target": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        got = self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual(got["added"], 1)
         self.assertEqual(got["refused"], {"openalex": "status 429 (remaining 4, retry-after none)"})
         self.assertNotIn(("permanent", "walked:W1"), self.counters())
@@ -1167,7 +1181,7 @@ class WanderTest(Case):
 
     def test_the_walk_is_counted_as_a_request_and_said_in_the_log(self):
         self.keep(1)
-        got = self.fill({"discover_target": 20, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer()))
+        got = self.fill({"queue_high": 20, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer()))
         self.assertEqual(got["requests"], {"openalex": 1})
         self.assertEqual([f["source"] for f in self.log.of("discover", "ok")], ["openalex"])
 
@@ -1175,7 +1189,7 @@ class WanderTest(Case):
         for n in range(1, 31):
             self.keep(n)
         source = self.wanderer()
-        self.fill({"discover_target": 40, "wander_share": 0.5, "wander_per_work": 4, "wander_depth": 1, "queue_low": 10**5},
+        self.fill({"queue_high": 40, "wander_share": 0.5, "wander_per_work": 4, "wander_depth": 1, "queue_low": 10**5},
                   sources=self.sources(openalex=source))
         (kept, per_work, depth, seen), = source.wanders
         self.assertEqual((per_work, depth, len(kept), len(seen)), (4, 1, 5, 30))  # a wander part of 20 rows: five works of four
@@ -1184,7 +1198,7 @@ class WanderTest(Case):
         self.keep(1)
         source = self.wanderer()
         source.refuse = "status 429"
-        got = self.fill({"discover_target": 40, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        got = self.fill({"queue_high": 40, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual(got["off"], ["openalex"])
         self.assertEqual(source.wanders, [])
 
@@ -1192,29 +1206,30 @@ class WanderTest(Case):
         for n in range(1, 31):
             self.keep(n)
         source = self.wanderer()
-        self.fill({"discover_target": 20, "wander_share": 0.6, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 20, "wander_share": 0.6, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual([len(w[0]) for w in source.wanders], [2])  # a wander part of 12 rows: two works of five, and two rows are left
 
     def test_a_wander_part_smaller_than_one_works_share_still_walks_one_work(self):
         for n in (1, 2, 3):
             self.keep(n)
         source = self.wanderer()
-        self.fill({"discover_target": 10, "wander_share": 0.3, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 10, "wander_share": 0.3, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual([len(w[0]) for w in source.wanders], [1])
 
     def test_a_walk_adds_no_more_than_its_share_and_a_work_with_rows_left_over_is_walked_again_until_none_is(self):
         self.keep(1)
         rows = [candidate(f"https://w{i}.example{i}.org/a", found_from="openalex:W1", depth=1) for i in range(5)]
         source = self.wanderer({"candidates": rows, "rejected": []})
-        plan = {"discover_target": 5, "wander_share": 0.4, "wander_per_work": 5, "queue_low": 10**5}  # a share of two rows, and no topics
+        plan = {"queue_high": 5, "wander_share": 0.4, "wander_per_work": 5, "queue_low": 10**5}  # a share of two rows, and no topics
         added = []
         for _ in range(3):
+            self.drain()
             added.append(self.fill(plan, topics=[], sources=self.sources(openalex=source)))
         self.assertEqual([g["added"] for g in added], [2, 2, 1])  # five rows, two at a time; the rows taken before are found again and skipped
         self.assertEqual([g["walked"] for g in added], [0, 0, 1])
         self.assertEqual(self.counters()[("permanent", "walked:W1")], 1)
         self.assertEqual(len(source.wanders), 3)
-        self.assertEqual(len(self.rows("WHERE status = 'queued'")), 5)
+        self.assertEqual(len(self.rows("WHERE status IN ('queued', 'failed')")), 5)      # each row once: drained, or still queued
 
     def test_of_two_works_walked_together_the_one_with_rows_left_over_is_walked_again_and_the_other_is_not(self):
         self.keep(1)
@@ -1222,7 +1237,7 @@ class WanderTest(Case):
         rows = [candidate("https://one.example1.org/a", found_from="openalex:W1", depth=1)]
         rows += [candidate(f"https://two{i}.example{i}.org/a", found_from="openalex:W2", depth=1) for i in range(3)]
         source = self.wanderer({"candidates": rows, "rejected": []})
-        got = self.fill({"discover_target": 3, "wander_share": 0.67, "wander_per_work": 1, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
+        got = self.fill({"queue_high": 3, "wander_share": 0.67, "wander_per_work": 1, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
         self.assertEqual(got["added"], 2)  # a share of two rows: the one row of the first work, and the first of the three of the second
         self.assertEqual(got["walked"], 1)
         self.assertEqual(self.counters().get(("permanent", "walked:W1")), 1)
@@ -1231,7 +1246,7 @@ class WanderTest(Case):
     def test_a_walk_after_a_topic_phase_that_added_rows_still_takes_its_own_share(self):
         self.keep(1)
         found = {"candidates": [candidate(f"https://w{i}.example{i}.net/a", found_from="openalex:W1", depth=1) for i in range(2)], "rejected": []}
-        got = self.fill({"discover_target": 20, "wander_share": 0.2, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer(found)))
+        got = self.fill({"queue_high": 20, "wander_share": 0.2, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer(found)))
         self.assertEqual(len(self.rows("WHERE topic IS NOT NULL")), 12)  # the topic rows (more than the walk's share of four)
         self.assertEqual(len(self.rows("WHERE topic IS NULL AND status = 'queued'")), 2)  # and the two rows of the walk, on top of them
         self.assertEqual((got["added"], got["walked"]), (14, 1))
@@ -1240,7 +1255,7 @@ class WanderTest(Case):
         self.keep(1)
         found = {"candidates": [candidate("https://w.example1.org/a", found_from="openalex:W1", depth=1)],
                  "rejected": [candidate("https://repo.example.edu/a.pdf", found_from="openalex:W1", depth=1)]}
-        got = self.fill({"discover_target": 5, "wander_share": 0.2, "wander_per_work": 5, "queue_low": 10**5}, topics=[],
+        got = self.fill({"queue_high": 5, "wander_share": 0.2, "wander_per_work": 5, "queue_low": 10**5}, topics=[],
                         sources=self.sources(openalex=self.wanderer(found)))
         self.assertEqual((got["added"], got["rejected"]), (1, 1))  # a share of one row: the candidate takes it, the rejected row takes none
         self.assertEqual(got["walked"], 1)
@@ -1256,7 +1271,7 @@ class WanderTest(Case):
 
         source = Source("openalex")
         source.wander = wander
-        got = self.fill({"discover_target": 100, "wander_share": 1.0, "queued_total": 40, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
+        got = self.fill({"queue_high": 100, "wander_share": 1.0, "queued_total": 40, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
         self.assertTrue(got["capped"])
         self.assertEqual(got["walked"], 0)
         self.assertNotIn(("permanent", "walked:W1"), self.counters())
@@ -1272,7 +1287,7 @@ class WanderTest(Case):
         source = Source("openalex")
         source.wander = wander
         with self.assertRaises(KbError):  # the row is not one the queue takes: a fault of the source, which is not swallowed
-            self.fill({"discover_target": 50, "wander_share": 1.0, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
+            self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
         self.assertEqual(self.counters()[("2026-11-16", "source_off:openalex")], 1)
 
     def test_a_work_kept_twice_is_walked_from_once(self):
@@ -1280,13 +1295,13 @@ class WanderTest(Case):
             self.conn.execute("INSERT INTO candidates (identity_key, address, source, source_id, depth, status, added, updated) "
                               "VALUES (?, ?, 'openalex', 'openalex:W1', 0, 'kept', 'n', 'n')", (key, f"https://k.example.org/{key}"))
         source = self.wanderer()
-        self.fill({"discover_target": 50, "wander_share": 0.5, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 50, "wander_share": 0.5, "wander_per_work": 5, "queue_low": 10**5}, sources=self.sources(openalex=source))
         self.assertEqual([w[0] for w in source.wanders], [[("openalex:W1", 0)]])
 
     def test_a_wander_share_of_nothing_walks_nowhere(self):
         self.keep(1)
         source = self.wanderer()
-        self.fill({"discover_target": 50, "wander_share": 0.0}, sources=self.sources(openalex=source))
+        self.fill({"queue_high": 50, "wander_share": 0.0}, sources=self.sources(openalex=source))
         self.assertEqual(source.wanders, [])
 
 
@@ -1300,9 +1315,9 @@ class NoChangeTest(Case):
         walker.wander = lambda *a, **k: found
         statements = []
         self.conn.set_trace_callback(statements.append)
-        self.fill({"discover_target": 60, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=walker, arxiv=Source("arxiv", refuse="status 429")),
+        self.fill({"queue_high": 60, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=walker, arxiv=Source("arxiv", refuse="status 429")),
                   is_blocked=lambda a: "owner" if "wikipedia.example.org/" in a and a.endswith("/1") else None)
-        self.fill({"discover_target": 60, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=walker), is_blocked=lambda a: None)
+        self.fill({"queue_high": 60, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=walker), is_blocked=lambda a: None)
         self.conn.set_trace_callback(None)
         changes = [" ".join(s.lower().split()) for s in statements if " ".join(s.lower().split()).startswith(("update", "delete", "drop", "alter", "replace",
                                                                                                                "insert or replace"))]
@@ -1316,7 +1331,7 @@ class NoChangeTest(Case):
             self.conn.execute("INSERT INTO candidates (identity_key, address, source, source_id, depth, status, reason, book_id, tries, added, updated) "
                               "VALUES (?, ?, 'openalex', ?, 0, 'kept', 'r', 'book', 2, 'then', 'then')", (f"k{n}", f"https://k.example.org/{n}", f"openalex:W{n}"))
         before = self.rows()
-        self.fill({"discover_target": 30, "wander_share": 0.5, "queue_low": 10**5})
+        self.fill({"queue_high": 30, "wander_share": 0.5, "queue_low": 10**5})
         after = self.rows()
         self.assertEqual(after[:len(before)], before)
         self.assertGreater(len(after), len(before))
@@ -1336,7 +1351,7 @@ class PaceTest(Case):
             return 200, {}, b"{}"
 
         sources = {"openalex": Asking("openalex"), "arxiv": Source("arxiv"), "wikipedia": Asking("wikipedia")}
-        self.fill({"discover_target": 30, "wander_share": 0.0, "gap_openalex_s": 2, "gap_wikipedia_s": 5, "arxiv": False}, sources=sources, get=get)
+        self.fill({"queue_high": 30, "wander_share": 0.0, "gap_openalex_s": 2, "gap_wikipedia_s": 5, "arxiv": False}, sources=sources, get=get)
         for name, gap in (("openalex", 2.0), ("wikipedia", 5.0)):
             seen = times[name]
             self.assertGreaterEqual(len(seen), 3, name)
@@ -1352,7 +1367,7 @@ class PaceTest(Case):
 
         from kb import srcwikipedia
         sources = {"openalex": Source("openalex"), "arxiv": Source("arxiv"), "wikipedia": srcwikipedia}
-        self.fill({"discover_target": 30, "wander_share": 0.0, "openalex": False, "arxiv": False, "gap_wikipedia_s": 4, "queue_low": 10**5},
+        self.fill({"queue_high": 30, "wander_share": 0.0, "openalex": False, "arxiv": False, "gap_wikipedia_s": 4, "queue_low": 10**5},
                   sources=sources, get=get)
         times = [t for _, _, t in events]
         self.assertGreaterEqual(len(times), 3)
@@ -1373,7 +1388,7 @@ class PaceTest(Case):
             return ok(openalex_fixture("openalex_refs_batch.json"))
 
         sources = {"openalex": srcopenalex, "arxiv": Source("arxiv"), "wikipedia": Source("wikipedia")}
-        self.fill({"discover_target": 100, "wander_share": 1.0, "gap_openalex_s": 1.5, "arxiv": False, "wikipedia": False, "queue_low": 10**5},
+        self.fill({"queue_high": 100, "wander_share": 1.0, "gap_openalex_s": 1.5, "arxiv": False, "wikipedia": False, "queue_low": 10**5},
                   sources=sources, get=get)
         self.assertEqual(len(times), 3)
         self.assertTrue(all(b - a >= 1.5 for a, b in zip(times, times[1:])), times)
@@ -1391,7 +1406,7 @@ class PaceTest(Case):
                 return super().search(query, get, limit)
 
         pace = Pace()
-        self.fill({"discover_target": 5, "wander_share": 0.0, "openalex": False, "wikipedia": False}, sources=self.sources(arxiv=Arxiv("arxiv")),
+        self.fill({"queue_high": 5, "wander_share": 0.0, "openalex": False, "wikipedia": False}, sources=self.sources(arxiv=Arxiv("arxiv")),
                   arxiv_pacer=pace)
         self.assertTrue(calls and all(c is pace for c in calls))
         self.assertEqual(self.clock.slept, [])
@@ -1405,7 +1420,7 @@ class PaceTest(Case):
                 pacer.wait()
                 return super().search(query, get, limit)
 
-        self.fill({"discover_target": 20, "wander_share": 0.0, "openalex": False, "wikipedia": False, "gap_arxiv_s": 1}, sources=self.sources(arxiv=Arxiv("arxiv")))
+        self.fill({"queue_high": 20, "wander_share": 0.0, "openalex": False, "wikipedia": False, "gap_arxiv_s": 1}, sources=self.sources(arxiv=Arxiv("arxiv")))
         self.assertIsInstance(seen[0], srcarxiv.Pacer)
         self.assertTrue(all(s >= 3.0 for s in self.clock.slept), self.clock.slept)
         self.assertEqual(len({id(p) for p in seen}), 1)  # one pacer for the whole refill
@@ -1418,7 +1433,7 @@ class PaceTest(Case):
                 seen.append(pacer)
                 return super().search(query, get, limit)
 
-        self.fill({"discover_target": 5, "wander_share": 0.0, "openalex": False, "wikipedia": False, "gap_arxiv_s": 9}, sources=self.sources(arxiv=Arxiv("arxiv")))
+        self.fill({"queue_high": 5, "wander_share": 0.0, "openalex": False, "wikipedia": False, "gap_arxiv_s": 9}, sources=self.sources(arxiv=Arxiv("arxiv")))
         self.assertEqual(seen[0].gap, 9)
 
 
@@ -1426,22 +1441,22 @@ class WebSearchTest(Case):
     def test_web_search_is_asked_last_only_when_the_plan_switches_it_on_and_up_to_its_daily_number(self):
         web = Source("web_search", rows_for("web"))
         sources = dict(self.sources(), web_search=web)
-        self.fill({"discover_target": 100, "wander_share": 0.0, "web_search": True, "web_search_per_day": 2, "queue_low": 10**5}, sources=sources)
+        self.fill({"queue_high": 100, "wander_share": 0.0, "web_search": True, "web_search_per_day": 2, "queue_low": 10**5}, sources=sources)
         self.assertEqual(len(web.searches), 2)
         self.assertEqual(self.counters()[("2026-11-16", "web_search_queries")], 2)
         more = Source("web_search", rows_for("web"))
-        self.fill({"discover_target": 100, "wander_share": 0.0, "web_search": True, "web_search_per_day": 2, "queue_low": 10**5},
+        self.fill({"queue_high": 100, "wander_share": 0.0, "web_search": True, "web_search_per_day": 2, "queue_low": 10**5},
                   sources=dict(self.sources(), web_search=more))
         self.assertEqual(more.searches, [])
         self.assertIn("the daily number of queries is reached", [f.get("reason") for f in self.log.of("discover", "skipped")])
         again = Source("web_search", rows_for("web"))
-        self.fill({"discover_target": 100, "wander_share": 0.0, "web_search": True, "web_search_per_day": 2, "queue_low": 10**5}, now=LATER,
+        self.fill({"queue_high": 100, "wander_share": 0.0, "web_search": True, "web_search_per_day": 2, "queue_low": 10**5}, now=LATER,
                   sources=dict(self.sources(), web_search=again))
         self.assertEqual(len(again.searches), 2)
 
     def test_web_search_off_is_never_asked_even_when_a_module_is_there(self):
         web = Source("web_search", rows_for("web"))
-        self.fill({"discover_target": 20, "wander_share": 0.0}, sources=dict(self.sources(), web_search=web))
+        self.fill({"queue_high": 20, "wander_share": 0.0}, sources=dict(self.sources(), web_search=web))
         self.assertEqual(web.searches, [])
 
     def engine_page(self, name="ddg_results.html", status=200, urls=None):
@@ -1454,7 +1469,7 @@ class WebSearchTest(Case):
 
     def test_the_real_module_is_the_default_and_its_pages_are_queued_as_web_search_rows(self):
         urls = []
-        got = self.fill({"discover_target": 20, "wander_share": 0.0, "web_search": True, "openalex": False, "arxiv": False, "wikipedia": False},
+        got = self.fill({"queue_high": 20, "wander_share": 0.0, "web_search": True, "openalex": False, "arxiv": False, "wikipedia": False},
                         sources={}, get=self.engine_page(urls=urls))
         self.assertTrue(urls and all(u.startswith("https://html.duckduckgo.com/html/?q=") for u in urls))
         rows = self.rows()
@@ -1465,7 +1480,7 @@ class WebSearchTest(Case):
 
     def test_a_page_that_asks_for_a_challenge_turns_the_engine_off_for_the_day_and_is_not_asked_again(self):
         urls = []
-        plan = {"discover_target": 20, "wander_share": 0.0, "web_search": True, "openalex": False, "arxiv": False, "wikipedia": False, "queue_low": 10**5}
+        plan = {"queue_high": 20, "wander_share": 0.0, "web_search": True, "openalex": False, "arxiv": False, "wikipedia": False, "queue_low": 10**5}
         got = self.fill(plan, sources={}, get=self.engine_page("ddg_challenge.html", urls=urls))
         self.assertEqual(len(urls), 1)
         self.assertEqual(list(got["refused"]), ["web_search"])
@@ -1477,7 +1492,7 @@ class WebSearchTest(Case):
 
     def test_with_the_plan_leaving_web_search_off_the_engine_is_never_asked(self):
         urls = []
-        self.fill({"discover_target": 20, "wander_share": 0.0}, sources={"openalex": Source("openalex"), "arxiv": Source("arxiv"), "wikipedia": Source("wikipedia")},
+        self.fill({"queue_high": 20, "wander_share": 0.0}, sources={"openalex": Source("openalex"), "arxiv": Source("arxiv"), "wikipedia": Source("wikipedia")},
                   get=self.engine_page(urls=urls))
         self.assertEqual(urls, [])
 
@@ -1485,24 +1500,24 @@ class WebSearchTest(Case):
         order = []
 
         class Ordered(Source):
-            def search(self, query, get, limit, *more):
+            def search(self, query, get, limit, *more, page=1):
                 order.append(self.name)
                 return super().search(query, get, limit, *more)
 
         sources = {n: Ordered(n, rows_for(n, 1)) for n in ("openalex", "arxiv", "wikipedia", "web_search")}
         sources["web_search"].rows = rows_for("web", 1)
-        self.fill({"discover_target": 4, "wander_share": 0.0, "queries_per_topic": 1, "web_search": True}, sources=sources)
+        self.fill({"queue_high": 4, "wander_share": 0.0, "queries_per_topic": 1, "web_search": True}, sources=sources)
         self.assertEqual(order[:4], ["openalex", "arxiv", "wikipedia", "web_search"])
 
     def test_a_per_day_number_of_nothing_asks_nothing(self):
         web = Source("web_search", rows_for("web"))
-        self.fill({"discover_target": 20, "wander_share": 0.0, "web_search": True, "web_search_per_day": 0}, sources=dict(self.sources(), web_search=web))
+        self.fill({"queue_high": 20, "wander_share": 0.0, "web_search": True, "web_search_per_day": 0}, sources=dict(self.sources(), web_search=web))
         self.assertEqual(web.searches, [])
 
 
 class LogTest(Case):
     def test_the_steps_and_outcomes_are_those_of_the_spec_and_each_row_has_its_line(self):
-        self.fill({"discover_target": 10, "wander_share": 0.0}, is_blocked=lambda a: "owner" if "arxiv.example.org" in a else None)
+        self.fill({"queue_high": 10, "wander_share": 0.0}, is_blocked=lambda a: "owner" if "arxiv.example.org" in a else None)
         steps = {s for s, _, _ in self.log.lines}
         outcomes = {o for _, o, _ in self.log.lines}
         self.assertTrue(steps <= {"discover", "enqueue", "block"}, steps)
@@ -1512,21 +1527,21 @@ class LogTest(Case):
         self.assertTrue(self.log.of("discover", "ok"))
 
     def test_a_line_names_the_row_by_address_and_never_holds_a_query_or_a_key(self):
-        self.fill({"discover_target": 10, "wander_share": 0.0})
+        self.fill({"queue_high": 10, "wander_share": 0.0})
         for step, outcome, fields in self.log.lines:
             self.assertNotIn("query", fields)
             self.assertNotIn("found_from", fields)
         self.assertTrue(all("candidate" in f for f in self.log.of("enqueue")))
 
     def test_with_no_log_nothing_is_logged_and_nothing_fails(self):
-        self.assertGreater(self.fill({"discover_target": 5, "wander_share": 0.0}, log=None)["added"], 0)
+        self.assertGreater(self.fill({"queue_high": 5, "wander_share": 0.0}, log=None)["added"], 0)
 
     def test_a_log_that_fails_is_not_swallowed(self):
         def broken(step, outcome, **fields):
             raise OSError("the log is full")
 
         with self.assertRaises(OSError):
-            self.fill({"discover_target": 5, "wander_share": 0.0}, log=broken)
+            self.fill({"queue_high": 5, "wander_share": 0.0}, log=broken)
 
 
 class IntegrationTest(Case):
@@ -1543,7 +1558,7 @@ class IntegrationTest(Case):
 
         from kb import srcwikipedia
         sources = {"openalex": srcopenalex, "arxiv": srcarxiv, "wikipedia": srcwikipedia}
-        got = self.fill({"discover_target": 30, "wander_share": 0.0, "queries_per_topic": 1}, sources=sources, get=get)
+        got = self.fill({"queue_high": 30, "wander_share": 0.0, "queries_per_topic": 1}, sources=sources, get=get)
         self.assertGreater(got["added"], 5)
         hosts = {u.split("/")[2] for u in urls}
         self.assertEqual(hosts, {"api.openalex.org", "export.arxiv.org", "en.wikipedia.org"})
@@ -1562,7 +1577,7 @@ class IntegrationTest(Case):
                 f.write("[core weight=1000000]\nControl theory\n")
             with self.assertRaises(KbError):
                 crawltopics.read_topics(path)
-        got = self.fill({"discover_target": 5, "wander_share": 0.0}, topics=topics)
+        got = self.fill({"queue_high": 5, "wander_share": 0.0}, topics=topics)
         self.assertGreater(got["added"], 0)
         self.assertEqual({r[3] for r in self.rows()}, {999999})
 
@@ -1589,7 +1604,7 @@ class IntegrationTest(Case):
 
     def test_no_topics_asks_no_topic_query_and_only_walks(self):
         sources = self.sources()
-        got = self.fill({"discover_target": 20}, topics=[], sources=sources)
+        got = self.fill({"queue_high": 20}, topics=[], sources=sources)
         self.assertEqual(got["added"], 0)
         self.assertEqual([s.searches for s in sources.values()], [[], [], []])
 
@@ -1602,7 +1617,7 @@ class CommandTest(unittest.TestCase):
         self.plan = os.path.join(self.folder, "plan.txt")
         self.topics = os.path.join(self.folder, "topics.txt")
         with open(self.plan, "w", encoding="utf-8") as f:
-            f.write("[limits]\nqueue_low = 100\nqueue_high = 100\ndiscover_target = 40\nqueries_per_topic = 2\n[sources]\nwander_share = 0.25\nweb_search = off\n")
+            f.write("[limits]\nqueue_low = 40\nqueue_high = 40\nqueries_per_topic = 2\n[sources]\nwander_share = 0.25\nweb_search = off\n")
         with open(self.topics, "w", encoding="utf-8") as f:
             f.write("[core weight=10]\nControl theory\nSignal processing\n[low weight=1]\nSystemVerilog\n")
         self.config = os.path.join(self.folder, "config")
@@ -1645,14 +1660,14 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(got["topics"], 3)
         self.assertEqual(sorted(s for s, v in got["sources"].items() if v["on"]), ["arxiv", "openalex", "wikipedia"])
         self.assertFalse(got["sources"]["web_search"]["on"])
-        self.assertEqual(got["plan"]["queue_low"], 100)
+        self.assertEqual(got["plan"]["queue_low"], 40)
         self.assertEqual(got["model"], {"configured": False, "would_call": False, "calls": 0, "why": "there is no config that sets crawl-query"})
 
     def test_check_gives_the_number_of_queries_each_source_would_get_and_the_queries_when_no_model_makes_them(self):
         code, out, err = self.run_command(self.plan, self.topics, "--check")
         got = json.loads(out)
         picks = got["picks"]
-        self.assertEqual(picks, 3)  # a topic part of 30 rows, ten to a request
+        self.assertEqual(picks, 4)  # 40 rows from an empty queue, ten to a search
         for name in ("openalex", "arxiv", "wikipedia"):
             self.assertEqual(got["sources"][name]["requests"], picks)
             self.assertEqual(len(got["sources"][name]["queries"]), picks)
@@ -1660,7 +1675,7 @@ class CommandTest(unittest.TestCase):
         self.assertTrue(set(got["sources"]["openalex"]["queries"]) <= {"Control theory", "Control theory survey", "Signal processing",
                                                                          "Signal processing survey", "SystemVerilog", "SystemVerilog survey"})
         self.assertEqual(got["sources"]["web_search"]["requests"], 0)
-        self.assertEqual(got["wander"]["kept_works_at_most"], 2)  # a wander part of 10 rows, five from each work, two to five requests each
+        self.assertEqual(got["wander"]["kept_works_at_most"], 2)  # a wander part of 10 rows (no agent topic: the seed side is all), five from each work
 
     def test_check_says_a_model_would_be_called_when_the_config_sets_crawl_query_and_makes_no_call(self):
         self.put_config(models_on=True, models={"local": {"bridge": "ask-ollama", "server": "srv", "model": "m1:latest"}}, tasks={"crawl-query": "local"})
@@ -1748,7 +1763,7 @@ class CommandTest(unittest.TestCase):
         with open(self.topics, "w", encoding="utf-8") as f:
             f.write("[core weight=10]\nControl theory\n")
         got = json.loads(self.run_command(self.plan, self.topics, "--check")[1])
-        self.assertEqual(got["sources"]["openalex"]["queries"], ["Control theory", "Control theory survey", "Control theory"])
+        self.assertEqual(got["sources"]["openalex"]["queries"], ["Control theory", "Control theory survey", "Control theory", "Control theory survey"])
         self.put_config(models_on=True, models={"local": {"bridge": "ask-ollama", "server": "srv", "model": "m1:latest"}}, tasks={"crawl-query": "local"})
         self.assertEqual(json.loads(self.run_command(self.plan, self.topics, "--check")[1])["model"]["calls"], 1)
 
@@ -1768,10 +1783,10 @@ class CommandTest(unittest.TestCase):
         self.assertEqual({n: v["gap_s"] for n, v in got.items()}, {"openalex": 1, "arxiv": 3, "wikipedia": 1, "web_search": 30})
 
     def test_check_gives_the_wander_figures_of_the_plan(self):
-        cases = (("[limits]\ndiscover_target = 40\n[sources]\nwander_share = 0.25\n", (True, 10, 2)),
-                 ("[limits]\ndiscover_target = 10\n[sources]\nwander_share = 0.3\n", (True, 3, 1)),
-                 ("[limits]\ndiscover_target = 40\n[sources]\nwander_share = 0\n", (False, 0, 0)),
-                 ("[limits]\ndiscover_target = 40\n[sources]\nwander_share = 0.25\nopenalex = off\n", (False, 10, 0)))
+        cases = (("[limits]\nqueue_high = 40\n[sources]\nwander_share = 0.25\n", (True, 10, 2)),
+                 ("[limits]\nqueue_high = 10\n[sources]\nwander_share = 0.3\n", (True, 3, 1)),
+                 ("[limits]\nqueue_high = 40\n[sources]\nwander_share = 0\n", (False, 0, 0)),
+                 ("[limits]\nqueue_high = 40\n[sources]\nwander_share = 0.25\nopenalex = off\n", (False, 10, 0)))
         for text, (on, rows, works) in cases:
             with self.subTest(text=text):
                 with open(self.plan, "w", encoding="utf-8") as f:
@@ -1801,7 +1816,7 @@ class AgentTopicsTest(Case):
                 discover.normalize_plan({"agent_topics_share": bad})
 
     def test_rows_from_an_agent_topic_carry_it_and_its_weight(self):
-        got = self.fill({"discover_target": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, agent_topics=AGENTS)
+        got = self.fill({"queue_high": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, agent_topics=AGENTS)
         self.assertGreater(got["added"], 0)
         by_topic = {}
         for _address, _source, topic, weight, *_ in self.rows():
@@ -1810,11 +1825,6 @@ class AgentTopicsTest(Case):
         self.assertTrue(agent)
         self.assertEqual(set().union(*agent.values()), {7})
         self.assertTrue({t for t in by_topic} - set(agent))   # the seed was asked too
-
-    def test_with_no_agent_topics_the_picks_are_the_ones_of_before(self):
-        plan = discover.normalize_plan({"discover_target": 400})
-        day = discover.date_of(NOW)
-        self.assertEqual(discover._picks(plan, TOPICS, 360, day, ()), discover._picks(plan, TOPICS, 360, day))
 
     def test_a_bad_agent_list_is_refused_before_anything_is_asked(self):
         sources = self.sources()
@@ -1829,14 +1839,15 @@ class AgentTopicsTest(Case):
         self.addCleanup(__import__("shutil").rmtree, folder)
         plan, topics = os.path.join(folder, "plan.txt"), os.path.join(folder, "topics.txt")
         with open(plan, "w", encoding="utf-8") as f:
-            f.write("[limits]\ndiscover_target = 400\n[sources]\nwander_share = 0\n[agents]\nagent_topics_share = 0.5\n")
+            f.write("[limits]\nqueue_high = 400\n[sources]\nwander_share = 0\n[agents]\nseed_share = 0.5\n")
         with open(topics, "w", encoding="utf-8") as f:
             f.write("[core weight=10]\nControl theory\n")
-        agent = {"topics": AGENTS, "dropped": [{"id": 3, "reason": "over the limit"}], "unusable": None}
+        agent = {"topics": AGENTS, "outstanding": ["Card games"], "dropped": [{"id": 3, "reason": "over the limit"}], "unusable": None}
         got = discover.check(plan, topics, now=NOW, load_config=lambda: {}, agent=agent)
         self.assertEqual(got["agent_topics"]["used"], ["Opponent modelling", "Card games"])
         self.assertEqual(got["agent_topics"]["dropped"], 1)
-        self.assertEqual(got["agent_topics"]["share"], 0.5)
+        self.assertEqual((got["agent_topics"]["seed_share"], got["agent_topics"]["outstanding"]), (0.5, 1))
+        self.assertEqual(got["sources"]["openalex"]["queries"][0], "Card games")          # a new request first
         self.assertTrue(set(got["sources"]["openalex"]["queries"]) & {"Opponent modelling", "Opponent modelling survey", "Card games", "Card games survey"})
 
 
@@ -1845,13 +1856,13 @@ class QueryRefusedTest(Case):
 
     def test_a_query_with_no_letter_or_digit_is_skipped_and_the_refill_goes_on(self):
         class Strict(Source):
-            def search(self, query, get, limit, *more):
+            def search(self, query, get, limit, *more, page=1):
                 self.searches.append((query, limit))
                 if not any(c.isalnum() for c in query):
                     raise KbError("a query needs at least one letter or digit")    # as the real sources do
                 return {"candidates": [dict(c, found_from=query) for c in self.rows(query)], "rejected": []}
         strict = Strict("arxiv", rows_for("arxiv"))
-        got = self.fill({"discover_target": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, sources=self.sources(arxiv=strict),
+        got = self.fill({"queue_high": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, sources=self.sources(arxiv=strict),
                         agent_topics=[("\u2605\u2605\u2605", 5, "agent")])
         self.assertGreater(got["added"], 0)
         self.assertFalse([q for q, _ in strict.searches if not any(c.isalnum() for c in q)])
@@ -1862,12 +1873,7 @@ class QuotaWeightsTest(Case):
     """The decayed weights set the day's quota, and a row keeps its topic's starting weight (increment D)."""
 
     def test_the_quota_follows_the_weights_given_and_rows_keep_the_starting_weight(self):
-        plan = discover.normalize_plan({"discover_target": 400})
-        day = discover.date_of(NOW)
-        low = [1, 1000, 1000, 1000]               # the first topic decayed far
-        picks = discover._picks(plan, TOPICS, 360, day, (), low)
-        self.assertLess(picks.count(0), discover._picks(plan, TOPICS, 360, day).count(0))
-        self.fill({"discover_target": 400, "wander_share": 0.0}, quota_weights=[500, 1000, 500, 100])
+        self.fill({"queue_high": 400, "wander_share": 0.0}, quota_weights=[500, 1000, 500, 100])
         weights = {(t, w) for _a, _s, t, w, *_ in self.rows() if t}
         self.assertTrue(weights)
         self.assertTrue(weights <= {(t, w) for t, w, _ in TOPICS})
@@ -1879,6 +1885,305 @@ class QuotaWeightsTest(Case):
                 with self.assertRaises(KbError):
                     self.fill(quota_weights=bad, sources=sources)
         self.assertEqual([s.searches for s in sources.values()], [[], [], []])
+
+
+SEEDS = [("Control theory", 10, "core"), ("Signal processing", 10, "core")]
+PAIR = [("Opponent modelling", 5, "agent"), ("Card games", 5, "agent")]
+
+
+class Paged(Source):
+    """A fake source whose rows differ by query and page, `n` a search."""
+
+    def __init__(self, name, n=10, **kw):
+        super().__init__(name, **kw)
+        self.n = n
+
+    def search(self, query, get, limit, *more, page=1):
+        self.searches.append((query, limit))
+        self.pages.append((query, page))
+        if self.refuse:
+            raise srcopenalex.SourceRefused(self.refuse, for_day=self.for_day)
+        stem = "".join(c for c in query.lower() if c.isalnum())
+        label = "web-search" if self.name == "web_search" else self.name
+        return {"candidates": [candidate(f"https://{self.name}.example.org/{stem}/{page}/{i}", label, found_from=query) for i in range(self.n)],
+                "rejected": []}
+
+
+class SmallQueueTest(Case):
+    """The small queue: a refill as needed, agent topics first, the seed's floor over a UTC day, and a cursor for every topic
+    (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment C)."""
+
+    def setUp(self):
+        super().setUp()
+        self.cursor = topiccursor.Memory(queries_per_topic=3, max_pages=5)
+        self.srcs = {"openalex": Paged("openalex"), "arxiv": Paged("arxiv"), "wikipedia": Paged("wikipedia")}
+
+    def run_fill(self, plan=None, outstanding=(), since=None, agents=PAIR, topics=SEEDS, **kw):
+        base = {"wander_share": 0.0, "queue_low": 10, "queue_high": 30, "queued_per_domain": 10**5}   # the fakes share one site
+        return self.fill(dict(base, **(plan or {})), topics=topics, agent_topics=agents, outstanding=list(outstanding),
+                         since=since if since is not None else {t: 1 for t in outstanding}, cursor=self.cursor,
+                         sources=kw.pop("sources", self.srcs), **kw)
+
+    def queued(self):
+        return crawlqueue.counts(self.conn)["queued"]
+
+    def fill_by_writer(self, n):
+        for i in range(n):
+            crawlqueue.enqueue(self.conn, candidate(f"https://writer{i}.example.net/x"), limits={"queued_total": 10**6, "queued_per_domain": 10**6},
+                               now=NOW, **KW)
+
+    def searches(self, text):
+        return self.cursor.get(agenttopics.key_of(text))["searches"]
+
+    def day(self):
+        c = self.counters()
+        return c.get(("2026-11-16", discover.TOPIC_SEARCHES), 0), c.get(("2026-11-16", discover.SEED_SEARCHES), 0)
+
+    def asked(self):
+        """The topics searched, in order, from the queries OpenAlex was asked (a query starts with its topic's text)."""
+        names = [t for t, _, _ in SEEDS + PAIR]
+        return [next(n for n in sorted(names, key=len, reverse=True) if q.startswith(n)) for q, _ in self.srcs["openalex"].pages]
+
+    # when a refill runs
+
+    def test_a_queue_that_holds_enough_is_left_alone(self):
+        self.fill_by_writer(10)
+        got = self.run_fill(stalled=lambda: False)
+        self.assertEqual((got["added"], got["requests"]), (0, {}))
+
+    def test_a_low_queue_is_refilled_and_the_refill_stops_at_the_high(self):
+        self.fill_by_writer(5)
+        got = self.run_fill()
+        self.assertEqual(self.queued(), 30)
+        self.assertEqual(got["added"], 25)
+
+    def test_the_stalled_refill_adds_at_most_the_high_whatever_is_queued(self):
+        self.fill_by_writer(40)
+        calls = []
+        got = self.run_fill(stalled=lambda: calls.append(1) or True)
+        self.assertEqual(got["added"], 30)
+        self.assertEqual(calls, [1])
+
+    def test_queue_low_nothing_never_refills_for_the_queue(self):
+        got = self.run_fill({"queue_low": 0}, stalled=lambda: True)
+        self.assertEqual(got["added"], 0)
+
+    # a new agent topic
+
+    def test_a_new_agent_topic_is_searched_once_whatever_the_queue_holds(self):
+        self.fill_by_writer(100)
+        got = self.run_fill(outstanding=["Opponent modelling", "Card games"], stalled=lambda: False)
+        self.assertEqual((self.searches("Opponent modelling"), self.searches("Card games")), (1, 1))
+        self.assertEqual((self.searches("Control theory"), self.searches("Signal processing")), (0, 0))
+        self.assertEqual(got["added"], 60)          # past queue_high: one whole search each
+        self.assertEqual(self.day(), (2, 0))
+        again = self.run_fill(outstanding=["Opponent modelling", "Card games"], stalled=lambda: False)
+        self.assertEqual(again["requests"], {})     # searched once: no new-topic refill again
+
+    def test_a_new_topic_is_searched_ahead_of_every_seed_topic(self):
+        self.run_fill(outstanding=["Card games"])
+        self.assertEqual(self.asked()[0], "Card games")
+
+    def test_a_new_topic_is_left_for_a_later_run_when_no_source_can_be_asked(self):
+        for s in self.srcs.values():
+            s.refuse = "down"
+        self.fill_by_writer(100)
+        self.run_fill(outstanding=["Card games"], stalled=lambda: False)
+        self.assertEqual(self.searches("Card games"), 0)
+        before = sum(len(s.searches) for s in self.srcs.values())
+        self.run_fill(outstanding=["Card games"], stalled=lambda: False)
+        self.assertEqual(sum(len(s.searches) for s in self.srcs.values()), before)   # every source is off for the day: no new try
+
+    # the order of searches
+
+    def test_outstanding_topics_go_least_searched_first_then_oldest(self):
+        for _ in range(2):
+            self.cursor.advance(agenttopics.key_of("Opponent modelling"), new_rows=True, pages=5)
+        self.cursor.advance(agenttopics.key_of("Card games"), new_rows=True, pages=5)
+        for s in self.srcs.values():
+            s.n = 1                                   # three rows a search: every slot is used
+        self.run_fill({"seed_share": 0.0, "queue_high": 60}, outstanding=["Opponent modelling", "Card games"],
+                      since={"Opponent modelling": 0, "Card games": 0})       # the time their cursors hold: no restart
+        self.assertEqual(self.asked(), ["Card games", "Opponent modelling", "Card games", "Opponent modelling", "Card games", "Opponent modelling"])
+
+    def test_without_outstanding_agent_topics_every_search_is_the_seeds(self):
+        for s in self.srcs.values():
+            s.n = 1
+        self.run_fill({"queue_high": 60})
+        searched, seed = self.day()
+        self.assertEqual((searched, seed), (6, 6))
+        self.assertEqual(set(self.asked()), {"Control theory", "Signal processing", "Opponent modelling", "Card games"})
+
+    def test_the_seed_side_goes_by_searches_for_weight(self):
+        for s in self.srcs.values():
+            s.n = 1
+        topics = [("Control theory", 30, "core"), ("Signal processing", 10, "core")]
+        self.run_fill({"queue_high": 120}, topics=topics, agents=[])
+        self.assertEqual(self.asked().count("Control theory"), 9)
+        self.assertEqual(self.asked().count("Signal processing"), 3)
+
+    def test_the_decayed_weights_set_the_seed_side(self):
+        for s in self.srcs.values():
+            s.n = 1
+        self.run_fill({"queue_high": 120}, agents=[], quota_weights=[3000, 1000])
+        self.assertEqual((self.asked().count("Control theory"), self.asked().count("Signal processing")), (9, 3))
+        weights = {(t, w) for _a, _s, t, w, *_ in self.rows() if t}
+        self.assertEqual(weights, {("Control theory", 10), ("Signal processing", 10)})   # a row keeps its topic's own weight
+
+    # the seed's floor over a UTC day
+
+    def test_a_refill_for_new_topics_searches_agents_only_and_the_next_makes_up_the_seeds_share(self):
+        self.run_fill(outstanding=["Opponent modelling", "Card games"])
+        self.assertEqual(self.day(), (2, 0))
+        self.drain()
+        self.run_fill(outstanding=["Opponent modelling", "Card games"])
+        searched, seed = self.day()
+        self.assertGreaterEqual(seed, 0.2 * searched)
+        self.assertGreater(seed, 0)
+
+    def test_the_seed_keeps_its_share_over_a_day_of_refills_that_each_fill_the_queue(self):
+        for _ in range(30):
+            self.drain()
+            self.run_fill(outstanding=["Opponent modelling", "Card games"])
+        searched, seed = self.day()
+        self.assertGreaterEqual(searched, 30)
+        self.assertGreaterEqual(seed, 0.2 * searched)
+        self.assertLessEqual(seed, 0.2 * searched + 1)     # and the agents get the rest
+        self.assertGreater(self.searches("Opponent modelling") + self.searches("Card games"), seed)
+
+    def test_the_floor_is_counted_by_the_day(self):
+        self.run_fill(outstanding=["Opponent modelling", "Card games"])
+        self.drain()
+        self.run_fill(outstanding=["Opponent modelling", "Card games"], now=LATER)
+        self.assertEqual(self.counters().get(("2026-11-17", discover.SEED_SEARCHES), 0), 1)   # a new day owes the seed its share at once
+
+    # the cursor
+
+    def test_the_cursor_moves_through_queries_and_pages_across_refills_and_starts_again(self):
+        self.cursor = topiccursor.Memory(queries_per_topic=2, max_pages=2)
+        topics = [("Control theory", 10, "core")]
+        for _ in range(5):
+            self.drain()
+            self.run_fill({"queries_per_topic": 2, "max_pages": 2}, topics=topics, agents=[])
+        self.assertEqual(self.srcs["openalex"].pages[:5], [("Control theory", 1), ("Control theory survey", 1), ("Control theory", 2),
+                                                           ("Control theory survey", 2), ("Control theory", 1)])
+        self.assertEqual([p for _, p in self.srcs["arxiv"].pages][:5], [1, 1, 2, 2, 1])
+        # the fifth refill finds the first page again, all seen, and goes on to the next query and page in the same refill
+        self.assertEqual(self.srcs["openalex"].pages[5:], [("Control theory survey", 1), ("Control theory", 2)])
+
+    def test_with_no_source_that_takes_a_page_the_first_page_is_asked_again(self):
+        web = Paged("web_search", n=30)
+        self.cursor = topiccursor.Memory(queries_per_topic=2, max_pages=5)
+        topics = [("Control theory", 10, "core")]
+        for _ in range(3):
+            self.drain()
+            self.run_fill({"openalex": False, "arxiv": False, "wikipedia": False, "web_search": True, "queries_per_topic": 2}, topics=topics,
+                          agents=[], sources={"web_search": web})
+        self.assertEqual(web.pages[:3], [("Control theory", 1), ("Control theory survey", 1), ("Control theory", 1)])
+        self.assertEqual({p for _, p in web.pages}, {1})
+
+    def test_the_web_engine_is_asked_only_on_a_first_page(self):
+        web = Paged("web_search")
+        self.cursor = topiccursor.Memory(queries_per_topic=1, max_pages=5)
+        topics = [("Control theory", 10, "core")]
+        self.run_fill({"web_search": True, "queries_per_topic": 1, "queue_high": 70}, topics=topics, agents=[],
+                      sources=dict(self.srcs, web_search=web))     # 40 rows from the first page, 30 from the second
+        self.assertEqual([p for _, p in web.pages], [1])
+        self.assertEqual([p for _, p in self.srcs["openalex"].pages], [1, 2])
+
+    def test_a_renewal_after_a_finish_starts_the_cursor_again_and_a_renewal_before_it_does_not(self):
+        key = agenttopics.key_of("Card games")
+        self.cursor.restart(key, since=100)
+        for _ in range(4):
+            self.cursor.advance(key, new_rows=False, pages=5)
+        self.fill_by_writer(100)
+        self.run_fill(outstanding=["Card games"], since={"Card games": 100}, stalled=lambda: False)
+        self.assertEqual((self.searches("Card games"), self.cursor.get(key)["streak"]), (4, 4))
+        self.run_fill(outstanding=["Card games"], since={"Card games": 200}, stalled=lambda: False)
+        self.assertEqual(self.cursor.get(key)["searches"], 1)      # cleared, then its one new-topic search
+        self.assertEqual(self.cursor.get(key)["since"], 200)
+
+    # what counts as a search
+
+    def test_a_search_no_source_answered_counts_for_nothing(self):
+        for s in self.srcs.values():
+            s.refuse = "down"
+        self.run_fill()
+        self.assertEqual(self.day(), (0, 0))
+        self.assertEqual(self.searches("Control theory"), 0)
+
+    def test_a_query_with_no_letter_or_digit_moves_the_cursor_and_counts_for_nothing(self):
+        self.cursor = topiccursor.Memory(queries_per_topic=1, max_pages=5)
+        self.run_fill({"queries_per_topic": 1}, topics=[("★★★", 10, "core")], agents=[])
+        self.assertEqual(self.day(), (0, 0))
+        place = self.cursor.get(discover.cursor_key("★★★"))
+        self.assertEqual((place["searches"], place["page"]), (0, 4))        # three slots, each a skip to the next page
+        self.assertEqual([s.searches for s in self.srcs.values()], [[], [], []])
+
+    def test_a_refill_ended_by_the_total_cap_counts_for_nothing(self):
+        got = self.run_fill({"queued_total": 40}, sources=dict(self.srcs, openalex=self.crowded(40)))   # another writer fills the queue
+        self.assertTrue(got["capped"])
+        self.assertEqual(self.day(), (0, 0))
+        self.assertEqual(self.searches("Control theory") + self.searches("Signal processing"), 0)
+
+    def test_a_search_cut_by_the_high_still_counts(self):
+        self.run_fill()
+        self.assertEqual(self.day(), (1, 1))
+
+    def test_a_topic_with_no_letter_or_digit_has_a_cursor_key_of_no_text(self):
+        key = discover.cursor_key("★★★")
+        self.assertTrue(key.startswith("#") and "★" not in key)
+        self.assertEqual(discover.cursor_key("Card games"), "cardgames")
+
+    def test_bad_cursor_inputs_are_refused_before_anything_is_asked(self):
+        for bad in ({"outstanding": "Card games"}, {"since": {"Card games": "x"}, "outstanding": ["Card games"]}, {"cursor": object()}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    self.fill({"wander_share": 0.0}, topics=SEEDS, agent_topics=PAIR, sources=self.srcs, **bad)
+        self.assertEqual([s.searches for s in self.srcs.values()], [[], [], []])
+
+
+
+class ReviewRoundOneOfC(SmallQueueTest):
+    """Findings of the first review of increment C."""
+
+    def one_line(self, prompt):
+        return "control theory books"
+
+    def test_a_topic_whose_model_gives_one_query_asks_its_next_page_not_the_same_page_again(self):
+        topics = [("Control theory", 10, "core")]
+        for _ in range(3):
+            self.drain()
+            self.run_fill(topics=topics, agents=[], chat=self.one_line, cache={})
+        self.assertEqual(self.srcs["openalex"].pages[:3], [("control theory books", 1), ("control theory books", 2), ("control theory books", 3)])
+
+    def test_with_more_queries_in_the_plan_than_made_the_cursor_goes_round_those_made(self):
+        self.cursor = topiccursor.Memory(queries_per_topic=4, max_pages=5)
+        topics = [("Control theory", 10, "core")]
+        for _ in range(4):
+            self.drain()
+            self.run_fill({"queries_per_topic": 4}, topics=topics, agents=[])
+        self.assertEqual([p for _, p in self.srcs["openalex"].pages[:4]], [1, 1, 1, 2])
+
+    def test_a_cursor_left_past_the_queries_made_goes_on_from_the_next_page(self):
+        self.cursor.seek(discover.cursor_key("Control theory"), query=2, page=1)
+        self.run_fill(topics=[("Control theory", 10, "core")], agents=[], chat=self.one_line, cache={})
+        self.assertEqual(self.srcs["openalex"].pages[0], ("control theory books", 2))
+
+    def test_cursors_kept_in_memory_for_the_run_make_no_refill_for_new_topics(self):
+        self.cursor.fallback = True
+        self.fill_by_writer(100)
+        got = self.run_fill(outstanding=["Card games"], stalled=lambda: False)
+        self.assertEqual(got["requests"], {})
+        self.assertEqual(self.searches("Card games"), 0)
+
+    def test_a_since_out_of_range_is_taken_as_none_and_the_refill_goes_on(self):
+        got = self.run_fill(outstanding=["Card games"], since={"Card games": -5})
+        self.assertGreater(got["added"], 0)
+        self.assertEqual(self.cursor.get(discover.cursor_key("Card games"))["since"], 0)
+
+    def test_the_old_picks_are_gone(self):
+        self.assertFalse(hasattr(discover, "_picks"))
 
 
 if __name__ == "__main__":

@@ -274,5 +274,26 @@ class RefusalTest(unittest.TestCase):
                 self.assertLessEqual(len(error.reason), 200)
 
 
+class PageTest(unittest.TestCase):
+    """A later page of a search (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment C): the search's `sroffset`, 0
+    or more (MediaWiki's API documentation, read on 2026-12-05); kept within the first 10,000 results."""
+
+    def test_the_first_page_asks_as_before_and_a_later_one_names_its_offset(self):
+        found, fake = search(ok(fixture("wikipedia_search.json")))
+        self.assertNotIn("sroffset", query(fake.urls[0])[1])
+        fake = Fake(ok(fixture("wikipedia_search.json")))
+        srcwikipedia.search("control theory", fake, 10, page=3)
+        self.assertEqual(query(fake.urls[0])[1]["sroffset"], "20")
+
+    def test_a_page_past_the_depth_or_not_a_whole_number_asks_nothing(self):
+        srcwikipedia.search("control theory", Fake(ok(fixture("wikipedia_search.json"))), 10, page=1000)   # exactly at the depth
+        for page, limit in ((0, 10), (1001, 10), ("2", 10)):
+            with self.subTest(page=page, limit=limit):
+                fake = Fake(ok(fixture("wikipedia_search.json")))
+                with self.assertRaises(KbError):
+                    srcwikipedia.search("control theory", fake, limit, page=page)
+                self.assertEqual(fake.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,11 @@ source. It holds no state of its own beyond what it writes in the queue's `count
 - `source_off:<name>`, by day: a source that refused today is not asked again that day (a day is a UTC day, as OpenAlex's budget is), except that a
   refusal that says `for_day` is False (an OpenAlex 429 that shows budget left) leaves the source alone for the rest of that refill only and writes nothing here;
 - `walked:<work>`, under the day `permanent`: a kept work whose citations have been walked is not walked again;
-- `web_search_queries`, by day: the queries made to a search engine today.
+- `web_search_queries`, by day: the queries made to a search engine today;
+- `topic_searches` and `seed_searches`, by day: the UTC day's topic searches that counted, and those of the seed side, for the seed's
+  floor (`seed_share`).
+
+Each topic's place in its queries and pages is its cursor (`kb/topiccursor.py`), which the caller keeps in a file of its own.
 
 None of these is a row of `candidates`: discovery inserts `queued`, `blocked` and `rejected: type` rows and changes no row.
 
@@ -17,12 +21,15 @@ The plan is a dictionary of exactly the keys of `PLAN` (a key left out has the s
 runner's own plan has many more keys: `read_plan` takes these from a plan file and leaves the rest, and the real parser is the runner's."""
 
 import datetime
+import fractions
+import hashlib
 import math
 import re
 import time
 from collections.abc import MutableMapping
 
-from . import KbError, config, crawlqueries, crawlqueue, crawltopics, models, srcarxiv, srclangsearch, srcopenalex, srcwebsearch, srcwikipedia, textutil
+from . import (KbError, agenttopics, config, crawlqueries, crawlqueue, crawltopics, models, srcarxiv, srclangsearch, srcopenalex, srcwebsearch,
+               srcwikipedia, textutil, topiccursor)
 
 SOURCES = ("openalex", "arxiv", "wikipedia", "web_search")  # the order in which a pick asks them
 PAGE = 10  # works asked for in one request
@@ -205,21 +212,69 @@ def _bump(conn, day, key):
         raise
 
 
-def _in_turn(quotas):
-    """The topics' picks one topic at a time in turn, so that a refill that stops early has reached many topics and not the first few."""
-    left, order = list(quotas), []
-    while any(left):
-        for index, count in enumerate(left):
-            if count:
-                order.append(index)
-                left[index] -= 1
-    return order
+TOPIC_SEARCHES = "topic_searches"    # the counters of the day in the queue: the UTC day's topic searches that counted,
+SEED_SEARCHES = "seed_searches"      # and those of them that went to the seed side, for the seed's floor (`seed_share`)
+PAGED = ("openalex", "arxiv", "wikipedia")   # the sources that take a page, each by its documented offset; the web engines do not
 
 
-def _parts(plan, queued=0):
-    budget = min(plan["discover_target"], max(0, plan["queued_total"] - queued))
-    wander = int(budget * plan["wander_share"])
-    return budget - wander, wander
+def cursor_key(text):
+    """The key of a topic's cursor: `agenttopics.key_of` of its text, or, for a text with no letter or digit (whose key is empty), a hash
+    of it, so that the cursor file never holds a topic's text."""
+    key = agenttopics.key_of(text)
+    return key if key else "#" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
+
+
+def _rows_wanted(plan, queued, stalled):
+    """The rows a refill is for: up to `queue_high` queued, or for a stalled queue `queue_high` more whatever is queued; never past
+    `queued_total`."""
+    room = max(0, plan["queued_total"] - queued)
+    return min(plan["queue_high"] if stalled else max(0, plan["queue_high"] - queued), room)
+
+
+def _slots(rows):
+    return min(MAX_PICKS, max(1, math.ceil(rows / PAGE)))
+
+
+def _seed_turn(plan, searched, seed, agents):
+    """Whether the next search is the seed side's: always when no agent topic is outstanding, and otherwise while the day's seed
+    searches would be under `seed_share` of the day's topic searches with this one. Decided search by search from the day's counters,
+    so that a refill stopped at `queue_high` after one search still gives the seed what the day owes it (the floor is reserved before
+    the agents' searches)."""
+    return not agents or seed < plan["seed_share"] * (searched + 1) - 1e-9
+
+
+def _seed_owed(plan, searched, seed, slots, agents):
+    """How many of a refill's `slots` searches the seed side will have, for its part of the exploring."""
+    if not agents:
+        return slots
+    return min(slots, max(0, math.ceil(plan["seed_share"] * (searched + slots) - 1e-9) - seed))
+
+
+def _next(indexes, searches, weight=None):
+    """The topic to search next among `indexes`: the one with the fewest searches, or on the seed side the fewest for its weight, ties
+    to the first listed (for the outstanding agent topics, the oldest added). So a burst of requests is served in turn: the spec's
+    "oldest added first, and among those the least searched" is read as least searched first, ties oldest, because the literal reading
+    would give every search to the oldest topic."""
+    def rank(position):
+        i = indexes[position]
+        return (searches(i) if weight is None else fractions.Fraction(searches(i), weight(i)), position)
+
+    return indexes[min(range(len(indexes)), key=rank)]
+
+
+def _texts(value, name):
+    if not isinstance(value, (list, tuple)) or not all(isinstance(t, str) for t in value):
+        raise _refuse(f"{name} is a list of topic texts")
+    return list(dict.fromkeys(value))
+
+
+def _since(value):
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or not all(isinstance(k, str) and type(v) is int for k, v in value.items()):
+        raise _refuse("since gives each outstanding topic a time in whole seconds")
+    # a time out of range (a store written by other means) is taken as none, so that it never stops the seed's refill
+    return {k: v if 0 <= v <= topiccursor.MAX_SINCE else 0 for k, v in value.items()}
 
 
 def _quota_weights(weights, length):
@@ -231,26 +286,32 @@ def _quota_weights(weights, length):
     return list(weights)
 
 
-def _picks(plan, topics, topic_part, day, agent=(), weights=None):
-    """The day's picks, as indexes into the seed topics followed by the agent topics. `weights`, when given, are the day's decayed
-    weights of the same topics (`topicdecay`): they set the quota in place of the topics' own."""
-    if not topic_part or not (topics or agent):
-        return []
-    if weights is not None:
-        topics = [(t[0], w, t[2]) for t, w in zip(topics, weights[:len(topics)])]
-        agent = [(t[0], w, t[2]) for t, w in zip(agent, weights[len(topics):])]
-    count = min(MAX_PICKS, max(1, math.ceil(topic_part / PAGE)))
-    return _in_turn(crawltopics.day_quota(topics, agent, plan["agent_topics_share"], count, (day - datetime.date(1970, 1, 1)).days))
-
-
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
-         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None):
-    """Refill the queue. Returns early with nothing added when the queue holds `queue_low` rows or more that are queued (a `queue_low` of
-    nothing means the queue is never refilled), unless `stalled()` says that those rows cannot be taken (a function of no arguments that the caller gives: true once a day when fewer than `queue_low` rows can be taken now, see `crawlstate.takeable_count`); otherwise adds up to `discover_target` rows, never more, and never past the total cap of
-    the queue (which ends the refill; a registrable domain at its own cap only leaves that row): `1 - wander_share` of them from queries made from the topics (the
-    topics' picks for the day, one query a pick, asked of each source that is on in the order OpenAlex, arXiv, Wikipedia), and `wander_share`
-    from the citation links of kept works (at most `wander_part // wander_per_work` kept works, never one twice). A source that refuses
-    (`srcopenalex.SourceRefused`) is off for the rest of the day, or for the rest of this refill when the refusal says so (`for_day` is False), and the others go on.
+         arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None,
+         outstanding=(), since=None, cursor=None):
+    """Refill the queue (`docs/specs/crawl-topics.md`, "Serving a request"). A run may make two refills, in this order:
+
+    - for new requests: each outstanding agent topic never searched (`outstanding`, its cursor at no search) gets one search, whatever
+      the queue holds, and nothing else; its rows may take the queue past `queue_high`. Not when no source can be asked today,
+      nor when the cursors last this run only (`fallback`: every topic would look new at every run);
+    - for the queue: when fewer than `queue_low` rows were queued at the start, up to `queue_high` queued; or, when `stalled()` says
+      the rows queued cannot be taken (a function of no arguments that the caller gives: true once a crawl day when fewer than
+      `queue_low` rows can be taken now, see `crawlstate.takeable_count`; asked only when the queue holds `queue_low` rows or more,
+      as asking claims the day's refill), `queue_high` rows more. A `queue_low` of nothing means the queue is never refilled. It
+      makes at most `ceil(rows / PAGE)` searches (at most `MAX_PICKS`): each is the seed side's while the UTC day's seed searches
+      would be under `seed_share` of its topic searches, and with no agent topic outstanding, and otherwise the outstanding agent
+      topics' (the least searched first, ties to the oldest added). The seed side is the seed topics and the agent topics that are
+      not outstanding, the fewest searches for their weight first (the day's decayed weights `quota_weights` when given; a row keeps
+      its topic's own weight). Exploring by citation takes `wander_share` of the seed side's part of the rows, from the citation links
+      of kept works (at most `wander_part // wander_per_work` kept works, never one twice).
+
+    A search asks a topic's next query, on its next page, by the topic's cursor (`cursor`, as `topiccursor` keeps it; in memory for
+    this refill when none is given), of each source that is on in the order OpenAlex, arXiv, Wikipedia, and a web engine only on a
+    first page. It counts, and moves the cursor on, only when a source answered and the queue did not reach `queued_total`; a query
+    with no letter or digit moves the cursor on and counts for nothing. `since` gives each outstanding agent topic the time it last
+    became outstanding: a cursor that holds another starts again (a topic renewed after it finished, or added again). A source that
+    refuses (`srcopenalex.SourceRefused`) is off for the rest of the day, or for the rest of this refill when the refusal says so
+    (`for_day` is False), and the others go on.
 
     `conn` is a `crawlqueue` connection; `plan` the dictionary of `PLAN`; `topics` what `crawltopics.read_topics` gives; `now` a UTC time
     (`2026-11-16T10:00:00Z`; its date is the day); `get(url, headers=None, timeout=None) -> (status, headers, body)` the shared web client.
@@ -280,6 +341,11 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         raise _refuse("the cache is a dictionary that can be written")
     if arxiv_pacer is not None and not callable(getattr(arxiv_pacer, "wait", None)):
         raise _refuse("the pacer of arXiv has a wait")
+    outstanding, since = _texts(outstanding, "outstanding"), _since(since)
+    if cursor is None:
+        cursor = topiccursor.Memory(queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
+    if not all(callable(getattr(cursor, m, None)) for m in ("get", "advance", "skip", "restart", "seek")):
+        raise _refuse("the cursor has a get, an advance, a skip, a restart and a seek")
     registry = {"openalex": srcopenalex, "arxiv": srcarxiv, "wikipedia": srcwikipedia,
                 "web_search": srclangsearch if plan["web_search_engine"] == "langsearch" else srcwebsearch}   # the engine that the plan chooses; either gives candidates of the source `web-search`
     if sources is not None:
@@ -294,15 +360,28 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         if log is not None:
             log(step, outcome, **fields)
 
-    result = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {}, "walked": 0}
+    result = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {}, "walked": 0,
+              "refills": [], "searches": 0}
     queued = crawlqueue.counts(conn)["queued"]
-    if queued >= plan["queue_low"] and not (plan["queue_low"] > 0 and stalled is not None and stalled()):   # (`_parts` below keeps the real count of queued rows: the room is under `queued_total`)
-        note("discover", "skipped", reason="the queue holds enough")
-        return result
-    topic_part, wander_part = _parts(plan, queued)
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pass_through = {"canon_address": canon_address, "site_of": site_of, "now": now}
     off = {name for name in SOURCES if _counter(conn, key_day, f"source_off:{name}")}
+    asking = [name for name in SOURCES if plan[name] and name in registry]
+    keys = [cursor_key(t[0]) for t in every]
+    agent_at = {t[0]: len(topics) + i for i, t in enumerate(agent_topics)}
+    out = [agent_at[t] for t in outstanding if t in agent_at]
+    side = [i for i in range(len(every)) if i not in set(out)]          # the seed topics, then the agent topics not outstanding
+    for i in out:                                                       # a topic outstanding again after it finished starts again
+        if cursor.get(keys[i])["since"] != since.get(every[i][0], 0):
+            cursor.restart(keys[i], since=since.get(every[i][0], 0))
+    can_ask = any(name not in off for name in asking)
+    kept = not getattr(cursor, "fallback", False)      # cursors that last this run only would make every run's topics look new
+    fresh = [i for i in out if cursor.get(keys[i])["searches"] == 0] if can_ask and kept else []
+    low = queued < plan["queue_low"]
+    stalled_now = not low and plan["queue_low"] > 0 and stalled is not None and bool(stalled())
+    if not (fresh or low or stalled_now):
+        note("discover", "skipped", reason="the queue holds enough")
+        return result
     for name in SOURCES:
         if plan[name] and name in off:
             note("discover", "skipped", source=name, reason="the source is off for the day")
@@ -368,7 +447,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             _bump(conn, key_day, f"source_off:{name}")
         note("discover", "refused", source=name, reason=error.reason)
 
-    def ask(name, query):
+    def ask(name, query, page=1):
+        more = {"page": page} if page > 1 else {}   # the first page is asked as before
         source = registry[name]
         if name == "web_search":
             if _counter(conn, key_day, "web_search_queries") >= plan["web_search_per_day"]:
@@ -380,37 +460,88 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             if name == "arxiv":
                 if state["pacer"] is None:
                     state["pacer"] = srcarxiv.Pacer(max(srcarxiv.MIN_GAP, plan["gap_arxiv_s"]), clock=clock, sleep=sleep)
-                found = source.search(query, get, PAGE, state["pacer"])
+                found = source.search(query, get, PAGE, state["pacer"], **more)
             else:
-                found = source.search(query, paced[name], PAGE)
+                found = source.search(query, paced[name], PAGE, **more)
         except srcopenalex.SourceRefused as error:
             refused(name, error)
             return None
         note("discover", "ok", source=name, n=len(found["candidates"]) + len(found["rejected"]))
         return found
 
-    asking = [name for name in SOURCES if plan[name] and name in registry]
-    if topic_part and every and asking:
-        queries, uses = {}, {}
-        for index in _picks(plan, topics, topic_part, day, agent_topics, quota_weights):
-            if result["capped"] or state["topic"] >= topic_part:
-                break
-            topic, weight, _ = every[index]
-            if index not in queries:
-                queries[index] = crawlqueries.make_queries(topic, plan["queries_per_topic"], chat, cache, crawlqueries.PROMPT_VERSION)
-            query = queries[index][uses.get(index, 0) % len(queries[index])]
-            uses[index] = uses.get(index, 0) + 1
-            if not _ASKABLE.search(query):   # every source refuses a query with no letter or digit, and that refusal would end the refill
-                note("discover", "skipped", reason="a query with no letter or digit")
+    state["searched"], state["seed"] = _counter(conn, key_day, TOPIC_SEARCHES), _counter(conn, key_day, SEED_SEARCHES)
+    queries = {}
+
+    def search(index, seed_side, stop):
+        """One search of a topic by its cursor, counted when a source answered and the queue did not become full."""
+        topic, weight, _ = every[index]
+        key = keys[index]
+        live = [name for name in asking if name not in off]
+        pages = plan["max_pages"] if any(name in PAGED for name in live) else 1
+        if index not in queries:
+            queries[index] = crawlqueries.make_queries(topic, plan["queries_per_topic"], chat, cache, crawlqueries.PROMPT_VERSION)
+        made = len(queries[index])          # a model may give fewer queries than the plan asks: the cursor goes round those made
+        place = cursor.get(key)
+        at, page = place["query"], (place["page"] if place["page"] <= pages else 1)
+        if at >= made:                      # a place past the queries made goes on from the next page, never the same one again
+            at, page = 0, (page + 1 if page < pages else 1)
+        if (at, page) != (place["query"], place["page"]):
+            cursor.seek(key, query=at, page=page)
+        query = queries[index][at]
+        if not _ASKABLE.search(query):   # every source refuses a query with no letter or digit, and that refusal would end the refill
+            note("discover", "skipped", reason="a query with no letter or digit")
+            cursor.skip(key, pages=pages, queries=made)
+            return
+        before, answered = state["topic"], False
+        for name in live:
+            if name in off or (page > 1 and name not in PAGED):
                 continue
-            for name in asking:
-                if name in off:
-                    continue
-                if result["capped"] or state["topic"] >= topic_part:
+            if result["capped"] or stop():
+                break
+            found = ask(name, query, page)
+            if found is not None:
+                answered = True
+                store(found, topic, weight, stop=stop)
+        if not answered or result["capped"]:
+            return
+        cursor.advance(key, new_rows=state["topic"] > before, pages=pages, queries=made)
+        _bump(conn, key_day, TOPIC_SEARCHES)
+        state["searched"] += 1
+        if seed_side:
+            _bump(conn, key_day, SEED_SEARCHES)
+            state["seed"] += 1
+        result["searches"] += 1
+
+    def searches_of(i):
+        return cursor.get(keys[i])["searches"]
+
+    def weight_of(i):
+        return quota_weights[i] if quota_weights is not None else every[i][1]
+
+    if fresh:
+        result["refills"].append("new topics")
+        for index in fresh:
+            if result["capped"] or not any(name not in off for name in asking):
+                break
+            search(index, False, lambda: False)
+
+    wander_part = 0
+    if (low or stalled_now) and not result["capped"]:
+        rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"], stalled_now)
+        if rows:
+            result["refills"].append("stalled" if stalled_now else "low")
+            slots = _slots(rows)
+            wander_part = int(rows * plan["wander_share"] * _seed_owed(plan, state["searched"], state["seed"], slots, out) / slots)
+            topic_rows, start = rows - wander_part, state["topic"]
+            stop = lambda: state["topic"] - start >= topic_rows   # noqa: E731
+            for _ in range(slots):
+                if not every or result["capped"] or stop() or not any(name not in off for name in asking):
                     break
-                found = ask(name, query)
-                if found is not None:
-                    store(found, topic, weight, stop=lambda: state["topic"] >= topic_part)
+                seed_side = (_seed_turn(plan, state["searched"], state["seed"], out) and bool(side)) or not out
+                if seed_side:
+                    search(_next(side, searches_of, weight_of), True, stop)
+                else:
+                    search(_next(out, searches_of), False, stop)
 
     if wander_part and plan["openalex"] and "openalex" not in off and not result["capped"]:
         kept = crawlqueue.kept_sources(conn, "openalex", plan["wander_depth"])
@@ -459,41 +590,74 @@ def _model_state(load_config):
     return {"configured": True, "would_call": True, "calls": 0, "why": "tasks.crawl-query names a chat entry"}
 
 
+def _check_order(plan, topics, agent_topics, outstanding):
+    """The searches of a run from an empty queue, every cursor fresh and the day's counters at nothing, as `fill` would order them if
+    every search counted: `[(index, query index, page), ...]`, the indexes into the seed topics followed by the agent topics."""
+    every = list(topics) + list(agent_topics)
+    cursor = topiccursor.Memory(queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
+    keys = [cursor_key(t[0]) for t in every]
+    agent_at = {t[0]: len(topics) + i for i, t in enumerate(agent_topics)}
+    out = [agent_at[t] for t in dict.fromkeys(outstanding) if t in agent_at]
+    side = [i for i in range(len(every)) if i not in set(out)]
+    pages = plan["max_pages"] if any(plan[name] for name in PAGED) else 1
+    order, counts = [], {"searched": 0, "seed": 0}
+
+    def take(index, seed_side):
+        place = cursor.get(keys[index])
+        order.append((index, place["query"], place["page"]))
+        cursor.advance(keys[index], new_rows=True, pages=pages)
+        counts["searched"] += 1
+        counts["seed"] += 1 if seed_side else 0
+
+    for index in out:                                       # every outstanding topic is new to a fresh cursor
+        take(index, False)
+    rows = _rows_wanted(plan, 0, False)
+    if every and rows:
+        for _ in range(_slots(rows)):
+            seed_side = (_seed_turn(plan, counts["searched"], counts["seed"], out) and bool(side)) or not out
+            take(_next(side, lambda i: cursor.get(keys[i])["searches"], lambda i: every[i][1]) if seed_side
+                 else _next(out, lambda i: cursor.get(keys[i])["searches"]), seed_side)
+    return order, rows, counts
+
+
 def check(plan_path, topics_path, *, now=None, load_config=config.load, agent=None):
-    """What a refill would send, from a plan file and a topics file, and nothing sent and nothing written: no request is made, no model is
-    called, the queue is not opened (so how many rows are queued, and which kept works there are to walk, are not known) and no cache is
-    kept. The queries are shown when no model would make them."""
+    """What a run would send from an empty queue, from a plan file and a topics file, and nothing sent and nothing written: no request
+    is made, no model is called, the queue and the cursor file are not opened (so how many rows are queued, where each topic's cursor
+    stands, the day's searches so far, and which kept works there are to walk, are not known: every cursor is taken as fresh, so each
+    outstanding agent topic is shown as new) and no cache is kept. The queries are shown when no model would make them."""
     plan = normalize_plan(read_plan(plan_path))
     topics = crawltopics.read_topics(topics_path)
     moment = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     day = date_of(moment)
-    topic_part, wander_part = _parts(plan)
-    agent = agent or {"topics": [], "dropped": [], "unusable": None}
+    agent = agent or {"topics": [], "outstanding": [], "dropped": [], "unusable": None}
     agent_topics = list(agent["topics"])
     every = list(topics) + agent_topics
-    order = _picks(plan, topics, topic_part, day, agent_topics)
+    order, rows, counts = _check_order(plan, topics, agent_topics, agent.get("outstanding", []))
     model = _model_state(load_config)
     if model["would_call"]:
-        model["calls"] = len({i for i in order})
+        model["calls"] = len({i for i, _, _ in order})
         queries = None
     else:
-        made, uses, queries = {}, {}, []
-        for index in order:
+        made, queries = {}, []
+        for index, query, _page in order:
             if index not in made:
                 made[index] = crawlqueries.make_queries(every[index][0], plan["queries_per_topic"], None, {}, crawlqueries.PROMPT_VERSION)
-            queries.append(made[index][uses.get(index, 0) % len(made[index])])
-            uses[index] = uses.get(index, 0) + 1
+            queries.append(made[index][query % len(made[index])])
     shown = {}
     for name in SOURCES:
-        asked = len(order) if plan[name] else 0
+        asked = [n for n, (_, _, page) in enumerate(order) if plan[name] and (page == 1 or name in PAGED)]
         if name == "web_search":
-            asked = min(asked, plan["web_search_per_day"])  # a day's queries to a search engine are at most the plan's number
-        shown[name] = {"on": plan[name], "requests": asked, "gap_s": plan[f"gap_{name}_s"],
-                       "queries": queries[:asked] if queries is not None and asked else ([] if queries is not None else None)}
+            asked = asked[:plan["web_search_per_day"]]  # a day's queries to a search engine are at most the plan's number
+        shown[name] = {"on": plan[name], "requests": len(asked), "gap_s": plan[f"gap_{name}_s"],
+                       "queries": [queries[n] for n in asked] if queries is not None else None}
+    out = len([t for t in dict.fromkeys(agent.get("outstanding", [])) if t in {a[0] for a in agent_topics}])
+    slots = len(order) - out
+    wander_part = int(rows * plan["wander_share"] * _seed_owed(plan, out, 0, slots, out) / slots) if slots else 0
     works = max(1, wander_part // plan["wander_per_work"]) if wander_part and plan["openalex"] else 0
-    shown_agents = {"used": [t[0] for t in agent_topics], "dropped": len(agent["dropped"]), "unusable": agent["unusable"],
-                    "share": plan["agent_topics_share"], "picks": sum(1 for i in order if i >= len(topics))}
-    return {"check": True, "day": day.isoformat(), "plan": plan, "topics": len(topics), "agent_topics": shown_agents, "picks": len(order), "model": model, "sources": shown,
+    shown_agents = {"used": [t[0] for t in agent_topics], "outstanding": out, "dropped": len(agent["dropped"]), "unusable": agent["unusable"],
+                    "seed_share": plan["seed_share"], "picks": sum(1 for i, _, _ in order if i >= len(topics)), "seed_picks": counts["seed"]}
+    return {"check": True, "day": day.isoformat(), "plan": plan, "topics": len(topics), "agent_topics": shown_agents, "picks": len(order), "model": model,
+            "sources": shown, "rows": rows,
             "wander": {"on": bool(works), "rows": wander_part, "kept_works_at_most": works, "requests_per_kept_work": 3,
                        "per_work": plan["wander_per_work"], "depth": plan["wander_depth"],
                        "note": "the queue is not read here, so the kept works to walk from are not known"},

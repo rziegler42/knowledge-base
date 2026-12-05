@@ -331,6 +331,19 @@ def _state(events, finishes, t):
     return "outstanding", last
 
 
+def _since(events, finishes, t):
+    """When a topic last became outstanding, from its own events and finishes: its last add, or a later renewal that came after a finish
+    of the same life. A renewal of an outstanding topic only moves its expiry, so it leaves this time, and the topic's tries in the
+    cursor of the refill, as they were (plan of 2026-12-05, increment C)."""
+    since = None
+    for _id, _tid, kind, at in sorted((e for e in events if e[3] <= t), key=lambda e: (e[3], e[0])):
+        if kind == "add":
+            since = at
+        elif since is not None and any(since <= f[3] <= at for f in finishes):
+            since = at
+    return since
+
+
 def _outstanding(rows, events, finishes, t):
     """The command's view of the topics outstanding at `t`: live by the stored expiry and removal, and not finished. `(id, project
     key)` each."""
@@ -569,8 +582,9 @@ def report(index_root, *, now, bound=None):
 
 def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):
     """The agent topics a refill at `now` uses, read strictly: `{"topics": [(text, weight, "agent"), ...], "outstanding": [text, ...],
-    "finished": [text, ...], "states": {text: {"state", "at", "project"}}, "questions": {text: [question, ...]}, "dropped": [{"id",
-    "reason"}, ...], "unusable": None or a reason}`.
+    "finished": [text, ...], "states": {text: {"state", "at", "project"}}, "since": {text: seconds}, "questions": {text: [question,
+    ...]}, "dropped": [{"id", "reason"}, ...], "unusable": None or a reason}`. `since` gives each outstanding topic kept the time it
+    last became outstanding (`_since`), which the refill's cursor compares to clear the tries of a topic renewed after it finished.
 
     A topic counts from the first refill after its add, and a removal or an expiry from the first refill after it. Lives are worked
     out again from the events and the plan's `bound`, not from the stored expiry, and an event or a finish after `now` is not counted. A
@@ -588,7 +602,7 @@ def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):
         raise KbError("the weight of the agent topics is a whole number from 1")
     t = _seconds(now)
     seed_keys = {key_of(s) for s in seed}
-    out = {"topics": [], "outstanding": [], "finished": [], "states": {}, "questions": {}, "dropped": [], "unusable": None}
+    out = {"topics": [], "outstanding": [], "finished": [], "states": {}, "since": {}, "questions": {}, "dropped": [], "unusable": None}
     try:
         conn, shape = _open_read(index_root, upgrade)
     except KbError as e:
@@ -615,7 +629,7 @@ def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):
     try:
         _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
     except (OverflowError, OSError, ValueError, TypeError):     # a time that is not a time: the seed refills all the same
-        return dict(out, topics=[], outstanding=[], finished=[], states={}, questions={}, dropped=[],
+        return dict(out, topics=[], outstanding=[], finished=[], states={}, since={}, questions={}, dropped=[],
                     unusable="the store of agent topics holds a time that is not a time")
     return out
 
@@ -657,7 +671,8 @@ def _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
         if expires is None or expires <= t:
             continue
         state, state_at = _state(mine, fin.get(topic_id, []), t)
-        live.append({"id": topic_id, "text": text, "project": project, "pkey": key_of(project), "added": added_at, "state": state, "at": state_at})
+        live.append({"id": topic_id, "text": text, "project": project, "pkey": key_of(project), "added": added_at, "state": state, "at": state_at,
+                     "since": _since(mine, [f for f in fin.get(topic_id, []) if f[3] <= t], t)})
 
     kept, per = [], {}
     for c in sorted((c for c in live if c["state"] == "outstanding"), key=lambda c: (c["added"], c["id"])):
@@ -689,6 +704,7 @@ def _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
     out["finished"] = [c["text"] for c in done]
     out["states"] = {c["text"]: {"state": c["state"], "at": _stamp(c["at"]), "project": c["project"]} for c in kept + done}
     out["questions"] = {c["text"]: asked[c["id"]] for c in kept + done if c["id"] in asked}
+    out["since"] = {c["text"]: c["since"] for c in kept}
 
 
 def command(index_root, cfg, action, *, topic=None, reason=None, project=None, now, kb_root=None):

@@ -9,6 +9,7 @@ import contextlib
 import datetime
 import json
 import os
+import sqlite3
 import stat
 import tempfile
 import types
@@ -48,7 +49,7 @@ class Case(unittest.TestCase):
         self.black = self.put("black.txt", "evil.example\n")
         self.allow = self.put("allow.txt", "")
         self.plan = crawlplan.defaults()
-        self.plan.update(topics=self.topics, blacklist=self.black, allow=self.allow, queue_low=5, discover_target=20, queued_total=1000, queued_per_domain=50, min_gap_s=0, jitter=0,
+        self.plan.update(topics=self.topics, blacklist=self.black, allow=self.allow, queue_low=5, queue_high=20, queued_total=1000, queued_per_domain=50, min_gap_s=0, jitter=0,
                          gap_openalex_s=0, gap_arxiv_s=0, gap_wikipedia_s=0, gap_web_search_s=0, arxiv=False, wikipedia=False, wander_share=0.0)
         self.conn = crawlqueue.connect(self.index)
         self.addCleanup(self.conn.close)
@@ -146,7 +147,7 @@ class Filling(Case):
     def test_a_queue_below_the_mark_is_filled_with_rows_from_the_topics_within_the_target(self):
         self.step()
         rows = self.rows()
-        self.assertTrue(0 < len(rows) <= self.plan["discover_target"])
+        self.assertTrue(0 < len(rows) <= self.plan["queue_high"])
         self.assertEqual({r[1] for r in rows}, {"queued"})
         self.assertEqual({r[3] for r in rows}, {"openalex"})
         self.assertTrue({r[2] for r in rows} <= {"verification", "formal methods", "quantum error correction"})
@@ -159,11 +160,11 @@ class Filling(Case):
             self.assertIn(key, ctx.refill_report)
 
     def test_the_target_and_the_total_cap_and_the_domain_cap_bound_the_rows(self):
-        self.plan.update(discover_target=3)
+        self.plan.update(queue_high=3)
         self.step()
         self.assertEqual(len(self.rows()), 3)
         self.conn.execute("DELETE FROM candidates")
-        self.plan.update(discover_target=20, queued_total=4)
+        self.plan.update(queue_high=20, queued_total=4)
         self.sources["openalex"].rows = lambda q: [candidate(f"https://t{i}.example{i}.org/{q.replace(' ', '')}") for i in range(10)]
         self.step()
         self.assertEqual(len(self.rows()), 4)
@@ -174,7 +175,7 @@ class Filling(Case):
         self.assertEqual(len([r for r in self.rows() if r[4] == "same.example"]), 2)
 
     def test_a_flood_of_links_over_thousands_of_subdomains_stays_within_the_caps_and_does_not_flood_the_log(self):
-        self.plan.update(queued_per_domain=5, discover_target=30, queued_total=40)
+        self.plan.update(queued_per_domain=5, queue_high=30, queued_total=40)
         self.sources["openalex"].rows = lambda q: [candidate(f"https://sub{n}.flood.example/{q.replace(' ', '')}/{n}") for n in range(100)]
         self.step()
         flood = [r for r in self.rows() if r[4] == "flood.example"]
@@ -424,6 +425,7 @@ class Model(Case):
         path = os.path.join(self.index, "crawl", crawlrefill.CACHE_FILE)
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
         self.conn.execute("DELETE FROM candidates")
+        os.remove(os.path.join(self.index, "crawl", "topic-cursor.sqlite"))   # the same topics again, as the first run asked them
         self.step()
         self.assertEqual(len(self.chat_calls), first)
 
@@ -436,6 +438,7 @@ class Model(Case):
         self.assertTrue(data)
         os.remove(path)
         self.conn.execute("DELETE FROM candidates")
+        os.remove(os.path.join(self.index, "crawl", "topic-cursor.sqlite"))   # the next run asks the same topics
         self.chat_calls.clear()
         return path, data
 
@@ -581,7 +584,7 @@ class Logging(Case):
         self.assertNotIn("abcdefgh12345", json.dumps(self.lines()))
 
     def test_lines_of_each_kind_are_capped_and_the_rest_counted(self):
-        self.plan.update(queued_per_domain=1, discover_target=2000, queued_total=10000)
+        self.plan.update(queued_per_domain=1, queue_high=2000, queued_total=10000)
         self.sources["openalex"].rows = lambda q: [candidate(f"https://x{n}.same.example/{n}") for n in range(10)]
         self.step()
         skipped = [l for l in self.lines() if l["outcome"] == "skipped" and l["step"] == "enqueue"]
@@ -604,7 +607,7 @@ class Notes(Case):
 
     def test_blocked_lines_are_capped_like_the_others_and_the_rest_counted_in_the_last_line(self):
         self.sources["openalex"].rows = lambda q: [candidate(f"https://b{n}.evil.example/{n}") for n in range(80)]
-        self.plan.update(discover_target=200)
+        self.plan.update(queue_high=200)
         ctx = self.step()
         blocked = [l for l in self.lines() if l["step"] == "block" and l["outcome"] == "blocked"]
         self.assertEqual(len(blocked), crawlrefill.MAX_LINES_PER_KIND)
@@ -1214,7 +1217,7 @@ class AgentTopics(Case):
 
     def test_a_live_agent_topic_is_asked_and_its_rows_carry_it(self):
         self.add_agent("Opponent modelling")
-        self.plan.update(agent_topics_share=0.5, agent_topics_weight=7, discover_target=200)
+        self.plan.update(agent_topics_share=0.5, agent_topics_weight=7, queue_high=200)
         self.step()
         asked = [q for q, _ in self.sources["openalex"].searches]
         self.assertTrue(any("opponent modelling" in q.lower() for q in asked))
@@ -1224,7 +1227,7 @@ class AgentTopics(Case):
 
     def test_a_topic_added_just_now_is_asked_at_the_next_refill(self):
         self.add_agent("Opponent modelling", days_ago=0)
-        self.plan.update(agent_topics_share=0.5, discover_target=200)
+        self.plan.update(agent_topics_share=0.5, queue_high=200)
         self.step()
         self.assertTrue(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
 
@@ -1273,7 +1276,7 @@ class AgentTopics(Case):
 
     def test_the_refill_uses_the_plans_bound(self):
         self.add_agent("Opponent modelling", days_ago=3)
-        self.plan.update(agent_topics_share=0.5, discover_target=200, agent_topics_expiry_days=2)
+        self.plan.update(agent_topics_share=0.5, queue_high=200, agent_topics_expiry_days=2)
         self.step()
         self.assertFalse(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
 
@@ -1284,6 +1287,68 @@ class AgentTopics(Case):
         self.fill_queue(5)
         self.step()
         self.assertFalse([l for l in self.lines() if "agent topic" in (l.get("reason") or "")])
+
+
+class CursorFile(Case):
+    """The refill keeps every topic's cursor in its own file and serves a new request at once (plan
+    `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment C)."""
+
+    def cursor_path(self):
+        from kb import topiccursor
+        return topiccursor.path_of(self.index)
+
+    def drain(self):
+        self.conn.execute("UPDATE candidates SET status = 'failed' WHERE status = 'queued'")
+        self.conn.commit()
+
+    def test_the_cursor_file_is_made_private_and_a_later_refill_asks_the_next_query(self):
+        self.step()
+        self.assertEqual(os.stat(self.cursor_path()).st_mode & 0o777, 0o600)
+        first = [q for q, _ in self.sources["openalex"].searches]
+        self.drain()
+        self.step()
+        later = [q for q, _ in self.sources["openalex"].searches][len(first):]
+        self.assertTrue(first and later)
+        self.assertNotEqual(first[0], later[0])
+        with sqlite3.connect(self.cursor_path()) as conn:
+            keys = {k for (k,) in conn.execute("SELECT key FROM cursors")}
+        self.assertTrue(keys)
+        self.assertFalse(any(" " in k for k in keys))           # keys, never a topic's text
+
+    def test_a_new_agent_topic_is_searched_whatever_the_queue_holds(self):
+        from kb import agenttopics
+        self.fill_queue(100)
+        agenttopics.add(self.index, topic="Opponent modelling", reason="a gap", project="cribbage", seed=[], bound=dict(agenttopics.DEFAULT_BOUND),
+                        now=self.now - datetime.timedelta(minutes=5))
+        self.step()
+        self.assertEqual([q for q, _ in self.sources["openalex"].searches], ["Opponent modelling"])
+        self.step()
+        self.assertEqual(len(self.sources["openalex"].searches), 1)    # searched once: the queue holds enough for the rest
+
+    def test_a_cursor_file_that_cannot_be_read_is_put_aside_noted_and_the_refill_goes_on(self):
+        with open(self.cursor_path(), "wb") as f:
+            f.write(b"not a database" * 100)
+        os.chmod(self.cursor_path(), 0o600)
+        ctx = self.step()
+        self.assertGreater(ctx.refill_report["added"], 0)
+        self.assertTrue([n for n in os.listdir(os.path.join(self.index, "crawl")) if n.startswith("topic-cursor.sqlite.aside-")])
+        self.assertTrue([l for l in self.lines() if "topic cursors was put aside" in (l.get("reason") or "")])
+
+
+class Stalled(Case):
+    """The refill of a queue held at capped sites, through the step's own stalled check (increment C)."""
+
+    def test_a_queue_held_at_a_capped_site_is_refilled_once_a_crawl_day_and_by_at_most_queue_high(self):
+        self.plan.update(per_domain_per_day=1)          # one fetch a day at the site: one row of forty can be taken
+        for i in range(40):
+            self.conn.execute("INSERT INTO candidates(identity_key, address, source, domain, status, added, updated) VALUES (?,?,?,?,?,?,?)",
+                              (f"k{i}", f"https://one.example/{i}", "openalex", "one.example", "queued", "2026-11-16T10:00:00Z", "2026-11-16T10:00:00Z"))
+        ctx = self.step()
+        self.assertGreater(ctx.refill_report["added"], 0)
+        self.assertLessEqual(ctx.refill_report["added"], self.plan["queue_high"])
+        asked = len(self.sources["openalex"].searches)
+        ctx = self.step()
+        self.assertEqual((ctx.refill_report["added"], len(self.sources["openalex"].searches)), (0, asked))   # once a crawl day
 
 
 class Decay(Case):

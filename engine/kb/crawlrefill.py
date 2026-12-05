@@ -1,7 +1,7 @@
 """The `refill` point of a crawl run (`docs/specs/population.md`, "Discovery" and "Bounds against flooding"; the plan `2026-11-16-run-the-steps-of-the-unattended-crawl`, Increment E).
 
 `make_step(fetch=None, sources=None, call=None)` gives the function that a run attaches at its `refill` point (`step` is the one with the shared web client, the real sources and the engine's model call). It asks
-**discovery** (`discover.fill`) to refill the candidate queue, which does nothing unless fewer than the plan's `queue_low` rows are queued (or, once a crawl day, fewer than that many can be taken now: a queue of rows at stopped sites is not "enough"), and otherwise adds at most `discover_target` rows within `queued_total`
+**discovery** (`discover.fill`) to refill the candidate queue, which searches each new agent request once whatever the queue holds, and otherwise does nothing unless fewer than the plan's `queue_low` rows are queued (or, once a crawl day, fewer than that many can be taken now: a queue of rows at stopped sites is not "enough"), and then fills it up to `queue_high` rows within `queued_total`, each topic asked by its cursor (`topiccursor`)
 and `queued_per_domain`. What the runner gives `fill`:
 
 - `get`: the shared web client (`webclient.get`) under **one policy**: the honest generic user agent, no credential, redirects followed (each hop passes the hook), the types the sources answer in, the Public Suffix List
@@ -26,7 +26,8 @@ from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex, topicdecay, textutil, urlhaus, webaddr, webclient
+from . import (KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex,
+               topiccursor, topicdecay, textutil, urlhaus, webaddr, webclient)
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -394,11 +395,12 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
 
     cache = QueryCache(os.path.join(ctx.index_root, "crawl", CACHE_FILE))
     notes = _Notes(log, now, held)
+    cursors = topiccursor.open_cursors(ctx.index_root, queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     try:
         result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
                                pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
-                               agent_topics=agent["topics"], quota_weights=weights)
+                               agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors)
         if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
             if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                 log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)
@@ -416,10 +418,16 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         result = {"status": "failed", "added": 0}
         log.write("discover", "failed", reason="the refill of the queue failed", now=now)
     finally:
+        cursors.close()
         try:
             cache.save()
         except OSError:
             pass                                                 # the cache saves model calls and nothing else
+    seen = {}
+    for said in cursors.notes:                                   # fixed texts that hold no key: one line each, with how many
+        seen[said] = seen.get(said, 0) + 1
+    for said, n in seen.items():
+        log.write("discover", "skipped", reason=log.safe(said if n == 1 else f"{said} ({n} times)"), now=now)
     ctx.refill_report = result
     if result.get("status") not in ("failed", "stopped"):
         said = f"added {result['added']}, skipped {result['skipped']}, rejected {result['rejected']}, blocked {result['blocked']}"

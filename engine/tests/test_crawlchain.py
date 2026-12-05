@@ -1080,7 +1080,7 @@ class TheOtherMachinesReaders(Mixed):
         self.assertEqual(os.listdir(os.path.join(self.index, "crawl", "log")), ["crawl-2026-11-16.jsonl"])
         conn = self.conn()
         self.assertEqual(sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")), ["candidates", "counters"])
-        self.assertEqual(sorted(k for _day, k, _n in conn.execute("SELECT day, key, n FROM counters") if not k.startswith("fetch:")), ["card", "fetch"])
+        self.assertEqual(sorted(k for _day, k, _n in conn.execute("SELECT day, key, n FROM counters") if not k.startswith("fetch:")), ["card", "fetch", "seed_searches", "topic_searches"])   # the refill counts the day's topic searches (increment C)
         for book in self.books().values():
             found = self.events(book, "crawl_found")[0]
             self.assertEqual({k: found[k] for k in ("source", "found_from", "topic", "plan_digest")}, {"source": "openalex", "found_from": "openalex:W1", "topic": "verification", "plan_digest": self.digest})

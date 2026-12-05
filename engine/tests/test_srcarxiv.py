@@ -469,5 +469,24 @@ class PacerTest(unittest.TestCase):
         self.assertLess(time.monotonic() - before, 1.0)
 
 
+class PageTest(unittest.TestCase):
+    """A later page of a search (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment C): arXiv's `start`, the index
+    of the first result from 0 (its user manual, read on 2026-12-05), within this engine's bound of the first 30,000 results."""
+
+    def test_a_later_page_starts_after_the_pages_before_it(self):
+        fake = Fake(ok(fixture("arxiv_search.xml")))
+        srcarxiv.search("control theory", fake, 10, pacer()[0], page=3)
+        self.assertEqual(query(fake.urls[0])[1]["start"], "20")
+
+    def test_a_page_past_the_depth_or_not_a_whole_number_asks_nothing(self):
+        srcarxiv.search("control theory", Fake(ok(fixture("arxiv_search.xml"))), 10, pacer()[0], page=3000)   # exactly at the depth
+        for page, limit in ((0, 10), (3001, 10), (601, 50), ("2", 10)):
+            with self.subTest(page=page, limit=limit):
+                fake = Fake(ok(fixture("arxiv_search.xml")))
+                with self.assertRaises(KbError):
+                    srcarxiv.search("control theory", fake, limit, pacer()[0], page=page)
+                self.assertEqual(fake.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

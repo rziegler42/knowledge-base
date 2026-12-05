@@ -66,14 +66,21 @@ def _fetch(get, url):
         raise SourceRefused(refused.reason, refused.partial) from None
 
 
-def search(query, get, limit):
-    """Candidate articles for a search of the English Wikipedia, at most `limit` pages (1 to 50) in one request. Returns
+MAX_DEPTH = 10_000  # the results a search is asked to reach by its offset
+
+
+def search(query, get, limit, page=1):
+    """Candidate articles for a search of the English Wikipedia, at most `limit` pages (1 to 50) in one request, from page `page` of
+    the results (`sroffset`, 0 or more in MediaWiki's documentation read on 2026-12-05, is `(page - 1) * limit`; the first page asks as
+    before, with no offset). Returns
     `{"candidates": [...], "rejected": []}` (the second list is empty: a page is not rejected for its type here), each candidate a row for
     `crawlqueue.enqueue` with `source` `wikipedia` and the address of the page. A disambiguation page or a list is kept: judging it is the
     runner's. A refusal of the source is a `SourceRefused`; a wrong argument is a `KbError` and costs no request."""
     text = _text(query)
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise _refuse(f"limit must be a whole number from 1 to {MAX_LIMIT}")
+    if type(page) is not int or page < 1 or page * limit > MAX_DEPTH:
+        raise _refuse(f"page must be a whole number from 1 that reaches no further than result {MAX_DEPTH}")
     if not callable(get):
         raise _refuse("get is a function of the address")
     words = [w.lower() if w in _OPERATORS else w for w in _WORDS.findall(text)[:MAX_WORDS]]
@@ -81,7 +88,7 @@ def search(query, get, limit):
         raise _refuse("a query needs at least one letter or digit")
     url = API + "?" + "&".join(f"{key}={quote(value, safe='')}" for key, value in [
         ("action", "query"), ("list", "search"), ("srsearch", " ".join(words)), ("srnamespace", "0"), ("srlimit", str(limit)),
-        ("srprop", ""), ("srinfo", ""), ("format", "json"), ("formatversion", "2")])
+        ("srprop", ""), ("srinfo", ""), ("format", "json"), ("formatversion", "2")] + ([("sroffset", str((page - 1) * limit))] if page > 1 else []))
     data = _fetch(get, url)
     if "error" in data or "errors" in data:
         raise SourceRefused("the API reports an error")  # its own words are not repeated

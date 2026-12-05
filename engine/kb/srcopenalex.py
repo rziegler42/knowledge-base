@@ -287,15 +287,20 @@ def _keep(chosen, found, taken, found_from, depth):
         taken |= {fields["source_id"], _key(fields)}
 
 
-def search(query, get, limit):
-    """Candidates for a search of OpenAlex works, open access only, at most `limit` works (1 to 100) in one request. Returns
+MAX_DEPTH = 10_000  # the results basic paging reaches: page times per_page at most 10,000 (OpenAlex's documentation, read 2026-12-05)
+
+
+def search(query, get, limit, page=1):
+    """Candidates for a search of OpenAlex works, open access only, at most `limit` works (1 to 100) in one request, from page `page`
+    of the results (basic paging, `page` with `per_page`: the first page asks as before, with no `page`). Returns
     `{"candidates": [...], "rejected": [...]}`: the first are rows for `crawlqueue.enqueue`, the second for `insert_rejected` with the
     reason `type`. A refusal of the source is a `SourceRefused`."""
     text = _query(query)
     _int("limit", limit, 1, BATCH)
+    _int("page", page, 1, MAX_DEPTH // limit)
     get = _get(get)
     url = _url("/works", [("search", text, ""), ("filter", "open_access.is_oa:true", ":,|"), ("per_page", str(limit), ""),
-                          ("select", SELECT, ",")])
+                          ("select", SELECT, ",")] + ([("page", str(page), "")] if page > 1 else []))
     found = {"candidates": [], "rejected": []}
     _keep(_resolved(_results(_fetch(get, url), limit), set()), found, set(), text, 0)
     return found
