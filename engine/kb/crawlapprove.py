@@ -215,7 +215,7 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"Ceilings: fetches per day {plan['fetches_per_day']}; books filed in all {plan['filed_total']}; fetches per site per day {plan['per_domain_per_day']}; candidates per run {plan['batch']}; cards per day "
         f"{plan['cards_per_day']}; queued rows {plan['queued_total']} ({plan['queued_per_domain']} per site); tries {plan['retries']}; one fetch may take {plan['fetch_timeout_s']} seconds; the day is the day in {plan['timezone']}.",
         f"Refill: discovery asks the sources for new candidates when fewer than {plan['queue_low']} rows are queued, and once a day when fewer than {plan['queue_low']} rows can be taken now "
-        f"(a site stopped for the day does not count, and a site counts at most the rows it may still give today), up to {plan['discover_target']} rows each time.",
+        f"(a site stopped for the day does not count, and a site counts at most the rows it may still give today), until {plan['queue_high']} rows are queued each time.",
         f"Pacing: at least {plan['min_gap_s']} seconds between requests to one site and one address, and up to {plan['jitter']} more at random"
         + ("" if plan["min_gap_arxiv_s"] == plan["min_gap_s"] else f"; at least {plan['min_gap_arxiv_s']} seconds between requests to arXiv (arxiv.org and its API host)")
         + f"; the page user agent is {plan['user_agent']}.",
@@ -225,14 +225,14 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"Topics: {sum(count for _w, count in sections.values())} topics: " + ", ".join(f"{count} in {_clean(name, 40)} at weight {weight}" for name, (weight, count) in sections.items()) + ".",
         f"Sources: OpenAlex: {_switch(plan['openalex'])}{' (with your key)' if plan['openalex'] and plan['openalex_key'] else ''}; arXiv: {_switch(plan['arxiv'])}; Wikipedia: {_switch(plan['wikipedia'])}; web search: {_switch(plan['web_search'])}{' (LangSearch)' if plan['web_search'] and plan['web_search_engine'] == 'langsearch' else ''}; "
         f"{plan['wander_share']} of a batch from citation links, to depth {plan['wander_depth']}, {plan['wander_per_work']} per work.",
-        f"Agent topics: agents in your project sessions may add crawl topics without asking you, at most {plan['agent_topics_per_period']} adds and renewals "
-        f"together in any {plan['agent_topics_period_days']} days; each lasts {plan['agent_topics_expiry_days']} days from its add or its last renewal; "
-        f"together they get {plan['agent_topics_share']} of the topic queries of a day, each at weight {plan['agent_topics_weight']}, and the seed topics get the rest. "
+        f"Agent topics: agents in your project sessions may add and renew crawl topics without asking you, within the bound under Requests; "
+        f"each lasts {plan['agent_topics_expiry_days']} days from its add or its last renewal, and starts at weight {plan['agent_topics_weight']}. "
         "Their text goes out as search words to the sources above and to the query model. They are kept apart from what this approval covers, "
         "so adding one does not stop the crawl; the crawl checks them again, and you remove one with crawl-topic remove. "
-        "(The keys, in [agents]: agent_topics_per_period, agent_topics_period_days, agent_topics_expiry_days, agent_topics_share, agent_topics_weight.)",
-        f"Requests: a topic an agent adds is a request, and is searched first, at the next refill, and its rows fetched first; the seed topics keep at least "
-        f"{plan['seed_share']} of a day's topic searches and fetches. The queue is kept small: a refill runs when fewer than {plan['queue_low']} rows are queued "
+        "(The keys, in [agents]: agent_topics_expiry_days, agent_topics_weight.)",
+        f"Requests: a topic an agent adds is a request, and is searched first, at the next refill, and its rows fetched first, at most "
+        f"{plan['max_outstanding']} new-topic searches a day outside the refill. The seed side keeps at least {plan['seed_share']} of a day's topic "
+        f"searches and fetches; it holds the seed topics and the agent topics that have finished, and the seed topics have no floor of their own there. The queue is kept small: a refill runs when fewer than {plan['queue_low']} rows are queued "
         f"and stops at {plan['queue_high']} rows; a topic's search asks its next query or, after the last, its next page, up to {plan['max_pages']} pages. "
         f"An add is refused when the agents' outstanding topics would take more than {plan['backlog_days']} days to serve, at the rate topics were finished "
         f"over the last {plan['rate_window_days']} days ({plan['start_rate']} a day until there is one), and past {plan['max_outstanding']} outstanding in all "

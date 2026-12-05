@@ -1008,9 +1008,13 @@ def topics_report(index_root, plan, now):
     """Every crawl topic as one list (`docs/specs/crawl-topics.md`): the seed topics of the approved copy, then every agent topic ever added, each
     marked `seed` or `agent`, with its starting weight and its weight today, its novelty and books from the day's record of the decay, and, for an
     agent topic, its status, its state (outstanding, loaded or unserved), project, reason and dates and whether the next refill uses it (as the crawl
-    reads the store: `agenttopics.for_refill`, `in_crawl_today`); then the backlog of the agent topics against its bound. Every text is shown cleaned, as literal text. With no approved plan the agent
+    reads the store: `agenttopics.for_refill`, `in_crawl_today`), its place in the line of outstanding topics (the least searched first, ties to the
+    oldest added, as the refill serves them), its searches (from the cursor file, read only; None when the file cannot be used) and its test
+    questions with their best closeness so far; an unserved topic's weight is the floor, as the refill gives it; then the backlog of the agent
+    topics against its bound, with the outstanding topics of each project (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`,
+    increment F). Every text is shown cleaned, as literal text. With no approved plan the agent
     topics are listed and what the plan sets (the seed, the bound, the weights, the crawl's reading) is not known. Reads only."""
-    from . import agenttopics, crawlplan, crawltopics, topicdecay
+    from . import agenttopics, crawlplan, crawltopics, discover, topiccursor, topicdecay
     utc_day = now.astimezone(datetime.timezone.utc).date().isoformat()
     notes, full = [], plan.get("full") if plan.get("status") == "approved" else None
     seed, bound, settings, agent_weight, in_crawl, day = [], None, None, None, None, {"dropped": [], "unusable": None}
@@ -1039,19 +1043,46 @@ def topics_report(index_root, plan, now):
     if not decay["today"]:
         notes.append("the weights of today are set at the first refill of the day; until then each topic is shown at its starting weight")
 
-    def weights(text, start, used):
+    def weights(text, start, used, unserved=False):
         entry = measured.get(text) or {}
         now_weight = None
         if settings is not None and used:
-            now_weight = round(topicdecay.weight(start, measured.get(text), settings["floor"]) / topicdecay.SCALE, 2)
+            now_weight = round(topicdecay.weight(start, measured.get(text), settings["floor"], unserved=unserved) / topicdecay.SCALE, 2)
         return {"start_weight": start, "weight": now_weight, "novelty": entry.get("novelty"), "books": entry.get("books")}
+
+    try:
+        searched = topiccursor.read_searches(index_root)
+    except (OSError, KbError):
+        searched = None
+    if searched is None:
+        notes.append("the file of topic cursors cannot be used: the searches of each topic are not known")
+
+    def searches(text):
+        return None if searched is None else searched.get(discover.cursor_key(text), 0)
+
+    line = day["outstanding"] if full is not None else []
+    order = sorted(range(len(line)), key=lambda i: (searches(line[i]) or 0, i))
+    place = {line[i]: n + 1 for n, i in enumerate(order)}
 
     rows = [{"kind": "seed", "topic": clean(text, 300), "section": clean(section, 100), **weights(text, w, True)} for text, w, section in seed]
     for t in agents:
         used = None if in_crawl is None else t["topic"] in in_crawl
-        rows.append({"kind": "agent", "topic": clean(t["topic"], 300), "status": t["status"], "state": t["state"], "in_crawl_today": used,
+        rows.append({"kind": "agent", "topic": clean(t["topic"], 300), "status": t["status"], "state": t["state"], "state_at": t["state_at"],
+                     "in_crawl_today": used,
                      "project": clean(t["project"], 100), "reason": clean(t["reason"], 600), "added": t["added"], "expires": t["expires"],
-                     "removed": t["removed"], "renewals": t["renewals"], **weights(t["topic"], agent_weight, bool(used))})
+                     "removed": t["removed"], "renewals": t["renewals"], "place": place.get(t["topic"]) if t["state"] == "outstanding" else None,
+                     "searches": searches(t["topic"]),
+                     "questions": [{"question": clean(q, 300), "closeness": None if c is None else round(c, 2)}
+                                   for q, c in zip(t.get("questions", []), t.get("closeness", []))],
+                     **weights(t["topic"], agent_weight, bool(used), unserved=t["state"] == "unserved")})
+    if backlog is not None:
+        by_project, names = {}, {}          # grouped as the bound groups them (no case or spacing), under the name first added
+        for t in agents:
+            if t["status"] == "live" and t["state"] == "outstanding":
+                k = agenttopics.key_of(t["project"])
+                names.setdefault(k, clean(t["project"], 100))
+                by_project[k] = by_project.get(k, 0) + 1
+        backlog = dict(backlog, by_project=dict(sorted((names[k], n) for k, n in by_project.items())))
     return {"day": utc_day, "list": rows, "backlog": backlog, "decay": decay, "notes": notes,
             "left_out": [{"id": d["id"], "reason": clean(d["reason"], 200)} for d in day["dropped"]],
             "unusable": store_fault or (None if day["unusable"] is None else clean(day["unusable"], 300))}

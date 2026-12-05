@@ -26,6 +26,7 @@ caller gives the number made (`queries`), and the cursor goes round those and th
 import datetime
 import os
 import sqlite3
+import urllib.parse
 from contextlib import closing
 
 from . import KbError
@@ -175,15 +176,18 @@ class Store(Memory):
             self.conn.close()
 
 
-def _fault(path):
-    """Why the file cannot be used as it is, or None."""
+def _fault(path, *, read_only=False):
+    """Why the file cannot be used as it is, or None. `read_only` opens it so that nothing is written, not even a journal rolled
+    back, and waits less for a lock."""
     if os.path.islink(path) or not os.path.isfile(path):
         return "it is not a plain file"
     st = os.stat(path, follow_symlinks=False)
     if st.st_uid != os.getuid() or st.st_mode & 0o022:
         return "it belongs to someone else or others can write it"
     try:
-        with closing(sqlite3.connect(path, timeout=30)) as conn:
+        opened = (sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True, timeout=5) if read_only
+                  else sqlite3.connect(path, timeout=30))
+        with closing(opened) as conn:
             objects = conn.execute("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             info = conn.execute("PRAGMA table_info(cursors)").fetchall()
@@ -205,6 +209,23 @@ def _put_aside(path):
             os.rename(path, target)       # a link is renamed itself, never followed
             return
     raise OSError("no free name to put the file aside")
+
+
+def read_searches(index_root):
+    """Each topic's searches, by its key, read only for `crawl-status`: nothing is made, put aside or changed. No file is no search
+    yet (`{}`); a file the crawl would put aside, or one that cannot be read, gives None. A count out of range is left out, as the
+    crawl would start that cursor again."""
+    path = path_of(index_root)
+    if not os.path.lexists(path):
+        return {}
+    if _fault(path, read_only=True) is not None:
+        return None
+    try:
+        with closing(sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True, timeout=5)) as conn:
+            rows = conn.execute("SELECT key, searches FROM cursors").fetchall()
+    except sqlite3.Error:
+        return None
+    return {key: n for key, n in rows if isinstance(key, str) and _whole(n, 0, MAX_COUNT)}
 
 
 def open_cursors(index_root, *, queries_per_topic, max_pages):

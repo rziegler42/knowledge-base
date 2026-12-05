@@ -981,13 +981,13 @@ class Hardening(Case):
         self.assertIn("at least 90 seconds between requests to arXiv (arxiv.org and its API host)", line)
 
     def test_the_summary_says_when_discovery_refills_the_queue_including_the_refill_for_a_stalled_queue(self):
-        self.set_plan(PLAN_TEXT + "[limits]\nqueue_low = 80\nqueue_high = 120\ndiscover_target = 120\n")
+        self.set_plan(PLAN_TEXT + "[limits]\nqueue_low = 80\nqueue_high = 120\n")
         text, _ = self.approve()
         line = next(x for x in text.splitlines() if x.startswith("Refill:"))
         self.assertIn("fewer than 80 rows are queued", line)
         self.assertIn("once a day when fewer than 80 rows can be taken now", line)
         self.assertIn("a site stopped for the day does not count", line)
-        self.assertIn("up to 120 rows", line)
+        self.assertIn("until 120 rows are queued", line)
 
     def test_the_summary_says_that_no_pdf_is_taken_by_default_and_what_limits_apply_when_the_plan_sets_them(self):
         self.set_plan()
@@ -1126,13 +1126,18 @@ class AgentTopics(Case):
         return self.approve()[0]
 
     def test_the_summary_names_the_keys_in_plain_words(self):
-        self.set_plan(PLAN_TEXT + "[agents]\nagent_topics_per_period = 4\nagent_topics_period_days = 10\nagent_topics_share = 0.15\n"
-                      "agent_topics_expiry_days = 20\nagent_topics_weight = 3\n")
+        self.set_plan(PLAN_TEXT + "[agents]\nagent_topics_expiry_days = 20\nagent_topics_weight = 3\nmax_outstanding = 12\nmax_live = 40\n"
+                      "seed_share = 0.25\n")
         text = self.summary()
         line = [l for l in text.splitlines() if l.startswith("Agent topics:")][0]
-        for words in ("without asking you", "4 ", "10 days", "0.15", "20 days", "weight 3", "does not stop the crawl", "agent_topics_per_period",
-                      "agent_topics_period_days", "agent_topics_expiry_days", "agent_topics_share", "agent_topics_weight"):
+        for words in ("without asking you", "20 days", "weight 3", "does not stop the crawl", "agent_topics_expiry_days", "agent_topics_weight"):
             self.assertIn(words, line)
+        requests = [l for l in text.splitlines() if l.startswith("Requests:")][0]
+        # the security review after increment E: the daily cap, and the seed side as it is (no floor of the seed topics' own there)
+        for words in ("at most 12 new-topic searches a day", "seed side", "0.25", "no floor of their own"):
+            self.assertIn(words, requests)
+        for retired in ("agent_topics_per_period", "agent_topics_period_days", "agent_topics_share", "discover_target"):
+            self.assertNotIn(retired, text)
 
     def test_a_change_to_the_seed_changes_the_digest_and_one_to_the_store_does_not(self):
         from kb import agenttopics

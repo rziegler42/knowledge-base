@@ -71,9 +71,10 @@ the date the document gives, and nothing in the repository holds the data behind
     `--kind same-mechanism|same-problem|fit-together|alike`, to leads from other fields (or, with `alike`, from your own), read a lead's
     card first, and read them as leads and not findings;
   - `suggest-topics`: when a search found a gap, add a topic for your crawl with `wb run kb crawl-topic add`, in general words that
-    name no project, person or anything private, within the bound your crawl plan sets (5 adds and renewals in any 7 days by default,
-    each lasting 30 days), after listing the topics agents already added and renewing one rather than adding it again. Through the
-    helper, `crawl-topic list` shows a topic's text and dates and never its project or reason (and a removed topic with no text), and
+    name no project, person or anything private, within the bound your crawl plan sets (by default, outstanding topics that would take
+    at most 3 days to serve, at most 30 in all and 15 from one project, each lasting 30 days), after listing the topics agents already
+    added and renewing one rather than adding it again. Through the helper, `crawl-topic list` shows a topic's text, state (outstanding,
+    loaded or unserved) and dates and never its project or reason (and a removed topic with no text), and
     `remove` is refused: only you remove a topic, with `python3 -m kb crawl-topic remove`. `python3 -m kb crawl-status` shows every
     topic, yours and the agents', with its project, reason and weights (`docs/specs/crawl-topics.md`).
 
@@ -86,8 +87,8 @@ the date the document gives, and nothing in the repository holds the data behind
   check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
   make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
   anything out at once: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else.
-  `crawl-topic add` and `renew` are the two that write: they store a topic in the crawl's store of agent topics, and from the next day
-  (UTC) the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
+  `crawl-topic add` and `renew` are the two that write: they store a topic in the crawl's store of agent topics, and from its next run
+  the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
   has on. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
   (`docs/specs/theme-walk.md`, "Reported, not measured").
 
@@ -188,7 +189,7 @@ the books and their cards before the agent is left to run with it.
 - **A card step cut short by the time budget in every run** would give a book a card unit each run and no failed try; the daily card ceiling bounds it. It has not been seen.
 - **The start of a run asks the model entries that an earlier run found down**, one short call each, before the time budget begins; a model server that hangs can hold the run for the entry's timeout.
 - **Pages are converted without a memory limit** (up to the size limit of a capture); a hostile page can use a lot of memory for a while.
-- **The fetches go to the topics in turn, in proportion to their weights** (core 10, exploratory 5, low 1), the oldest candidate of a topic first; **candidates found by following citations are not given a share** of each batch yet and come after every topic's candidates.
+- **The fetches go first to the rows of the topics agents added and the crawl has not yet served**, within every ceiling, and your seed topics' side keeps `seed_share` of a day's fetches (0.2 by default); the rest go **to the topics in turn, in proportion to their weights** (core 10, exploratory 5, low 1), the oldest candidate of a topic first; **candidates found by following citations are not given a share** of each batch yet and come after every topic's candidates.
 - **A redirect to a site that refuses it counts as that site's refusal, and not the resolver's that led to it** (so publishers that refuse robots do not stop `doi.org`): a hostile page could point up to three redirects a day at a strict site and stop it for the day. It costs a site's availability only, and the attacker cannot force the refusal.
 - **A site can see up to twice its daily fetch limit in candidates**, because the candidates that reach it by a redirect are counted apart from its own candidates' fetches, with the same limit, and a candidate counts once however many requests it makes there (a DOI address that goes on inside a publisher is one paper); the pacing gap per site applies to every request.
 - **The index folder** is checked to be a real folder that is yours and that others cannot write, but not its parent folders, and not an access list that grants write to someone else.

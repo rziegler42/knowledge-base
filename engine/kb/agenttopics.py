@@ -27,6 +27,7 @@ command's and the crawl's, is one transaction (`BEGIN IMMEDIATE`) on a file that
 so two adds at once cannot both take the last place. A store of the 2026-12-04 shape is upgraded by the first write that opens it. Times
 are whole seconds since the epoch, in UTC."""
 
+import bisect
 import datetime
 import os
 import re
@@ -333,16 +334,33 @@ def _state(events, finishes, t):
     return "outstanding", last
 
 
+def _life_end(events, life, t):
+    """The end of a topic's life as the crawl works it out from these events up to `t` (`_choose`), or 0 with no add: an add starts a
+    life, and a renewal within it extends it to the renewal plus `life`. A renewal is moved only where this end, without it, lies
+    after the new time, so that the crawl's reading and the stored expiry agree (the review of increment F, round 2)."""
+    end = None
+    for _id, _tid, kind, at in sorted((e for e in events if e[3] <= t), key=lambda e: (e[3], e[0])):
+        if kind == "add":
+            end = at + life
+        elif end is not None and end > at:
+            end = at + life
+    return end or 0
+
+
 def _since(events, finishes, t):
     """When a topic last became outstanding, from its own events and finishes: its last add, or a later renewal that came after a finish
     of the same life. A renewal of an outstanding topic only moves its expiry, so it leaves this time, and the topic's tries in the
-    cursor of the refill, as they were (plan of 2026-12-05, increment C)."""
+    cursor of the refill, as they were (plan of 2026-12-05, increment C). The finishes are sorted once and looked up by bisection, so
+    that the work grows with the rows, not with the renewals times the finishes (the security review after increment E)."""
+    times = sorted(f[3] for f in finishes)
     since = None
     for _id, _tid, kind, at in sorted((e for e in events if e[3] <= t), key=lambda e: (e[3], e[0])):
         if kind == "add":
             since = at
-        elif since is not None and any(since <= f[3] <= at for f in finishes):
-            since = at
+        elif since is not None:
+            i = bisect.bisect_left(times, since)
+            if i < len(times) and times[i] <= at:
+                since = at
     return since
 
 
@@ -424,7 +442,11 @@ def add(index_root, *, topic, reason, project, seed, bound, now):
 
 def renew(index_root, *, topic, bound, now):
     """Renew a live topic, at any time: its expiry becomes now plus `expiry_days`. A loaded or unserved topic becomes outstanding again,
-    which is checked against the bound like an add; an outstanding one only moves its expiry."""
+    which is checked against the bound like an add; an outstanding one only moves its expiry. A renewal of an outstanding topic whose
+    last event is a renewal less than a day old moves that renewal to now instead of recording another, unless that renewal is the one
+    that made the topic outstanding again or the new time lies past the life the earlier events give (`_life_end`), so that renewals of an
+    outstanding topic add at most about one event a day (the security review after increment E), and the crawl, which works the expiry
+    out from the events, keeps the topic as long as the store does (the review of increment F)."""
     bound = _check_bound(bound)
     t = _seconds(now)
     key = key_of(topic) if isinstance(topic, str) else ""
@@ -442,11 +464,18 @@ def renew(index_root, *, topic, bound, now):
         finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes WHERE topic_id = ?", (topic_id,)).fetchall()
         if any(f[3] == t for f in finishes):
             raise KbError("the topic was finished this very second: renew it again in a moment")
-        if _state(events, finishes, t)[0] != "outstanding":
+        outstanding = _state(events, finishes, t)[0] == "outstanding"
+        if not outstanding:
             _check_room(conn, bound, t, project)
         new = t + bound["expiry_days"] * DAY
         conn.execute("UPDATE topics SET expires = ? WHERE id = ?", (new, topic_id))
-        conn.execute("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (?, 'renew', ?, ?, ?)", (topic_id, t, project, reason))
+        last = max((e for e in events if e[3] <= t), key=lambda e: (e[3], e[0]), default=None)
+        if (outstanding and last is not None and last[2] == "renew" and t - last[3] < DAY
+                and _since(events, finishes, t) != last[3]
+                and _life_end([e for e in events if e[0] != last[0]], bound["expiry_days"] * DAY, t) > t):
+            conn.execute("UPDATE events SET at = ? WHERE id = ?", (t, last[0]))
+        else:
+            conn.execute("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (?, 'renew', ?, ?, ?)", (topic_id, t, project, reason))
         return {"topic": text, "expires": _stamp(new), "state": "outstanding"}
 
     return _write(index_root, act)
@@ -603,7 +632,8 @@ def report(index_root, *, now, bound=None):
     n = len(_outstanding(topics, events, finishes, t))
     rate = _rate([f[3] for f in finishes], bound, t)
     return rows, {"outstanding": n, "rate": round(rate, 2), "days": round(n / rate, 1), "backlog_days": bound["backlog_days"],
-                  "max_outstanding": bound["max_outstanding"], "max_per_project": bound["max_per_project"]}
+                  "max_outstanding": bound["max_outstanding"], "max_per_project": bound["max_per_project"],
+                  "at_start_rate": rate <= bound["start_rate"]}
 
 
 def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):
@@ -751,5 +781,6 @@ def command(index_root, cfg, action, *, topic=None, reason=None, project=None, n
     if action == "remove":
         return remove(index_root, topic=topic, now=now)
     if action == "list":            # changes nothing, as the helper says: a store of the old shape is read as it is
-        return {"topics": listing(index_root, now=now, upgrade=False)}
+        # no closeness: the helper's reader refuses a number with a fraction, and the owner sees it in `crawl-status`
+        return {"topics": [{k: v for k, v in t.items() if k != "closeness"} for t in listing(index_root, now=now, upgrade=False)]}
     raise KbError("the action is add, renew, remove or list")

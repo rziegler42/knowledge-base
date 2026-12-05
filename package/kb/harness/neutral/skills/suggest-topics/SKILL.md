@@ -42,13 +42,17 @@ not sent out: they are kept in the owner's store of topics, and the owner reads 
 
     wb run kb crawl-topic list
 
-It shows each topic that agents added, from every project, with its text, status and dates (live, expired or removed; when it was added, when
-it expires, and its renewals), and no project and no reason. It changes nothing. If a live topic already covers the gap, renew it instead of
-adding another in other words, and only when it expires within the next weeks and the gap is still there:
+It shows each topic that agents added, from every project, with its text, status, state and dates (live, expired or removed; when it was
+added, when it expires, and its renewals), and no project and no reason. It changes nothing. A live topic's state says how the crawl served it:
+outstanding while the crawl is still looking for its books, loaded when the library now answers its test questions, and unserved when the crawl
+searched it again and again and found nothing new. A loaded topic needs nothing more: search the library again instead. If a live topic already
+covers the gap, renew it instead of adding another in other words, and only when the gap is still there: an outstanding one when it expires
+within the next weeks, an unserved one only when you have a reason to think the sources now hold more.
 
     wb run kb crawl-topic renew --topic '<the text of the topic, as the list shows it>'
 
-A renewal counts against the limit like an add, and a topic is renewed at most once a period. A removed topic shows no text, only its
+A renewal of an outstanding topic only moves its expiry. A renewal of a loaded or unserved topic makes it a request again and counts against
+the bound like an add. A removed topic shows no text, only its
 status and dates: the owner took it out, and the engine refuses it if it is added again. Never add a subject again in other words after the
 engine refuses it as a repeat. An expired topic may be added again when the gap is still there. The owner's own topics are not in this
 list; the engine refuses a topic that repeats one of them, so a refusal for a repeat means the crawl already has the subject.
@@ -57,8 +61,9 @@ list; the engine refuses a topic that repeats one of them, so a refusal for a re
 
     wb run kb crawl-topic add --topic '<topic>' --reason '<reason>' --project '<project>'
 
-Add one topic for each gap you found, and no more than the gaps need: the limit is one for the whole library, shared by every project of the
-owner, so an add you did not need takes the place of another project's. The topic is one line of at most 300 characters, in the words step 2
+Add one topic for each gap you found, and no more than the gaps need: the bound is one for the whole library, shared by every project of the
+owner, so an add you did not need takes the place of another project's. The bound is a backlog of a few days: an add may be refused with a
+wait, until the crawl has served some of the topics already waiting. The topic is one line of at most 300 characters, in the words step 2
 allows. The reason is one line of at most 500 characters, in your own words: what you searched for and what came back. The project is the name
 of the project you work in, at most 80 characters. Put each text in single quotes, never double quotes, and write it in plain characters:
 letters, digits, spaces, hyphens, commas and full stops, with no apostrophe, quotation mark or other character that a shell reads, and no
@@ -66,14 +71,16 @@ invisible or control character.
 
 If the engine refuses the add, read why and act on it:
 
-- over the limit: the refusal names the time when the next add is allowed: stop and tell the owner; do not try again, now or in other words;
+- over the bound: the refusal says how many days the topics already waiting would take, or how many are waiting: stop and tell the owner; do
+  not try again, now or in other words;
 - no approved crawl plan, or one the engine no longer matches: stop and tell the owner, who approves the crawl;
 - a text the checks refuse (an address, a path, a key, a line break, a repeat): never reword a topic to get past a check. Reword it only when
   the subject itself is a general one and your words were the fault, and say so to the owner.
 
 ## 5. Tell the owner
 
-Say which topic you added or renewed, with its reason, and that the crawl uses it from the next day (UTC), until it expires unless it is
-renewed, and that its text goes out as search words. Say that only the owner removes a topic, and that `crawl-status` shows every topic with
+Say which topic you added or renewed, with its reason, and that the crawl searches it at its next run (or, when the crawl has made its day's
+searches of new topics, when its queue runs low) and keeps serving it until it is loaded or
+unserved, or until it expires unless it is renewed, and that its text goes out as search words. Say that only the owner removes a topic, and that `crawl-status` shows every topic with
 its project, its reason and its weights. Say what you could not tell (for example how much of the library your searches covered), and do not
 stretch a thin gap into a topic to have something to add.

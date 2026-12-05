@@ -3460,8 +3460,64 @@ class TopicsTest(crawlapprove_tests.Case):
         part = self.topic_part()
         rate = float(self.bound["start_rate"])        # 1 finished over 2 days is under the floor
         self.assertEqual(part["backlog"], {"outstanding": 3, "rate": rate, "days": round(3 / rate, 1), "backlog_days": self.bound["backlog_days"],
-                                           "max_outstanding": self.bound["max_outstanding"], "max_per_project": self.bound["max_per_project"]})
+                                           "max_outstanding": self.bound["max_outstanding"], "max_per_project": self.bound["max_per_project"],
+                                           "at_start_rate": True, "by_project": {"cribbage": 3}})
         self.assertEqual(self.by_text(part)["Topic loaded since"]["state"], "loaded")
+
+    def test_the_backlog_counts_the_outstanding_topics_of_each_project(self):
+        # plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F
+        self.add("Topic one of cribbage", self.NOW - 3 * self.DAY)
+        self.add("Topic two of cribbage", self.NOW - 2 * self.DAY)
+        self.add("Topic of chess", self.NOW - 2 * self.DAY, project="chess")
+        self.add("Topic of chess loaded", self.NOW - 2 * self.DAY, project="chess")
+        agenttopics.finish(self.index, topic="Topic of chess loaded", state="loaded", now=self.NOW - self.DAY)
+        self.add("Topic of Chess in capitals", self.NOW - self.DAY, project="Chess")   # the bound counts it as the same project
+        self.assertEqual(self.topic_part()["backlog"]["by_project"], {"chess": 2, "cribbage": 2})
+
+    def test_each_agent_topic_shows_its_place_in_line_its_searches_and_its_test_questions(self):
+        from kb import discover, topiccursor
+        self.add("Topic searched once", self.NOW - 6 * self.DAY)
+        self.add("Topic with its questions", self.NOW - 5 * self.DAY)
+        self.add("Topic added last", self.NOW - 4 * self.DAY)
+        self.add("Topic loaded already", self.NOW - 4 * self.DAY)
+        agenttopics.finish(self.index, topic="Topic loaded already", state="loaded", now=self.NOW - self.DAY)
+        agenttopics.set_questions(self.index, topic="Topic with its questions", questions=["what is a belief state", "how are games solved"],
+                                  now=self.NOW - 2 * self.DAY)
+        agenttopics.set_closeness(self.index, topic="Topic with its questions", best={"what is a belief state": 0.812345}, now=self.NOW - self.DAY)
+        cursors = topiccursor.open_cursors(self.index, queries_per_topic=3, max_pages=5)
+        cursors.advance(discover.cursor_key("Topic searched once"), new_rows=True, pages=1)
+        cursors.close()
+        rows = self.by_text(self.topic_part())
+        # the order the refill serves them: the least searched first, ties to the oldest added
+        self.assertEqual([(rows[t]["place"], rows[t]["searches"]) for t in ("Topic with its questions", "Topic added last", "Topic searched once")],
+                         [(1, 0), (2, 0), (3, 1)])
+        self.assertIsNone(rows["Topic loaded already"]["place"])
+        self.assertEqual((rows["Topic loaded already"]["state"], rows["Topic loaded already"]["state_at"]),
+                         ("loaded", agenttopics._stamp(int((self.NOW - self.DAY).timestamp()))))
+        self.assertEqual(rows["Topic added last"]["state_at"], agenttopics._stamp(int((self.NOW - 4 * self.DAY).timestamp())))   # outstanding since its add
+        self.assertEqual(rows["Topic with its questions"]["questions"],
+                         [{"question": "what is a belief state", "closeness": 0.81}, {"question": "how are games solved", "closeness": None}])
+        self.assertEqual(rows["Topic added last"]["questions"], [])
+
+    def test_a_cursor_file_that_cannot_be_used_shows_no_searches_and_is_not_changed(self):
+        from kb import topiccursor
+        self.add("Topic of a damaged cursor file", self.NOW - 2 * self.DAY)
+        path = topiccursor.path_of(self.index)
+        with open(path, "wb") as f:
+            f.write(b"not a database" * 50)
+        os.chmod(path, 0o600)
+        before = open(path, "rb").read()
+        rows = self.by_text(self.topic_part())
+        self.assertEqual((rows["Topic of a damaged cursor file"]["searches"], rows["Topic of a damaged cursor file"]["place"]), (None, 1))
+        self.assertEqual(open(path, "rb").read(), before)
+        self.assertFalse([n for n in os.listdir(os.path.dirname(path)) if ".aside-" in n])
+
+    def test_an_unserved_topic_is_shown_at_the_floor_as_the_refill_weighs_it(self):
+        self.add("Topic the crawl could not serve", self.NOW - 3 * self.DAY)
+        agenttopics.finish(self.index, topic="Topic the crawl could not serve", state="unserved", now=self.NOW - self.DAY)
+        row = self.by_text(self.topic_part())["Topic the crawl could not serve"]
+        self.assertEqual((row["state"], row["in_crawl_today"]), ("unserved", True))
+        self.assertEqual(row["weight"], round(self.values["agent_topics_weight"] * self.values["decay_floor"], 2))
 
     def test_a_reason_or_a_project_with_control_characters_written_by_other_means_is_shown_as_literal_text(self):
         self.add("Topic whose record was changed", self.NOW - 2 * self.DAY)

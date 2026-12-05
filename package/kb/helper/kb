@@ -17,10 +17,10 @@ private copy of it through the kit runner with nothing beside it.
 
 ``crawl-topic add`` and ``crawl-topic renew`` **write**: they add a topic to, or renew one in, the owner's store of agent topics
 (``crawl/agent-topics.sqlite`` in the index root), within the bound of the owner's approved crawl plan, which the engine enforces. **The
-topic's text is sent out**: from the next day (UTC) the crawl gives it to the model on the owner's server ``ned`` that writes search queries,
+topic's text is sent out**: from the crawl's next run, the crawl gives it to the model on the owner's server ``ned`` that writes search queries,
 and sends those queries to outside search services (OpenAlex, arXiv, Wikipedia and a web search, as the owner's plan has them on). The reason
 and the project are kept in the store and shown to the owner, and sent nowhere. ``crawl-topic list`` changes nothing and sends nothing out;
-of each topic it shows only the text, the status and the dates, never the project or the reason, so that one project does not read
+of each topic it shows only the text, the status, the state and the dates, never the project or the reason, so that one project does not read
 another's, and of a removed topic not even its text. ``crawl-topic remove`` is refused: only the owner removes a topic, by running the engine.
 
 ``search``, ``read`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
@@ -66,7 +66,7 @@ MAX_TEXT = 65536
 MAX_STDERR = 2000
 MAX_QUERY = 1000
 TOPIC_TEXTS = (("--topic", 300), ("--reason", 500), ("--project", 80))   # the engine's limits (`agenttopics.MAX_TOPIC`, `MAX_REASON`, `MAX_PROJECT`)
-LISTED_FIELDS = ("topic", "status", "added", "expires", "removed", "renewals")   # what `crawl-topic list` shows of a topic: its text and dates
+LISTED_FIELDS = ("topic", "status", "state", "added", "expires", "removed", "renewals")   # what `crawl-topic list` shows of a topic: its text, state and dates
 MAX_SETTINGS = 4096
 MAX_LOCATOR = 2000
 MAX_DEPTH = 6
@@ -596,7 +596,7 @@ def topic_text(value, name, limit):
 
 
 def listed(data):
-    """Of the engine's ``crawl-topic list``, each topic's text, status and dates only, as JSON; ``Failed`` when it is not the list the
+    """Of the engine's ``crawl-topic list``, each topic's text, status, state and dates only, as JSON; ``Failed`` when it is not the list the
     engine prints. The project and the reason of a topic are never shown, nor anything else of what the engine printed, and a removed
     topic is shown with no text (the owner's choice: a topic removed because its text leaked something stays unread by other projects;
     the engine refuses it if it is added again in any spelling)."""
@@ -618,7 +618,7 @@ def listed(data):
 
 def crawl_topic(args, cwd):
     """``add`` and ``renew`` write to the owner's store of agent topics, and the topic's text is later sent out by the crawl (see the
-    module's text); ``list`` reads and shows text and dates only; ``remove`` is the owner's and is refused. Nothing here reaches a model."""
+    module's text); ``list`` reads and shows text, status, state and dates only; ``remove`` is the owner's and is refused. Nothing here reaches a model."""
     if not args:
         raise Refused(USAGE)
     action, rest = args[0], args[1:]

@@ -133,11 +133,11 @@ class Case(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def test_every_key_has_the_default_the_spec_gives(self):
         self.assertEqual(discover.normalize_plan({}), {
-            "queued_total": 20000, "queued_per_domain": 50, "queue_low": 10, "discover_target": 200, "queries_per_topic": 3,
+            "queued_total": 20000, "queued_per_domain": 50, "queue_low": 10, "queries_per_topic": 3,
             "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
             "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5, "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True,
             "web_search": False, "web_search_engine": "duckduckgo", "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30,
-            "web_search_per_day": 20, "agent_topics_share": 0.2})
+            "web_search_per_day": 20})
 
     def test_a_value_given_replaces_the_default_and_the_rest_stay(self):
         got = discover.normalize_plan({"queue_low": 5, "wikipedia": False, "wander_share": 0.5, "gap_arxiv_s": 10})
@@ -151,7 +151,7 @@ class PlanTest(unittest.TestCase):
 
     def test_values_of_the_wrong_kind_or_out_of_range_are_refused(self):
         bad = {"queued_total": (0, -1, 1.5, True, "5", 10**7), "queued_per_domain": (0, True, 10**6), "queue_low": (-1, 1.5, True, 10**7),
-               "discover_target": (0, 2001, True), "queries_per_topic": (0, 11, True), "wander_share": (-0.1, 1.1, "0.5", True, float("nan")),
+               "queue_high": (0, 2001, True), "queries_per_topic": (0, 11, True), "wander_share": (-0.1, 1.1, "0.5", True, float("nan")),
                "wander_depth": (-1, 11, 1.5, True), "wander_per_work": (0, 21, True), "openalex": (1, "on", None), "web_search": (0, "yes"),
                "gap_openalex_s": (-1, 3601, "1", True, float("inf")), "gap_arxiv_s": (-0.5, 3601), "web_search_per_day": (-1, 1001, True)}
         for key, values in bad.items():
@@ -161,7 +161,7 @@ class PlanTest(unittest.TestCase):
                         discover.normalize_plan({key: value})
 
     def test_the_edges_are_taken(self):
-        discover.normalize_plan({"queue_low": 0, "discover_target": 2000, "queries_per_topic": 10, "wander_share": 0, "wander_depth": 0,
+        discover.normalize_plan({"queue_low": 0, "queue_high": 2000, "queries_per_topic": 10, "wander_share": 0, "wander_depth": 0,
                                  "wander_per_work": 20, "gap_openalex_s": 0, "gap_arxiv_s": 3600, "web_search_per_day": 0})
         discover.normalize_plan({"wander_share": 1})
         discover.normalize_plan({"wander_share": 1.0})
@@ -174,7 +174,7 @@ class PlanTest(unittest.TestCase):
 
 class PlanEdgeTest(unittest.TestCase):
     def test_each_number_is_taken_at_its_edges_and_not_one_beyond(self):
-        edges = {"queued_total": (1, 10**6), "queued_per_domain": (1, 10**5), "queue_low": (0, 10**6), "discover_target": (1, 2000),
+        edges = {"queued_total": (1, 10**6), "queued_per_domain": (1, 10**5), "queue_low": (0, 10**6), "queue_high": (1, 2000),
                  "queries_per_topic": (1, 10), "wander_depth": (0, 10), "wander_per_work": (1, 20), "web_search_per_day": (0, 1000),
                  "gap_openalex_s": (0, 3600), "gap_arxiv_s": (0, 3600), "gap_wikipedia_s": (0, 3600), "gap_web_search_s": (0, 3600),
                  "wander_share": (0, 1)}
@@ -189,7 +189,7 @@ class PlanEdgeTest(unittest.TestCase):
     def test_a_fraction_is_taken_where_a_number_of_seconds_or_a_share_is_and_not_where_a_count_is(self):
         self.assertEqual(discover.normalize_plan({"gap_wikipedia_s": 0.5})["gap_wikipedia_s"], 0.5)
         self.assertEqual(discover.normalize_plan({"wander_share": 0.25})["wander_share"], 0.25)
-        for key in ("queue_low", "discover_target", "wander_per_work", "web_search_per_day"):
+        for key in ("queue_low", "queue_high", "wander_per_work", "web_search_per_day"):
             with self.assertRaises(KbError):
                 discover.normalize_plan({key: 2.5})
 
@@ -300,7 +300,7 @@ class ReadPlanTest(unittest.TestCase):
 [limits]
 fetches_per_day = 20        # candidate fetches started per local day
 queue_low = 50
-discover_target = 120       # rows one refill adds
+queue_high = 120            # a refill stops when this many rows are queued
 queued_total = 5000
 queued_per_domain = 40
 queries_per_topic = 2
@@ -325,7 +325,7 @@ phishing_domains = on
 [files]
 topics = ~/.config/knowledge-base/crawl-topics.txt
 """))
-        self.assertEqual(got, {"queue_low": 50, "discover_target": 120, "queued_total": 5000, "queued_per_domain": 40, "queries_per_topic": 2,
+        self.assertEqual(got, {"queue_low": 50, "queue_high": 120, "queued_total": 5000, "queued_per_domain": 40, "queries_per_topic": 2,
                                "openalex": True, "arxiv": False, "wikipedia": True, "web_search": False, "wander_share": 0.25, "wander_depth": 1,
                                "wander_per_work": 4, "gap_openalex_s": 2, "gap_arxiv_s": 5, "gap_wikipedia_s": 1.5, "gap_web_search_s": 60,
                                "web_search_per_day": 10})
@@ -363,9 +363,22 @@ topics = ~/.config/knowledge-base/crawl-topics.txt
                 with self.assertRaises(KbError):
                     discover.read_plan(self.write(f"[sources]\n{key} = duckduckgo\n"))
 
+    def test_the_retired_keys_are_refused_with_their_successors_names(self):
+        # plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F
+        for key, successor in (("agent_topics_share", "seed_share"), ("discover_target", "queue_high"),
+                               ("agent_topics_per_period", "max_outstanding"), ("agent_topics_period_days", "backlog_days")):
+            with self.subTest(key=key):
+                self.assertNotIn(key, discover.PLAN)
+                with self.assertRaises(KbError) as caught:
+                    discover.normalize_plan({key: 1})
+                self.assertIn(successor, str(caught.exception))
+                with self.assertRaises(KbError) as caught:
+                    discover.read_plan(self.write(f"[limits]\n{key} = 1\n"))
+                self.assertIn(successor, str(caught.exception))
+
     def test_lines_may_be_indented_and_have_spaces_after_them(self):
-        self.assertEqual(discover.read_plan(self.write("\t[limits]  \n  queue_low = 5   \n\t\tdiscover_target=40\t\n")),
-                         {"queue_low": 5, "discover_target": 40})
+        self.assertEqual(discover.read_plan(self.write("\t[limits]  \n  queue_low = 5   \n\t\tqueue_high=40\t\n")),
+                         {"queue_low": 5, "queue_high": 40})
 
     def test_a_line_that_is_more_than_a_section_is_refused_and_so_is_a_key_before_any_section(self):
         for text in ("[limits] extra\nqueue_low = 5\n", "[limits]x\n", "name = 1\n", "# a comment\nhold_kinds =\n", "queue_low = 5\n[limits]\n"):
@@ -375,7 +388,7 @@ topics = ~/.config/knowledge-base/crawl-topics.txt
 
     def test_a_run_of_thousands_of_digits_is_a_refusal_and_not_an_error_of_the_interpreter(self):
         for section, text in (("limits", "queue_low = " + "9" * 5000), ("sources", "wander_share = 0." + "9" * 5000),
-                              ("sources", "gap_arxiv_s = " + "9" * 5000 + ".5"), ("limits", "discover_target = " + "1" * 4301),
+                              ("sources", "gap_arxiv_s = " + "9" * 5000 + ".5"), ("limits", "queue_high = " + "1" * 4301),
                               ("sources", "gap_arxiv_s = " + "9" * 5000), ("limits", "queue_low = 1234567890"),
                               ("sources", "wander_share = 0.1234567890123456")):
             with self.subTest(text=text[:30]):
@@ -1809,14 +1822,8 @@ AGENTS = [("Opponent modelling", 7, "agent"), ("Card games", 7, "agent")]
 class AgentTopicsTest(Case):
     """Agent topics in a refill (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
 
-    def test_the_share_key_is_discoverys_with_its_default(self):
-        self.assertEqual(discover.normalize_plan({})["agent_topics_share"], 0.2)
-        for bad in (-0.1, 1.1):
-            with self.assertRaises(KbError):
-                discover.normalize_plan({"agent_topics_share": bad})
-
     def test_rows_from_an_agent_topic_carry_it_and_its_weight(self):
-        got = self.fill({"queue_high": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, agent_topics=AGENTS)
+        got = self.fill({"queue_high": 400, "wander_share": 0.0, "seed_share": 0.5}, agent_topics=AGENTS)
         self.assertGreater(got["added"], 0)
         by_topic = {}
         for _address, _source, topic, weight, *_ in self.rows():
@@ -1862,7 +1869,7 @@ class QueryRefusedTest(Case):
                     raise KbError("a query needs at least one letter or digit")    # as the real sources do
                 return {"candidates": [dict(c, found_from=query) for c in self.rows(query)], "rejected": []}
         strict = Strict("arxiv", rows_for("arxiv"))
-        got = self.fill({"queue_high": 400, "wander_share": 0.0, "agent_topics_share": 0.5}, sources=self.sources(arxiv=strict),
+        got = self.fill({"queue_high": 400, "wander_share": 0.0, "seed_share": 0.5}, sources=self.sources(arxiv=strict),
                         agent_topics=[("\u2605\u2605\u2605", 5, "agent")])
         self.assertGreater(got["added"], 0)
         self.assertFalse([q for q, _ in strict.searches if not any(c.isalnum() for c in q)])

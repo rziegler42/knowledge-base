@@ -548,7 +548,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
             result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                    cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
                                    pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
-                                   agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors)
+                                   agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors,
+                                   new_topic_cap=plan["max_outstanding"])
             if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
                 if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                     log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)

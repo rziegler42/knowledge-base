@@ -66,11 +66,9 @@ PLAN.update({
     "tool_rss_mb": ("pdf", "int", 2048, 64, 100_000),       # the most resident memory a scan or a converter may use before the sandbox kills it
     "themes_window_s": ("idle", "int", 600, 0, 3600),       # the seconds a run may spend after its fetch on themes, the vectors of the themes and the weave; 0 is off
     "themes_window_full_s": ("idle", "int", 3600, 0, 3600), # the same, in a run whose day has used up its fetches (never past the end of the day); 0 is the same as `themes_window_s`
-    # the bound of the topics that agents add (`docs/specs/crawl-topics.md`); `agent_topics_share` is discovery's
-    "agent_topics_per_period": ("agents", "int", 5, 1, 1000),   # adds and renewals together, by all agents, in any period
-    "agent_topics_period_days": ("agents", "int", 7, 1, 365),
+    # the topics that agents add (`docs/specs/crawl-topics.md`); the keys of 2026-12-04 that went are refused (`discover.RETIRED`)
     "agent_topics_expiry_days": ("agents", "int", 30, 1, 365),  # an agent topic lasts this long from its add or its last renewal
-    "agent_topics_weight": ("agents", "int", 5, 1, 999_999),    # the weight every agent topic starts at, within the agents' part
+    "agent_topics_weight": ("agents", "int", 5, 1, 999_999),    # the weight every agent topic starts at, among the seed side's topics once it has finished
     # serving a request (`docs/specs/crawl-topics.md`, "The bound: a backlog of a few days" and "Serving a request")
     "backlog_days": ("agents", "int", 3, 1, 365),               # an add is refused when the backlog of outstanding agent topics would pass this
     "start_rate": ("agents", "int", 5, 1, 1000),                # agent topics finished a day, until there is a measured rate
@@ -225,6 +223,8 @@ def parse_plan(text):
         if not found or section is None:
             raise _refuse(number, "a line is [section] or key = value, under a section")
         key, raw = found.group(1), found.group(2).strip()
+        if discover.retired(key):
+            raise _refuse(number, discover.retired(key))
         spec = PLAN.get(key)
         if spec is None:
             raise _refuse(number, "this is not a key of the plan")

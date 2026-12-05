@@ -263,8 +263,63 @@ class Renew(StoreCase):
     def test_a_live_topic_may_be_renewed_at_any_time(self):
         self.add("Opponent modelling")
         agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60))
+        out = agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(120))
+        self.assertEqual(out["expires"], "2027-01-04T12:02:00Z")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(DAY + 60))
+        self.assertEqual(len(agenttopics.listing(self.root, now=at(DAY + 120))[0]["renewals"]), 1)
+
+    def test_renewals_of_an_outstanding_topic_within_a_day_move_one_renewal(self):
+        # the security review after increment E: renewals of an outstanding topic were unbounded, and the read grew with them
+        self.add("Opponent modelling")
+        for n in range(1, 50):
+            agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60 * n))
+        row = agenttopics.listing(self.root, now=at(3600))[0]
+        self.assertEqual((len(row["renewals"]), row["expires"]), (1, "2027-01-04T12:49:00Z"))
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(DAY))      # within a day of the last renewal: moved
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(DAY + 60))
+        self.assertEqual(len(agenttopics.listing(self.root, now=at(DAY + 120))[0]["renewals"]), 1)
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(2 * DAY + 120))  # a day after it: recorded
+        self.assertEqual(len(agenttopics.listing(self.root, now=at(2 * DAY + 180))[0]["renewals"]), 2)
+
+    def test_the_crawl_keeps_a_topic_renewed_within_a_day_as_long_as_the_store_does(self):
+        # review of increment F: the crawl works the expiry out from the events, so a renewal it did not see ended the topic early
+        self.add("Opponent modelling")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(20 * 3600))
+        when = at(30 * DAY + 3600)                                             # past 30 days from the add, within 30 from the renewal
+        got = agenttopics.for_refill(self.root, now=when, bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["outstanding"], ["Opponent modelling"])
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=when)
+        got = agenttopics.for_refill(self.root, now=at(50 * DAY), bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["outstanding"], ["Opponent modelling"])
+        self.assertIn("Opponent modelling", self.live(at(50 * DAY)))
+
+    def test_a_renewal_moved_past_the_end_of_the_earlier_life_is_recorded_instead(self):
+        # review of increment F, round 2: a moved renewal that falls after the life the earlier events give would end the topic for the crawl
+        self.add("Opponent modelling")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(29 * DAY + 12 * 3600))
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(30 * DAY + 5 * 3600))
+        for when in (at(31 * DAY), at(59 * DAY)):
+            got = agenttopics.for_refill(self.root, now=when, bound=BOUND, seed=SEED, weight=5)
+            self.assertEqual(got["outstanding"], ["Opponent modelling"])
+            self.assertIn("Opponent modelling", self.live(when))
+
+    def test_a_renewal_that_made_a_topic_outstanding_again_is_not_moved(self):
+        # review of increment F, round 2: moving it would move the time the topic became outstanding, and the refill would start it again
+        self.add("Opponent modelling")
+        agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(60))
         agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(120))
-        self.assertEqual(len(agenttopics.listing(self.root, now=at(180))[0]["renewals"]), 2)
+        for n in range(3, 10):
+            agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60 * n))
+        got = agenttopics.for_refill(self.root, now=at(700), bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["since"]["Opponent modelling"], int(at(120).timestamp()))
+        self.assertEqual(len(agenttopics.listing(self.root, now=at(700))[0]["renewals"]), 2)   # the one that renewed the request, then one moved
+
+    def test_a_renewal_of_a_finished_topic_within_a_day_is_recorded(self):
+        self.add("Opponent modelling")
+        agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(60))
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(120))
+        self.assertEqual(self.state("Opponent modelling", at(180)), "outstanding")
+        self.assertEqual(len(agenttopics.listing(self.root, now=at(180))[0]["renewals"]), 1)
 
     def test_a_renewal_of_a_finished_topic_makes_it_outstanding_within_the_bound(self):
         for name in ("A", "B", "C"):
@@ -296,6 +351,40 @@ class Renew(StoreCase):
     def test_renew_of_an_unknown_topic(self):
         with self.assertRaises(KbError):
             agenttopics.renew(self.root, topic="Nothing here", bound=BOUND, now=T0)
+
+
+class Since(unittest.TestCase):
+    """When a topic last became outstanding (`agenttopics._since`): the same answer as the rule read plainly, in one pass over the
+    finishes (the security review after increment E measured a read that grew with renewals times finishes)."""
+
+    @staticmethod
+    def plain(events, finishes, t):
+        since = None
+        for _id, _tid, kind, when in sorted((e for e in events if e[3] <= t), key=lambda e: (e[3], e[0])):
+            if kind == "add":
+                since = when
+            elif since is not None and any(since <= f[3] <= when for f in finishes):
+                since = when
+        return since
+
+    def test_the_same_answer_as_the_rule(self):
+        import random
+        rng = random.Random(7)
+        for _case in range(300):
+            events = [(i, 1, rng.choice(["add", "renew", "renew"]), rng.randrange(0, 50)) for i in range(rng.randrange(0, 12))]
+            finishes = [(i, 1, "loaded", rng.randrange(0, 50)) for i in range(rng.randrange(0, 6))]
+            t = rng.randrange(0, 60)
+            self.assertEqual(agenttopics._since(events, finishes, t), self.plain(events, finishes, t), (events, finishes, t))
+
+    def test_many_renewals_and_finishes_are_read_quickly(self):
+        import time
+        events = [(0, 1, "add", 0)] + [(i, 1, "renew", 10 * i + 5) for i in range(1, 20001)]
+        finishes = [(i, 1, "loaded", 100 * i) for i in range(1, 2001)]
+        start = time.perf_counter()
+        since = agenttopics._since(events, finishes, 10 ** 7)
+        took = time.perf_counter() - start
+        self.assertEqual(since, 200005)
+        self.assertLess(took, 0.5)
 
 
 class States(StoreCase):
@@ -964,6 +1053,33 @@ class OutstandingSince(StoreCase):
         self.add("Opponent modelling")
         self.add("Opponent modelling", now=at(31 * DAY))
         self.assertEqual(self.since(at(31 * DAY + 60)), {"Opponent modelling": int(T0.timestamp()) + 31 * DAY})
+
+
+class Report(StoreCase):
+    def test_the_backlog_says_whether_the_start_rate_is_in_use(self):
+        self.add("Opponent modelling")
+        slow = dict(WIDE, start_rate=1)
+        _rows, backlog = agenttopics.report(self.root, now=at(60), bound=slow)
+        self.assertTrue(backlog["at_start_rate"])
+        for n in range(28):                             # 2 a day over the window of 14 days, above the start rate of 1
+            self.add(f"Topic {n} finished", now=at(120 + 2 * n), bound=slow)
+            agenttopics.finish(self.root, topic=f"Topic {n} finished", state="loaded", now=at(121 + 2 * n))
+        _rows, backlog = agenttopics.report(self.root, now=at(200), bound=slow)
+        self.assertFalse(backlog["at_start_rate"])
+
+
+class CommandList(StoreCase):
+    def test_the_command_list_prints_no_number_with_a_fraction(self):
+        # the helper's reader refuses a number with a fraction, so a closeness in the list would make the whole list unreadable to
+        # agents; the owner sees the closeness in `crawl-status` (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, F)
+        self.add("Opponent modelling")
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["what is an opponent model"], now=at(60))
+        agenttopics.set_closeness(self.root, topic="Opponent modelling", best={"what is an opponent model": 0.5}, now=at(120))
+        got = agenttopics.command(self.root, {}, "list", now=at(180))
+        text = json.dumps(got)
+        self.assertNotIn("closeness", text)
+        self.assertNotIn("0.5", text)
+        self.assertEqual(got["topics"][0]["state"], "outstanding")
 
 
 class ReviewRoundOneOfBOldShape(Upgrade):

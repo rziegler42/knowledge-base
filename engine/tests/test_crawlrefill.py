@@ -1217,7 +1217,7 @@ class AgentTopics(Case):
 
     def test_a_live_agent_topic_is_asked_and_its_rows_carry_it(self):
         self.add_agent("Opponent modelling")
-        self.plan.update(agent_topics_share=0.5, agent_topics_weight=7, queue_high=200)
+        self.plan.update(agent_topics_weight=7, queue_high=200)
         self.step()
         asked = [q for q, _ in self.sources["openalex"].searches]
         self.assertTrue(any("opponent modelling" in q.lower() for q in asked))
@@ -1227,7 +1227,7 @@ class AgentTopics(Case):
 
     def test_a_topic_added_just_now_is_asked_at_the_next_refill(self):
         self.add_agent("Opponent modelling", days_ago=0)
-        self.plan.update(agent_topics_share=0.5, queue_high=200)
+        self.plan.update(queue_high=200)
         self.step()
         self.assertTrue(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
 
@@ -1240,7 +1240,6 @@ class AgentTopics(Case):
         conn.execute("UPDATE topics SET topic = 'see https://example.org/secret-word' || id")
         conn.commit()
         conn.close()
-        self.plan.update(agent_topics_share=0.5)
         self.step()
         notes = [l["reason"] for l in self.lines() if l["step"] == "discover" and "agent topic" in (l.get("reason") or "")]
         self.assertEqual(notes, ["3 agent topics (1, 2, 3) left out: fails the text checks"])
@@ -1254,7 +1253,6 @@ class AgentTopics(Case):
         conn.execute("UPDATE topics SET topic = 'see https://example.org/secret-word'")
         conn.commit()
         conn.close()
-        self.plan.update(agent_topics_share=0.5)
         self.step()
         self.assertFalse(any("secret" in q for q, _ in self.sources["openalex"].searches))
         notes = [l for l in self.lines() if l["step"] == "discover" and "agent topic" in (l.get("reason") or "")]
@@ -1276,7 +1274,7 @@ class AgentTopics(Case):
 
     def test_the_refill_uses_the_plans_bound(self):
         self.add_agent("Opponent modelling", days_ago=3)
-        self.plan.update(agent_topics_share=0.5, queue_high=200, agent_topics_expiry_days=2)
+        self.plan.update(queue_high=200, agent_topics_expiry_days=2)
         self.step()
         self.assertFalse(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
 
@@ -1324,6 +1322,44 @@ class CursorFile(Case):
         self.assertEqual([q for q, _ in self.sources["openalex"].searches], ["Opponent modelling"])
         self.step()
         self.assertEqual(len(self.sources["openalex"].searches), 1)    # searched once: the queue holds enough for the rest
+
+    def add_now(self, topic, minutes_ago=5):
+        from kb import agenttopics
+        agenttopics.add(self.index, topic=topic, reason="a gap", project="cribbage", seed=[], bound=dict(agenttopics.DEFAULT_BOUND),
+                        now=self.now - datetime.timedelta(minutes=minutes_ago))
+
+    def new_searches(self):
+        return len(self.sources["openalex"].searches)
+
+    def test_new_topic_searches_are_capped_a_day_even_when_the_cursor_file_is_deleted(self):
+        # the security review after increment E: the count is kept in the queue, where the cursor file cannot reset it
+        self.fill_queue(100)
+        self.plan.update(max_outstanding=2)
+        self.add_now("Opponent modelling")
+        self.add_now("Card games")
+        self.step()
+        self.assertEqual(self.new_searches(), 2)
+        os.remove(self.cursor_path())                           # every topic looks new again
+        self.step()
+        self.assertEqual(self.new_searches(), 2)
+        self.assertTrue([l for l in self.lines() if "new-topic searches" in (l.get("reason") or "")])
+        self.now += datetime.timedelta(days=1)                  # a new UTC day
+        os.remove(self.cursor_path())
+        self.step()
+        self.assertEqual(self.new_searches(), 4)
+
+    def test_a_topic_renewed_after_it_loads_is_not_searched_new_past_the_cap(self):
+        from kb import agenttopics
+        self.fill_queue(100)
+        self.plan.update(max_outstanding=2)
+        self.add_now("Opponent modelling")
+        for run in range(4):
+            self.step()
+            agenttopics.finish(self.index, topic="Opponent modelling", state="loaded", now=self.now)
+            self.now += datetime.timedelta(seconds=1)
+            agenttopics.renew(self.index, topic="Opponent modelling", bound=dict(agenttopics.DEFAULT_BOUND), now=self.now)
+            self.now += datetime.timedelta(minutes=15)
+        self.assertEqual(self.new_searches(), 2)
 
     def test_a_cursor_file_that_cannot_be_read_is_put_aside_noted_and_the_refill_goes_on(self):
         with open(self.cursor_path(), "wb") as f:

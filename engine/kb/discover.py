@@ -42,7 +42,6 @@ PLAN = {
     "queued_total": ("limits", _INT, 20000, 1, 10**6),
     "queued_per_domain": ("limits", _INT, 50, 1, 10**5),
     "queue_low": ("limits", _INT, 10, 0, 10**6),
-    "discover_target": ("limits", _INT, 200, 1, 2000),
     # the small queue (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment A)
     "queue_high": ("limits", _INT, 30, 1, 2000),            # a refill stops when this many rows are queued
     "max_pages": ("limits", _INT, 5, 1, 100),               # pages of each query before a topic's cursor starts again
@@ -62,8 +61,22 @@ PLAN = {
     "gap_wikipedia_s": ("sources", _SECONDS, 1, 0, 3600),
     "gap_web_search_s": ("sources", _SECONDS, 30, 0, 3600),
     "web_search_per_day": ("sources", _INT, 20, 0, 1000),
-    "agent_topics_share": ("agents", _SHARE, 0.2, 0, 1),   # the part of the topic queries that the agent topics share (`docs/specs/crawl-topics.md`)
 }
+# keys a plan no longer has, each with what took its place: a plan that still names one is refused, so that an old plan is not read as
+# if it still held (`docs/specs/crawl-topics.md`; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F)
+_BOUND = "the bound of agent topics is now a backlog of a few days: backlog_days, start_rate, rate_window_days, max_outstanding, max_per_project, max_live in [agents]"
+RETIRED = {
+    "agent_topics_per_period": _BOUND,
+    "agent_topics_period_days": _BOUND,
+    "agent_topics_share": "the seed topics' least share is now seed_share in [agents]; outstanding agent topics are searched first",
+    "discover_target": "a refill now stops when queue_high rows are queued (queue_high in [limits])",
+}
+
+
+def retired(key):
+    """The refusal of a key the plan no longer has, naming what took its place; None for any other key."""
+    why = RETIRED.get(key) if isinstance(key, str) else None
+    return None if why is None else f"{key} is no longer a key of the plan: {why}"
 _NOW = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _SECTION = re.compile(r"\[([a-z_]+)\]")
 _LINE = re.compile(r"([a-z_][a-z0-9_]*)[ \t]*=(.*)")
@@ -86,6 +99,8 @@ def normalize_plan(plan):
         raise _refuse("the plan is a dictionary")
     made = {key: spec[2] for key, spec in PLAN.items()}
     for key, value in plan.items():
+        if retired(key):
+            raise _refuse(retired(key))
         spec = PLAN.get(key) if isinstance(key, str) else None
         if spec is None:
             raise _refuse(f"{textutil.literal(key)} is not a key of the plan")
@@ -126,6 +141,8 @@ def read_plan(path):
         if (section, key) in seen:
             raise _refuse(f"line {number}: the key is given twice in the section")
         seen.add((section, key))
+        if retired(key):
+            raise _refuse(f"line {number}: {retired(key)}")
         spec = PLAN.get(key)
         if spec is None:
             continue
@@ -214,6 +231,7 @@ def _bump(conn, day, key):
 
 TOPIC_SEARCHES = "topic_searches"    # the counters of the day in the queue: the UTC day's topic searches that counted,
 SEED_SEARCHES = "seed_searches"      # and those of them that went to the seed side, for the seed's floor (`seed_share`)
+NEW_TOPIC_SEARCHES = "new_topic_searches"   # the day's searches of topics new since their last search, for `new_topic_cap`
 PAGED = ("openalex", "arxiv", "wikipedia")   # the sources that take a page, each by its documented offset; the web engines do not
 
 
@@ -288,12 +306,15 @@ def _quota_weights(weights, length):
 
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
          arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None,
-         outstanding=(), since=None, cursor=None):
+         outstanding=(), since=None, cursor=None, new_topic_cap=None):
     """Refill the queue (`docs/specs/crawl-topics.md`, "Serving a request"). A run may make two refills, in this order:
 
     - for new requests: each outstanding agent topic never searched (`outstanding`, its cursor at no search) gets one search, whatever
       the queue holds, and nothing else; its rows may take the queue past `queue_high`. Not when no source can be asked today,
-      nor when the cursors last this run only (`fallback`: every topic would look new at every run);
+      nor when the cursors last this run only (`fallback`: every topic would look new at every run). At most `new_topic_cap` of
+      these searches are made a UTC day, counted in the queue (`NEW_TOPIC_SEARCHES`), not in the cursor file, so that neither a
+      topic renewed as soon as it finishes nor a cursor file reset can force more; past the cap a new topic waits for the refill
+      when the queue runs low, and the run notes it once (the security review after increment E);
     - for the queue: when fewer than `queue_low` rows were queued at the start, up to `queue_high` queued; or, when `stalled()` says
       the rows queued cannot be taken (a function of no arguments that the caller gives: true once a crawl day when fewer than
       `queue_low` rows can be taken now, see `crawlstate.takeable_count`; asked only when the queue holds `queue_low` rows or more,
@@ -377,6 +398,12 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     can_ask = any(name not in off for name in asking)
     kept = not getattr(cursor, "fallback", False)      # cursors that last this run only would make every run's topics look new
     fresh = [i for i in out if cursor.get(keys[i])["searches"] == 0] if can_ask and kept else []
+    if fresh and new_topic_cap is not None:
+        room = max(0, new_topic_cap - _counter(conn, key_day, NEW_TOPIC_SEARCHES))
+        if len(fresh) > room:
+            note("discover", "skipped", reason=f"the day's cap of {new_topic_cap} new-topic searches is reached: "
+                 f"{len(fresh) - room} new topics wait for the refill when the queue runs low")
+            fresh = fresh[:room]
     low = queued < plan["queue_low"]
     stalled_now = not low and plan["queue_low"] > 0 and stalled is not None and bool(stalled())
     if not (fresh or low or stalled_now):
@@ -523,7 +550,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         for index in fresh:
             if result["capped"] or not any(name not in off for name in asking):
                 break
+            before = result["searches"]
             search(index, False, lambda: False)
+            if result["searches"] > before:
+                _bump(conn, key_day, NEW_TOPIC_SEARCHES)
 
     wander_part = 0
     if (low or stalled_now) and not result["capped"]:

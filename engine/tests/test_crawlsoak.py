@@ -3,7 +3,7 @@
 
 `test_crawlchain` runs the whole chain once, `test_crawldays` over three or four days. Here the injected clock is moved from run to run over days, as `crawlrun.default_steps` assembles the steps, and what the log, the queue, the counters,
 the guard files and the library say is checked after every run. The plan is the soak's: `fetches_per_day 400`, `cards_per_day 400`, `filed_total 4500`, `batch 6`, `per_domain_per_day 150`, `queued_per_domain 400`, `queue_low 300`,
-`queue_high 800`, `discover_target 800`, `model_down_minutes 720`, `consecutive_failures 40`, `failure_share 0.8`, `window 40`, the moves off. (One class uses `cards_per_day 20`.)
+`queue_high 800`, `model_down_minutes 720`, `consecutive_failures 40`, `failure_share 0.8`, `window 40`, the moves off. (One class uses `cards_per_day 20`.)
 
 **The methods** (each can be run alone: `python3 -B -W error::ResourceWarning -m unittest engine.tests.test_crawlsoak.TheModels.test_<name>`):
 `TheCeilings` (a day of 96 runs), `TheCardCeiling` (a low `cards_per_day`), `TheModels` (an entry down 8 and 13 hours, the card embedding down 8 and 13 hours), `TheNetwork` (a short run of failures, the share rule, the run of 40), `TheKills` (a run
@@ -61,7 +61,6 @@ timezone = UTC
 queued_per_domain = 400
 queue_low = 300
 queue_high = 800
-discover_target = 800
 [pacing]
 min_gap_s = 0
 jitter = 0
@@ -791,7 +790,7 @@ class TheLongSpan(Soak):
         per_day = collections.Counter(day for day, _key in self.counters())
         self.assertLessEqual(max(per_day.values()), 15)                                                      # the counters of a day: the day's two, a few sites
         self.assertLessEqual(len(self.counters()), 15 * self.DAYS)
-        self.assertLessEqual(self.max_queued, self.plan["queue_low"] - 1 + self.plan["discover_target"])     # a refill is made below `queue_low` and adds no more than `discover_target`
+        self.assertLessEqual(self.max_queued, self.plan["queue_low"] - 1 + self.plan["queue_high"])          # a refill is made below `queue_low` and adds no more than `queue_high`
         self.assertLessEqual(self.count("SELECT MAX(c) FROM (SELECT COUNT(*) c FROM candidates WHERE status = 'queued' GROUP BY domain)"), self.plan["queued_per_domain"])
         self.assertLessEqual(self.count("SELECT COUNT(*) FROM candidates"), 2_000)
         self.assertEqual(self.count("SELECT COUNT(*) FROM candidates WHERE status = 'fetching'"), 0)

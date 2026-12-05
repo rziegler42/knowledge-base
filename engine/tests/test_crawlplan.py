@@ -66,7 +66,7 @@ class Defaults(Files):
         plan = self.read("")
         home = os.path.expanduser("~/.config/knowledge-base/")
         expected = {
-            "fetches_per_day": 20, "filed_total": 200, "per_domain_per_day": 3, "batch": 8, "cards_per_day": 30, "queue_low": 10, "discover_target": 200, "queries_per_topic": 3,
+            "fetches_per_day": 20, "filed_total": 200, "per_domain_per_day": 3, "batch": 8, "cards_per_day": 30, "queue_low": 10, "queries_per_topic": 3,
             "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
             "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 30, "max_per_project": 15, "max_live": 60,
             "test_questions": 5, "loaded_closeness": 0.7, "unserved_after": 3,
@@ -78,7 +78,7 @@ class Defaults(Files):
             "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30, "web_search_per_day": 20,
             "phishing_domains": True, "urlhaus_recent": False, "phishing_domains_format": "domains", "refresh_hours": 12, "list_max_mb": 50, "list_min_share": 0.5, "list_max_change": 0.3,
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
-            "agent_topics_share": 0.2, "agent_topics_per_period": 5, "agent_topics_period_days": 7, "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
+            "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "threshold": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
@@ -337,7 +337,7 @@ topics = ~/somewhere/topics.txt
 class Agreement(Files):
     def test_discoverys_own_reader_and_this_one_agree_on_every_key_both_read(self):
         for path in (FIXTURE, self.write(spec_example(), "spec.txt"),
-                     self.write("[limits]\nqueue_low = 7\ndiscover_target = 9\nqueries_per_topic = 5\nqueued_total = 99\nqueued_per_domain = 4\n[sources]\nopenalex = off\nweb_search = duckduckgo\nwander_share = 0.5\n"
+                     self.write("[limits]\nqueue_low = 7\nqueue_high = 9\nqueries_per_topic = 5\nqueued_total = 99\nqueued_per_domain = 4\n[sources]\nopenalex = off\nweb_search = duckduckgo\nwander_share = 0.5\n"
                                 "gap_arxiv_s = 4\nweb_search_per_day = 3\n", "mixed.txt")):
             theirs = discover.read_plan(path)
             ours = crawlplan.read_plan(path)
@@ -353,7 +353,7 @@ class Agreement(Files):
         self.assertEqual(plan["queue_low"], 100)
 
     def test_a_value_that_discovery_refuses_this_reader_refuses_too(self):
-        for text in ("[limits]\nqueue_low = -1\n", "[limits]\ndiscover_target = 2001\n", "[sources]\nwander_share = 2\n", "[sources]\ngap_arxiv_s = 3601\n", "[sources]\nopenalex = maybe\n",
+        for text in ("[limits]\nqueue_low = -1\n", "[limits]\nqueue_high = 2001\n", "[sources]\nwander_share = 2\n", "[sources]\ngap_arxiv_s = 3601\n", "[sources]\nopenalex = maybe\n",
                      "[limits]\nqueued_total = x\n", "[sources]\nweb_search_per_day = 1001\n"):
             path = self.write(text, "bad.txt")
             with self.assertRaises(KbError):
@@ -551,19 +551,17 @@ class AgentKeys(Files):
     """The bound of the agent topics in the plan (plan `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment C)."""
 
     def test_the_keys_are_read_in_their_section(self):
-        plan = self.read("[agents]\nagent_topics_per_period = 2\nagent_topics_period_days = 14\nagent_topics_share = 0.1\n"
+        plan = self.read("[agents]\nseed_share = 0.3\n"
                          "agent_topics_expiry_days = 60\nagent_topics_weight = 3\nbacklog_days = 4\nstart_rate = 6\nrate_window_days = 21\n"
                          "max_outstanding = 40\nmax_per_project = 20\nmax_live = 80\n")
         # the bound of 2026-12-05 (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment B): the backlog, not the period
         self.assertEqual(crawlplan.agent_bound(plan), {"expiry_days": 60, "backlog_days": 4, "start_rate": 6, "rate_window_days": 21,
                                                        "max_outstanding": 40, "max_per_project": 20, "max_live": 80})
-        self.assertEqual((plan["agent_topics_share"], plan["agent_topics_weight"]), (0.1, 3))
-        self.assertEqual(crawlplan.discovery_plan(plan)["agent_topics_share"], 0.1)
+        self.assertEqual((plan["seed_share"], plan["agent_topics_weight"]), (0.3, 3))
+        self.assertEqual(crawlplan.discovery_plan(plan)["seed_share"], 0.3)
 
     def test_a_bad_value_of_each_key_is_refused(self):
-        for key, value in (("agent_topics_per_period", "0"), ("agent_topics_per_period", "1001"), ("agent_topics_period_days", "0"),
-                           ("agent_topics_period_days", "366"), ("agent_topics_share", "1.5"), ("agent_topics_share", "x"),
-                           ("agent_topics_expiry_days", "0"), ("agent_topics_expiry_days", "366"), ("agent_topics_weight", "0"),
+        for key, value in (("seed_share", "1.5"), ("seed_share", "x"), ("agent_topics_expiry_days", "0"), ("agent_topics_expiry_days", "366"), ("agent_topics_weight", "0"),
                            ("agent_topics_weight", "1000000")):
             with self.subTest(key=key, value=value):
                 with self.assertRaises(KbError):
@@ -571,11 +569,11 @@ class AgentKeys(Files):
 
     def test_a_key_in_another_section_is_refused(self):
         with self.assertRaises(KbError):
-            self.read("[limits]\nagent_topics_share = 0.1\n")
+            self.read("[limits]\nseed_share = 0.1\n")
 
     def test_no_new_key_clashes_with_an_old_one(self):
         names = [k for k in crawlplan.PLAN if k.startswith("agent_topics_")]
-        self.assertEqual(len(names), 5)
+        self.assertEqual(len(names), 2)
         self.assertTrue(all(crawlplan.PLAN[k][0] == "agents" for k in names))
         self.assertEqual(len(set(crawlplan.PLAN)), len(crawlplan.PLAN))
 
@@ -629,9 +627,16 @@ class RequestKeys(Files):
         self.refused("[agents]\nmax_live = 29\n", "max_live", "max_outstanding")
         self.assertEqual(self.read("[agents]\nmax_outstanding = 10\nmax_live = 10\n")["max_live"], 10)
 
-    def test_the_old_keys_are_still_read(self):
-        plan = self.read("[limits]\ndiscover_target = 120\n[agents]\nagent_topics_per_period = 2\nagent_topics_share = 0.1\n")
-        self.assertEqual((plan["discover_target"], plan["agent_topics_per_period"], plan["agent_topics_share"]), (120, 2, 0.1))
+    def test_each_retired_key_is_refused_with_its_successors_names(self):
+        # plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F; `docs/specs/crawl-topics.md`, acceptance 6
+        for section, key, successors in (("agents", "agent_topics_per_period", ("backlog_days", "max_outstanding")),
+                                         ("agents", "agent_topics_period_days", ("backlog_days", "max_outstanding")),
+                                         ("agents", "agent_topics_share", ("seed_share",)),
+                                         ("limits", "discover_target", ("queue_high",))):
+            with self.subTest(key=key):
+                self.refused(f"[{section}]\n{key} = 1\n", key, "no longer", *successors)
+                self.refused(f"[sources]\n{key} = 1\n", key, *successors)      # in any section
+                self.assertNotIn(key, crawlplan.PLAN)
 
 
 class DecayKeys(Files):

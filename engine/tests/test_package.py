@@ -1218,7 +1218,8 @@ class LauncherSettingsTests(LauncherCase):
 
 LISTED = {"topics": [{"topic": "Belief-state search for games with hidden information", "status": "live", "project": "secret-project-name",
                       "reason": "private reason of another project", "added": "2026-12-01T10:00:00Z", "expires": "2026-12-31T10:00:00Z",
-                      "removed": None, "renewals": ["2026-12-03T10:00:00Z"]}]}
+                      "removed": None, "renewals": ["2026-12-03T10:00:00Z"], "state": "outstanding", "state_at": "2026-12-01T10:00:00Z",
+                      "questions": ["secret test question"]}]}
 
 
 class CrawlTopicTests(HelperCase):
@@ -1249,9 +1250,11 @@ class CrawlTopicTests(HelperCase):
         code, out, err = self.run_helper("crawl-topic", "list")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "list"])
-        for shown in ("Belief-state search for games with hidden information", "live", "2026-12-01T10:00:00Z", "2026-12-31T10:00:00Z", "2026-12-03T10:00:00Z"):
+        for shown in ("Belief-state search for games with hidden information", "live", "2026-12-01T10:00:00Z", "2026-12-31T10:00:00Z", "2026-12-03T10:00:00Z",
+                      '"state": "outstanding"'):
             self.assertIn(shown, out)
-        for hidden in ("secret-project-name", "private reason", "project", "reason"):
+        # the state and no more than before (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F)
+        for hidden in ("secret-project-name", "private reason", "project", "reason", "secret test question", "questions", "state_at"):
             self.assertNotIn(hidden, out)
 
     def test_the_text_of_a_removed_topic_is_not_shown_on_the_owners_word(self):
@@ -1963,8 +1966,10 @@ class SuggestTopicsSkillTests(unittest.TestCase):
 
     def test_it_says_to_list_first_and_to_renew_rather_than_add_again(self):
         step3 = self.step(3)
-        for phrase in ("wb run kb crawl-topic list", "text, status and dates", "no project and no reason",
-                       "renew it instead of adding", "wb run kb crawl-topic renew --topic '", "a renewal counts against the limit like an add",
+        for phrase in ("wb run kb crawl-topic list", "text, status, state and dates", "no project and no reason",
+                       "outstanding", "loaded", "unserved", "the library now answers its test questions",
+                       "renew it instead of adding", "wb run kb crawl-topic renew --topic '",
+                       "a renewal of a loaded or unserved topic makes it a request again and counts against the bound like an add",
                        "a removed topic shows no text", "the owner took it out", "never add a subject again in other words after the engine refuses it",
                        "an expired topic may be added again"):
             self.assertIn(phrase, step3)
@@ -1972,16 +1977,17 @@ class SuggestTopicsSkillTests(unittest.TestCase):
     def test_it_says_how_to_add_within_the_bound_and_what_to_do_on_a_refusal(self):
         step4 = self.step(4)
         for phrase in ("wb run kb crawl-topic add --topic '<topic>' --reason '<reason>' --project '<project>'",
-                       "one topic for each gap", "the limit is one for the whole library, shared by every project of the owner",
+                       "one topic for each gap", "the bound is one for the whole library, shared by every project of the owner",
                        "at most 300 characters", "at most 500 characters", "at most 80 characters", "put each text in single quotes, never double quotes",
-                       "the refusal names the time when the next add is allowed: stop and tell the owner; do not try again",
+                       "an add may be refused with a wait", "the refusal says how many days the topics already waiting would take",
+                       "stop and tell the owner; do not try again",
                        "never reword a topic to get past a check", "no approved crawl plan"):
             self.assertIn(phrase, step4)
         self.assertNotIn("crawl-topic remove", self.lower)
 
     def test_it_says_what_to_tell_the_owner(self):
         step5 = self.step(5)
-        for phrase in ("the crawl uses it from the next day (utc)", "only the owner removes a topic", "`crawl-status`", "say what you could not tell"):
+        for phrase in ("the crawl searches it at its next run", "only the owner removes a topic", "`crawl-status`", "say what you could not tell"):
             self.assertIn(phrase, step5)
 
     def test_it_holds_no_marker_no_control_character_and_no_other_file_beside_it(self):
