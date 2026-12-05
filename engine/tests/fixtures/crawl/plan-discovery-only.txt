@@ -5,6 +5,7 @@
 
 [limits]
 queue_low = 100             # discovery refills the queue when fewer rows than this are queued
+queue_high = 200            # a refill stops when this many rows are queued
 discover_target = 200       # rows one refill adds, at most
 queries_per_topic = 3       # queries made from a topic
 queued_total = 20000        # rows with status queued

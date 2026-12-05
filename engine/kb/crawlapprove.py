@@ -231,6 +231,16 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         "Their text goes out as search words to the sources above and to the query model. They are kept apart from what this approval covers, "
         "so adding one does not stop the crawl; the crawl checks them again, and you remove one with crawl-topic remove. "
         "(The keys, in [agents]: agent_topics_per_period, agent_topics_period_days, agent_topics_expiry_days, agent_topics_share, agent_topics_weight.)",
+        f"Requests: a topic an agent adds is a request, and is searched first, at the next refill, and its rows fetched first; the seed topics keep at least "
+        f"{plan['seed_share']} of a day's topic searches and fetches. The queue is kept small: a refill runs when fewer than {plan['queue_low']} rows are queued "
+        f"and stops at {plan['queue_high']} rows; a topic's search asks its next query or, after the last, its next page, up to {plan['max_pages']} pages. "
+        f"An add is refused when the agents' outstanding topics would take more than {plan['backlog_days']} days to serve, at the rate topics were finished "
+        f"over the last {plan['rate_window_days']} days ({plan['start_rate']} a day until there is one), and past {plan['max_outstanding']} outstanding in all "
+        f"or {plan['max_per_project']} from one project; the crawl reads at most {plan['max_live']} live agent topics. A topic is loaded when each of its "
+        f"{plan['test_questions']} test questions is answered by a card at closeness {plan['loaded_closeness']} or more, and unserved after "
+        f"{plan['unserved_after']} searches in a row that queued nothing new. (The keys: queue_low, queue_high, max_pages in [limits]; "
+        "seed_share, backlog_days, start_rate, rate_window_days, max_outstanding, max_per_project, max_live, test_questions, loaded_closeness, "
+        "unserved_after in [agents].)",
         f"Decay: once a day each topic's weight, seed or agent, falls as its field fills: of its last {plan['decay_window']} kept books, those closer than "
         f"{plan['decay_threshold']} to a book held before them are not new, and its weight is its starting weight times the share that are new, never under "
         f"{plan['decay_floor']} of it. This changes only how many of the day's queries a topic gets. (The keys, in [decay]: decay_window, decay_threshold, decay_floor.)",

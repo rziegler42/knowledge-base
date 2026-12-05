@@ -981,7 +981,7 @@ class Hardening(Case):
         self.assertIn("at least 90 seconds between requests to arXiv (arxiv.org and its API host)", line)
 
     def test_the_summary_says_when_discovery_refills_the_queue_including_the_refill_for_a_stalled_queue(self):
-        self.set_plan(PLAN_TEXT + "[limits]\nqueue_low = 80\ndiscover_target = 120\n")
+        self.set_plan(PLAN_TEXT + "[limits]\nqueue_low = 80\nqueue_high = 120\ndiscover_target = 120\n")
         text, _ = self.approve()
         line = next(x for x in text.splitlines() if x.startswith("Refill:"))
         self.assertIn("fewer than 80 rows are queued", line)
@@ -1171,6 +1171,21 @@ class AgentTopics(Case):
             self.command("add", "Formal  Methods")              # in the approved seed
         self.put("topics.txt", TOPICS_TEXT + "card games\n")      # in the live file only, after the approval
         self.command("add", "Card games")
+
+
+class RequestSummary(Case):
+    """The keys of the small queue and of serving a request in the summary (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`,
+    increment A)."""
+
+    def test_the_summary_states_the_keys_in_plain_words(self):
+        self.set_plan(PLAN_TEXT + "[limits]\nqueue_low = 6\nqueue_high = 24\nmax_pages = 4\n"
+                      "[agents]\nseed_share = 0.25\nbacklog_days = 2\nstart_rate = 7\nrate_window_days = 10\nmax_outstanding = 20\nmax_per_project = 9\n"
+                      "max_live = 40\ntest_questions = 4\nloaded_closeness = 0.66\nunserved_after = 4\n")
+        line = [l for l in self.approve()[0].splitlines() if l.startswith("Requests:")][0]
+        for words in ("first", "0.25", "2 days", "7 a day", "10 days", "20 ", "9 ", "40 ", "4 test questions", "0.66", "4 searches",
+                      "6 rows", "24 rows", "4 pages", "queue_low", "queue_high", "max_pages", "seed_share", "backlog_days", "start_rate",
+                      "rate_window_days", "max_outstanding", "max_per_project", "max_live", "test_questions", "loaded_closeness", "unserved_after"):
+            self.assertIn(words, line)
 
 
 class DecaySummary(Case):

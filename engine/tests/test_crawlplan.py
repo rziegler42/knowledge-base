@@ -66,7 +66,10 @@ class Defaults(Files):
         plan = self.read("")
         home = os.path.expanduser("~/.config/knowledge-base/")
         expected = {
-            "fetches_per_day": 20, "filed_total": 200, "per_domain_per_day": 3, "batch": 8, "cards_per_day": 30, "queue_low": 100, "discover_target": 200, "queries_per_topic": 3,
+            "fetches_per_day": 20, "filed_total": 200, "per_domain_per_day": 3, "batch": 8, "cards_per_day": 30, "queue_low": 10, "discover_target": 200, "queries_per_topic": 3,
+            "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
+            "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 30, "max_per_project": 15, "max_live": 60,
+            "test_questions": 5, "loaded_closeness": 0.7, "unserved_after": 3,
             "queued_total": 20000, "queued_per_domain": 50, "retries": 3, "fetch_timeout_s": 60, "timezone": "local",
             "min_gap_s": 8, "min_gap_arxiv_s": 8, "jitter": 0.5, "user_agent": "browser",
             "bulk_floor_gb": 50, "index_floor_gb": 10,
@@ -572,6 +575,60 @@ class AgentKeys(Files):
         self.assertEqual(len(names), 5)
         self.assertTrue(all(crawlplan.PLAN[k][0] == "agents" for k in names))
         self.assertEqual(len(set(crawlplan.PLAN)), len(crawlplan.PLAN))
+
+
+class RequestKeys(Files):
+    """The keys of the small queue and of serving a request (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment A;
+    `docs/specs/crawl-topics.md`, the table of keys)."""
+
+    TEXT = ("[limits]\nqueue_low = 4\nqueue_high = 40\nmax_pages = 7\n"
+            "[agents]\nseed_share = 0.3\nbacklog_days = 2\nstart_rate = 8\nrate_window_days = 21\nmax_outstanding = 12\nmax_per_project = 6\nmax_live = 24\n"
+            "test_questions = 4\nloaded_closeness = 0.65\nunserved_after = 5\n")
+
+    def test_the_keys_are_read_in_their_sections(self):
+        plan = self.read(self.TEXT)
+        got = {key: plan[key] for key in ("queue_low", "queue_high", "max_pages", "seed_share", "backlog_days", "start_rate", "rate_window_days",
+                                          "max_outstanding", "max_per_project", "max_live", "test_questions", "loaded_closeness", "unserved_after")}
+        self.assertEqual(got, {"queue_low": 4, "queue_high": 40, "max_pages": 7, "seed_share": 0.3, "backlog_days": 2, "start_rate": 8,
+                               "rate_window_days": 21, "max_outstanding": 12, "max_per_project": 6, "max_live": 24, "test_questions": 4,
+                               "loaded_closeness": 0.65, "unserved_after": 5})
+
+    def test_discovery_gets_the_keys_of_the_refill(self):
+        disc = crawlplan.discovery_plan(self.read(self.TEXT))
+        self.assertEqual((disc["queue_high"], disc["max_pages"], disc["seed_share"]), (40, 7, 0.3))
+
+    def test_a_bad_value_of_each_key_is_refused(self):
+        for section, key, value in (("limits", "queue_high", "0"), ("limits", "queue_high", "2001"), ("limits", "max_pages", "0"),
+                                    ("limits", "max_pages", "101"), ("agents", "seed_share", "1.5"), ("agents", "seed_share", "x"),
+                                    ("agents", "backlog_days", "0"), ("agents", "backlog_days", "366"), ("agents", "start_rate", "0"),
+                                    ("agents", "start_rate", "1001"), ("agents", "rate_window_days", "0"), ("agents", "rate_window_days", "366"),
+                                    ("agents", "max_outstanding", "0"), ("agents", "max_outstanding", "1001"), ("agents", "max_per_project", "0"),
+                                    ("agents", "max_live", "0"), ("agents", "max_live", "10001"), ("agents", "test_questions", "0"),
+                                    ("agents", "test_questions", "11"), ("agents", "loaded_closeness", "0"), ("agents", "loaded_closeness", "1.1"),
+                                    ("agents", "unserved_after", "0"), ("agents", "unserved_after", "101")):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(KbError):
+                    self.read(f"[{section}]\n{key} = {value}\n")
+
+    def test_a_key_in_another_section_is_refused(self):
+        for text in ("[agents]\nqueue_high = 30\n", "[limits]\nmax_live = 60\n", "[sources]\nseed_share = 0.2\n"):
+            with self.subTest(text=text):
+                with self.assertRaises(KbError):
+                    self.read(text)
+
+    def test_a_queue_low_over_the_queue_high_is_refused_and_named(self):
+        message = self.refused("[limits]\nqueue_low = 31\n", "queue_low", "queue_high")
+        self.assertIn("31", message)
+        self.refused("[limits]\nqueue_low = 50\nqueue_high = 40\n", "queue_low", "queue_high")
+        self.assertEqual(self.read("[limits]\nqueue_low = 40\nqueue_high = 40\n")["queue_low"], 40)
+
+    def test_a_max_live_under_the_max_outstanding_is_refused_and_named(self):
+        self.refused("[agents]\nmax_live = 29\n", "max_live", "max_outstanding")
+        self.assertEqual(self.read("[agents]\nmax_outstanding = 10\nmax_live = 10\n")["max_live"], 10)
+
+    def test_the_old_keys_are_still_read(self):
+        plan = self.read("[limits]\ndiscover_target = 120\n[agents]\nagent_topics_per_period = 2\nagent_topics_share = 0.1\n")
+        self.assertEqual((plan["discover_target"], plan["agent_topics_per_period"], plan["agent_topics_share"]), (120, 2, 0.1))
 
 
 class DecayKeys(Files):

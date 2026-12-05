@@ -34,8 +34,12 @@ _INT, _SHARE, _SECONDS, _SWITCH, _CHOICE = "int", "share", "seconds", "switch", 
 PLAN = {
     "queued_total": ("limits", _INT, 20000, 1, 10**6),
     "queued_per_domain": ("limits", _INT, 50, 1, 10**5),
-    "queue_low": ("limits", _INT, 100, 0, 10**6),
+    "queue_low": ("limits", _INT, 10, 0, 10**6),
     "discover_target": ("limits", _INT, 200, 1, 2000),
+    # the small queue (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment A)
+    "queue_high": ("limits", _INT, 30, 1, 2000),            # a refill stops when this many rows are queued
+    "max_pages": ("limits", _INT, 5, 1, 100),               # pages of each query before a topic's cursor starts again
+    "seed_share": ("agents", _SHARE, 0.2, 0, 1),           # the seed topics' least share of a day's topic searches and fetches
     "queries_per_topic": ("limits", _INT, 3, 1, 10),
     "wander_share": ("sources", _SHARE, 0.2, 0, 1),
     "wander_depth": ("sources", _INT, 2, 0, 10),

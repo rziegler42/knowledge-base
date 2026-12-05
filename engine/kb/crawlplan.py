@@ -71,6 +71,16 @@ PLAN.update({
     "agent_topics_period_days": ("agents", "int", 7, 1, 365),
     "agent_topics_expiry_days": ("agents", "int", 30, 1, 365),  # an agent topic lasts this long from its add or its last renewal
     "agent_topics_weight": ("agents", "int", 5, 1, 999_999),    # the weight every agent topic starts at, within the agents' part
+    # serving a request (`docs/specs/crawl-topics.md`, "The bound: a backlog of a few days" and "Serving a request")
+    "backlog_days": ("agents", "int", 3, 1, 365),               # an add is refused when the backlog of outstanding agent topics would pass this
+    "start_rate": ("agents", "int", 5, 1, 1000),                # agent topics finished a day, until there is a measured rate
+    "rate_window_days": ("agents", "int", 14, 1, 365),          # the days the measured rate is taken over
+    "max_outstanding": ("agents", "int", 30, 1, 1000),          # the backstop: outstanding agent topics in all
+    "max_per_project": ("agents", "int", 15, 1, 1000),          # and from one project
+    "max_live": ("agents", "int", 60, 1, 10_000),               # live agent topics, outstanding or finished, that the crawl reads
+    "test_questions": ("agents", "int", 5, 1, 10),              # test questions written for each agent topic
+    "loaded_closeness": ("agents", "share_over_zero", 0.7, 0, 1),   # a test question is answered by a card at least this close (a guess, to be measured)
+    "unserved_after": ("agents", "int", 3, 1, 100),             # searches in a row that queued nothing new before a topic is unserved
     # the decay of topic weights as a field fills (`docs/specs/crawl-topics.md`; the owner's numbers after increment A of its plan)
     "decay_window": ("decay", "int", 10, 1, 1000),               # a topic's last kept books that its novelty is measured on
     "decay_threshold": ("decay", "number", 0.85, 0, 1),          # a book closer than this to an earlier book is not new
@@ -232,6 +242,10 @@ def parse_plan(text):
             raise _refuse(number, "web_search = duckduckgo names the engine and web_search_engine says langsearch: write web_search = on")
     if ("pacing", "min_gap_arxiv_s") not in seen:
         plan["min_gap_arxiv_s"] = plan["min_gap_s"]            # whatever the order of the lines: arXiv is paced as every site is unless the file says otherwise
+    if plan["queue_low"] > plan["queue_high"]:     # the values are the plan's numbers, never the text of a line
+        raise KbError(f"the crawl plan file: queue_low ({plan['queue_low']}) is over queue_high ({plan['queue_high']}): a refill would start at every run")
+    if plan["max_live"] < plan["max_outstanding"]:
+        raise KbError(f"the crawl plan file: max_live ({plan['max_live']}) is under max_outstanding ({plan['max_outstanding']}): the crawl would drop outstanding topics")
     return plan
 
 

@@ -127,7 +127,8 @@ class Case(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def test_every_key_has_the_default_the_spec_gives(self):
         self.assertEqual(discover.normalize_plan({}), {
-            "queued_total": 20000, "queued_per_domain": 50, "queue_low": 100, "discover_target": 200, "queries_per_topic": 3,
+            "queued_total": 20000, "queued_per_domain": 50, "queue_low": 10, "discover_target": 200, "queries_per_topic": 3,
+            "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
             "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5, "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True,
             "web_search": False, "web_search_engine": "duckduckgo", "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30,
             "web_search_per_day": 20, "agent_topics_share": 0.2})
@@ -1601,7 +1602,7 @@ class CommandTest(unittest.TestCase):
         self.plan = os.path.join(self.folder, "plan.txt")
         self.topics = os.path.join(self.folder, "topics.txt")
         with open(self.plan, "w", encoding="utf-8") as f:
-            f.write("[limits]\nqueue_low = 100\ndiscover_target = 40\nqueries_per_topic = 2\n[sources]\nwander_share = 0.25\nweb_search = off\n")
+            f.write("[limits]\nqueue_low = 100\nqueue_high = 100\ndiscover_target = 40\nqueries_per_topic = 2\n[sources]\nwander_share = 0.25\nweb_search = off\n")
         with open(self.topics, "w", encoding="utf-8") as f:
             f.write("[core weight=10]\nControl theory\nSignal processing\n[low weight=1]\nSystemVerilog\n")
         self.config = os.path.join(self.folder, "config")
