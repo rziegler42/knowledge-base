@@ -1485,6 +1485,72 @@ class Breaker(StepCase):
         self.assertEqual((state["history"], self.tripped), ([], []))
 
 
+class AgentRowsFirst(StepCase):
+    """The fetch takes an outstanding agent topic's row first (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`,
+    increment D). The topics file is the test's own, never the owner's."""
+
+    def setUp(self):
+        super().setUp()
+        topics = os.path.join(self.dir, "topics.txt")
+        with open(topics, "w", encoding="utf-8") as f:
+            f.write("[core weight=10]\nverification\n")
+        os.chmod(topics, 0o600)
+        self.plan.update(topics=topics, batch=1)
+        self.doc("/seed")
+        self.doc("/agent")
+        self.seed_row = self.add("/seed", topic="verification")
+        self.agent_row = self.add("/agent", host="b.test", topic="Card games")
+
+    def add_agent(self, topic="Card games"):
+        from kb import agenttopics
+        agenttopics.add(self.index, topic=topic, reason="a gap", project="cribbage", seed=[], bound=dict(agenttopics.DEFAULT_BOUND),
+                        now=self.now - datetime.timedelta(days=1))
+
+    def seed_served(self):
+        """The seed has had its share of the plan's day, so that the next fetch is the agent's turn."""
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', 'fetch', 1)")
+
+    def test_an_outstanding_agent_topics_row_is_fetched_before_an_older_seed_row(self):
+        self.seed_served()
+        self.add_agent()
+        self.run_step()
+        self.assertEqual((self.row(self.agent_row)["status"], self.row(self.seed_row)["status"]), ("kept", "queued"))
+
+    def test_with_no_store_the_order_is_as_built(self):
+        self.run_step()
+        self.assertEqual((self.row(self.seed_row)["status"], self.row(self.agent_row)["status"]), ("kept", "queued"))
+
+    def test_a_store_that_cannot_be_read_is_noted_and_the_order_is_as_built(self):
+        from kb import agenttopics
+        with open(agenttopics.path_of(self.index), "wb") as f:
+            f.write(b"not a database" * 100)
+        self.run_step()
+        self.assertEqual(self.row(self.seed_row)["status"], "kept")
+        self.assertTrue([l for l in self.lines() if l["step"] == "fetch" and "agent topic" in (l.get("reason") or "")])
+
+    def test_a_topics_file_that_cannot_be_read_is_noted_and_the_order_is_as_built(self):
+        self.add_agent()
+        self.plan.update(topics=os.path.join(self.dir, "no-such-topics.txt"))
+        self.run_step()
+        self.assertEqual(self.row(self.seed_row)["status"], "kept")
+        self.assertTrue([l for l in self.lines() if l["step"] == "fetch" and "agent topic" in (l.get("reason") or "")])
+
+    def test_an_agent_topic_that_repeats_a_seed_topic_does_not_put_the_seeds_rows_first(self):
+        self.seed_served()
+        self.add_agent("verification")                       # the seed topic's own text: kept, its rows would be fetched first
+        self.conn.execute("UPDATE candidates SET added = '2026-11-16T09:00:00Z' WHERE id = ?", (self.agent_row,))   # the older row
+        self.run_step()
+        self.assertEqual((self.row(self.agent_row)["status"], self.row(self.seed_row)["status"]), ("kept", "queued"))   # as built
+
+    def test_a_store_that_fails_with_an_os_error_is_noted_and_the_order_is_as_built(self):
+        from kb import agenttopics
+        self.add_agent()
+        with mock.patch.object(agenttopics, "for_refill", side_effect=FileNotFoundError("gone")):
+            self.run_step()
+        self.assertEqual(self.row(self.seed_row)["status"], "kept")
+        self.assertTrue([l for l in self.lines() if l["step"] == "fetch" and "agent topic" in (l.get("reason") or "")])
+
+
 class Bounds(StepCase):
     def test_the_fetch_ceiling_ends_new_fetches_and_the_step_returns_so_the_later_steps_run(self):
         self.plan["fetches_per_day"] = 2

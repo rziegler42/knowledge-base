@@ -870,9 +870,9 @@ class TheFiledCount(Chain):
         """Every call of `crawlstate.reserve`: the `filed` it was given, and what the books say at that moment."""
         seen, real = [], crawlstate.reserve
 
-        def reserve(conn, plan, now, run, filed):
+        def reserve(conn, plan, now, run, filed, *rest, **kw):
             seen.append((filed, crawlbooks.filed_count(self.store), crawlstate.filed_total(crawlbooks.filed_events(self.store))))
-            return real(conn, plan, now, run, filed)
+            return real(conn, plan, now, run, filed, *rest, **kw)
 
         patch = mock.patch.object(crawlstate, "reserve", reserve)
         patch.start()

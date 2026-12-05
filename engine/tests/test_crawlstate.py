@@ -980,5 +980,106 @@ class Wiring(Case):
         self.assertEqual((got["queued"], got["fetching"], got["rejected"]), (2, 0, 1))
 
 
+
+class AgentRowsFirst(Case):
+    """Rows of outstanding agent topics are taken first, and the seed rows keep `seed_share` of the plan's day of fetches (plan
+    `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment D)."""
+
+    AGENT = frozenset({"Card games"})
+
+    def seed(self, name, domain="s.example", **kw):
+        return self.add(name, domain=domain, weight=kw.pop("weight", 10), topic=kw.pop("topic", "Control theory"), **kw)
+
+    def agent(self, name, domain="g.example", **kw):
+        return self.add(name, domain=domain, weight=5, topic="Card games", **kw)
+
+    def taken(self, n, **kw):
+        out = []
+        for i in range(n):
+            row, why = self.reserve(run=f"run-{i}", outstanding=kw.get("outstanding", self.AGENT))
+            if row is None:
+                break
+            out.append(row["topic"])
+        return out
+
+    def plant(self, fetch, seed, day="2026-11-16"):
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES (?, 'fetch', ?)", (day, fetch))
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES (?, 'fetch_agent', ?)", (day, fetch - seed))
+
+    def test_an_outstanding_agent_topics_row_is_taken_before_an_older_seed_row(self):
+        self.plant(fetch=1, seed=1)                               # the seed has had its share of the day
+        self.seed("s", added="2026-11-01T00:00:00Z")
+        self.agent("a")
+        self.assertEqual(self.taken(1), ["Card games"])
+
+    def test_without_outstanding_topics_the_order_is_as_built(self):
+        self.seed("s", added="2026-11-01T00:00:00Z")
+        self.agent("a")
+        self.assertEqual(self.taken(1, outstanding=frozenset()), ["Control theory"])
+
+    def test_the_seed_keeps_its_share_of_the_days_fetches(self):
+        for i in range(25):
+            self.seed(f"s{i}")
+            self.agent(f"a{i}")
+        got = self.taken(23)
+        for n in range(1, 24):                                     # wherever the day ends, the seed has at least its share
+            self.assertGreaterEqual(got[:n].count("Control theory"), 0.2 * n - 1e-9, (n, got[:n]))
+        self.assertEqual(got[:20].count("Control theory"), 4)     # and no more: a fifth of twenty
+        self.assertEqual(got[0], "Control theory")                 # the day's first fetch is the seed's
+        self.assertEqual(self.counters()[("2026-11-16", "fetch_agent")], 23 - got.count("Control theory"))
+
+    def test_the_seed_takes_its_turn_when_the_day_owes_it(self):
+        self.plant(fetch=10, seed=1)
+        self.seed("s")
+        self.agent("a")
+        self.assertEqual(self.taken(1), ["Control theory"])
+
+    def test_the_share_is_counted_by_the_plans_day(self):
+        self.plant(fetch=1, seed=1)
+        self.plant(fetch=10, seed=0, day="2026-11-15")            # the day before owed the seed much: it does not count
+        self.seed("s")
+        self.agent("a")
+        self.assertEqual(self.taken(1), ["Card games"])
+
+    def test_wandered_rows_and_rows_of_finished_agent_topics_are_seed_rows(self):
+        self.plant(fetch=4, seed=0)                                               # 0 of 4: the seed is owed two
+        self.add("w", domain="w.example", weight=0)
+        self.add("old", domain="o.example", weight=5, topic="Belief states")      # an agent topic no longer outstanding
+        self.agent("a")
+        self.agent("b", domain="h.example")
+        got = [self.reserve(run=f"run-{i}", outstanding=self.AGENT)[0]["identity_key"] for i in range(3)]
+        self.assertEqual(got, ["old", "w", "a"])                                  # both on the seed side, then the agent
+        self.assertEqual(self.counters()[("2026-11-16", "fetch_agent")], 5)
+
+    def test_with_no_seed_row_to_take_the_agent_row_is_taken_and_without_an_agent_row_the_seed(self):
+        self.plant(fetch=10, seed=0)
+        self.agent("a")
+        self.assertEqual(self.taken(1), ["Card games"])
+        self.seed("s")
+        self.assertEqual(self.taken(1), ["Control theory"])
+
+    def test_an_agent_row_at_a_capped_site_is_passed_over_and_stays_queued(self):
+        self.plan = plan(per_domain_per_day=1)
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', 'fetch:g.example', 1)")
+        ident = self.agent("a")
+        self.seed("s")
+        self.assertEqual(self.taken(1), ["Control theory"])
+        self.assertEqual(self.row(ident)["status"], "queued")
+
+    def test_the_agent_rows_share_their_turns_by_weight_and_fetches(self):
+        self.add("x1", domain="x.example", weight=5, topic="Card games", tries=1, status="kept")
+        self.add("x2", domain="x.example", weight=5, topic="Card games")
+        self.add("y1", domain="y.example", weight=5, topic="Opponent modelling", added="2026-11-16T11:00:00Z")
+        row, _ = self.reserve(outstanding=frozenset({"Card games", "Opponent modelling"}))
+        self.assertEqual(row["topic"], "Opponent modelling")      # the topic fetched least for its weight
+
+    def test_a_bad_list_of_outstanding_topics_is_refused(self):
+        self.agent("a")
+        for bad in ("Card games", [3], {"x": 1}):
+            with self.subTest(bad=bad), self.assertRaises(KbError):
+                self.reserve(outstanding=bad)
+        self.assertEqual(self.counters(), {})
+
+
 if __name__ == "__main__":
     unittest.main()

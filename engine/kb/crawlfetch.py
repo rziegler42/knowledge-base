@@ -34,7 +34,8 @@ import os
 from collections import namedtuple
 from urllib.parse import urlsplit
 
-from . import KbError, capture_arxiv, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlrun, crawlstate, identity, stages, webaddr, webclient
+from . import (KbError, agenttopics, capture_arxiv, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
+               identity, stages, webaddr, webclient)
 from . import store as library_store
 
 # a common browser's string; the plan's `user_agent = browser` sends it. It names no project, tool or contact (the owner chose a browser's, as `shelf.md` agreed).
@@ -404,10 +405,11 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
             raise crawlrun.StepRefused(str(e)) from None
         library = (open_store or library_store.Store.open)()
         _sweep(ctx, library)
+        outstanding = _outstanding(ctx)
         run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper)
         ended = "the step failed"
         try:
-            ended = _loop(ctx, run, statvfs or os.statvfs)
+            ended = _loop(ctx, run, statvfs or os.statvfs, outstanding)
         except crawlrun.BreakerTripped:
             ended = "the circuit breaker was tripped"
             raise
@@ -429,7 +431,26 @@ def _sweep(ctx, library):
         library.set_state(book, "weeded")
 
 
-def _loop(ctx, run, statvfs):
+def _outstanding(ctx):
+    """The texts of the outstanding agent topics, whose rows are fetched first (`crawlstate.reserve`): read once a step from the store,
+    as the refill reads it (the plan's bound, the seed topics, nothing written). A topics file or a store that cannot be read gives none,
+    with a note that names no path and no topic, and the fetch goes on in the order as built. With no store there is no agent topic, and
+    the topics file is not read."""
+    if not os.path.lexists(agenttopics.path_of(ctx.index_root)):
+        return frozenset()
+    try:
+        seed = [t[0] for t in crawltopics.read_topics(ctx.plan["topics"])]
+        got = agenttopics.for_refill(ctx.index_root, now=ctx.clock(), bound=crawlplan.agent_bound(ctx.plan), seed=seed,
+                                     weight=ctx.plan["agent_topics_weight"], upgrade=False)
+    except (KbError, OSError):          # (an OSError: the store went between the look and the read)
+        ctx.log.write("fetch", "skipped", reason="no agent topic is fetched first: the topics file, the store or the plan's agent settings cannot be used", now=ctx.clock())
+        return frozenset()
+    if got["unusable"] is not None:
+        ctx.log.write("fetch", "skipped", reason=ctx.log.safe(f"no agent topic is fetched first: {got['unusable']}"), now=ctx.clock())
+    return frozenset(got["outstanding"])
+
+
+def _loop(ctx, run, statvfs, outstanding=frozenset()):
     while True:
         if crawlguard.stop_requested(ctx.index_root):
             return STOPPED
@@ -439,7 +460,7 @@ def _loop(ctx, run, statvfs):
             crawlguard.check_disk(ctx.cfg["bulk_root"], ctx.index_root, ctx.plan, statvfs=statvfs)
         except KbError as e:
             return f"the disk floor refuses a fetch: {e}"
-        row, why = crawlstate.reserve(ctx.conn, ctx.plan, ctx.clock(), ctx.run, run.filed)
+        row, why = crawlstate.reserve(ctx.conn, ctx.plan, ctx.clock(), ctx.run, run.filed, outstanding)
         if row is None:
             return WHY_ENDED.get(why, why)
         run.one(row)

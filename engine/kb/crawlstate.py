@@ -134,7 +134,23 @@ def claim_stalled_refill(conn, plan, now):
         return True
 
 
-def reserve(conn, plan, now, run, filed):
+AGENT_FETCHES = "fetch_agent"   # the counter of the plan's day: the fetches of rows of an outstanding agent topic (the seed side's are the rest)
+
+
+def _outstanding(value):
+    if not isinstance(value, (set, frozenset, list, tuple)) or not all(isinstance(t, str) for t in value):
+        raise KbError("the outstanding agent topics are a set of topic texts")
+    return frozenset(value)
+
+
+def _seed_share(plan):
+    share = plan.get("seed_share")
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 <= share <= 1:
+        raise KbError("seed_share is a share from 0 to 1")
+    return share
+
+
+def reserve(conn, plan, now, run, filed, outstanding=frozenset()):
     """Take the next queued candidate for `run`: `(row, "")`, or `(None, why)` with `why` one of `fetches_per_day`, `filed_total`, `batch`, `nothing_queued`.
 
     **The order is the topics in turn, in proportion to their weights**: the next row comes from the topic (a topic and its weight) whose fetches so far, divided by its weight, are the smallest, so that over time a topic's
@@ -142,13 +158,20 @@ def reserve(conn, plan, now, run, filed):
     have been taken at least once (`tries` above 0: kept, rejected, failed, fetching or queued for another try), over the whole life of the queue, so that the order does not start again at the first topic at each run. A
     wandered candidate (weight 0 or none) comes after every weighted row, oldest first. A topic whose weight was changed in the plan has two groups (a row keeps the weight it was added with), each with its own share, until the old rows are used up; and a topic that is new, or has run dry and is refilled, takes the turns until its share has caught up with the others'. A row waits for its `next_try`; a row of a site at `per_domain_per_day` for the day, or one that
     `crawlguard.site_stopped` says is stopped for the day, is skipped (it stays queued), and other sites' rows are still taken; a row with no site cannot be paced and is not taken. `filed` is the number of books filed so far
-    (`filed_total`): **required**, so that a caller cannot leave that ceiling unchecked by forgetting it."""
+    (`filed_total`): **required**, so that a caller cannot leave that ceiling unchecked by forgetting it.
+
+    **Outstanding agent topics first** (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment D): a row of a topic in `outstanding` (the texts of
+    the outstanding agent topics) is taken before any other, among themselves in the order above, except that the seed side keeps `seed_share` of the plan's day of fetches when it has a row to take: the seed side takes
+    the turn while its fetches of the day (the day's fetches less the counter `fetch_agent`) are under `seed_share` of the day's fetches with this one, as the refill counts searches, so that wherever a day ends the seed has
+    had at least its share (the day's first fetch is the seed's). The seed side is every other row, wandered rows and rows of agent topics no longer outstanding included, in the order above."""
     _plan_numbers(plan, "fetches_per_day", "per_domain_per_day", "batch", "filed_total", "domain_refusals")
     stamp = _stamp(now)
     if not isinstance(run, str) or not _RUN.fullmatch(run):
         raise KbError("a run name is 1 to 64 letters, digits or . _ : -")
     if isinstance(filed, bool) or not isinstance(filed, int) or filed < 0:
         raise KbError("the number of books filed is a whole number from 0")
+    outstanding = _outstanding(outstanding)
+    share = _seed_share(plan) if outstanding else None
     day = crawlplan.day_of(now, plan["timezone"])
     with _transaction(conn):
         if _count(conn, day, "fetch") >= plan["fetches_per_day"]:
@@ -160,7 +183,7 @@ def reserve(conn, plan, now, run, filed):
         used = _used_today(conn, day)
         refusals = crawlguard.refusals_today(conn, plan, now)
         fetched = {(topic, weight): n for topic, weight, n in conn.execute("SELECT topic, COALESCE(weight, 0), COUNT(*) FROM candidates WHERE tries > 0 GROUP BY topic, COALESCE(weight, 0)")}
-        chosen, best = None, None
+        best = {True: None, False: None}                                  # the best row of the outstanding agent topics, and of the seed side
         cur = conn.execute("SELECT id, domain, topic, COALESCE(weight, 0), added, depth FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?)", (stamp,))
         for ident, domain, topic, weight, added, depth in cur:
             if not _takeable(domain, used, refusals, plan):
@@ -169,17 +192,27 @@ def reserve(conn, plan, now, run, filed):
                 key = (0, fractions.Fraction(fetched.get((topic, weight), 0), weight), -weight, str(added), depth, ident)
             else:
                 key = (1, 0, 0, str(added), depth, ident)
-            if best is None or key < best:
-                best, chosen = key, (ident, domain)
+            side = isinstance(topic, str) and topic in outstanding
+            if best[side] is None or key < best[side][0]:
+                best[side] = (key, (ident, domain))
         cur.close()
-        if chosen is None:
+        agent, seed = best[True], best[False]
+        if agent is None and seed is None:
             return None, "nothing_queued"
-        ident, domain = chosen
+        if agent is not None and seed is not None:
+            total = _count(conn, day, "fetch")
+            owed = total - _count(conn, day, AGENT_FETCHES) < share * (total + 1) - 1e-9
+            taken = seed if owed else agent
+        else:
+            taken = agent if agent is not None else seed
+        ident, domain = taken[1]
         moved = conn.execute("UPDATE candidates SET status = 'fetching', tries = tries + 1, run_id = ?, updated = ? WHERE id = ? AND status = 'queued'", (run, stamp, ident))
         if moved.rowcount != 1:
             raise KbError("the candidate was taken by another run")
         _bump(conn, day, "fetch")
         _bump(conn, day, f"fetch:{domain}")
+        if taken is agent:
+            _bump(conn, day, AGENT_FETCHES)
         return _row(conn, ident), ""
 
 
