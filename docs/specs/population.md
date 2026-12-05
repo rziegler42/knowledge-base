@@ -69,8 +69,8 @@ filed_total = 200           # books the crawl may file in all
 per_domain_per_day = 3      # fetches per registrable domain per day (a candidate's redirect visit to another site is counted apart, once for each site the candidate visits however many requests it makes there, with the same limit, so that a redirect cannot use up the fetches of that site's own candidates: a site can see up to twice that many candidates in a day)
 batch = 8                   # candidates fetched per run
 cards_per_day = 30          # books given a card per day
-queue_low = 100             # discovery refills the queue when fewer rows than this are queued, or, once a day, when fewer than this can be taken now
-discover_target = 200       # rows one refill adds, at most
+queue_low = 10              # discovery refills the queue when fewer rows than this are queued, or when fewer than this can be taken now
+queue_high = 30             # a refill stops when this many rows are queued (replaces discover_target; crawl-topics.md, "Serving a request")
 queries_per_topic = 3       # queries made from a topic (cached by prompt version)
 queued_total = 20000        # rows with status queued
 queued_per_domain = 50
@@ -192,6 +192,17 @@ counters(day TEXT, key TEXT, n INTEGER, PRIMARY KEY(day, key))   -- fetches star
 
 - **[proposed]** **Who writes what.** Discovery inserts `queued` rows, `blocked` rows for an address it finds on the blacklist or a list, and `rejected` rows with the reason `type` for a work whose only full text it already knows to be a type the first version does not take (a PDF on another host). The runner changes the status of every other row. **Status transitions:** `queued` → `fetching` (the runner, in the same transaction that reserves one unit of the ceilings in `counters`) → `kept` (a book exists; its `book_id` is set; the later steps are followed from the book, not from this row), `rejected` (final: the judgement said no, or a type, size or duplicate rule said no) or `failed` (a network or capture error; back to `queued` at `next_try` after 1 hour, then 6, then 24, and `rejected: failed 3 times` when `tries` reaches the plan's `retries`; **a hop that is put off because the site a redirect leads to is stopped or at its limit for the day waits 24 hours from the try, as a refusal does, counts its try and charges no site**, plan `2026-11-17-make-a-put-off-redirect-hop-wait-a-day`). A `fetching` row older than 30 minutes returns to `queued` and **counts as a try**, so that a page that kills the converter does not loop. A refusal (403, 429) is a `failed` with a long delay and also counts toward the domain's refusals; **no alternate copy is searched for (not built)**. A candidate that the capture reports as already held or a duplicate becomes `rejected: already held` with the book's id.
 - **[proposed]** **The order of work.** For each run the batch is filled by round-robin over the topics in proportion to their weights, oldest `added` first within a topic, with `wander_share` of the batch taken from wandered candidates. **As built:** the next row comes from the topic whose fetches so far (rows taken at least once, over the whole life of the queue) divided by its weight are the smallest, ties to the higher weight, then the oldest row; so over time a topic's share of the fetches is its weight's share. **The wandered share is not built:** candidates found by following citations come after every topic's candidates.
+- **[owner]** **A small queue, refilled as needed** (brainstorm of 2026-12-05; decision
+  `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days`, accepted 2026-12-05; `crawl-topics.md`, "Serving a request"). The queue is
+  kept between `queue_low` and `queue_high` (both counts of queued rows), and a refill runs at any run that finds fewer than
+  `queue_low` rows queued, with no limit of once a day. **[builder]** The refill of a stalled queue (fewer than `queue_low` rows that can
+  be taken now) stays at most once a crawl day, as built. A refill also runs, whatever the queue holds, when an outstanding agent topic
+  has never been searched, and makes one search for each such topic only. Each topic keeps a cursor of its searches in a file of
+  its own (`crawl/topic-cursor.sqlite`), so that refills during a day ask new queries and pages; `candidates.sqlite` keeps its shape. A refill searches only enough topics to reach `queue_high`, outstanding agent topics
+  first, and the rows of an outstanding agent topic are fetched before the rows of other topics, within every cap; the seed topics keep
+  `seed_share` of the searches and fetches. Rows already queued when the change is made stay queued and are fetched in turn; nothing is
+  deleted from the seen list. **Not built yet:** until then the queue works as above, with the large `queue_low` and
+  `discover_target` of the approved plan.
 
 ### Filing and placement
 

@@ -7,13 +7,15 @@ Status: Draft
 This spec covers how the topics of the unattended crawl change after the seed:
 
 - how an agent in a project session adds a topic, within a bound the owner approves once;
+- how a topic an agent adds is served first, and when it counts as served;
 - how every topic's weight falls by itself as the library fills its field, down to a floor;
 - how the owner sees and removes topics.
 
 It changes direction from `population.md` ("The crawl plan"). That spec makes the owner's topics file the only source of topics,
 approved with the plan. Here the owner's file is a **seed**, and agents may add to it without asking. The decisions marked
-**[owner]** were made by the owner in the brainstorm of 2026-12-04. The rest are **[builder]**: the agent's defaults, stated aloud and
-not objected to, which the builder may change with a reason.
+**[owner]** were made by the owner in the brainstorms of 2026-12-04 and 2026-12-05. The rest are **[builder]**: the agent's defaults,
+stated aloud and not objected to, which the builder may change with a reason. The brainstorm of 2026-12-05 replaced the bound and the
+fixed share ("The bound", "Serving a request").
 
 ## Non-goals
 
@@ -36,14 +38,23 @@ not objected to, which the builder may change with a reason.
   `neutral_approach`, `neutral_provides`), not one for the book. They are built in the crawl's idle window, so they lag behind new
   cards. Closeness can be measured without a model call, but the measure must choose a field or a combination, and must say what it
   does with a book that has no vector yet.
-- **A refill does not run every day** (`kb/discover.py`, `fill`): it is skipped while the queue holds `queue_low` rows or more. When it
-  runs it makes at most 50 topic queries (`MAX_PICKS`); at the plan of 2026-12-04, that is 16. So a topic is eligible from the next
-  day, but is picked only on some days.
+- **As built, a refill does not run every day** (`kb/discover.py`, `fill`): it is skipped while the queue holds `queue_low` rows or
+  more. When it runs it makes at most 50 topic queries (`MAX_PICKS`); at the plan of 2026-12-04, that is 16. On 2026-12-05 the queue
+  held about 1,190 rows against a `queue_low` of 300, and the five agent topics added on 2026-12-04 had no queue row; at about 150
+  fetches a day they would have waited until about 2026-12-11. That is why the queue becomes small ("Serving a request",
+  `population.md`).
+- **A refill is costly when it searches every topic.** The two refills of 2026-12-02 each took about 50 minutes from the start of the
+  run to its first fetch, pacing the sources and asking the query model on `ned`, and kept 709 and 166 of the rows they found. A small
+  queue refilled often must search only a few topics each time.
+- **Card vectors lag new cards** (they are built in the idle window), so a topic is seen as loaded some time after its books arrive.
+- **The crawl's scans hold some kept books** out of the index until the owner releases them (512 on 2026-12-05, 437 of them for
+  embedded content); a held book is not available and does not load a topic.
 - **Weights are whole numbers** (`kb/crawltopics.py`, `_checked` and `quota`; `kb/crawlqueue.py`, `MAX_WEIGHT`), so that the day's
   quota is the same on every machine.
 - **A row found by following citations has no topic** (`kb/discover.py`), so up to `wander_share` of the kept books count for no topic.
 - **Topic text leaves the machine.** It goes to the model that writes the queries on `ned` (`kb/crawlqueries.py`), and the queries go
-  to OpenAlex, arXiv, Wikipedia and LangSearch.
+  to OpenAlex, arXiv, Wikipedia and LangSearch. An agent topic's test questions are written by the query model on `ned` and embedded
+  by the embedding model there; they are not sent to the sources.
 
 ## Behavior
 
@@ -51,8 +62,8 @@ not objected to, which the builder may change with a reason.
 
 - **[owner]** The one who adds a topic is an agent in a project session, through a `kb` command of the package (working name
   `crawl-topic add --topic TEXT --reason TEXT --project NAME`). It edits no file by hand.
-- **[builder]** A day, for the topics (the next day's list, the period of the limit, expiry), is the UTC date, as discovery counts
-  its days.
+- **[builder]** A day, for the topics (the decay's measure, the rate of the backlog), is the UTC date, as discovery counts its days.
+  Expiry is counted to the second from the add or the renewal.
 - **[builder]** The package's helper passes `add`, `renew` and `list` to the engine, and refuses `remove`. Through the helper, `list`
   shows each topic's text and dates only, so that one project does not read another's reasons. Only the owner removes a
   topic, by running the engine directly (`python3 -m kb crawl-topic remove`).
@@ -68,32 +79,157 @@ not objected to, which the builder may change with a reason.
   never names the project, a person or anything private, because the text is sent out as search words.
 - **[builder]** Each agent topic records the text, the project, the reason, when it was added, and when it expires.
 
-### The bound
+### The bound: a backlog of a few days
 
-- **[owner]** One global limit on how many topics agents add per period, for the whole library, not one per project. The guess is
-  5 topics in any 7 days; the owner sets the numbers in the crawl plan. **[builder]** An add over the limit is refused with the date
-  when the next add is allowed.
-- **[builder]** Agent topics share a fixed part of the topic queries, set in the crawl plan. The guess is 0.2. The seed topics share
-  the rest.
-  - Within each part, a topic's share is its weight over the sum of the weights of that part.
-  - When there are no agent topics, the seed topics get every query, as today.
-  - The share is what keeps agent topics from crowding out the seed, however many there are.
-- **[builder]** The limit is counted over a rolling period: the adds and renewals in the last days of the period before now, from a
-  history that removal does not erase, so a removal frees no slot. The check and the write are one operation under one lock.
-- **[builder]** An agent topic expires 30 days after it was added (a guess, set in the plan). An agent may renew a live topic at most
-  once a period, which sets its expiry to the time of the renewal plus the expiry, and a renewal counts against the global limit
-  like an add. An expired topic cannot be renewed; adding it again counts as an add. An expired topic stops getting queries and stays on record.
+This section replaces the bound of 2026-12-04 (a limit of adds per period, and a fixed share of the queries for agent topics), as the
+decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says. Until it is built, the crawl
+works by the earlier bound, which `kb/agenttopics.py` holds.
+
+- **[owner]** The bound guards against an agent adding so much that the crawl would take months to catch up. It is a limit on the
+  wait, not a count per period: an agent may add many topics at once, as it does in a project's design phase, as long as the crawl
+  can serve them all within a few days.
+- **[owner]** The horizon is 3 days (`backlog_days`). **[builder]** An add, or a renewal that makes a topic outstanding again, is
+  refused when the backlog with it would pass the horizon. The refusal gives the backlog in days, so that the agent can try later.
+- **[builder]** The **backlog** is the number of outstanding agent topics divided by the rate at which agent topics finish (are loaded
+  or unserved, below), in days. The rate is the topics finished per day over the last `rate_window_days` (14). Until topics have
+  finished over at least a day, the rate is `start_rate` (5 a day), a guess: about 120 fetches a day are open to agent topics, and a
+  topic is guessed to need about 10 fetches, rejections counted, which would be 12 a day. 5 is cautious.
+- **[builder]** A hard backstop holds whatever the rate says: at most `max_outstanding` (30) outstanding agent topics in all, and
+  `max_per_project` (15) from one project, so that one project's burst cannot shut the others out.
+- **[builder]** An **outstanding** topic is live (added, not expired, not removed) and neither loaded nor unserved. A removed or
+  expired topic stops being outstanding at once.
+- **[builder]** The check and the write are one operation under one lock, as today.
+- **[builder]** An agent topic expires 30 days after it was added or renewed (`agent_topics_expiry_days`), as today. A renewal of a
+  loaded or unserved topic makes it outstanding again, with its tries cleared, and is checked against the bound like an add. A
+  renewal of an outstanding topic only moves its expiry. The rule of 2026-12-04 that a topic is renewed at most once a period goes
+  with the period: a live topic may be renewed at any time. An expired topic cannot be renewed; adding it again counts as an add. An
+  expired topic stays on record.
 - **[builder]** Every agent topic starts at the same fixed weight, set in the plan. Agents set no weight.
 - **[builder]** The crawl reads the store strictly, as it reads the seed file. It applies the text checks again and drops, with a
-  note in the log, any entry that fails them or goes over the limit. The store is outside the digest, so anything that can write
-  the index root could write it, and the command's checks alone would not hold.
-- **[builder]** The topics of a day are those live at the start of its UTC day. A topic added, renewed or removed during a day
-  counts from the next day, and one that expires during a day keeps its place until the day ends, so every refill of a day makes the
-  same picks.
-- **[builder]** The bound's keys (the limit, the period, the share, the expiry, the agent topics' starting weight) and the decay's
-  keys (the window, the threshold, the floor) are in the crawl plan. The owner approves
-  them with the plan, once. The approval summary says, in plain words, that agents may add topics within them without asking. The
-  agent topics are not in the digest, so adding one does not stop the crawl.
+  note in the log, any entry that fails them or that the backstop would refuse. The store is outside the digest, so anything that can
+  write the index root could write it, and the command's checks alone would not hold. So the read side bounds every live topic, not
+  only the outstanding ones:
+  - it keeps at most `max_outstanding` outstanding topics, and `max_per_project` from one project, the oldest added first;
+  - it keeps at most `max_live` (60) live agent topics in all: every outstanding topic it kept above first, then the finished
+    (loaded or unserved) topics, the most recently finished first, so that a new request is never dropped for an old finished one;
+  - it drops the rest, with a note in the log. A dropped finished topic only loses its searches on the seed side; at the start rate
+    about 150 topics would be live after 30 days, so most finished topics are dropped this way in ordinary use, as intended;
+  - the rate that the bound uses is never more than `max_outstanding` over `backlog_days` a day, so that finish times written by other
+    means, or junk topics that finish fast, can loosen the bound only up to the backstop.
+- **[builder]** The crawl writes to the store too (searches, states, test questions), by the same path as the command: under the
+  store's lock, refusing a link, a file not owned by the user or one that others can write, as the reading does. Whichever opens a
+  store of the 2026-12-04 shape first, the crawl or the command, upgrades it once under the lock, and its live topics become
+  outstanding; an upgrade that fails leaves the store as it was, and the crawl reads the seed topics only, as for any store fault.
+- **[builder]** **A topic is eligible from the first refill after it is added**, not from the next UTC day. The rule of 2026-12-04,
+  that a day's topics are those live at its start so that every refill of a day makes the same picks, served refills that ran
+  rarely; with small refills that run every few hours it would hold a new topic back for up to a day. Picks are no longer the same
+  for every refill of a day: each topic, seed or agent, keeps a **cursor** of its searches (below), and the picks follow it. Removal
+  and expiry also take effect at the next refill.
+- **[builder]** The keys of the bound, of serving a request and of the decay are in the crawl plan. **[owner]** All of them stay under
+  the plan's approval: none can be changed without approving the plan again. The approval summary says, in plain words, that agents
+  may add topics within them without asking. The agent topics are not in the digest, so adding one does not stop the crawl.
+
+### Serving a request
+
+- **[owner]** A topic an agent adds is a researcher's request, and a request is a sign of need that matters more than the seed topics,
+  filling shelves or exploring. Agent topics come first. **[owner]** The seed topics keep a small guaranteed share: `seed_share` (0.2)
+  of each UTC day's topic searches and of each day's fetches. **[builder]** The search share is counted over the day, not for each
+  refill, so that the refill for a new topic (below) may search agent topics only; the next refill of the day that searches seeds
+  makes up what the day owes them. Exploring by citation (`wander_share`) takes its part from
+  the seed side, not from the agents'.
+- **[builder]** **When a refill runs.** A refill runs at a run that finds fewer than `queue_low` rows queued, and stops when `queue_high`
+  rows are queued; both counts are of queued rows. The case of rows queued but not takeable now (sites at their limit of the day,
+  stopped or waiting) keeps the refill of a stalled queue as built: at most once a crawl day, when fewer than `queue_low` rows can be
+  taken now (`crawlrefill._stalled`, `crawlstate.takeable_count`). So a queue held at sites that cannot be taken does not start a refill
+  at every run. A stalled refill adds at most `queue_high` rows, whatever is queued; it is not stopped by the rows already queued,
+  which are the ones that cannot be taken.
+- **[builder]** A refill also runs, whatever the queue holds, at any run that finds an outstanding agent topic never searched. That
+  refill makes one search for each such topic, and nothing else; its rows may take the queue past `queue_high`. Without it, a queue
+  that holds many rows (1,189 on 2026-12-05, from before the change) would hold a new topic back until it drained. The backlog bound
+  and the backstop limit it: at most `max_outstanding` searches.
+- **[builder]** At each refill, the topic searches go:
+  1. to the outstanding agent topics, oldest added first, and among those to the topics searched least, so that a burst is served in
+     turn;
+  2. then, with at least what the day still owes the seed under `seed_share` (a floor reserved before the agents' searches, counted
+     over the UTC day), and whatever room the agents leave, to the seed topics and the loaded or unserved agent topics, by their
+     decayed weights, the topic with the fewest searches for its weight first (as the fetch order already works);
+  3. and the refill stops when `queue_high` rows are queued (`population.md`).
+- **[builder]** **The cursor.** Every topic, seed or agent, has a cursor: its number of searches, the next of its queries to ask, and
+  the next page of results. It is kept in a file of its own in the index root (`crawl/topic-cursor.sqlite`, mode 600, created when
+  missing, with a strict check of its shape), not in `candidates.sqlite`, whose strict shape check would refuse a new table and stop
+  every run. A cursor file that cannot be read is put aside, logged, and started again from the first query; nothing else stops.
+  The file is outside the approval, so it holds no text but the key of a topic, and every value is range-checked when it is read (a
+  query index under `queries_per_topic`, a page from 1 to `max_pages`, whole counts of searches and of searches in a row that queued
+  nothing new); a row out of range is reset to the start, with a note in the log. The streak towards unserved is kept here; the day's
+  count of seed searches, for the seed's floor, is a counter of the day in the queue, as the other day counters are.
+  A search asks the next query, and after the last query the next page; the cursor moves on after each search. A page is asked only
+  of a source that takes one (OpenAlex, arXiv and Wikipedia, each through its own documented offset; the increment that builds it
+  checks each); the web search engines are asked only on a topic's first page, as built, and not at all for a later page, so that their
+  daily number of queries is not spent on results already seen. After `max_pages` (5) pages of every query the cursor
+  starts again at the first query and page, and what it finds again is skipped as already seen. So refills that run every few hours
+  ask new queries and new pages, and do not ask the first query's first page again and again. The cursor replaces the day's quota
+  (`crawltopics.quota`) for the order of picks; the decayed weights still set each topic's share.
+- **[builder]** **What counts as a search** of a topic: a query that was asked of at least one source. A query skipped (no letter or
+  digit), sources all off for the day, or a refill ended by `queued_total` or by a stop, count for nothing, and do not move a topic
+  towards unserved.
+- **[owner]** At fetching, a queue row of an outstanding agent topic is taken before a row of any other topic, within every cap as
+  today (the day's fetches, the site's, the disk floors, the total of books), except that the seed rows keep `seed_share` of the day's
+  fetches when there are any to take. **[builder]** The day of the fetch share is the plan's day (`timezone`), as for the fetch
+  ceilings, and wandered rows and rows of finished agent topics count as seed rows. This replaces the choice of 2026-12-04 that every queue row keeps its topic's starting weight so
+  that the fetch order is unchanged; among the rows of seed topics that rule still holds.
+- **[owner]** A topic is **loaded** when its books are available to a researcher, anywhere in the library, whoever fetched them: a
+  book the library already held counts. **[builder]** Available means a book that is active, at its current version, indexed and with
+  a card, and not held by the crawl's scans. 512 kept books were held on 2026-12-05 and are not available until the owner releases
+  them.
+- **[owner]** Loaded is measured, not a fixed number of books, so that a narrow topic is served by one or two books and a broad one
+  needs more. **[builder]** The measure:
+  - when an agent topic is first searched, the query model on `ned` writes its **test questions**, `test_questions` (5) short
+    questions that cover the topic's parts, cached like the queries (`kb/crawlqueries.py`). They pass the same checks as a query
+    (`crawlqueries._plain`, which applies `agenttopics.check_topic`) when they are made and again when they are read back from the
+    store. When no query model is configured, or it is down, the topic's own text is its one test question until a later refill
+    makes the questions;
+  - after each refill, each test question of each outstanding topic is embedded with the model that made the card vectors
+    (`vectors.sqlite`; a different or unknown model is refused, as `topicdecay` refuses it, and nothing changes) and compared with the
+    vectors of the cards' `neutral_problem` and `neutral_provides` fields, the higher of the two; a question is **answered** when an
+    available book's card is at closeness `loaded_closeness` or more;
+  - the topic is loaded when every test question is answered, or when its novelty (below) has fallen to `decay_floor` or under, which
+    says that at most a quarter of its latest books add anything the library did not hold, so a question still unanswered is likely
+    one the sources cannot answer. Novelty exists only once a topic has `decay_window` (10) measured books, so this second way applies
+    only to a topic that has brought that many.
+- **[owner]** `loaded_closeness` starts as a guess, to be set later from measurements. **[builder]** The guess is 0.70. On the
+  library of 2026-12-04 the median closeness of two themes of different books was about 0.49 and the quartiles of the problem
+  closeness of the weave's links were 0.63, 0.70 and 0.76 (`weave.md`), so 0.70 is about as close as a typical link. A short question
+  against a card is not a theme against a theme, so the scale may differ. `crawl-status` shows each question's best closeness so that
+  the owner can see where the line falls.
+- **[owner]** A topic the crawl cannot serve is kept, and its priority decays. **[builder]** A topic is **unserved** after
+  `unserved_after` (3) searches in a row that queued nothing new for it (with the cursor, each a different query or page), or after
+  its queued rows were all taken and none was kept. An unserved topic stops being outstanding, is marked so for the owner and the agents, keeps getting searches among the seed
+  topics, and its weight falls to the floor (`decay_floor`).
+- **[builder]** A loaded topic stops being outstanding and is searched among the seed topics at its own weight, with the same decay,
+  until it expires.
+- **[builder]** Loaded and unserved are kept in the store with the time they were reached, and the rate of the backlog is counted from
+  them.
+
+The keys and their defaults (all in the crawl plan, all under its approval):
+
+| Key | Section | Default | Source |
+|---|---|---|---|
+| `queue_low`, `queue_high` | `[limits]` | 10, 30 | **[owner]** 5 and 30 proposed; **[builder]** 10, two runs of fetches |
+| `seed_share` | `[agents]` | 0.2 | **[owner]** a small share; **[builder]** the value |
+| `backlog_days` | `[agents]` | 3 | **[owner]** |
+| `start_rate` | `[agents]` | 5 | **[builder]** a guess |
+| `rate_window_days` | `[agents]` | 14 | **[builder]** |
+| `max_outstanding`, `max_per_project` | `[agents]` | 30, 15 | **[builder]** |
+| `max_live` | `[agents]` | 60 | **[builder]** the read side's bound on live agent topics |
+| `test_questions` | `[agents]` | 5 | **[builder]** |
+| `loaded_closeness` | `[agents]` | 0.70 | **[owner]** a guess, measured later; **[builder]** the value |
+| `unserved_after` | `[agents]` | 3 | **[builder]** |
+| `max_pages` | `[limits]` | 5 | **[builder]** pages of each query before a topic's cursor starts again |
+| `agent_topics_expiry_days`, `agent_topics_weight` | `[agents]` | 30, 5 | as today |
+
+`agent_topics_per_period`, `agent_topics_period_days`, `agent_topics_share` and `discover_target` go. A plan that still names them is
+refused with a message that names their successors, so that an old plan is not read as if they still held. A plan whose `queue_low`
+is over its `queue_high`, or whose `max_live` is under its `max_outstanding`, is refused.
 
 ### Weights fall as a field fills
 
@@ -109,12 +245,13 @@ not objected to, which the builder may change with a reason.
     states them.
   - **[owner]** The decayed weights set only each topic's share of the day's queries. A queue row keeps its topic's starting weight,
     so the order in which queued rows are fetched is unchanged (the owner's choice, 2026-12-04, because the fetch order counts each
-    weight a topic has had as a group of its own).
+    weight a topic has had as a group of its own). Since 2026-12-05 this holds among the rows of seed topics and of agent topics that
+    are no longer outstanding; the rows of an outstanding agent topic come first ("Serving a request").
   - Weights stay whole numbers. All weights are scaled by a fixed factor before the decay (for example 100, so that a seed weight of
     1 becomes 100 and its floor 25), and the decayed weight is rounded to a whole number of at least 1.
   - A kept book with no vector yet is left out of its topic's window until it has one.
   - A topic with fewer books in its window than the window size keeps its full weight. A topic that finds nothing is handled by
-    expiry, for agent topics, and by the floor, for seeds.
+    the floor, for seeds, and by being marked unserved and then expiry, for agent topics ("Serving a request").
 - **[builder]** The window, the threshold and the shape of the factor were measured on the books already kept, by topic, before any
   weight changed (the measured entry below), and the owner set them from it (above).
 - **[builder]** The fallback if novelty proves too costly is a target count of kept books for each topic, with the weight falling as
@@ -131,7 +268,12 @@ not objected to, which the builder may change with a reason.
 
 - **[builder]** `crawl-status` lists the topics as one list, each marked `seed` or `agent`. It shows each topic's starting weight,
   current weight, novelty and books kept, and, for an agent topic, its project, reason, date added and expiry. It also says how much
-  of the limit is used in the current period.
+  of the limit is used in the current period. **[builder]** Since 2026-12-05, in place of the limit, it shows the backlog in days, the
+  measured rate and whether the start rate is still in use, and the outstanding topics by project; and for each agent topic, whether
+  it is outstanding, loaded or unserved and since when, its place in line, the refills that searched it, and each test question with
+  its best closeness so far.
+- **[builder]** Through the helper, `crawl-topic list` shows each topic's state too (outstanding, loaded or unserved), so that an agent
+  sees a gap still open and does not add the same topic again; it still shows no project, reason or test question.
 - **[owner]** The owner removes any topic. A seed is removed by editing the seed file, which needs a new approval as today. An agent
   topic is removed with a command (working name `crawl-topic remove`), which needs no new approval.
 
@@ -216,22 +358,32 @@ not objected to, which the builder may change with a reason.
 
 ## Acceptance criteria
 
-1. An agent adds a topic through the helper, and the next day's quota includes it in the list it draws from. It is picked on the
-   days the quota gives it. No approval is asked, and `crawl-run` does not refuse. The helper refuses `remove`.
-2. An add beyond the global limit in its period is refused with the date of the next allowed add. Nothing is stored.
-3. With agent topics present, their combined share of a day's topic queries equals the plan's share within rounding over the days,
-   whatever their number. With none, the seed gets every query.
-4. A topic text that is too long, holds an address, path, e-mail or line break, or repeats a topic, is refused by the command. An
-   entry written into the store by other means that fails the same checks, or goes over the limit, is dropped by the crawl.
-5. An expired agent topic gets no queries and is still listed.
-6. A topic whose novelty falls has a lower weight the next day. No weight goes under its floor, and the weights do not change within a
+1. An agent adds a topic through the helper, and the first refill after the add searches it ahead of every seed topic. Its queue
+   rows are fetched before seed rows. No approval is asked, and `crawl-run` does not refuse. The helper refuses `remove`.
+2. An add that would take the backlog past `backlog_days`, or the outstanding topics past `max_outstanding` or `max_per_project`, is
+   refused with the backlog in days. Nothing is stored.
+3. With agent topics outstanding, the seed topics still get at least `seed_share` of each UTC day's topic searches (a refill for a
+   new topic may search agent topics only) and of each day's fetches when they have rows to take. With none outstanding, the seed gets every search, as before.
+4. An agent topic whose test questions are each answered by an available book at `loaded_closeness` or more, or whose novelty has
+   fallen to `decay_floor` or under over a full window, is loaded and no longer outstanding. A held book does not count.
+5. An agent topic searched `unserved_after` times with nothing new queued is unserved, no longer outstanding, and still searched among
+   the seed topics at a falling weight.
+6. A plan that names `agent_topics_per_period`, `agent_topics_period_days`, `agent_topics_share` or `discover_target` is refused with
+   the names of their successors, and so is a plan whose `queue_low` is over its `queue_high`.
+7. A topic text that is too long, holds an address, path, e-mail or line break, or repeats a topic, is refused by the command. An
+   entry written into the store by other means that fails the same checks, or that the backstop or `max_live` would refuse, is
+   dropped by the crawl, with a note in the log. A new outstanding topic is never dropped for a finished one.
+8. An expired agent topic gets no queries and is still listed.
+9. A topic whose novelty falls has a lower weight the next day. No weight goes under its floor, and the weights do not change within a
    day.
-7. `crawl-status` shows every topic with the fields above, and `crawl-topic remove` takes an agent topic out from the next day.
-8. A change to the seed file still needs the owner's approval, as `population.md` says.
+10. `crawl-status` shows every topic with the fields above, and `crawl-topic remove` takes an agent topic out from the next refill.
+11. A change to the seed file still needs the owner's approval, as `population.md` says.
+12. Refills that run several times a day ask new queries and pages of a topic by its cursor, not the same first query again.
 
 ## Governing decisions and references
 
 - Decisions: `2026-12-04-agents-add-crawl-topics-within-a-bound` (accepted 2026-12-04). It overrides part of `population.md`.
+  `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` (accepted 2026-12-05) supersedes its bound and its fixed share.
 - Roadmap: `library-growth#agent-topics`.
 - Related specs: `population.md` (the crawl plan, the topics file, the approval), `shelf.md` (shelves and scouts, not changed here),
   `knowledge-base.md` (the library's purpose).

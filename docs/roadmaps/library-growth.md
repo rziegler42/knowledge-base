@@ -1,7 +1,7 @@
 # Library growth
 
 Status: Active
-Updated: 2026-12-04
+Updated: 2026-12-05
 
 ## Purpose
 
@@ -40,6 +40,17 @@ in `population.md` as designed and built later.
 - Boundary: in, the command and its checks, the store of agent topics, the bound and its keys in the crawl plan, the fixed share, the
   expiry, the decay and its measurement, `crawl-status`, removal, the skill that tells an agent how to add a topic, and the change to
   `population.md`. Out, retiring a topic or setting a weight by an agent, shelves and scouts, and new kinds of source.
+- Trigger: the owner asks for a plan.
+
+### serve-requests-first: Serve agent topics first, from a small queue, within a backlog of a few days
+
+- ID: serve-requests-first
+- Outcome: a topic an agent adds is searched at the next refill and fetched before the seed topics, which keep a small guaranteed
+  share. It counts as loaded when the library answers it, and adds are refused past a backlog of `backlog_days`. The queue is small
+  and refilled as needed, and every limit is a key of the crawl plan. The design is `docs/specs/crawl-topics.md`.
+- Dependencies: agent-topics.
+- Boundary: in, the queue bounds, the refill, the fetch order, loaded and unserved, the bound, status and the skill. Out, measuring
+  the closeness, the books held by the scans, and new kinds of source.
 - Trigger: the owner asks for a plan.
 
 ### more-source-kinds: Take office files, plain text, Markdown and git repositories as books
