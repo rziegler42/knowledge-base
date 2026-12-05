@@ -1222,11 +1222,26 @@ class AgentTopics(Case):
         weights = {w for (w,) in self.conn.execute("SELECT DISTINCT weight FROM candidates WHERE topic = 'Opponent modelling'")}
         self.assertEqual(weights, {7})
 
-    def test_a_topic_added_today_is_not_asked_today(self):
+    def test_a_topic_added_just_now_is_asked_at_the_next_refill(self):
         self.add_agent("Opponent modelling", days_ago=0)
         self.plan.update(agent_topics_share=0.5, discover_target=200)
         self.step()
-        self.assertFalse(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
+        self.assertTrue(any("opponent" in q.lower() for q, _ in self.sources["openalex"].searches))
+
+    def test_topics_left_out_for_one_reason_are_noted_in_one_line(self):
+        import sqlite3
+        from kb import agenttopics
+        for topic in ("Opponent modelling", "Card games", "Belief states"):
+            self.add_agent(topic)
+        conn = sqlite3.connect(agenttopics.path_of(self.index))
+        conn.execute("UPDATE topics SET topic = 'see https://example.org/secret-word' || id")
+        conn.commit()
+        conn.close()
+        self.plan.update(agent_topics_share=0.5)
+        self.step()
+        notes = [l["reason"] for l in self.lines() if l["step"] == "discover" and "agent topic" in (l.get("reason") or "")]
+        self.assertEqual(notes, ["3 agent topics (1, 2, 3) left out: fails the text checks"])
+        self.assertNotIn("secret", json.dumps(self.lines()))
 
     def test_a_dropped_entry_is_noted_without_its_text(self):
         import sqlite3

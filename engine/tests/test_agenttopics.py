@@ -1,5 +1,6 @@
 """The store of crawl topics added by agents (`kb/agenttopics.py`; `docs/specs/crawl-topics.md`, plan
-`2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment B). Every store here is made in a temporary folder."""
+`2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, increment B; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`,
+increment B). Every store here is made in a temporary folder."""
 
 import datetime
 import json
@@ -14,7 +15,10 @@ from kb import KbError, agenttopics
 
 DAY = 86400
 T0 = datetime.datetime(2026, 12, 5, 12, 0, 0, tzinfo=datetime.timezone.utc)
-BOUND = {"per_period": 3, "period_days": 7, "expiry_days": 30}
+# A small bound: at the start rate of 1 a day and a horizon of 3 days, 3 topics may be outstanding, and the backstop is 3 too.
+BOUND = {"expiry_days": 30, "backlog_days": 3, "start_rate": 1, "rate_window_days": 14, "max_outstanding": 3, "max_per_project": 3,
+         "max_live": 6}
+WIDE = dict(BOUND, start_rate=100, max_outstanding=100, max_per_project=100, max_live=100)
 SEED = ["Control theory", "Signal processing"]
 ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -73,7 +77,7 @@ class TopicText(StoreCase):
                 self.refused(text, "line break or control")
 
     def test_ordinary_slashes_and_dots_pass(self):
-        wide = dict(BOUND, per_period=10)
+        wide = WIDE
         texts = ("TCP/IP stacks", "A/B testing of user interfaces", "C# and F# type systems", "Bayes nets, e.g. in diagnosis")
         for text in texts:
             with self.subTest(text=text):
@@ -111,31 +115,115 @@ class ReasonAndProject(StoreCase):
         self.assertEqual(self.live(), [])
 
 
-class Limit(StoreCase):
-    def test_an_add_over_the_limit_is_refused_with_the_next_allowed_time(self):
-        for i in range(3):
-            self.add(f"Topic number {i}", now=at(i * 3600))
+class Backlog(StoreCase):
+    """The bound of 2026-12-05: a backlog of `backlog_days`, from the rate at which topics finish, and a backstop (plan
+    `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment B)."""
+
+    def refused(self, topic, *words, now=T0, bound=BOUND, project="cribbage"):
+        before = agenttopics.listing(self.root, now=now)
         with self.assertRaises(KbError) as caught:
-            self.add("One too many", now=at(4 * 3600))
-        self.assertIn("2026-12-12T12:00:00Z", str(caught.exception))  # the first add plus seven days
-        self.assertEqual(len(self.live(at(4 * 3600))), 3)
+            self.add(topic, now=now, bound=bound, project=project)
+        for w in words:
+            self.assertIn(w, str(caught.exception))
+        self.assertEqual(agenttopics.listing(self.root, now=now), before)     # nothing is stored
+        return str(caught.exception)
 
-    def test_the_rolling_period_at_its_edge(self):
-        for i in range(3):
-            self.add(f"Topic number {i}")
-        with self.assertRaises(KbError):
-            self.add("Just inside", now=at(7 * DAY - 1))
-        self.add("Exactly at the edge", now=at(7 * DAY))  # an add exactly a period old no longer counts
-        self.assertIn("Exactly at the edge", self.live(at(7 * DAY)))
+    def test_an_add_past_the_backlog_is_refused_with_the_backlog_in_days(self):
+        bound = dict(BOUND, max_outstanding=10, max_per_project=10, max_live=10)
+        for n in range(3):
+            self.add(f"Topic number {n}", now=at(n), bound=bound)          # 3 outstanding at the start rate of 1 a day: 3 days
+        self.refused("One too many", "4.0 days", "3 days", now=at(60), bound=bound)
 
-    def test_a_removal_frees_no_slot(self):
-        for i in range(3):
-            self.add(f"Topic number {i}")
+    def test_the_backstop_in_all(self):
+        bound = dict(BOUND, start_rate=100, max_outstanding=2, max_live=6)
+        self.add("First", bound=bound)
+        self.add("Second", bound=bound, project="other")
+        self.refused("Third", "at most 2 outstanding", "days", now=at(60), bound=bound, project="third")
+
+    def test_the_backstop_of_one_project(self):
+        bound = dict(BOUND, start_rate=100, max_outstanding=10, max_per_project=2, max_live=10)
+        self.add("First", bound=bound)
+        self.add("Second", bound=bound, project="CRIBBAGE ")                # the same project without case or spacing
+        self.refused("Third", "at most 2 outstanding", "one project", "days", now=at(60), bound=bound)
+        self.add("Third", now=at(120), bound=bound, project="boardgames")
+
+    def plant_finishes(self, times):
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        conn.executemany("INSERT INTO finishes (topic_id, state, at) VALUES (1, 'loaded', ?)", [(int(x.timestamp()),) for x in times])
+        conn.commit()
+        conn.close()
+
+    def test_the_rate_is_the_finished_topics_per_day_of_the_whole_window(self):
+        bound = dict(BOUND, max_outstanding=30, max_per_project=30, max_live=30)
+        self.add("Finished long ago", now=at(-20 * DAY), bound=bound)
+        agenttopics.finish(self.root, topic="Finished long ago", state="loaded", now=at(-20 * DAY + 60))
+        self.plant_finishes([at(-n * 3600) for n in range(1, 29)])          # 28 in the window of 14 days: 2 a day, 6 topics in 3 days
+        for n in range(6):
+            self.add(f"Topic number {n}", now=at(60), bound=bound)
+        self.refused("One too many", "3.5 days", now=at(60), bound=bound)
+
+    def test_a_short_history_is_counted_over_the_whole_window(self):
+        bound = dict(BOUND, max_outstanding=30, max_per_project=30, max_live=30)
+        self.add("Finished first", now=at(-2 * DAY), bound=bound)
+        agenttopics.finish(self.root, topic="Finished first", state="loaded", now=at(-DAY))
+        self.plant_finishes([at(-DAY + n * 60) for n in range(1, 21)])     # 21 finishes, all within a day: 21 / 14 = 1.5 a day
+        for n in range(4):
+            self.add(f"Topic number {n}", bound=bound)
+        self.refused("One too many", "3.3 days", bound=bound)
+
+    def test_finishes_before_the_window_do_not_count(self):
+        bound = dict(BOUND, max_outstanding=30, max_per_project=30, max_live=30)
+        self.add("Finished long ago", now=at(-40 * DAY), bound=bound)
+        agenttopics.finish(self.root, topic="Finished long ago", state="loaded", now=at(-40 * DAY + 60))
+        self.plant_finishes([at(-15 * DAY - n * 60) for n in range(100)])  # all before the window: the start rate, 1 a day
+        for name in ("A", "B", "C"):
+            self.add(name, bound=bound)
+        self.refused("D", "4.0 days", bound=bound)
+
+    def test_the_start_rate_holds_until_topics_have_finished_over_a_day(self):
+        bound = dict(BOUND, max_outstanding=30, max_per_project=30, max_live=30)
+        for name in ("A", "B", "C"):
+            self.add(name, bound=bound)
+            agenttopics.finish(self.root, topic=name, state="unserved", now=at(60))
+        soon = at(3600)                                                       # 3 finished within an hour: the start rate, 1 a day
+        for name in ("D", "E", "F"):
+            self.add(name, now=soon, bound=bound)
+        self.refused("G", "4.0 days", now=soon, bound=bound)
+
+    def test_the_start_rate_is_a_floor_after_a_quiet_stretch(self):
+        bound = dict(BOUND, max_outstanding=30, max_per_project=30, max_live=30)
+        self.add("A", bound=bound)
+        agenttopics.finish(self.root, topic="A", state="loaded", now=at(DAY))
+        quiet = at(13 * DAY)                                                  # 1 finished in 12 days, under the start rate of 1 a day
+        for name in ("B", "C", "D"):
+            self.add(name, now=quiet, bound=bound)
+        self.refused("E", "4.0 days", now=quiet, bound=bound)
+
+    def test_the_rate_is_capped_at_the_backstop_over_the_horizon(self):
+        import sqlite3
+        bound = dict(BOUND, max_outstanding=6, max_per_project=6, max_live=6)
+        self.add("Planted", bound=bound)
+        agenttopics.finish(self.root, topic="Planted", state="loaded", now=at(60))
+        conn = sqlite3.connect(agenttopics.path_of(self.root))                 # finish times written by other means
+        conn.executemany("INSERT INTO finishes (topic_id, state, at) VALUES (1, 'loaded', ?)", [(int(T0.timestamp()) - n * 600,) for n in range(1, 400)])
+        conn.commit()
+        conn.close()
+        for n in range(6):
+            self.add(f"Topic number {n}", now=at(DAY), bound=bound)
+        message = self.refused("One too many", "3.5 days", now=at(DAY), bound=bound)   # 7 over the capped rate of 6 / 3 = 2 a day
+        self.assertIn("at most 6 outstanding", message)
+
+    def test_a_removed_or_expired_topic_is_not_outstanding(self):
+        for n in range(3):
+            self.add(f"Topic number {n}")
         agenttopics.remove(self.root, topic="Topic number 0", now=at(60))
-        with self.assertRaises(KbError):
-            self.add("Another", now=at(120))
+        self.add("After a removal", now=at(120))
+        self.add("After an expiry", now=at(30 * DAY + 1), bound=dict(BOUND, max_outstanding=10, max_per_project=10, max_live=10))
+        self.add("Third", now=at(30 * DAY + 2))                               # topics 1 and 2 expired: 3 outstanding again
+        self.refused("One too many", "days", now=at(30 * DAY + 3))
 
-    def test_two_threads_racing_for_the_last_slot(self):
+    def test_two_threads_racing_for_the_last_place(self):
         self.add("First")
         self.add("Second")
         results, start = [], threading.Barrier(6)
@@ -156,31 +244,44 @@ class Limit(StoreCase):
         self.assertEqual(results.count("ok"), 1)
         self.assertEqual(len(self.live(at(60))), 3)
 
+    def test_a_bound_of_the_wrong_shape_is_refused(self):
+        for bad in ({"per_period": 5, "period_days": 7, "expiry_days": 30}, dict(BOUND, start_rate=0), dict(BOUND, max_live=True)):
+            with self.subTest(bound=bad):
+                with self.assertRaises(KbError):
+                    self.add("Opponent modelling", bound=bad)
+
 
 class Renew(StoreCase):
-    def test_a_renew_counts_against_the_limit_and_moves_the_expiry(self):
-        self.add("Opponent modelling")
-        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(20 * DAY))
-        self.assertIn("Opponent modelling", self.live(at(31 * DAY)))  # past the first expiry
-        self.assertNotIn("Opponent modelling", self.live(at(50 * DAY)))  # past the new one (20 + 30 days)
-        self.add("Second", now=at(20 * DAY))
-        self.add("Third", now=at(20 * DAY + 60))  # the add of day 0 has left the period; the renew, Second and Third fill three slots
-        with self.assertRaises(KbError):
-            self.add("Fourth", now=at(20 * DAY + 120))
+    def test_a_renewal_of_an_outstanding_topic_only_moves_its_expiry(self):
+        for n in range(3):
+            self.add(f"Topic number {n}")                                     # the backlog is full
+        out = agenttopics.renew(self.root, topic="Topic number 0", bound=BOUND, now=at(20 * DAY))
+        self.assertEqual((out["expires"], out["state"]), ("2027-01-24T12:00:00Z", "outstanding"))
+        self.assertIn("Topic number 0", self.live(at(31 * DAY)))               # past the first expiry
+        self.assertNotIn("Topic number 0", self.live(at(50 * DAY)))            # past the new one (20 + 30 days)
 
-    def test_a_renew_takes_a_slot(self):
-        self.add("A")
-        self.add("B")
-        agenttopics.renew(self.root, topic="A", bound=BOUND, now=at(60))
-        with self.assertRaises(KbError):
-            self.add("C", now=at(120))
-
-    def test_a_second_renew_in_one_period_is_refused(self):
+    def test_a_live_topic_may_be_renewed_at_any_time(self):
         self.add("Opponent modelling")
-        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(8 * DAY))
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60))
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(120))
+        self.assertEqual(len(agenttopics.listing(self.root, now=at(180))[0]["renewals"]), 2)
+
+    def test_a_renewal_of_a_finished_topic_makes_it_outstanding_within_the_bound(self):
+        for name in ("A", "B", "C"):
+            self.add(name)
+        agenttopics.finish(self.root, topic="A", state="loaded", now=at(60))
+        self.add("D", now=at(120))                                            # B, C and D outstanding: 3 days
         with self.assertRaises(KbError) as caught:
-            agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(10 * DAY))
-        self.assertIn("once a period", str(caught.exception))
+            agenttopics.renew(self.root, topic="A", bound=BOUND, now=at(180))
+        self.assertIn("4.0 days", str(caught.exception))
+        self.assertEqual(self.state("A", at(180)), "loaded")
+        agenttopics.finish(self.root, topic="B", state="unserved", now=at(240))
+        out = agenttopics.renew(self.root, topic="A", bound=BOUND, now=at(300))
+        self.assertEqual(out["state"], "outstanding")
+        self.assertEqual(self.state("A", at(300)), "outstanding")
+
+    def state(self, topic, now):
+        return {r["topic"]: r["state"] for r in agenttopics.listing(self.root, now=now)}[topic]
 
     def test_an_expired_topic_cannot_be_renewed_but_can_be_added_again(self):
         self.add("Opponent modelling")
@@ -195,6 +296,312 @@ class Renew(StoreCase):
     def test_renew_of_an_unknown_topic(self):
         with self.assertRaises(KbError):
             agenttopics.renew(self.root, topic="Nothing here", bound=BOUND, now=T0)
+
+
+class States(StoreCase):
+    """The crawl's write path: a topic loaded or unserved, and its test questions (increment B)."""
+
+    def row(self, topic, now=at(600)):
+        return {r["topic"]: r for r in agenttopics.listing(self.root, now=now)}[topic]
+
+    def test_a_new_topic_is_outstanding_and_a_finished_one_records_when(self):
+        self.add("Opponent modelling")
+        self.assertEqual((self.row("Opponent modelling")["state"], self.row("Opponent modelling")["state_at"]),
+                         ("outstanding", "2026-12-05T12:00:00Z"))
+        out = agenttopics.finish(self.root, topic="opponent  MODELLING", state="loaded", now=at(300))
+        self.assertEqual(out, {"topic": "Opponent modelling", "state": "loaded", "at": "2026-12-05T12:05:00Z"})
+        self.assertEqual((self.row("Opponent modelling")["state"], self.row("Opponent modelling")["state_at"]), ("loaded", "2026-12-05T12:05:00Z"))
+
+    def test_only_a_live_outstanding_topic_can_be_finished(self):
+        self.add("Opponent modelling")
+        self.add("Card games")
+        agenttopics.finish(self.root, topic="Opponent modelling", state="unserved", now=at(60))
+        agenttopics.remove(self.root, topic="Card games", now=at(60))
+        cases = [("Opponent modelling", "loaded", at(120), "outstanding"), ("Card games", "loaded", at(120), "live"),
+                 ("Nothing here", "loaded", at(120), "no agent topic"), ("Opponent modelling", "finished", at(120), "loaded or unserved")]
+        for topic, state, now, words in cases:
+            with self.subTest(topic=topic, state=state):
+                with self.assertRaises(KbError) as caught:
+                    agenttopics.finish(self.root, topic=topic, state=state, now=now)
+                self.assertIn(words, str(caught.exception))
+        self.add("Expiring", now=at(60))
+        with self.assertRaises(KbError):
+            agenttopics.finish(self.root, topic="Expiring", state="loaded", now=at(31 * DAY))
+
+    def test_the_test_questions_are_checked_stored_and_replaced(self):
+        self.add("Opponent modelling")
+        asked = ["How do players model an opponent?", "What is a belief state?"]
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=asked, now=at(60))
+        self.assertEqual(self.row("Opponent modelling")["questions"], asked)
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["Which games hide information?"], now=at(120))
+        self.assertEqual(self.row("Opponent modelling")["questions"], ["Which games hide information?"])
+        for bad in ([], ["ok"] * 11, ["see https://example.org/x"], ["two\nlines"], "not a list", [3]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    agenttopics.set_questions(self.root, topic="Opponent modelling", questions=bad, now=at(180))
+                self.assertEqual(self.row("Opponent modelling")["questions"], ["Which games hide information?"])
+        with self.assertRaises(KbError):
+            agenttopics.set_questions(self.root, topic="Nothing here", questions=asked, now=at(180))
+
+
+class WritePath(StoreCase):
+    """The crawl writes by the command's checked path: under the lock, refusing a link, a file of another owner and one that others
+    can write (increment B)."""
+
+    def setUp(self):
+        super().setUp()
+        self.add("Opponent modelling")
+        self.writes = (lambda: agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(60)),
+                       lambda: agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["A question?"], now=at(60)),
+                       lambda: self.add("Card games", now=at(60)),
+                       lambda: agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60)))
+
+    def refused_all(self, words):
+        for n, write in enumerate(self.writes):
+            with self.subTest(write=n):
+                with self.assertRaises(KbError) as caught:
+                    write()
+                self.assertIn(words, str(caught.exception))
+
+    def test_a_file_others_can_write_is_refused(self):
+        os.chmod(agenttopics.path_of(self.root), 0o664)
+        self.refused_all("someone other than its owner")
+        self.assertEqual(os.stat(agenttopics.path_of(self.root)).st_mode & 0o777, 0o664)     # left as it was
+
+    def test_a_file_of_another_owner_is_refused(self):
+        from unittest import mock
+        with mock.patch.object(agenttopics.os, "getuid", return_value=os.getuid() + 1):
+            self.refused_all("someone other than its owner")
+
+    def test_a_link_is_refused(self):
+        path = agenttopics.path_of(self.root)
+        os.rename(path, path + ".real")
+        os.symlink(path + ".real", path)
+        self.refused_all("link")
+
+
+OLD_SCHEMA = (
+    "CREATE TABLE topics (id INTEGER PRIMARY KEY, topic TEXT NOT NULL, key TEXT NOT NULL UNIQUE, project TEXT NOT NULL, "
+    "reason TEXT NOT NULL, added INTEGER NOT NULL, expires INTEGER NOT NULL, removed INTEGER)",
+    "CREATE TABLE events (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
+    "kind TEXT NOT NULL CHECK (kind IN ('add', 'renew')), at INTEGER NOT NULL, project TEXT NOT NULL, reason TEXT NOT NULL)",
+)
+
+
+class Upgrade(StoreCase):
+    """A store of the 2026-12-04 shape is upgraded once, under the lock, by whichever opens it first, and its live topics are
+    outstanding (increment B)."""
+
+    def setUp(self):
+        super().setUp()
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        for statement in OLD_SCHEMA:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 1")
+        t = int(T0.timestamp())
+        for n, (text, added) in enumerate((("Opponent modelling", t - DAY), ("Card games", t - 40 * DAY)), start=1):
+            conn.execute("INSERT INTO topics VALUES (?, ?, ?, 'cribbage', 'a gap', ?, ?, NULL)", (n, text, agenttopics.key_of(text), added, added + 30 * DAY))
+            conn.execute("INSERT INTO events VALUES (?, ?, 'add', ?, 'cribbage', 'a gap')", (n, n, added))
+        conn.commit()
+        conn.close()
+        os.chmod(agenttopics.path_of(self.root), 0o600)
+
+    def shape(self):
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        try:
+            return (conn.execute("PRAGMA user_version").fetchone()[0],
+                    sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")))
+        finally:
+            conn.close()
+
+    def bytes(self):
+        with open(agenttopics.path_of(self.root), "rb") as f:
+            return f.read()
+
+    def test_opened_first_by_the_command(self):
+        self.add("Belief states")
+        self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
+        states = {r["topic"]: (r["status"], r["state"]) for r in agenttopics.listing(self.root, now=T0)}
+        self.assertEqual(states, {"Opponent modelling": ("live", "outstanding"), "Card games": ("expired", None),
+                                  "Belief states": ("live", "outstanding")})
+
+    def test_opened_first_by_the_crawl(self):
+        got = agenttopics.for_refill(self.root, now=T0, bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual((got["outstanding"], got["unusable"]), (["Opponent modelling"], None))
+        self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
+
+    def test_a_reading_that_may_not_write_reads_the_old_shape_as_it_is(self):
+        before = self.bytes()
+        got = agenttopics.for_refill(self.root, now=T0, bound=BOUND, seed=SEED, weight=5, upgrade=False)
+        self.assertEqual(got["outstanding"], ["Opponent modelling"])
+        self.assertEqual(self.bytes(), before)
+
+    def test_an_upgrade_that_fails_leaves_the_store_as_it_was(self):
+        before = self.bytes()
+        os.chmod(agenttopics.path_of(self.root), 0o400)
+        self.addCleanup(os.chmod, agenttopics.path_of(self.root), 0o600)
+        got = agenttopics.for_refill(self.root, now=T0, bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["topics"], [])
+        self.assertIsInstance(got["unusable"], str)
+        self.assertEqual(self.bytes(), before)
+        self.assertEqual(self.shape()[0], 1)
+
+
+class ForRefill(StoreCase):
+    """The crawl's strict reading of the store: the agent topics of a refill (plan of 2026-12-04, increment C; plan of 2026-12-05,
+    increment B: eligible from the next refill, and the read side's bounds)."""
+
+    def day(self, now, bound=BOUND, seed=SEED, weight=5):
+        return agenttopics.for_refill(self.root, now=now, bound=bound, seed=seed, weight=weight)
+
+    def used(self, now, **kw):
+        return [t[0] for t in self.day(now, **kw)["topics"]]
+
+    def sql(self, statement, args=()):
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        conn.execute(statement, args)
+        conn.commit()
+        conn.close()
+
+    def test_a_missing_store_is_no_topic_and_makes_no_file(self):
+        got = self.day(T0)
+        self.assertEqual((got["topics"], got["dropped"], got["unusable"], got["outstanding"], got["finished"]), ([], [], None, [], []))
+        self.assertFalse(os.path.exists(agenttopics.path_of(self.root)))
+
+    def test_a_topic_is_eligible_from_the_next_refill(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.used(at(60)), ["Opponent modelling"])
+        self.assertEqual(self.used(at(-60)), [])                               # a refill before the add
+
+    def test_a_removed_topic_is_gone_from_the_next_refill(self):
+        self.add("Opponent modelling")
+        agenttopics.remove(self.root, topic="Opponent modelling", now=at(60))
+        self.assertEqual(self.used(at(30)), ["Opponent modelling"])
+        self.assertEqual(self.used(at(61)), [])
+
+    def test_the_topics_carry_the_plan_weight_and_the_agent_section(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.day(at(60), weight=7)["topics"], [("Opponent modelling", 7, "agent")])
+
+    def test_the_outstanding_come_oldest_first_and_the_finished_most_recent_first(self):
+        wide = dict(BOUND, max_outstanding=10, max_per_project=10, max_live=10, start_rate=100)
+        for n, name in enumerate(("A", "B", "C", "D", "E")):
+            self.add(name, now=at(n), bound=wide)
+        agenttopics.finish(self.root, topic="B", state="loaded", now=at(60))
+        agenttopics.finish(self.root, topic="D", state="unserved", now=at(120))
+        got = self.day(at(180), bound=wide)
+        self.assertEqual((got["outstanding"], got["finished"]), (["A", "C", "E"], ["D", "B"]))
+        self.assertEqual(got["states"]["D"], {"state": "unserved", "at": "2026-12-05T12:02:00Z", "project": "cribbage"})
+
+    def test_an_expired_topic_gets_no_place(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.used(at(31 * DAY)), [])
+
+    def test_the_plan_expiry_governs_not_the_stored_one(self):
+        self.add("Opponent modelling")
+        short = dict(BOUND, expiry_days=2)
+        self.assertEqual(self.used(at(3 * DAY), bound=short), [])
+        self.assertEqual(self.used(at(DAY), bound=short), ["Opponent modelling"])
+
+    def test_a_renewal_keeps_it_going(self):
+        self.add("Opponent modelling")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(25 * DAY))
+        self.assertEqual(self.used(at(40 * DAY)), ["Opponent modelling"])
+
+    def test_a_row_with_no_add_is_dropped_and_noted(self):
+        self.add("Opponent modelling")
+        self.sql("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES ('Card games', 'cardgames', 'p', 'r', ?, ?, NULL)",
+                 (int(T0.timestamp()), int(T0.timestamp()) + 30 * DAY))
+        got = self.day(at(2 * DAY))
+        self.assertEqual([t[0] for t in got["topics"]], ["Opponent modelling"])
+        self.assertEqual(got["dropped"], [{"id": 2, "reason": "has no add"}])
+
+    def plant(self, n, project="cribbage", offset=0):
+        text = f"Planted topic {n}"
+        t = int(T0.timestamp()) + offset
+        self.sql("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES (?, ?, ?, 'r', ?, ?, NULL)",
+                 (text, agenttopics.key_of(text), project, t, t + 30 * DAY))
+        self.sql("INSERT INTO events (topic_id, kind, at, project, reason) SELECT id, 'add', ?, ?, 'r' FROM topics WHERE topic = ?", (t, project, text))
+        return text
+
+    def test_outstanding_topics_written_by_other_means_past_the_backstop_are_dropped_oldest_kept(self):
+        self.add("Opponent modelling")
+        planted = [self.plant(n, offset=n + 1) for n in range(4)]
+        got = self.day(at(DAY))
+        self.assertEqual(got["outstanding"], ["Opponent modelling", planted[0], planted[1]])
+        self.assertEqual([d["reason"] for d in got["dropped"]], ["over the backstop of outstanding topics"] * 2)
+
+    def test_outstanding_topics_of_one_project_past_its_backstop_are_dropped(self):
+        bound = dict(BOUND, max_outstanding=5, max_per_project=2, max_live=6)
+        self.add("Made the store", now=at(-10))
+        agenttopics.remove(self.root, topic="Made the store", now=at(-5))
+        planted = [self.plant(n, offset=n) for n in range(3)] + [self.plant(9, project="boardgames", offset=10)]
+        got = self.day(at(DAY), bound=bound)
+        self.assertEqual(got["outstanding"], [planted[0], planted[1], planted[3]])
+        self.assertEqual([d["reason"] for d in got["dropped"]], ["over the backstop of outstanding topics from one project"])
+
+    def test_a_new_outstanding_topic_is_kept_while_the_finished_fill_max_live(self):
+        wide = dict(BOUND, max_outstanding=100, max_per_project=100, max_live=100, start_rate=100)
+        for n in range(8):
+            self.add(f"Finished {n}", now=at(n), bound=wide)
+            agenttopics.finish(self.root, topic=f"Finished {n}", state="loaded", now=at(100 + n))
+        self.add("Fresh request", now=at(200), bound=wide)
+        got = self.day(at(300))                                               # max_live 6: the new request and the 5 most recent
+        self.assertEqual(got["outstanding"], ["Fresh request"])
+        self.assertEqual(got["finished"], [f"Finished {n}" for n in (7, 6, 5, 4, 3)])
+        self.assertEqual([d["reason"] for d in got["dropped"]], ["over the bound of live agent topics"] * 3)
+
+    def test_the_test_questions_are_read_back_checked(self):
+        self.add("Opponent modelling")
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["How is an opponent modelled?", "What is a belief?"], now=at(60))
+        self.sql("UPDATE questions SET question = 'see https://example.org/x' WHERE question = 'What is a belief?'")
+        self.assertEqual(self.day(at(120))["questions"], {"Opponent modelling": ["How is an opponent modelled?"]})
+
+    def test_text_that_fails_the_checks_is_dropped_and_noted(self):
+        self.add("Opponent modelling")
+        self.sql("UPDATE topics SET topic = ?", ("see https://example.org/x",))
+        got = self.day(at(2 * DAY))
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+        self.assertNotIn("example", json.dumps(got["dropped"]))
+
+    def test_an_entry_that_repeats_a_seed_topic_is_dropped(self):
+        self.add("Opponent modelling")
+        got = self.day(at(2 * DAY), seed=SEED + ["opponent  MODELLING"])
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+
+    def test_an_event_after_now_is_dropped(self):
+        self.add("Opponent modelling")
+        self.sql("UPDATE events SET at = ?", (int(T0.timestamp()) + 400 * DAY,))
+        got = self.day(at(2 * DAY))
+        self.assertEqual(got["topics"], [])
+        self.assertEqual(len(got["dropped"]), 1)
+
+    def test_a_finish_after_now_is_not_counted(self):
+        self.add("Opponent modelling")
+        agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(600))
+        self.assertEqual(self.day(at(300))["outstanding"], ["Opponent modelling"])
+
+    def test_a_store_that_cannot_be_used_is_no_topic_and_a_reason(self):
+        with open(agenttopics.path_of(self.root), "wb") as f:
+            f.write(b"not a database" * 100)
+        got = self.day(T0)
+        self.assertEqual(got["topics"], [])
+        self.assertIsInstance(got["unusable"], str)
+
+    def test_reading_writes_nothing(self):
+        self.add("Opponent modelling")
+        path = agenttopics.path_of(self.root)
+        def state():
+            with open(path, "rb") as f:
+                return f.read(), os.stat(path).st_mtime_ns
+        before = state()
+        self.day(at(2 * DAY))
+        self.assertEqual(state(), before)
 
 
 class RemoveAndList(StoreCase):
@@ -252,7 +659,7 @@ class StoreFile(StoreCase):
     def test_two_processes_at_once_leave_the_store_whole(self):
         code = ("import datetime, sys; from kb import agenttopics; "
                 "now = datetime.datetime(2026, 12, 5, 12, 0, tzinfo=datetime.timezone.utc); "
-                "bound = {'per_period': 100, 'period_days': 7, 'expiry_days': 30}\n"
+                "bound = {'expiry_days': 30, 'backlog_days': 3, 'start_rate': 100, 'rate_window_days': 14, 'max_outstanding': 100, 'max_per_project': 100, 'max_live': 100}\n"
                 "for i in range(15):\n"
                 "    agenttopics.add(sys.argv[1], topic=f'{sys.argv[2]} topic {i}', reason='r', project='p', seed=[], bound=bound, now=now)\n")
         procs = [subprocess.Popen([sys.executable, "-c", code, self.root, name], cwd=ENGINE) for name in ("first", "second")]
@@ -268,7 +675,7 @@ class ReviewRoundOne(StoreCase):
     """Cases from the first review of increment B."""
 
     def test_more_ordinary_topics_pass(self):
-        wide = dict(BOUND, per_period=20)
+        wide = WIDE
         texts = ("ASP.NET Core web services", "Socket.IO and real time messaging", "Model/View/Controller architecture",
                  "CPU/GPU/TPU accelerators", "set difference A \\ B in measure theory")
         for text in texts:
@@ -307,7 +714,7 @@ class ReviewRoundOne(StoreCase):
     def test_adding_an_expired_topic_again_takes_a_slot(self):
         self.add("A")
         self.add("B", now=at(31 * DAY))
-        self.add("A", now=at(31 * DAY + 60))  # expired; added again, which counts
+        self.add("A", now=at(31 * DAY + 60))  # expired; added again, which takes a place
         self.add("C", now=at(31 * DAY + 120))
         with self.assertRaises(KbError):
             self.add("D", now=at(31 * DAY + 180))
@@ -348,7 +755,7 @@ class ReviewRoundOne(StoreCase):
         self.add("Second")
         code = ("import datetime, sys; from kb import KbError, agenttopics; "
                 "now = datetime.datetime(2026, 12, 5, 12, 1, tzinfo=datetime.timezone.utc); "
-                "bound = {'per_period': 3, 'period_days': 7, 'expiry_days': 30}\n"
+                "bound = {'expiry_days': 30, 'backlog_days': 3, 'start_rate': 1, 'rate_window_days': 14, 'max_outstanding': 3, 'max_per_project': 3, 'max_live': 6}\n"
                 "try:\n"
                 "    agenttopics.add(sys.argv[1], topic=sys.argv[2], reason='r', project='p', seed=[], bound=bound, now=now)\n"
                 "    print('ok')\n"
@@ -391,143 +798,6 @@ class ReviewRoundTwo(StoreCase):
         conn.close()
         with self.assertRaises(KbError):
             agenttopics.listing(self.root, now=T0)
-
-
-class ForDay(StoreCase):
-    """The crawl's strict reading of the store (increment C): the agent topics of a day."""
-
-    MIDNIGHT = datetime.datetime(2026, 12, 6, 0, 0, 0, tzinfo=datetime.timezone.utc)   # the start of the day after T0
-
-    def day(self, now, bound=BOUND, seed=SEED, weight=5):
-        return agenttopics.for_day(self.root, now=now, bound=bound, seed=seed, weight=weight)
-
-    def used(self, now, **kw):
-        return [t[0] for t in self.day(now, **kw)["topics"]]
-
-    def sql(self, statement, args=()):
-        import sqlite3
-        conn = sqlite3.connect(agenttopics.path_of(self.root))
-        conn.execute(statement, args)
-        conn.commit()
-        conn.close()
-
-    def test_a_missing_store_is_no_topic_and_makes_no_file(self):
-        got = self.day(T0)
-        self.assertEqual((got["topics"], got["dropped"], got["unusable"]), ([], [], None))
-        self.assertFalse(os.path.exists(agenttopics.path_of(self.root)))
-
-    def test_a_topic_added_today_is_in_the_list_of_tomorrow_and_not_of_today(self):
-        self.add("Opponent modelling")
-        self.assertEqual(self.used(at(60)), [])
-        self.assertEqual(self.used(self.MIDNIGHT + datetime.timedelta(seconds=1)), ["Opponent modelling"])
-
-    def test_the_list_is_the_same_all_day(self):
-        self.add("Opponent modelling")
-        tomorrow = self.MIDNIGHT + datetime.timedelta(hours=1)
-        first = self.day(tomorrow)
-        self.add("Card games", now=tomorrow + datetime.timedelta(minutes=5))
-        later = self.day(tomorrow + datetime.timedelta(hours=10))
-        self.assertEqual(first["topics"], later["topics"])
-        self.assertEqual([t[0] for t in later["topics"]], ["Opponent modelling"])
-
-    def test_the_topics_carry_the_plan_weight_and_the_agent_section(self):
-        self.add("Opponent modelling")
-        self.assertEqual(self.day(self.MIDNIGHT, weight=7)["topics"], [("Opponent modelling", 7, "agent")])
-
-    def test_an_expired_topic_gets_no_place(self):
-        self.add("Opponent modelling")
-        self.assertEqual(self.used(at(31 * DAY)), [])
-
-    def test_the_plan_expiry_governs_not_the_stored_one(self):
-        self.add("Opponent modelling")
-        short = dict(BOUND, expiry_days=2)
-        self.assertEqual(self.used(at(3 * DAY), bound=short), [])
-        self.assertEqual(self.used(at(DAY), bound=short), ["Opponent modelling"])
-
-    def test_a_renewal_keeps_it_going(self):
-        self.add("Opponent modelling")
-        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(25 * DAY))
-        self.assertEqual(self.used(at(40 * DAY)), ["Opponent modelling"])
-
-    def test_a_removed_topic_is_gone_from_the_next_day(self):
-        self.add("Opponent modelling")
-        tomorrow = self.MIDNIGHT + datetime.timedelta(hours=1)
-        agenttopics.remove(self.root, topic="Opponent modelling", now=tomorrow)
-        self.assertEqual(self.used(tomorrow + datetime.timedelta(minutes=1)), ["Opponent modelling"])   # the day's list stays
-        self.assertEqual(self.used(tomorrow + datetime.timedelta(days=1)), [])
-
-    def test_a_row_with_no_add_is_dropped_and_noted(self):
-        self.add("Opponent modelling")
-        self.sql("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES ('Card games', 'cardgames', 'p', 'r', ?, ?, NULL)",
-                 (int(T0.timestamp()), int(T0.timestamp()) + 30 * DAY))
-        got = self.day(at(2 * DAY))
-        self.assertEqual([t[0] for t in got["topics"]], ["Opponent modelling"])
-        self.assertEqual(got["dropped"], [{"id": 2, "reason": "has no add"}])
-
-    def test_a_lower_limit_in_the_plan_drops_topics_added_within_the_old_one(self):
-        for n in range(3):
-            self.add(f"Topic {n}", now=at(n))
-        got = self.day(at(2 * DAY), bound=dict(BOUND, per_period=2))
-        self.assertEqual([t[0] for t in got["topics"]], ["Topic 0", "Topic 1"])
-        self.assertEqual(len(got["dropped"]), 1)
-
-    def test_text_that_fails_the_checks_is_dropped_and_noted(self):
-        self.add("Opponent modelling")
-        self.sql("UPDATE topics SET topic = ?", ("see https://example.org/x",))
-        got = self.day(at(2 * DAY))
-        self.assertEqual(got["topics"], [])
-        self.assertEqual(len(got["dropped"]), 1)
-        self.assertNotIn("example", json.dumps(got["dropped"]))
-
-    def test_an_entry_that_repeats_a_seed_topic_is_dropped(self):
-        self.add("Opponent modelling")
-        got = self.day(at(2 * DAY), seed=SEED + ["opponent  MODELLING"])
-        self.assertEqual(got["topics"], [])
-        self.assertEqual(len(got["dropped"]), 1)
-
-    def test_entries_over_the_limit_are_dropped(self):
-        for n in range(3):
-            self.add(f"Topic {n}", now=at(n))
-        for n in range(3, 5):  # written by other means, past the limit of 3 in 7 days
-            self.sql("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES (?, ?, 'p', 'r', ?, ?, NULL)",
-                     (f"Topic {n}", agenttopics.key_of(f"Topic {n}"), int(T0.timestamp()) + n, int(T0.timestamp()) + 30 * DAY))
-            self.sql("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (?, 'add', ?, 'p', 'r')", (n + 1, int(T0.timestamp()) + n))
-        got = self.day(at(2 * DAY))
-        self.assertEqual([t[0] for t in got["topics"]], ["Topic 0", "Topic 1", "Topic 2"])
-        self.assertEqual(len(got["dropped"]), 2)
-
-    def test_a_renewal_over_the_limit_does_not_extend(self):
-        self.add("Opponent modelling")
-        self.sql("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (1, 'renew', ?, 'p', 'r')", (int(T0.timestamp()) + DAY,))
-        later = at(30 * DAY + DAY // 2)   # a day that starts past the add's expiry and before the renewal's
-        self.assertEqual(self.used(later), ["Opponent modelling"])          # 2 in 7 days is within a limit of 3
-        got = self.day(later, bound=dict(BOUND, per_period=1))               # at 1 in 7 days the renewal is over it
-        self.assertEqual(got["topics"], [])
-        self.assertEqual(len(got["dropped"]), 1)
-
-    def test_an_event_after_now_is_dropped(self):
-        self.add("Opponent modelling")
-        self.sql("UPDATE events SET at = ?", (int(T0.timestamp()) + 400 * DAY,))
-        got = self.day(at(2 * DAY))
-        self.assertEqual(got["topics"], [])
-        self.assertEqual(len(got["dropped"]), 1)
-
-    def test_a_store_that_cannot_be_used_is_no_topic_and_a_reason(self):
-        with open(agenttopics.path_of(self.root), "wb") as f:
-            f.write(b"not a database" * 100)
-        got = self.day(T0)
-        self.assertEqual(got["topics"], [])
-        self.assertIsInstance(got["unusable"], str)
-
-    def test_reading_writes_nothing(self):
-        self.add("Opponent modelling")
-        path = agenttopics.path_of(self.root)
-        def state():
-            with open(path, "rb") as f:
-                return f.read(), os.stat(path).st_mtime_ns
-        before = state()
-        self.day(at(2 * DAY))
-        self.assertEqual(state(), before)
 
 
 class SecurityReview(StoreCase):
@@ -579,14 +849,14 @@ class SecurityReview(StoreCase):
 
     def test_a_store_whose_ids_are_not_keys_is_refused(self):
         self.handmade(pk=False)
-        got = agenttopics.for_day(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
+        got = agenttopics.for_refill(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
         self.assertEqual(got["topics"], [])
         self.assertIsInstance(got["unusable"], str)
 
     def test_a_store_others_can_write_is_not_used(self):
         self.add("Opponent modelling")
         os.chmod(agenttopics.path_of(self.root), 0o666)
-        got = agenttopics.for_day(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
+        got = agenttopics.for_refill(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
         self.assertEqual(got["topics"], [])
         self.assertIsInstance(got["unusable"], str)
 
@@ -617,9 +887,74 @@ class ReviewRoundTwoOfC(StoreCase):
         conn.execute("UPDATE events SET kind = 'renew'")
         conn.commit()
         conn.close()
-        got = agenttopics.for_day(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
+        got = agenttopics.for_refill(self.root, now=at(2 * DAY), bound=BOUND, seed=SEED, weight=5)
         self.assertEqual(got["topics"], [])
         self.assertEqual(got["dropped"], [{"id": 1, "reason": "has no add"}])
+
+
+class ReviewRoundOneOfB(StoreCase):
+    """Cases from the first review of increment B of the plan of 2026-12-05."""
+
+    def test_a_renewal_in_the_second_of_a_finish_is_refused_and_changes_nothing(self):
+        self.add("Opponent modelling")
+        agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(60))
+        with self.assertRaises(KbError) as caught:
+            agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60))
+        self.assertIn("this very second", str(caught.exception))
+        row = agenttopics.listing(self.root, now=at(60))[0]
+        self.assertEqual((row["state"], row["renewals"]), ("loaded", []))
+        self.assertEqual(agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(61))["state"], "outstanding")
+        self.assertEqual(agenttopics.listing(self.root, now=at(61))[0]["state"], "outstanding")
+
+    def test_a_renewal_of_a_finished_topic_meets_the_backstop_of_its_project(self):
+        bound = dict(BOUND, start_rate=100, max_outstanding=10, max_per_project=2, max_live=10)
+        self.add("A", bound=bound)
+        self.add("B", bound=bound)
+        agenttopics.finish(self.root, topic="A", state="unserved", now=at(60))
+        self.add("C", now=at(120), bound=bound)
+        with self.assertRaises(KbError) as caught:
+            agenttopics.renew(self.root, topic="A", bound=bound, now=at(180))
+        self.assertIn("one project", str(caught.exception))
+        self.assertEqual({r["topic"]: r["state"] for r in agenttopics.listing(self.root, now=at(180))}["A"], "unserved")
+
+    def test_questions_are_given_only_to_a_live_topic_and_a_new_add_starts_without_them(self):
+        self.add("Opponent modelling")
+        self.add("Card games")
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["What is a belief state?"], now=at(60))
+        agenttopics.remove(self.root, topic="Card games", now=at(60))
+        with self.assertRaises(KbError):
+            agenttopics.set_questions(self.root, topic="Card games", questions=["Which games hide information?"], now=at(120))
+        with self.assertRaises(KbError):
+            agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["Again?"], now=at(31 * DAY))
+        self.add("Opponent modelling", now=at(31 * DAY))                       # expired, added again: a new life
+        self.assertEqual({r["topic"]: r["questions"] for r in agenttopics.listing(self.root, now=at(31 * DAY))}["Opponent modelling"], [])
+
+    def test_the_bound_at_its_capped_rate_allows_the_whole_backstop(self):
+        for days, most in ((3, 7), (7, 10), (3, 11), (9, 13), (7, 29)):
+            with self.subTest(days=days, most=most):
+                bound = dict(BOUND, start_rate=1000, backlog_days=days, max_outstanding=most, max_per_project=most, max_live=most)
+                self.assertFalse(agenttopics._over(most, agenttopics._rate([], bound, 0), days))
+                self.assertTrue(agenttopics._over(most + 1, agenttopics._rate([], bound, 0), days))
+
+
+class ReviewRoundOneOfBOldShape(Upgrade):
+    """The reads that may not write leave a store of the 2026-12-04 shape as it is; renew opens it first like add."""
+
+    def test_the_command_list_writes_nothing(self):
+        before = self.bytes()
+        got = agenttopics.command(self.root, {}, "list", now=T0)
+        self.assertEqual({t["topic"] for t in got["topics"]}, {"Opponent modelling", "Card games"})
+        self.assertEqual(self.bytes(), before)
+
+    def test_the_report_of_the_status_writes_nothing(self):
+        before = self.bytes()
+        rows, backlog = agenttopics.report(self.root, now=T0, bound=BOUND)
+        self.assertEqual((len(rows), backlog["outstanding"]), (2, 1))
+        self.assertEqual(self.bytes(), before)
+
+    def test_opened_first_by_a_renewal(self):
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=T0)
+        self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
 
 
 if __name__ == "__main__":

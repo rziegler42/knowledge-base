@@ -1157,13 +1157,14 @@ class AgentTopics(Case):
         self.assertEqual(self.command("list"), {"topics": []})
 
     def test_the_command_takes_its_bound_from_the_approved_plan(self):
-        self.set_plan(PLAN_TEXT + "[agents]\nagent_topics_per_period = 1\nagent_topics_expiry_days = 9\n")
+        self.set_plan(PLAN_TEXT + "[agents]\nmax_outstanding = 1\nmax_live = 1\nagent_topics_expiry_days = 9\n")
         self.approved()
         out = self.command("add", "Opponent modelling")
         self.assertTrue(out["expires"].startswith("2026-11-25"))
         with self.assertRaises(KbError) as caught:
             self.command("add", "Card games", now=NOW + datetime.timedelta(minutes=1))
-        self.assertIn("limit of 1", str(caught.exception))
+        self.assertIn("at most 1 outstanding", str(caught.exception))       # the backstop of the approved plan, with the backlog in days
+        self.assertIn("days", str(caught.exception))
 
     def test_its_seed_is_the_approved_seed(self):
         self.approved()

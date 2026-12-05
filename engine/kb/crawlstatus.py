@@ -995,46 +995,20 @@ def counters_report(conn, plan_day, utc_day, values):
 
 
 def _agent_store(index_root, now, bound):
-    """What the status shows of the store of agent topics, read only (`mode=ro`, and refused when it is a link or someone other than its
-    owner can write it, as the crawl refuses it): `(topics, limit)`. `topics` is every topic ever added, as `agenttopics.listing` gives
-    it; `limit` is the adds and renewals of the period that ends at `now`, counted as the command counts them when it refuses one
-    (`agenttopics._room`), and when the next is allowed (None with no `bound`). A missing store is no topic and makes no file."""
+    """What the status shows of the store of agent topics, read only (`mode=ro`, refused when it is a link or someone other than its
+    owner can write it, as the crawl refuses it, and a store of the 2026-12-04 shape read as it is, never upgraded): `(topics, backlog)`.
+    `topics` is every topic ever added, as `agenttopics.listing` gives it; `backlog` is the outstanding topics, the rate, the backlog in
+    days and the bound, as the command counts them when it refuses an add (None with no `bound`). A missing store is no topic and makes
+    no file."""
     from . import agenttopics
-    t = agenttopics._seconds(now)
-    rows, times = [], []
-    conn = agenttopics._connect(index_root, create=False, read_only=True)
-    if conn is not None:
-        try:
-            if agenttopics._shape(conn) != "empty":
-                agenttopics._check_values(conn)
-                for topic_id, text, project, reason, added, expires, removed in conn.execute(
-                        "SELECT id, topic, project, reason, added, expires, removed FROM topics ORDER BY added, id").fetchall():
-                    renewals = [r[0] for r in conn.execute(
-                        "SELECT at FROM events WHERE topic_id = ? AND kind = 'renew' AND at >= ? ORDER BY at", (topic_id, added))]
-                    status = "removed" if removed is not None else "live" if expires > t else "expired"
-                    rows.append({"topic": text, "status": status, "project": project, "reason": reason, "added": agenttopics._stamp(added),
-                                 "expires": agenttopics._stamp(expires), "removed": None if removed is None else agenttopics._stamp(removed),
-                                 "renewals": [agenttopics._stamp(r) for r in renewals]})
-                if bound is not None:
-                    times = [r[0] for r in conn.execute("SELECT at FROM events WHERE at > ? ORDER BY at", (t - bound["period_days"] * agenttopics.DAY,))]
-        except sqlite3.Error as e:
-            raise KbError(f"the store of agent topics cannot be read ({e})") from None
-        except (OverflowError, OSError, ValueError):
-            raise KbError("the store of agent topics holds a time that is not a time") from None
-        finally:
-            conn.close()
-    if bound is None:
-        return rows, None
-    full = len(times) >= bound["per_period"]
-    return rows, {"used": len(times), "per_period": bound["per_period"], "period_days": bound["period_days"],
-                  "next_allowed": agenttopics._stamp(times[len(times) - bound["per_period"]] + bound["period_days"] * agenttopics.DAY) if full else None}
+    return agenttopics.report(index_root, now=now, bound=bound)
 
 
 def topics_report(index_root, plan, now):
     """Every crawl topic as one list (`docs/specs/crawl-topics.md`): the seed topics of the approved copy, then every agent topic ever added, each
     marked `seed` or `agent`, with its starting weight and its weight today, its novelty and books from the day's record of the decay, and, for an
-    agent topic, its status, project, reason and dates and whether the crawl uses it today (as the crawl reads the store: `agenttopics.for_day`);
-    then how much of the agents' limit the current period holds. Every text is shown cleaned, as literal text. With no approved plan the agent
+    agent topic, its status, its state (outstanding, loaded or unserved), project, reason and dates and whether the next refill uses it (as the crawl
+    reads the store: `agenttopics.for_refill`, `in_crawl_today`); then the backlog of the agent topics against its bound. Every text is shown cleaned, as literal text. With no approved plan the agent
     topics are listed and what the plan sets (the seed, the bound, the weights, the crawl's reading) is not known. Reads only."""
     from . import agenttopics, crawlplan, crawltopics, topicdecay
     utc_day = now.astimezone(datetime.timezone.utc).date().isoformat()
@@ -1043,15 +1017,15 @@ def topics_report(index_root, plan, now):
     if full is not None:
         seed = crawltopics.read_topics(os.path.join(plan["folder"], "topics.txt"))
         bound, settings, agent_weight = crawlplan.agent_bound(full), crawlplan.decay_settings(full), full["agent_topics_weight"]
-        day = agenttopics.for_day(index_root, now=now, bound=bound, seed=[t for t, _, _ in seed], weight=agent_weight)
+        day = agenttopics.for_refill(index_root, now=now, bound=bound, seed=[t for t, _, _ in seed], weight=agent_weight, upgrade=False)
         in_crawl = {t[0] for t in day["topics"]}
     else:
         notes.append("no approved plan: the seed topics, the bound, the weights and whether the crawl uses an agent topic today are not known")
     try:
-        agents, limit = _agent_store(index_root, now, bound)
+        agents, backlog = _agent_store(index_root, now, bound)
         store_fault = None
     except KbError as e:       # a store the crawl would not use either: named, and the seed list stands
-        agents, limit, store_fault = [], None, clean(str(e), 300)
+        agents, backlog, store_fault = [], None, clean(str(e), 300)
     decay = {"day": None, "today": False, "fallback": None}
     try:
         record = topicdecay._read(index_root)
@@ -1075,10 +1049,10 @@ def topics_report(index_root, plan, now):
     rows = [{"kind": "seed", "topic": clean(text, 300), "section": clean(section, 100), **weights(text, w, True)} for text, w, section in seed]
     for t in agents:
         used = None if in_crawl is None else t["topic"] in in_crawl
-        rows.append({"kind": "agent", "topic": clean(t["topic"], 300), "status": t["status"], "in_crawl_today": used,
+        rows.append({"kind": "agent", "topic": clean(t["topic"], 300), "status": t["status"], "state": t["state"], "in_crawl_today": used,
                      "project": clean(t["project"], 100), "reason": clean(t["reason"], 600), "added": t["added"], "expires": t["expires"],
                      "removed": t["removed"], "renewals": t["renewals"], **weights(t["topic"], agent_weight, bool(used))})
-    return {"day": utc_day, "list": rows, "limit": limit, "decay": decay, "notes": notes,
+    return {"day": utc_day, "list": rows, "backlog": backlog, "decay": decay, "notes": notes,
             "left_out": [{"id": d["id"], "reason": clean(d["reason"], 200)} for d in day["dropped"]],
             "unusable": store_fault or (None if day["unusable"] is None else clean(day["unusable"], 300))}
 

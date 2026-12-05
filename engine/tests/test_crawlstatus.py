@@ -3439,7 +3439,7 @@ class TopicsTest(crawlapprove_tests.Case):
         self.assertEqual((agent["start_weight"], agent["weight"]), (self.values["agent_topics_weight"], float(self.values["agent_topics_weight"])))
         self.assertEqual((agent["added"], agent["expires"]), ("2026-11-14T12:00:00Z", "2026-12-14T12:00:00Z"))
 
-    def test_an_expired_a_removed_and_a_new_topic_show_their_status_and_whether_the_crawl_uses_them_today(self):
+    def test_an_expired_a_removed_and_a_new_topic_show_their_status_and_whether_the_next_refill_uses_them(self):
         self.add("Topic that has expired by now", self.NOW - 40 * self.DAY)
         self.add("Topic the owner removed", self.NOW - 3 * self.DAY)
         agenttopics.remove(self.index, topic="Topic the owner removed", now=self.NOW - 2 * self.DAY)
@@ -3449,18 +3449,19 @@ class TopicsTest(crawlapprove_tests.Case):
         self.assertEqual((got["Topic the owner removed"]["status"], got["Topic the owner removed"]["in_crawl_today"]), ("removed", False))
         self.assertEqual(got["Topic the owner removed"]["removed"], "2026-11-14T12:00:00Z")
         new = got["Topic added this very day"]
-        self.assertEqual((new["status"], new["in_crawl_today"], new["weight"]), ("live", False, None))     # it counts from the next day
-        tomorrow = self.by_text(self.topic_part(now=self.NOW + self.DAY))["Topic added this very day"]
-        self.assertTrue(tomorrow["in_crawl_today"])
+        self.assertEqual((new["status"], new["state"], new["in_crawl_today"]), ("live", "outstanding", True))   # from the next refill
+        self.assertEqual((got["Topic that has expired by now"]["state"], got["Topic the owner removed"]["state"]), (None, None))
 
-    def test_the_limit_says_how_many_adds_and_renewals_the_period_holds_and_when_the_next_is_allowed(self):
-        self.add("First topic of the period", self.NOW - 10 * self.DAY)          # outside the period of 7 days
-        for n, back in enumerate((6, 5, 4, 3, 2)):
-            self.add(f"Topic number {n} of the period", self.NOW - back * self.DAY)
-        got = self.topic_part()["limit"]
-        self.assertEqual((got["used"], got["per_period"], got["period_days"]), (5, self.bound["per_period"], self.bound["period_days"]))
-        self.assertEqual(got["next_allowed"], "2026-11-17T12:00:00Z")
-        self.assertEqual(self.topic_part(now=self.NOW + 2 * self.DAY)["limit"]["used"], 3)
+    def test_the_backlog_says_how_many_topics_are_outstanding_and_how_many_days_they_hold(self):
+        for n, back in enumerate((6, 5, 4)):
+            self.add(f"Topic number {n} of the backlog", self.NOW - back * self.DAY)
+        self.add("Topic loaded since", self.NOW - 3 * self.DAY)
+        agenttopics.finish(self.index, topic="Topic loaded since", state="loaded", now=self.NOW - 2 * self.DAY)
+        part = self.topic_part()
+        rate = float(self.bound["start_rate"])        # 1 finished over 2 days is under the floor
+        self.assertEqual(part["backlog"], {"outstanding": 3, "rate": rate, "days": round(3 / rate, 1), "backlog_days": self.bound["backlog_days"],
+                                           "max_outstanding": self.bound["max_outstanding"], "max_per_project": self.bound["max_per_project"]})
+        self.assertEqual(self.by_text(part)["Topic loaded since"]["state"], "loaded")
 
     def test_a_reason_or_a_project_with_control_characters_written_by_other_means_is_shown_as_literal_text(self):
         self.add("Topic whose record was changed", self.NOW - 2 * self.DAY)
@@ -3492,7 +3493,7 @@ class TopicsTest(crawlapprove_tests.Case):
         self.assertEqual([e["kind"] for e in got["list"]], ["agent"])
         entry = got["list"][0]
         self.assertEqual((entry["status"], entry["in_crawl_today"], entry["weight"]), ("live", None, None))
-        self.assertIsNone(got["limit"])
+        self.assertIsNone(got["backlog"])
         self.assertTrue(any("no approved plan" in n for n in got["notes"]))
 
     def test_a_store_that_cannot_be_read_is_named_in_the_topics_part_and_the_seed_list_and_the_rest_stand(self):

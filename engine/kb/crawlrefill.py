@@ -31,6 +31,7 @@ from . import KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
 MAX_LINES_PER_KIND = 25
+MAX_DROPPED_IDS = 20  # the numbers of agent topics left out that a refill's note names for one reason
 CAPPED = ("skipped", "blocked", "rejected")
 SET_BY_POLICY = ("user-agent", "accept")
 DISCOVERY_TYPES = ("application/json", "application/atom+xml", "application/xml", "text/xml", "text/html")
@@ -275,8 +276,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         topics = crawltopics.read_topics(plan["topics"])
     except KbError as e:
         raise crawlrun.StepRefused(f"the topics file cannot be used: {e}") from None
-    agent = agenttopics.for_day(ctx.index_root, now=now, bound=crawlplan.agent_bound(plan), seed=[t[0] for t in topics],
-                                weight=plan["agent_topics_weight"])
+    agent = agenttopics.for_refill(ctx.index_root, now=now, bound=crawlplan.agent_bound(plan), seed=[t[0] for t in topics],
+                                   weight=plan["agent_topics_weight"])
     weights, day_note = _day_weights(ctx, plan, now, topics, agent["topics"], open_store)
     suffixes = ctx.suffixes or None
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=crawllists.address_hook(ctx.index_root, ctx.matcher),
@@ -401,8 +402,13 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
             if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                 log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)
-            for dropped in agent["dropped"]:    # by its number and the reason, never its text
-                log.write("discover", "skipped", reason=log.safe(f"agent topic {dropped['id']} left out: {dropped['reason']}"), now=now)
+            by_reason = {}                      # by their numbers and the reason, never their text; one line a reason, as the
+            for dropped in agent["dropped"]:    # bound of live topics drops many finished topics in ordinary use
+                by_reason.setdefault(dropped["reason"], []).append(dropped["id"])
+            for why, ids in by_reason.items():
+                shown = ", ".join(str(i) for i in ids[:MAX_DROPPED_IDS]) + (f" and {len(ids) - MAX_DROPPED_IDS} more" if len(ids) > MAX_DROPPED_IDS else "")
+                what = f"agent topic {shown}" if len(ids) == 1 else f"{len(ids)} agent topics ({shown})"
+                log.write("discover", "skipped", reason=log.safe(f"{what} left out: {why}"), now=now)
     except _Stopped:
         result = {"status": "stopped", "added": 0}
         log.write("discover", "skipped", reason="the stop file is present", now=now)

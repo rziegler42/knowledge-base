@@ -552,8 +552,11 @@ class AgentKeys(Files):
 
     def test_the_keys_are_read_in_their_section(self):
         plan = self.read("[agents]\nagent_topics_per_period = 2\nagent_topics_period_days = 14\nagent_topics_share = 0.1\n"
-                         "agent_topics_expiry_days = 60\nagent_topics_weight = 3\n")
-        self.assertEqual(crawlplan.agent_bound(plan), {"per_period": 2, "period_days": 14, "expiry_days": 60})
+                         "agent_topics_expiry_days = 60\nagent_topics_weight = 3\nbacklog_days = 4\nstart_rate = 6\nrate_window_days = 21\n"
+                         "max_outstanding = 40\nmax_per_project = 20\nmax_live = 80\n")
+        # the bound of 2026-12-05 (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment B): the backlog, not the period
+        self.assertEqual(crawlplan.agent_bound(plan), {"expiry_days": 60, "backlog_days": 4, "start_rate": 6, "rate_window_days": 21,
+                                                       "max_outstanding": 40, "max_per_project": 20, "max_live": 80})
         self.assertEqual((plan["agent_topics_share"], plan["agent_topics_weight"]), (0.1, 3))
         self.assertEqual(crawlplan.discovery_plan(plan)["agent_topics_share"], 0.1)
 

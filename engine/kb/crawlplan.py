@@ -255,8 +255,11 @@ def lists_plan(plan):
 
 
 def agent_bound(plan):
-    """The bound of the agent topics, as `agenttopics` takes it."""
-    return {"per_period": plan["agent_topics_per_period"], "period_days": plan["agent_topics_period_days"], "expiry_days": plan["agent_topics_expiry_days"]}
+    """The bound of the agent topics, as `agenttopics` takes it: the backlog of a few days, its rate and its backstop, and the read side's
+    bound on live topics (`docs/specs/crawl-topics.md`, "The bound: a backlog of a few days")."""
+    return {"expiry_days": plan["agent_topics_expiry_days"], "backlog_days": plan["backlog_days"], "start_rate": plan["start_rate"],
+            "rate_window_days": plan["rate_window_days"], "max_outstanding": plan["max_outstanding"], "max_per_project": plan["max_per_project"],
+            "max_live": plan["max_live"]}
 
 
 def decay_settings(plan):

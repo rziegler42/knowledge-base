@@ -488,8 +488,9 @@ def main(argv=None):
                 except KbError as e:   # discovery's own reader is the tolerant one; the agent topics need the full plan's bound
                     agent = {"topics": [], "dropped": [], "unusable": f"the full crawl plan cannot be read, so no agent topic is shown: {e}"}
                 else:
-                    agent = agenttopics.for_day(root, now=datetime.datetime.now(datetime.timezone.utc), bound=crawlplan.agent_bound(full),
-                                                seed=[t[0] for t in crawltopics.read_topics(args.topics)], weight=full["agent_topics_weight"])
+                    agent = agenttopics.for_refill(root, now=datetime.datetime.now(datetime.timezone.utc), bound=crawlplan.agent_bound(full),
+                                                   seed=[t[0] for t in crawltopics.read_topics(args.topics)], weight=full["agent_topics_weight"],
+                                                   upgrade=False)   # the check writes nothing: a store of the old shape is read as it is
             print(json.dumps(discover.check(args.plan, args.topics, agent=agent), indent=1))
             return 0
         if args.command == "crawl-approve":

@@ -1324,7 +1324,7 @@ class CrawlTopicThroughTheRealEngineTests(HelperCase):
         crawlapprove.approve(self.index, cfg, plan, digest=digest, kb_root=kb_root, is_tty=lambda: True, say=lambda *_: None, now=now)
         self.write_settings({"engine": ENGINE_DIR, "python": sys.executable})
 
-    def test_an_add_through_the_helper_is_in_the_next_days_list_of_the_crawl_and_the_list_shows_it_without_its_project(self):
+    def test_an_add_through_the_helper_is_in_the_next_refill_of_the_crawl_and_the_list_shows_it_without_its_project(self):
         import datetime
         from kb import agenttopics, crawlapprove, crawlplan, crawltopics
         code, out, err = self.run_helper("crawl-topic", "add", "--topic", "Belief-state search for games with hidden information",
@@ -1336,8 +1336,8 @@ class CrawlTopicThroughTheRealEngineTests(HelperCase):
                                               os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kb"))
         plan = approved["plan"]
         seed = [t for t, _, _ in crawltopics.read_topics(plan["topics"])]
-        tomorrow = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)
-        day = agenttopics.for_day(self.index, now=tomorrow, bound=crawlplan.agent_bound(plan), seed=seed, weight=plan["agent_topics_weight"])
+        soon = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=1)
+        day = agenttopics.for_refill(self.index, now=soon, bound=crawlplan.agent_bound(plan), seed=seed, weight=plan["agent_topics_weight"])
         self.assertEqual([t[0] for t in day["topics"]], ["Belief-state search for games with hidden information"])
         code, out, err = self.run_helper("crawl-topic", "list")
         self.assertEqual((code, err), (0, ""), out)

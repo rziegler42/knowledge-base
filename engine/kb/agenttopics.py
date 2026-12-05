@@ -1,22 +1,31 @@
-"""The crawl topics that agents add, within a bound, beside the owner's seed topics (`docs/specs/crawl-topics.md`; the decision
-`2026-12-04-agents-add-crawl-topics-within-a-bound`).
+"""The crawl topics that agents add, beside the owner's seed topics, within a backlog of a few days (`docs/specs/crawl-topics.md`; the
+decisions `2026-12-04-agents-add-crawl-topics-within-a-bound` and `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days`).
 
 One SQLite file in the index root, outside what the crawl approval's digest covers, so that adding a topic does not stop the crawl:
 
     crawl/agent-topics.sqlite
-      topics   one row per topic ever added: its text as stored, its key (the text without case or spacing), the project and the
-               reason of its last add, when it was last added, when it expires, and when the owner removed it (or null)
-      events   one row per add and per renewal, kept for good: what the global limit counts, so that a removal frees no slot
+      topics     one row per topic ever added: its text as stored, its key (the text without case or spacing), the project and the
+                 reason of its last add, when it was last added, when it expires, and when the owner removed it (or null)
+      events     one row per add and per renewal, kept for good
+      finishes   one row each time the crawl found a topic loaded (its books are available) or unserved (its searches find nothing)
+      questions  the test questions of a topic, which the crawl writes and reads back
 
-The limit is counted over a rolling period: the adds and renewals of the last `period_days` days before now. A topic is live from its
-add until it expires; a renewal of a live topic, at most once a period, sets its expiry to the time of the renewal plus `expiry_days`.
-An expired topic cannot be renewed, and adding it again is an add. A topic the owner removed cannot be added again by an agent.
+**States.** A topic is live from its add until it expires or the owner removes it. A live topic is outstanding until a finish later
+than its last add or renewal says it is loaded or unserved; a renewal makes a finished topic outstanding again. So the state is worked
+out from the events and the finishes, never stored apart from them, and a removed or expired topic stops being outstanding at once.
 
-Everything here is text from an agent and goes out later as search words, so it is checked when it is stored (`check_topic`), and the
-crawl checks it again when it reads the store. The check of the limit and the write are one transaction (`BEGIN IMMEDIATE`), so two
-adds at once cannot both take the last slot. Times are whole seconds since the epoch, in UTC."""
+**The bound.** An add, or a renewal of a finished topic, is refused when the outstanding topics with it would pass the backstop
+(`max_outstanding` in all, `max_per_project` from one project), or when the backlog with it would pass `backlog_days`. The backlog is the
+outstanding topics over the rate at which topics finish: the finishes of the last `rate_window_days`, per day of that window, never
+under `start_rate` (the owner's floor of 2026-12-05, so the rate is `start_rate` until enough topics have finished) nor over
+`max_outstanding` over `backlog_days` (so that finish times written by other means loosen the bound only up to the backstop).
 
-import collections
+Everything here is text from an agent, or from a model, and goes out later as search words, so it is checked when it is stored
+(`check_topic`), and the crawl checks it again when it reads the store and bounds what it reads (`for_refill`). Every write, the
+command's and the crawl's, is one transaction (`BEGIN IMMEDIATE`) on a file that is not a link and that no one but its owner can write,
+so two adds at once cannot both take the last place. A store of the 2026-12-04 shape is upgraded by the first write that opens it. Times
+are whole seconds since the epoch, in UTC."""
+
 import datetime
 import os
 import re
@@ -28,22 +37,33 @@ from contextlib import closing
 from . import KbError, textutil
 
 FILE = os.path.join("crawl", "agent-topics.sqlite")
-FORMAT = 1
+FORMAT = 2
+OLD_FORMAT = 1           # the shape of 2026-12-04: topics and events only
 MAX_TOPIC = 300  # the limit of a seed topic (`crawltopics.MAX_TOPIC`)
 MAX_PROJECT = 80
 MAX_REASON = 500
+MAX_QUESTIONS = 10       # the ceiling of the plan's `test_questions`
 DAY = 86400
-# The guesses of the spec; the crawl and the `crawl-topic` command read the bound from the approved crawl plan (`crawlplan.agent_bound`).
-DEFAULT_BOUND = {"per_period": 5, "period_days": 7, "expiry_days": 30}
+FINISHED = ("loaded", "unserved")
+# The spec's defaults; the crawl and the `crawl-topic` command read the bound from the approved crawl plan (`crawlplan.agent_bound`).
+DEFAULT_BOUND = {"expiry_days": 30, "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 30,
+                 "max_per_project": 15, "max_live": 60}
 
-_SCHEMA = (
+_OLD_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS topics (id INTEGER PRIMARY KEY, topic TEXT NOT NULL, key TEXT NOT NULL UNIQUE, project TEXT NOT NULL, "
     "reason TEXT NOT NULL, added INTEGER NOT NULL, expires INTEGER NOT NULL, removed INTEGER)",
     "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
     "kind TEXT NOT NULL CHECK (kind IN ('add', 'renew')), at INTEGER NOT NULL, project TEXT NOT NULL, reason TEXT NOT NULL)",
 )
-_COLUMNS = {"topics": ["id", "topic", "key", "project", "reason", "added", "expires", "removed"],
-            "events": ["id", "topic_id", "kind", "at", "project", "reason"]}
+_NEW_TABLES = (
+    "CREATE TABLE IF NOT EXISTS finishes (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
+    "state TEXT NOT NULL CHECK (state IN ('loaded', 'unserved')), at INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
+    "question TEXT NOT NULL, at INTEGER NOT NULL)",
+)
+_OLD_COLUMNS = {"topics": ["id", "topic", "key", "project", "reason", "added", "expires", "removed"],
+                "events": ["id", "topic_id", "kind", "at", "project", "reason"]}
+_COLUMNS = dict(_OLD_COLUMNS, finishes=["id", "topic_id", "state", "at"], questions=["id", "topic_id", "question", "at"])
 
 # A mailbox: `@` before a name of at least three characters that starts with a letter (`admin@intranet`), so that a metric such as
 # `recall@k` or `nDCG@10` is not taken for one.
@@ -147,46 +167,62 @@ def _check_field(raw, name, limit):
 
 def _check_bound(bound):
     if not isinstance(bound, dict) or set(bound) != set(DEFAULT_BOUND) or not all(type(v) is int and v >= 1 for v in bound.values()):
-        raise KbError("the bound is per_period, period_days and expiry_days, each a whole number from 1")
+        raise KbError("the bound is " + ", ".join(DEFAULT_BOUND) + ", each a whole number from 1")
     return bound
 
 
 def _shape(conn):
-    """'empty' for a new file, 'ok' for one of this shape; anything else is a refusal."""
+    """'empty' for a new file, 'ok' for one of this shape, 'old' for one of the 2026-12-04 shape; anything else is a refusal."""
     again = "the store of agent topics is not one this engine writes: move it aside and add the topics again"
     objects = conn.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if not objects and version == 0:
         return "empty"
-    if version != FORMAT or any(kind in ("trigger", "view") for kind, _ in objects):
+    if any(kind in ("trigger", "view") for kind, _ in objects):
         raise KbError(again)
     tables = {name for kind, name in objects if kind == "table"}
-    if tables != set(_COLUMNS):
-        raise KbError(again)
-    for table, columns in _COLUMNS.items():
-        info = conn.execute(f"PRAGMA table_info({table})").fetchall()
-        if [r[1] for r in info] != columns or not (info[0][2].upper() == "INTEGER" and info[0][5] == 1):
-            raise KbError(again)       # the id is the table's key, so no two rows share one
-    return "ok"
+    for shape, format_, columns in (("ok", FORMAT, _COLUMNS), ("old", OLD_FORMAT, _OLD_COLUMNS)):
+        if version == format_ and tables == set(columns):
+            for table, names in columns.items():
+                info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+                if [r[1] for r in info] != names or not (info[0][2].upper() == "INTEGER" and info[0][5] == 1):
+                    raise KbError(again)       # the id is the table's key, so no two rows share one
+            return shape
+    raise KbError(again)
+
+
+def _private(path):
+    """Refuse a store that another user owns or that someone other than its owner can write: anything that can write it could plant
+    topics that go out as search words, or finishes that loosen the bound."""
+    st = os.stat(path, follow_symlinks=False)
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        raise KbError("the store of agent topics belongs to someone else or can be written by someone other than its owner, so it is not used")
+    return st
 
 
 def _connect(index_root, create, read_only=False):
     path = path_of(index_root)
     if os.path.islink(path):
         raise KbError("the store of agent topics is a link, which is not followed")
+    made = False
     if not os.path.lexists(path):
         if not create:
             return None
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        os.close(fd)
-    if not os.path.isfile(path):
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileExistsError:        # another writer made it first: it is checked as any file that exists
+            pass
+        else:
+            os.close(fd)
+            made = True
+    if os.path.islink(path) or not os.path.isfile(path):
         raise KbError("the store of agent topics is not a plain file")
-    if create:
+    if made:
         os.chmod(path, 0o600, follow_symlinks=False)
-    if read_only:
-        st = os.stat(path, follow_symlinks=False)
-        if st.st_uid != os.getuid() or st.st_mode & 0o022:
-            raise KbError("the store of agent topics can be written by someone other than its owner, so it is not used")
+    else:
+        st = _private(path)
+        if create and st.st_mode & 0o077:
+            os.chmod(path, st.st_mode & 0o700, follow_symlinks=False)     # no one else reads it either
     try:
         if read_only:
             conn = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=30, isolation_level=None)
@@ -198,16 +234,18 @@ def _connect(index_root, create, read_only=False):
 
 
 def _write(index_root, act):
-    """Run `act(conn)` in one immediate transaction, the file made if it is new."""
+    """Run `act(conn)` in one immediate transaction, the file made if it is new and upgraded if it is of the 2026-12-04 shape. A
+    failure leaves the store as it was."""
     conn = _connect(index_root, create=True)
     with closing(conn):
         try:
             conn.execute("BEGIN IMMEDIATE")
-            if _shape(conn) == "empty":
-                for statement in _SCHEMA:
+            shape = _shape(conn)
+            if shape != "ok":
+                for statement in (_OLD_SCHEMA if shape == "empty" else ()) + _NEW_TABLES:
                     conn.execute(statement)
                 conn.execute(f"PRAGMA user_version = {FORMAT}")
-            _check_values(conn)
+            _check_values(conn, "ok")
             result = act(conn)
             conn.execute("COMMIT")
             return result
@@ -221,7 +259,29 @@ def _write(index_root, act):
             raise
 
 
-def _check_values(conn):
+def _open_read(index_root, upgrade):
+    """A read-only connection to the store and its shape, `(None, None)` when there is none. With `upgrade`, a store of the 2026-12-04
+    shape is upgraded first, by the write path; without it, it is read as it is."""
+    try:
+        conn = _connect(index_root, create=False, read_only=True)
+        if conn is None:
+            return None, None
+        try:
+            shape = _shape(conn)
+        except BaseException:
+            conn.close()
+            raise
+        if shape == "old" and upgrade:
+            conn.close()
+            _write(index_root, lambda _conn: None)
+            conn = _connect(index_root, create=False, read_only=True)
+            shape = _shape(conn)
+        return conn, shape
+    except sqlite3.Error as e:
+        raise KbError(f"the store of agent topics cannot be read ({e})") from None
+
+
+def _check_values(conn, shape):
     """Refuse a store whose values are not of the types this engine writes, so that nothing later fails on them."""
     bad = conn.execute(
         "SELECT 1 FROM topics WHERE typeof(id) != 'integer' OR typeof(topic) != 'text' OR typeof(key) != 'text' "
@@ -229,23 +289,92 @@ def _check_values(conn):
         "OR typeof(removed) NOT IN ('integer', 'null') LIMIT 1").fetchone() or conn.execute(
         "SELECT 1 FROM events WHERE typeof(topic_id) != 'integer' OR typeof(at) != 'integer' OR kind IS NULL OR kind NOT IN ('add', 'renew') "
         "OR typeof(project) != 'text' OR typeof(reason) != 'text' LIMIT 1").fetchone()
+    if not bad and shape == "ok":
+        bad = conn.execute(
+            "SELECT 1 FROM finishes WHERE typeof(topic_id) != 'integer' OR typeof(at) != 'integer' OR state IS NULL "
+            "OR state NOT IN ('loaded', 'unserved') LIMIT 1").fetchone() or conn.execute(
+            "SELECT 1 FROM questions WHERE typeof(topic_id) != 'integer' OR typeof(question) != 'text' OR typeof(at) != 'integer' LIMIT 1").fetchone()
     if bad:
         raise KbError("the store of agent topics holds a value of the wrong type: it is not one this engine writes")
 
 
-def _room(conn, bound, now):
-    """Refuse if the adds and renewals of the period fill the limit, with the time of the next one allowed."""
-    since = now - bound["period_days"] * DAY
-    times = [r[0] for r in conn.execute("SELECT at FROM events WHERE at > ? ORDER BY at", (since,))]
-    if len(times) >= bound["per_period"]:
-        nxt = times[len(times) - bound["per_period"]] + bound["period_days"] * DAY
-        raise KbError(f"the limit of {bound['per_period']} topics added or renewed in any {bound['period_days']} days is reached: "
-                      f"the next is allowed at {_stamp(nxt)}")
+def _read_store(conn, shape):
+    """Every row of the store: (topics, events, finishes, questions). A store of the old shape has no finishes and no questions."""
+    rows = conn.execute("SELECT id, topic, key, project, reason, added, expires, removed FROM topics ORDER BY id").fetchall()
+    events = conn.execute("SELECT id, topic_id, kind, at FROM events ORDER BY at, id").fetchall()
+    finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes ORDER BY at, id").fetchall() if shape == "ok" else []
+    questions = conn.execute("SELECT topic_id, question FROM questions ORDER BY id").fetchall() if shape == "ok" else []
+    return rows, events, finishes, questions
+
+
+def _by_topic(events, finishes):
+    """The events and the finishes of each topic, so that a topic's state is worked out from its own rows: the work of a read grows with
+    the rows, not with the topics times the rows (a store written by other means may hold many)."""
+    ev, fin = {}, {}
+    for e in events:
+        ev.setdefault(e[1], []).append(e)
+    for f in finishes:
+        fin.setdefault(f[1], []).append(f)
+    return ev, fin
+
+
+def _state(events, finishes, t):
+    """A topic's state at `t` from its own events and finishes, and when it was reached: the latest finish not before its last add or
+    renewal, else outstanding since that add or renewal. Events and finishes after `t` are not counted. A finish in the same second as
+    the last add or renewal counts, as the crawl finishes a topic after it is added; `renew` refuses a renewal in the second of a finish,
+    so that no tie is left that the two tables cannot order."""
+    last = max((at for _id, _tid, _kind, at in events if at <= t), default=None)
+    done = [(at, i, state) for i, _tid, state, at in finishes if at <= t and last is not None and at >= last]
+    if done:
+        at, _i, state = max(done)
+        return state, at
+    return "outstanding", last
+
+
+def _outstanding(rows, events, finishes, t):
+    """The command's view of the topics outstanding at `t`: live by the stored expiry and removal, and not finished. `(id, project
+    key)` each."""
+    ev, fin = _by_topic(events, finishes)
+    return [(topic_id, key_of(project)) for topic_id, _text, _key, project, _reason, _added, expires, removed in rows
+            if removed is None and expires > t and _state(ev.get(topic_id, []), fin.get(topic_id, []), t)[0] == "outstanding"]
+
+
+def _rate(finish_times, bound, t):
+    """Topics finished a day over the last `rate_window_days`, the window counted whole; never under `start_rate`, nor over
+    `max_outstanding` over `backlog_days`."""
+    window = bound["rate_window_days"] * DAY
+    measured = sum(1 for f in finish_times if t - window < f <= t) / bound["rate_window_days"]
+    return min(max(measured, float(bound["start_rate"])), bound["max_outstanding"] / bound["backlog_days"])
+
+
+def _over(n, rate, days):
+    """Whether `n` topics at `rate` a day take more than `days`: compared as `n` against `rate * days`, with room for a rounding loss, so
+    that the capped rate always allows the backstop."""
+    return n > rate * days * (1 + 1e-9)
+
+
+def _check_room(conn, bound, t, project):
+    """Refuse if one more outstanding topic, from `project`, would pass the backstop or the backlog, with the backlog in days."""
+    rows, events, finishes, _questions = _read_store(conn, "ok")
+    outstanding = _outstanding(rows, events, finishes, t)
+    n = len(outstanding) + 1
+    mine = sum(1 for _id, p in outstanding if p == key_of(project)) + 1
+    rate = _rate([f[3] for f in finishes], bound, t)
+    said = f"the backlog of agent topics would be {n / rate:.1f} days"
+    if n > bound["max_outstanding"]:
+        raise KbError(f"at most {bound['max_outstanding']} outstanding agent topics are allowed and {n - 1} are outstanding ({said}): "
+                      "try again when one is served")
+    if mine > bound["max_per_project"]:
+        raise KbError(f"at most {bound['max_per_project']} outstanding agent topics are allowed from one project and this project has "
+                      f"{mine - 1} ({said}): try again when one is served")
+    if _over(n, rate, bound["backlog_days"]):
+        raise KbError(f"{said}, over the {bound['backlog_days']} days the crawl plan allows, at {rate:.1f} topics served a day: "
+                      "try again when topics are served")
 
 
 def add(index_root, *, topic, reason, project, seed, bound, now):
-    """Add a topic for the crawl. `seed` is the list of the owner's topics; a repeat of one of them, of a live agent topic or of one
-    the owner removed is refused. Returns the topic's record."""
+    """Add a topic for the crawl, outstanding from now. `seed` is the list of the owner's topics; a repeat of one of them, of a live
+    agent topic or of one the owner removed is refused, and so is an add past the backstop or the backlog. Returns the topic's record."""
     text = check_topic(topic)
     reason = _check_field(reason, "reason", MAX_REASON)
     project = _check_field(project, "project", MAX_PROJECT)
@@ -261,7 +390,7 @@ def add(index_root, *, topic, reason, project, seed, bound, now):
             raise KbError("the owner removed this topic: only the owner can bring it back")
         if row is not None and row[1] > t:
             raise KbError("the topic is already a topic: a live agent topic; renew it instead")
-        _room(conn, bound, t)
+        _check_room(conn, bound, t, project)
         expires = t + bound["expiry_days"] * DAY
         if row is None:
             cur = conn.execute("INSERT INTO topics (topic, key, project, reason, added, expires, removed) VALUES (?, ?, ?, ?, ?, ?, NULL)",
@@ -271,6 +400,7 @@ def add(index_root, *, topic, reason, project, seed, bound, now):
             topic_id = row[0]
             conn.execute("UPDATE topics SET topic = ?, project = ?, reason = ?, added = ?, expires = ? WHERE id = ?",
                          (text, project, reason, t, expires, topic_id))
+            conn.execute("DELETE FROM questions WHERE topic_id = ?", (topic_id,))   # its test questions are made again for this life
         conn.execute("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (?, 'add', ?, ?, ?)", (topic_id, t, project, reason))
         return {"topic": text, "added": _stamp(t), "expires": _stamp(expires)}
 
@@ -278,7 +408,8 @@ def add(index_root, *, topic, reason, project, seed, bound, now):
 
 
 def renew(index_root, *, topic, bound, now):
-    """Renew a live topic, at most once a period: its expiry becomes now plus `expiry_days`. It counts against the limit."""
+    """Renew a live topic, at any time: its expiry becomes now plus `expiry_days`. A loaded or unserved topic becomes outstanding again,
+    which is checked against the bound like an add; an outstanding one only moves its expiry."""
     bound = _check_bound(bound)
     t = _seconds(now)
     key = key_of(topic) if isinstance(topic, str) else ""
@@ -292,20 +423,22 @@ def renew(index_root, *, topic, bound, now):
             raise KbError("the owner removed this topic: only the owner can bring it back")
         if expires <= t:
             raise KbError("the topic has expired and cannot be renewed: add it again")
-        since = t - bound["period_days"] * DAY
-        if conn.execute("SELECT 1 FROM events WHERE topic_id = ? AND kind = 'renew' AND at > ?", (topic_id, since)).fetchone():
-            raise KbError(f"a topic can be renewed at most once a period of {bound['period_days']} days")
-        _room(conn, bound, t)
+        events = conn.execute("SELECT id, topic_id, kind, at FROM events WHERE topic_id = ?", (topic_id,)).fetchall()
+        finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes WHERE topic_id = ?", (topic_id,)).fetchall()
+        if any(f[3] == t for f in finishes):
+            raise KbError("the topic was finished this very second: renew it again in a moment")
+        if _state(events, finishes, t)[0] != "outstanding":
+            _check_room(conn, bound, t, project)
         new = t + bound["expiry_days"] * DAY
         conn.execute("UPDATE topics SET expires = ? WHERE id = ?", (new, topic_id))
         conn.execute("INSERT INTO events (topic_id, kind, at, project, reason) VALUES (?, 'renew', ?, ?, ?)", (topic_id, t, project, reason))
-        return {"topic": text, "expires": _stamp(new)}
+        return {"topic": text, "expires": _stamp(new), "state": "outstanding"}
 
     return _write(index_root, act)
 
 
 def remove(index_root, *, topic, now):
-    """The owner's: take a topic out of the crawl from the next day (UTC). Its record and its events stay, so its slots stay counted."""
+    """The owner's: take a topic out of the crawl from the next refill. Its record, its events and its finishes stay."""
     t = _seconds(now)
     key = key_of(topic) if isinstance(topic, str) else ""
 
@@ -321,65 +454,143 @@ def remove(index_root, *, topic, now):
     return _write(index_root, act)
 
 
-def listing(index_root, *, now):
-    """Every agent topic ever added, oldest first: its text, `status` (live, expired or removed), project, reason, when it was added,
-    when it expires, when it was removed (or null) and the times of its renewals since it was last added. A missing store is an empty
-    list, and nothing is made."""
+def finish(index_root, *, topic, state, now):
+    """The crawl's: a live outstanding topic is `loaded` or `unserved` from `now`, and stops being outstanding. Any other topic is
+    refused."""
+    if state not in FINISHED:
+        raise KbError("a topic is finished as loaded or unserved")
     t = _seconds(now)
-    conn = _connect(index_root, create=False)
+    key = key_of(topic) if isinstance(topic, str) else ""
+
+    def act(conn):
+        row = conn.execute("SELECT id, topic, expires, removed FROM topics WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            raise KbError("there is no agent topic of that name")
+        topic_id, text, expires, removed = row
+        if removed is not None or expires <= t:
+            raise KbError("the topic is not live: only a live topic is finished")
+        events = conn.execute("SELECT id, topic_id, kind, at FROM events WHERE topic_id = ?", (topic_id,)).fetchall()
+        finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes WHERE topic_id = ?", (topic_id,)).fetchall()
+        current = _state(events, finishes, t)[0]
+        if current != "outstanding":
+            raise KbError(f"the topic is not outstanding: it is {current} already")
+        conn.execute("INSERT INTO finishes (topic_id, state, at) VALUES (?, ?, ?)", (topic_id, state, t))
+        return {"topic": text, "state": state, "at": _stamp(t)}
+
+    return _write(index_root, act)
+
+
+def set_questions(index_root, *, topic, questions, now):
+    """The crawl's: the test questions of a live topic, each checked as a topic is, replacing those it had."""
+    if not isinstance(questions, list) or not 1 <= len(questions) <= MAX_QUESTIONS:
+        raise KbError(f"the test questions are a list of 1 to {MAX_QUESTIONS}")
+    checked = [check_topic(q) for q in questions]
+    t = _seconds(now)
+    key = key_of(topic) if isinstance(topic, str) else ""
+
+    def act(conn):
+        row = conn.execute("SELECT id, topic, expires, removed FROM topics WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            raise KbError("there is no agent topic of that name")
+        if row[3] is not None or row[2] <= t:
+            raise KbError("the topic is not live: only a live topic is given test questions")
+        conn.execute("DELETE FROM questions WHERE topic_id = ?", (row[0],))
+        conn.executemany("INSERT INTO questions (topic_id, question, at) VALUES (?, ?, ?)", [(row[0], q, t) for q in checked])
+        return {"topic": row[1], "questions": checked}
+
+    return _write(index_root, act)
+
+
+def _listed(data, t):
+    rows, events, finishes, questions = data
+    ev, fin = _by_topic(events, finishes)
+    asked = {}
+    for topic_id, question in questions:
+        asked.setdefault(topic_id, []).append(question)
+    out = []
+    for topic_id, text, _key, project, reason, added, expires, removed in sorted(rows, key=lambda r: (r[5], r[0])):
+        renewals = [at for _id, _tid, kind, at in ev.get(topic_id, []) if kind == "renew" and at >= added]
+        status = "removed" if removed is not None else "live" if expires > t else "expired"
+        state, state_at = _state(ev.get(topic_id, []), fin.get(topic_id, []), t)
+        if state == "outstanding" and status != "live":
+            state, state_at = None, None             # only a live topic is outstanding
+        out.append({"topic": text, "status": status, "state": state, "state_at": None if state_at is None else _stamp(state_at),
+                    "project": project, "reason": reason, "added": _stamp(added), "expires": _stamp(expires),
+                    "removed": None if removed is None else _stamp(removed), "renewals": [_stamp(r) for r in sorted(renewals)],
+                    "questions": asked.get(topic_id, [])})
+    return out
+
+
+def _read_listing(index_root, t, upgrade, bound=None):
+    conn, shape = _open_read(index_root, upgrade)
     if conn is None:
-        return []
+        return [], None
     with closing(conn):
         try:
-            if _shape(conn) == "empty":
-                return []
-            _check_values(conn)
-            out = []
-            for topic_id, text, project, reason, added, expires, removed in conn.execute(
-                    "SELECT id, topic, project, reason, added, expires, removed FROM topics ORDER BY added, id").fetchall():
-                renewals = [r[0] for r in conn.execute(
-                    "SELECT at FROM events WHERE topic_id = ? AND kind = 'renew' AND at >= ? ORDER BY at", (topic_id, added))]
-                status = "removed" if removed is not None else "live" if expires > t else "expired"
-                out.append({"topic": text, "status": status, "project": project, "reason": reason, "added": _stamp(added),
-                            "expires": _stamp(expires), "removed": None if removed is None else _stamp(removed),
-                            "renewals": [_stamp(r) for r in renewals]})
-            return out
+            if shape == "empty":
+                return [], None
+            conn.execute("BEGIN")                    # one snapshot: the type check and the reads see the same rows
+            try:
+                _check_values(conn, shape)
+                data = _read_store(conn, shape)
+            finally:
+                conn.execute("ROLLBACK")
+            rows = _listed(data, t)
         except sqlite3.Error as e:
             raise KbError(f"the store of agent topics cannot be read ({e})") from None
         except (OverflowError, OSError, ValueError):
             raise KbError("the store of agent topics holds a time that is not a time") from None
+    return rows, data
 
 
-def _limit_replay(events, bound):
-    """The ids of the events within the limit, taken in time order: an event is within it when fewer than `per_period` events already
-    taken fall in the period before it. What the command enforces, so an event over it was written by other means."""
-    period, taken, kept = bound["period_days"] * DAY, collections.deque(), set()
-    for event_id, _topic_id, _kind, at in events:
-        while taken and taken[0] <= at - period:
-            taken.popleft()
-        if len(taken) < bound["per_period"]:
-            taken.append(at)
-            kept.add(event_id)
-    return kept
+def listing(index_root, *, now, upgrade=True):
+    """Every agent topic ever added, oldest first: its text, `status` (live, expired or removed), `state` (outstanding, loaded or
+    unserved, and None for a topic that is not live and never finished) and when it was reached, its project, reason, when it was
+    added, when it expires, when it was removed (or null), the times of its renewals since it was last added, and its test questions.
+    A missing store is an empty list, and nothing is made; one of the 2026-12-04 shape is upgraded first, unless `upgrade` is false."""
+    return _read_listing(index_root, _seconds(now), upgrade)[0]
 
 
-def for_day(index_root, *, now, bound, seed, weight):
-    """The agent topics a refill at `now` uses, read strictly and written nowhere: `{"topics": [(text, weight, "agent"), ...],
-    "dropped": [{"id", "reason"}, ...], "unusable": None or a reason}`. The topics of a day are those live at the start of its UTC day
-    (so a topic added, renewed or removed during the day counts from the next day, and every refill of a day picks the same; one that
-    expires during the day keeps its place until the day ends). Lives are worked out again from the events and the plan's `bound`, not from the stored expiry: an event after
-    `now` or over the limit is not counted, and a topic whose text fails `check_topic`, repeats a seed topic or another agent topic, or
-    has no live add, is left out. A reason never holds the topic's text. A missing store is no topic and makes no file; a store that
-    cannot be used is no topic and a reason, so a damaged store never stops the seed's refill."""
+def report(index_root, *, now, bound=None):
+    """What `crawl-status` shows of the store, read only and never upgraded: `(topics, backlog)`, `topics` as `listing` gives them and
+    `backlog` (None with no `bound`) as the command counts it when it refuses an add: the topics outstanding, the rate a day, the
+    backlog in days, and the horizon and the backstop of the bound."""
+    t = _seconds(now)
+    rows, data = _read_listing(index_root, t, False)
+    if bound is None:
+        return rows, None
+    _check_bound(bound)
+    topics, events, finishes, _questions = data if data is not None else ([], [], [], [])
+    n = len(_outstanding(topics, events, finishes, t))
+    rate = _rate([f[3] for f in finishes], bound, t)
+    return rows, {"outstanding": n, "rate": round(rate, 2), "days": round(n / rate, 1), "backlog_days": bound["backlog_days"],
+                  "max_outstanding": bound["max_outstanding"], "max_per_project": bound["max_per_project"]}
+
+
+def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):
+    """The agent topics a refill at `now` uses, read strictly: `{"topics": [(text, weight, "agent"), ...], "outstanding": [text, ...],
+    "finished": [text, ...], "states": {text: {"state", "at", "project"}}, "questions": {text: [question, ...]}, "dropped": [{"id",
+    "reason"}, ...], "unusable": None or a reason}`.
+
+    A topic counts from the first refill after its add, and a removal or an expiry from the first refill after it. Lives are worked
+    out again from the events and the plan's `bound`, not from the stored expiry, and an event or a finish after `now` is not counted. A
+    topic whose text fails `check_topic`, repeats a seed topic or another agent topic, or has no add, is left out. Then the read side's
+    bounds: at most `max_outstanding` outstanding topics, and `max_per_project` from one project, the oldest added first
+    (`outstanding`); then the finished (loaded or unserved) topics, the most recently finished first, up to `max_live` live in all
+    (`finished`), so that a new request is never dropped for an old finished one. The rest are dropped. A reason never holds the
+    topic's text. `topics` is every topic kept, in the order of the store. A test question that fails the checks is left out.
+
+    A missing store is no topic and makes no file. A store of the 2026-12-04 shape is upgraded first by the write path, unless
+    `upgrade` is false; a store that cannot be used, or upgraded, is no topic and a reason, so a damaged store never stops the seed's
+    refill."""
     _check_bound(bound)
     if type(weight) is not int or weight < 1:
         raise KbError("the weight of the agent topics is a whole number from 1")
     t = _seconds(now)
-    start = int(datetime.datetime.fromtimestamp(t, datetime.timezone.utc).replace(hour=0, minute=0, second=0).timestamp())
     seed_keys = {key_of(s) for s in seed}
-    out = {"topics": [], "dropped": [], "unusable": None}
+    out = {"topics": [], "outstanding": [], "finished": [], "states": {}, "questions": {}, "dropped": [], "unusable": None}
     try:
-        conn = _connect(index_root, create=False, read_only=True)
+        conn, shape = _open_read(index_root, upgrade)
     except KbError as e:
         out["unusable"] = str(e)
         return out
@@ -387,36 +598,41 @@ def for_day(index_root, *, now, bound, seed, weight):
         return out
     with closing(conn):
         try:
-            if _shape(conn) == "empty":
+            if shape == "empty":
                 return out
-            _check_values(conn)
-            rows = conn.execute("SELECT id, topic, removed FROM topics ORDER BY id").fetchall()
-            events = conn.execute("SELECT id, topic_id, kind, at FROM events ORDER BY at, id").fetchall()
+            conn.execute("BEGIN")                    # one snapshot: the type check and the reads see the same rows
+            try:
+                _check_values(conn, shape)
+                rows, events, finishes, questions = _read_store(conn, shape)
+            finally:
+                conn.execute("ROLLBACK")
         except sqlite3.Error as e:
             out["unusable"] = f"the store of agent topics cannot be read ({e})"
             return out
         except KbError as e:
             out["unusable"] = str(e)
             return out
-    late = {e[0] for e in events if e[3] > t}
-    kept = _limit_replay([e for e in events if e[0] not in late], bound)
+    try:
+        _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
+    except (OverflowError, OSError, ValueError, TypeError):     # a time that is not a time: the seed refills all the same
+        return dict(out, topics=[], outstanding=[], finished=[], states={}, questions={}, dropped=[],
+                    unusable="the store of agent topics holds a time that is not a time")
+    return out
+
+
+def _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight):
     life = bound["expiry_days"] * DAY
     seen = set(seed_keys)
-    by_topic = {}
-    for e in events:
-        by_topic.setdefault(e[1], []).append(e)
-    for topic_id, text, removed in rows:
+    by_topic, fin = _by_topic(events, finishes)
+    live = []
+    for topic_id, text, _key, project, _reason, _added, _expires, removed in rows:
         mine = by_topic.get(topic_id, [])
-        expires, notes = None, []
+        expires, added_at, notes = None, None, []
         for event_id, _tid, kind, at in mine:
-            if event_id in late:
+            if at > t:
                 notes.append("a time after now")
-            elif event_id not in kept:
-                notes.append("over the limit")
-            elif at >= start:
-                continue    # counted from the next day
             elif kind == "add":
-                expires = at + life
+                expires, added_at = at + life, at
             elif expires is not None and expires > at:
                 expires = at + life
         reason = None
@@ -428,7 +644,7 @@ def for_day(index_root, *, now, bound, seed, weight):
             reason = "fails the text checks"
         elif key_of(text) in seen:
             reason = "repeats a seed topic or another agent topic"
-        elif notes and (expires is None or expires <= start):
+        elif notes and (expires is None or expires <= t):
             reason = notes[-1]
         elif not any(e[2] == "add" for e in mine):
             reason = "has no add"
@@ -436,11 +652,43 @@ def for_day(index_root, *, now, bound, seed, weight):
             out["dropped"].append({"id": topic_id, "reason": reason})
             continue
         seen.add(key_of(text))
-        if removed is not None and removed <= start:
-            continue    # a removal counts from the next day, so every refill of a day picks the same
-        if expires is not None and expires > start:
-            out["topics"].append((text, weight, "agent"))
-    return out
+        if removed is not None and removed <= t:
+            continue    # a removal counts from the first refill after it
+        if expires is None or expires <= t:
+            continue
+        state, state_at = _state(mine, fin.get(topic_id, []), t)
+        live.append({"id": topic_id, "text": text, "project": project, "pkey": key_of(project), "added": added_at, "state": state, "at": state_at})
+
+    kept, per = [], {}
+    for c in sorted((c for c in live if c["state"] == "outstanding"), key=lambda c: (c["added"], c["id"])):
+        if len(kept) >= bound["max_outstanding"]:
+            out["dropped"].append({"id": c["id"], "reason": "over the backstop of outstanding topics"})
+        elif per.get(c["pkey"], 0) >= bound["max_per_project"]:
+            out["dropped"].append({"id": c["id"], "reason": "over the backstop of outstanding topics from one project"})
+        else:
+            kept.append(c)
+            per[c["pkey"]] = per.get(c["pkey"], 0) + 1
+    done = sorted((c for c in live if c["state"] != "outstanding"), key=lambda c: (-c["at"], -c["id"]))
+    room = max(bound["max_live"] - len(kept), 0)
+    for c in done[room:]:
+        out["dropped"].append({"id": c["id"], "reason": "over the bound of live agent topics"})
+    done = done[:room]
+
+    ids = {c["id"] for c in kept + done}
+    asked = {}
+    for topic_id, question in questions:
+        if topic_id in ids:
+            try:
+                ok = check_topic(question) == question
+            except KbError:
+                ok = False
+            if ok and len(asked.get(topic_id, [])) < MAX_QUESTIONS:
+                asked.setdefault(topic_id, []).append(question)
+    out["topics"] = [(c["text"], weight, "agent") for c in sorted(kept + done, key=lambda c: c["id"])]
+    out["outstanding"] = [c["text"] for c in kept]
+    out["finished"] = [c["text"] for c in done]
+    out["states"] = {c["text"]: {"state": c["state"], "at": _stamp(c["at"]), "project": c["project"]} for c in kept + done}
+    out["questions"] = {c["text"]: asked[c["id"]] for c in kept + done if c["id"] in asked}
 
 
 def command(index_root, cfg, action, *, topic=None, reason=None, project=None, now, kb_root=None):
@@ -460,6 +708,6 @@ def command(index_root, cfg, action, *, topic=None, reason=None, project=None, n
         return add(index_root, topic=topic, reason=reason, project=project, seed=seed, bound=bound, now=now)
     if action == "remove":
         return remove(index_root, topic=topic, now=now)
-    if action == "list":
-        return {"topics": listing(index_root, now=now)}
+    if action == "list":            # changes nothing, as the helper says: a store of the old shape is read as it is
+        return {"topics": listing(index_root, now=now, upgrade=False)}
     raise KbError("the action is add, renew, remove or list")
