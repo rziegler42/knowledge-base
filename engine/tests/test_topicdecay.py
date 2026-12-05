@@ -59,6 +59,13 @@ class Weights(unittest.TestCase):
         self.assertEqual(topicdecay.weight(10, {"novelty": 0.0, "books": 10}, 0.25), 250)
         self.assertEqual(topicdecay.weight(1, {"novelty": 0.0, "books": 10}, 0.25), 25)
 
+    def test_an_unserved_topic_is_at_the_floor_whatever_its_novelty(self):
+        # plan 2026-12-05-serve-agent-topics-first-from-a-small-queue, increment E
+        for entry in (None, {"novelty": None, "books": 2}, {"novelty": 0.9, "books": 10}, {"novelty": 0.0, "books": 10}):
+            with self.subTest(entry=entry):
+                self.assertEqual(topicdecay.weight(10, entry, 0.25, unserved=True), 250)
+        self.assertEqual(topicdecay.weight(1, None, 0.001, unserved=True), 1)
+
     def test_every_weight_is_a_whole_number_of_at_least_1(self):
         for start in (1, 5, 999_999):
             for novelty in (0.0, 0.123456, 1.0):

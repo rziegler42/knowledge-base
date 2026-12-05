@@ -1415,5 +1415,398 @@ class DecayFailures(Case):
         self.assertEqual(calls, [1])
 
 
+class LoadedAndUnserved(Case):
+    """After a refill, each outstanding agent topic is looked at: loaded, unserved or still outstanding (plan
+    `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment E). The library and its vectors are fakes: one available card
+    whose problem vector is (1, 0, 0, 0); a question embeds to (1, 0, 0, 0) when it holds "near" and to (0, 1, 0, 0) otherwise."""
+
+    TOPIC = "Opponent modelling"
+
+    def setUp(self):
+        super().setUp()
+        import numpy as np
+        from kb import topicloaded
+        self.embeds = []
+        self.model = "embed-test"
+        self.questions_reply = "What is a near opponent model?\nHow are near beliefs updated?\n"
+        cards = {"neutral_problem": np.array([[1.0, 0.0, 0.0, 0.0]]), "neutral_provides": None}
+        for patch in (mock.patch.object(crawlrefill, "_library_and_entry", return_value=(object(), {"model": "embed-test", "dimension": 4})),
+                      mock.patch.object(topicloaded, "available", side_effect=lambda *a, **k: ("embed-test", cards))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.plan.update(queue_high=200)
+        made = iter(range(10 ** 6))
+
+        def fresh(query):                       # new rows on new sites at every search, so that no search finds nothing new
+            n = next(made)
+            return [candidate(f"https://s{n}x{i}.example/{n}", "openalex") for i in range(2)]
+        self.sources["openalex"] = Source("openalex", fresh)
+
+    def embed(self, texts):
+        self.embeds.append(list(texts))
+        if self.model is None:
+            raise KbError("the embedding model is down")
+        return {"model": self.model, "vectors": [[1.0, 0, 0, 0] if "near" in t else [0, 1.0, 0, 0] for t in texts]}
+
+    def call(self, cfg, entry, prompt, **kw):
+        self.chat_calls.append((entry, prompt))
+        if "covers a topic" in prompt:
+            return {"model": "m", "reply": self.questions_reply, "usage": {}}
+        return {"model": "m", "reply": "opponent modelling survey\nopponent models in games\n", "usage": {}}
+
+    def step(self, ctx=None, call=None):
+        ctx = ctx or self.ctx()
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=call or self.call, embed=self.embed)(ctx)
+        return ctx
+
+    def add_agent(self, topic=TOPIC, days_ago=1):
+        from kb import agenttopics
+        agenttopics.add(self.index, topic=topic, reason="a gap", project="cribbage", seed=[], bound=dict(agenttopics.DEFAULT_BOUND),
+                        now=self.now - datetime.timedelta(days=days_ago))
+
+    def row(self, topic=TOPIC):
+        from kb import agenttopics
+        return {r["topic"]: r for r in agenttopics.listing(self.index, now=self.now)}[topic]
+
+    def notes(self):
+        return [l["reason"] for l in self.lines() if l["step"] == "discover" and l.get("reason")]
+
+    def drain(self):
+        self.conn.execute("DELETE FROM candidates")
+
+    def test_a_topic_whose_questions_are_all_answered_is_loaded_and_its_closeness_kept(self):
+        self.configure_model()
+        self.add_agent()
+        self.step()
+        row = self.row()
+        self.assertEqual(row["questions"], ["What is a near opponent model", "How are near beliefs updated"])
+        self.assertEqual((row["state"], row["closeness"]), ("loaded", [1.0, 1.0]))
+        self.assertTrue(any("1 loaded" in n for n in self.notes()), self.notes())
+        self.assertNotIn(self.TOPIC.lower(), json.dumps(self.notes()).lower())
+
+    def test_one_unanswered_question_keeps_it_outstanding(self):
+        self.configure_model()
+        self.questions_reply = "What is a near opponent model?\nWhich games hide information?\n"
+        self.add_agent()
+        self.step()
+        self.assertEqual((self.row()["state"], self.row()["closeness"]), ("outstanding", [1.0, 0.0]))
+
+    def test_the_questions_are_made_once_and_read_back_from_the_store(self):
+        self.configure_model()
+        self.questions_reply = "What is a near opponent model?\nWhich games hide information?\n"
+        self.add_agent()
+        self.step()
+        asked = sum(1 for _e, p in self.chat_calls if "covers a topic" in p)
+        self.drain()
+        self.step()
+        self.assertEqual(sum(1 for _e, p in self.chat_calls if "covers a topic" in p), asked)
+        self.assertEqual(self.embeds[-1], ["What is a near opponent model", "Which games hide information"])
+
+    def test_with_no_query_model_the_topic_is_its_one_question_and_none_is_stored(self):
+        self.add_agent()
+        self.step()
+        self.assertEqual(self.embeds, [[self.TOPIC]])
+        self.assertEqual((self.row()["questions"], self.row()["state"]), ([], "outstanding"))
+
+    def rejected_rows(self, topic=TOPIC, n=2):
+        for i in range(n):
+            self.conn.execute("INSERT INTO candidates(identity_key, address, source, domain, status, topic, added, updated, tries) VALUES (?,?,?,?,?,?,?,?,1)",
+                              (f"x{topic}{i}", f"https://x{i}.example/{len(topic)}", "openalex", f"x{i}.example", "rejected", topic, "2026-11-16T11:00:00Z", "2026-11-16T11:00:00Z"))
+
+    def test_an_embedding_model_that_is_down_or_another_model_changes_nothing_and_is_noted(self):
+        self.configure_model()
+        for model in (None, "another"):
+            with self.subTest(model=model):
+                self.model = model
+                topic = f"Topic {'down' if model is None else 'other'}"
+                self.add_agent(topic=topic)
+                self.rejected_rows(topic)                        # unserved by its rows, were the model up
+                self.sources["openalex"] = Source("openalex")    # finds nothing: no row waits
+                self.step()
+                self.drain()
+        for topic in ("Topic down", "Topic other"):
+            self.assertEqual(self.row(topic)["state"], "outstanding")
+            self.assertTrue(all(b is None for b in self.row(topic)["closeness"]))
+        self.assertTrue(any("no topic is marked loaded or unserved" in n for n in self.notes()), self.notes())
+
+    def test_a_query_model_that_is_down_changes_no_state_and_is_noted(self):
+        self.configure_model()
+        self.add_agent()
+        self.rejected_rows()
+        self.sources["openalex"] = Source("openalex")
+
+        def call(cfg, entry, prompt, **kw):
+            if "covers a topic" in prompt:
+                raise KbError("the model is down")
+            return self.call(cfg, entry, prompt)
+        self.step(call=call)
+        self.assertEqual((self.row()["state"], self.row()["questions"]), ("outstanding", []))
+        self.assertTrue(any("query model" in n for n in self.notes()), self.notes())
+
+    def test_a_query_model_that_answers_nothing_readable_is_not_down(self):
+        self.configure_model()
+        self.add_agent()
+        self.rejected_rows()
+        self.questions_reply = "https://example.org/a\n/etc/passwd\n"          # up, but no line passes the checks
+        self.sources["openalex"] = Source("openalex")
+        self.step()
+        self.assertEqual((self.row()["state"], self.row()["questions"]), ("unserved", []))
+        self.assertIn([self.TOPIC], self.embeds)                               # its own text was its question
+        self.assertFalse(any("query model" in n for n in self.notes()), self.notes())
+
+    def test_one_topic_whose_questions_fail_does_not_hold_another(self):
+        self.configure_model()
+        self.add_agent("Card games")
+        self.rejected_rows("Card games")
+        self.add_agent()
+        self.questions_reply = "https://example.org/a\n"
+        self.sources["openalex"] = Source("openalex")
+        self.step()
+        self.assertEqual(self.row("Card games")["state"], "unserved")
+
+    def test_vectors_that_cannot_be_read_measure_nothing_but_unserved_still_applies(self):
+        from kb import topicloaded
+        self.add_agent()
+        self.rejected_rows()
+        self.sources["openalex"] = Source("openalex")
+        with mock.patch.object(topicloaded, "available", side_effect=KbError("there is no file of vectors yet")):
+            self.step()
+        self.assertEqual(self.row()["state"], "unserved")
+        self.assertTrue(any("not measured" in n for n in self.notes()), self.notes())
+        self.assertEqual(self.embeds, [])
+
+    def test_the_stored_questions_read_back_are_capped_at_the_plans_number(self):
+        from kb import agenttopics
+        self.configure_model()
+        self.plan.update(test_questions=2)
+        self.add_agent()
+        agenttopics.set_questions(self.index, topic=self.TOPIC, questions=["near one", "near two", "near three", "near four"],
+                                  now=self.now - datetime.timedelta(hours=1))
+        self.step()
+        self.assertEqual(self.embeds[0], ["near one", "near two"])
+
+    def test_card_vectors_made_by_another_model_hold_every_state(self):
+        from kb import topicloaded
+        self.add_agent()
+        self.rejected_rows()
+        self.sources["openalex"] = Source("openalex")
+        with mock.patch.object(topicloaded, "available", side_effect=topicloaded.OtherModel("the file of vectors was made by another model")):
+            self.step()
+        self.assertEqual(self.row()["state"], "outstanding")
+        self.assertTrue(any("no topic is marked loaded or unserved" in n for n in self.notes()), self.notes())
+
+    def test_with_a_query_model_a_topic_not_yet_searched_waits_for_its_questions(self):
+        from kb import discover
+        self.configure_model()
+        self.add_agent()
+        self.rejected_rows()
+        searched = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {"openalex": 1}, "refused": {},
+                    "walked": 0, "refills": ["low"], "searches": 1}            # a refill that searched a seed topic, not this one
+        with mock.patch.object(crawlrefill.discover, "fill", return_value=searched):
+            self.step()
+        self.assertEqual((self.row()["state"], self.row()["questions"]), ("outstanding", []))
+        self.assertEqual(self.embeds, [])
+        self.assertFalse(any("covers a topic" in p for _e, p in self.chat_calls))
+
+    def test_every_run_looks_at_the_topics_even_when_no_refill_searched(self):
+        # the owner's decision of 2026-12-05: at each run with an outstanding agent topic, whether or not a refill searched
+        self.add_agent()
+        self.rejected_rows()
+        self.fill_queue(self.plan["queue_low"] + 1)              # the queue holds enough: no refill
+        searched = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {},
+                    "walked": 0, "refills": [], "searches": 0}
+        with mock.patch.object(crawlrefill.discover, "fill", return_value=searched):
+            self.step()
+        self.assertEqual(self.row()["state"], "unserved")
+        self.assertEqual(self.embeds, [[self.TOPIC]])
+
+    def failing_questions(self):
+        asked = []
+
+        def call(cfg, entry, prompt, **kw):
+            if "covers a topic" in prompt:
+                asked.append(prompt)
+                raise KbError("the model is down")
+            return self.call(cfg, entry, prompt)
+        return call, asked
+
+    def test_a_failed_query_call_holds_only_the_topics_waiting_for_questions(self):
+        # the owner's decision of 2026-12-05 (E's review round 4): a failed call does not hold a topic that has its questions
+        from kb import agenttopics
+        self.configure_model()
+        self.add_agent("Card games", days_ago=2)
+        agenttopics.set_questions(self.index, topic="Card games", questions=["card play rules"], now=self.now - datetime.timedelta(hours=1))
+        self.rejected_rows("Card games")
+        self.add_agent()
+        self.sources["openalex"] = Source("openalex")
+        call, asked = self.failing_questions()
+        self.step(call=call)
+        self.assertEqual(self.row("Card games")["state"], "unserved")
+        self.assertEqual(self.row()["state"], "outstanding")
+        self.assertFalse(any("no topic is marked loaded or unserved" in n for n in self.notes()), self.notes())
+
+    def test_after_one_failed_query_call_no_other_topic_is_asked_in_that_run(self):
+        self.configure_model()
+        self.add_agent("Card games", days_ago=2)
+        self.add_agent()
+        self.sources["openalex"] = Source("openalex")
+        call, asked = self.failing_questions()
+        self.step(call=call)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual((self.row("Card games")["state"], self.row()["state"]), ("outstanding", "outstanding"))
+
+    def test_with_every_topic_waiting_the_library_is_not_read(self):
+        from kb import topicloaded
+        self.configure_model()
+        self.add_agent()
+        nothing = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {},
+                   "walked": 0, "refills": [], "searches": 0}
+        with mock.patch.object(crawlrefill.discover, "fill", return_value=nothing), \
+                mock.patch.object(topicloaded, "available") as available:
+            self.step()
+        self.assertEqual(available.call_count, 0)
+        self.assertEqual(self.row()["state"], "outstanding")
+
+    def test_a_refill_that_fails_still_looks_at_the_topics(self):
+        self.add_agent()
+        self.rejected_rows()
+        with mock.patch.object(crawlrefill.discover, "fill", side_effect=KbError("the queue cannot be written")):
+            self.step()
+        self.assertEqual(self.row()["state"], "unserved")
+        self.assertIn("the refill of the queue failed", self.notes())
+
+    def test_each_run_starts_asking_at_a_different_place(self):
+        items = ["a", "b", "c", "d"]
+        firsts = set()
+        for minutes in range(40):
+            order = crawlrefill._rotated(items, self.now + datetime.timedelta(minutes=10 * minutes))
+            self.assertEqual(sorted(order), items)
+            firsts.add(order[0])
+        self.assertEqual(firsts, set(items))
+        self.assertEqual(crawlrefill._rotated([], self.now), [])
+
+    def test_a_topic_whose_call_always_fails_does_not_keep_a_later_one_waiting_for_ever(self):
+        # E's review round 5, F1: the oldest topic fails at every run; the other is asked first at some run
+        self.configure_model()
+        self.add_agent("Card games", days_ago=2)
+        self.add_agent()
+        self.sources["openalex"] = Source("openalex")
+
+        def call(cfg, entry, prompt, **kw):
+            if "covers a topic" in prompt and "Card games" in prompt:
+                raise KbError("the reply cannot be used")
+            return self.call(cfg, entry, prompt)
+        start = self.now
+        for run in range(12):
+            self.now = start + datetime.timedelta(minutes=10 * run)
+            self.step(call=call)
+            if self.row()["state"] != "outstanding":
+                break
+        self.assertEqual(self.row()["state"], "loaded")
+        self.assertEqual(self.row("Card games")["state"], "outstanding")
+
+    def test_after_a_failed_call_a_topic_whose_questions_are_cached_has_them(self):
+        # E's review round 5, F5: the cache needs no call
+        from kb import crawlqueries
+        self.configure_model()
+        self.add_agent("Card games", days_ago=2)
+        self.add_agent()
+        self.sources["openalex"] = Source("openalex")
+        os.makedirs(os.path.join(self.index, "crawl"), exist_ok=True)
+        cache = crawlrefill.QueryCache(os.path.join(self.index, "crawl", crawlrefill.CACHE_FILE))
+        cache[f"{crawlqueries.QUESTION_VERSION}|{self.plan['test_questions']}|{self.TOPIC}"] = ["What is a near opponent model"]
+        cache.save()                                              # made at an earlier run, whose store write failed
+        call, asked = self.failing_questions()
+        with mock.patch.object(crawlrefill, "_rotated", side_effect=lambda items, now: sorted(items, key=lambda t: t != "Card games")):
+            self.step(call=call)
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(self.row()["state"], "loaded")
+
+    def plant_novelty(self, novelty, books):
+        from kb import topicdecay
+        with open(topicdecay.path_of(self.index), "w", encoding="utf-8") as f:
+            json.dump({"format": 1, "day": "2026-11-16", "topics": {self.TOPIC: {"novelty": novelty, "books": books}}, "fallback": None}, f)
+        os.chmod(topicdecay.path_of(self.index), 0o600)
+
+    def test_the_novelty_backstop_loads_a_topic_whose_questions_are_not_all_answered(self):
+        self.plant_novelty(0.2, 10)
+        self.add_agent()                                          # no query model: its text, not near any card, is its question
+        self.step()
+        self.assertEqual(self.row()["state"], "loaded")
+
+    def test_a_record_that_gives_novelty_without_a_full_window_loads_nothing(self):
+        self.plant_novelty(0.0, 3)
+        self.add_agent()
+        self.step()
+        self.assertEqual(self.row()["state"], "outstanding")
+
+    def test_searches_in_a_row_that_find_nothing_make_it_unserved_and_its_weight_falls_to_the_floor(self):
+        self.sources["openalex"] = Source("openalex")            # finds nothing
+        self.plan.update(queue_high=10, seed_share=0.0)          # one search a refill, the agent's
+        self.add_agent()
+        seen = []
+        for _ in range(3):
+            self.step()
+            searched = sum(1 for q, _ in self.sources["openalex"].searches if "opponent" in q.lower())
+            seen.append((searched, self.row()["state"]))
+        self.assertTrue(all((n >= 3) == (state == "unserved") for n, state in seen), seen)
+        self.assertEqual(seen[-1][1], "unserved")
+        self.assertEqual(seen[0][1], "outstanding")
+        from kb import discover
+        seen = {}
+        real = discover.fill
+        with mock.patch.object(crawlrefill.discover, "fill", side_effect=lambda *a, **kw: seen.update(kw) or real(*a, **kw)):
+            self.step()
+        self.assertEqual(seen["quota_weights"][-1], 125)                # 5 at the floor of 0.25, scaled
+
+    def test_rows_of_this_life_all_taken_and_none_kept_make_it_unserved(self):
+        self.add_agent()
+        self.sources["openalex"] = Source("openalex")
+        self.rejected_rows()
+        self.step()
+        self.assertEqual(self.row()["state"], "unserved")
+
+    def test_rows_found_but_never_queued_do_not_make_it_unserved(self):
+        self.add_agent()
+        self.plan.update(queue_high=10, seed_share=0.0)          # one search: the streak stays under three
+        for i, status in enumerate(("blocked", "rejected")):
+            self.conn.execute("INSERT INTO candidates(identity_key, address, source, domain, status, topic, added, updated, tries) VALUES (?,?,?,?,?,?,?,?,0)",
+                              (f"n{i}", f"https://n{i}.example/", "openalex", f"n{i}.example", status, self.TOPIC, "2026-11-16T11:00:00Z", "2026-11-16T11:00:00Z"))
+        self.step()
+        self.assertEqual(self.row()["state"], "outstanding")
+
+    def test_with_no_outstanding_topic_nothing_is_embedded(self):
+        self.configure_model()
+        self.step()
+        self.assertEqual(self.embeds, [])
+
+    def test_a_stop_file_that_appears_after_the_fill_stops_the_measure(self):
+        from kb import crawlguard
+        self.configure_model()
+        self.add_agent()
+        real = crawlrefill.discover.fill
+
+        def fill_then_stop(*a, **kw):
+            out = real(*a, **kw)
+            with open(os.path.join(self.index, "crawl.stop"), "w") as f:
+                f.write("stop")
+            return out
+        with mock.patch.object(crawlrefill.discover, "fill", side_effect=fill_then_stop):
+            self.step()
+        self.assertTrue(crawlguard.stop_requested(self.index))
+        self.assertEqual(self.embeds, [])
+        self.assertEqual((self.row()["state"], self.row()["questions"]), ("outstanding", []))
+
+    def test_a_measure_that_breaks_never_stops_the_refill(self):
+        from kb import topicloaded
+        self.configure_model()
+        self.add_agent()
+        with mock.patch.object(topicloaded, "decide", side_effect=MemoryError()):
+            ctx = self.step()
+        self.assertGreater(ctx.refill_report["added"], 0)
+        self.assertEqual(self.row()["state"], "outstanding")
+        self.assertTrue(any("failed" in n for n in self.notes()), self.notes())
+
+
 if __name__ == "__main__":
     unittest.main()

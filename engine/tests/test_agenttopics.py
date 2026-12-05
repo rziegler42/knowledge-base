@@ -986,5 +986,70 @@ class ReviewRoundOneOfBOldShape(Upgrade):
         self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
 
 
+class Closeness(StoreCase):
+    """Each test question's best closeness is kept in the store (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`,
+    increment E)."""
+
+    ASKED = ["How is an opponent modelled", "What is a belief state"]
+
+    def setUp(self):
+        super().setUp()
+        self.add("Opponent modelling")
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=self.ASKED, now=at(60))
+
+    def row(self, now=at(600)):
+        return {r["topic"]: r for r in agenttopics.listing(self.root, now=now)}["Opponent modelling"]
+
+    def sql(self, statement, args=()):
+        import sqlite3
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        conn.execute(statement, args)
+        conn.commit()
+        conn.close()
+
+    def test_a_question_has_no_closeness_until_it_is_measured(self):
+        self.assertEqual(self.row()["closeness"], [None, None])
+
+    def test_the_best_closeness_so_far_of_each_question_is_kept_and_listed_beside_it(self):
+        agenttopics.set_closeness(self.root, topic="Opponent modelling", best={self.ASKED[0]: 0.81, self.ASKED[1]: None}, now=at(120))
+        self.assertEqual((self.row()["questions"], self.row()["closeness"]), (self.ASKED, [0.81, None]))
+        agenttopics.set_closeness(self.root, topic="Opponent modelling", best={self.ASKED[0]: 0.5, self.ASKED[1]: 0.72}, now=at(180))
+        self.assertEqual(self.row()["closeness"], [0.81, 0.72])       # the best so far: a lower one does not replace it
+
+    def test_a_question_not_stored_is_passed_over_and_the_others_are_kept(self):
+        agenttopics.set_closeness(self.root, topic="Opponent modelling", best={self.ASKED[1]: 0.6, "Not one of them": 0.9}, now=at(120))
+        self.assertEqual(self.row()["closeness"], [None, 0.6])
+
+    def test_new_questions_start_with_none(self):
+        agenttopics.set_closeness(self.root, topic="Opponent modelling", best={self.ASKED[0]: 0.81, self.ASKED[1]: 0.9}, now=at(120))
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["Which games hide information"], now=at(180))
+        self.assertEqual(self.row()["closeness"], [None])
+
+    def test_a_closeness_out_of_range_of_the_wrong_kind_or_count_is_refused_and_nothing_changes(self):
+        agenttopics.set_closeness(self.root, topic="Opponent modelling", best={self.ASKED[0]: 0.81}, now=at(120))
+        q = self.ASKED[0]
+        for bad in ({q: 1.5}, {q: float("nan")}, {q: True}, {q: "0.5"}, {3: 0.5}, {}, [0.5, 0.5], "not a table"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    agenttopics.set_closeness(self.root, topic="Opponent modelling", best=bad, now=at(180))
+                self.assertEqual(self.row()["closeness"], [0.81, None])
+
+    def test_only_a_live_topic_is_measured(self):
+        agenttopics.remove(self.root, topic="Opponent modelling", now=at(120))
+        with self.assertRaises(KbError):
+            agenttopics.set_closeness(self.root, topic="Opponent modelling", best={self.ASKED[0]: 0.5}, now=at(180))
+        with self.assertRaises(KbError):
+            agenttopics.set_closeness(self.root, topic="Nothing here", best={self.ASKED[0]: 0.5}, now=at(180))
+
+    def test_a_stored_closeness_that_is_not_one_this_engine_writes_makes_the_store_unusable(self):
+        for bad in ("'high'", "2.5", "-3"):
+            with self.subTest(bad=bad):
+                self.sql(f"UPDATE questions SET best = {bad}")
+                got = agenttopics.for_refill(self.root, now=at(600), bound=BOUND, seed=SEED, weight=5)
+                self.assertIsNotNone(got["unusable"])
+        self.sql("UPDATE questions SET best = NULL")
+        self.assertIsNone(agenttopics.for_refill(self.root, now=at(600), bound=BOUND, seed=SEED, weight=5)["unusable"])
+
+
 if __name__ == "__main__":
     unittest.main()

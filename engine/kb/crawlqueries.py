@@ -20,6 +20,13 @@ _PROMPT = (
     "Write {n} short web search queries of 3 to 12 words each that would find substantial books, papers or reference articles on this "
     "topic, each from a different angle.\n"
     "Answer with one query on each line, with no numbering, no quotation marks, no comment and no other text.\n")
+QUESTION_VERSION = "crawl-question-1"   # the test questions' own: their cache is never the queries'
+_QUESTION_PROMPT = (
+    "You help a librarian check whether a library covers a topic.\n"
+    "Topic: {topic}\n"
+    "Write {n} short questions of 3 to 12 words each that together cover the main parts of this topic, each a question that a good "
+    "book or paper on the topic would answer.\n"
+    "Answer with one question on each line, with no numbering, no quotation marks, no comment and no other text.\n")
 _MARKS = " -+/&.,:'()"
 _QUOTES = "\"'\u201c\u201d\u2018\u2019\u00ab\u00bb"
 _NUMBERING = re.compile(r"(?:[0-9]{1,2}[.)]|[-*\u2022\u2013])\s+")
@@ -70,7 +77,7 @@ def _key(query):
     return " ".join(query.split()).casefold()
 
 
-def _read(reply, n):
+def _read(reply, n, questions=False):
     """The queries in a model's reply, at most `n`, or None when there is none: one to a line, numbering and quotation marks taken
     off, hidden characters removed. A line is dropped, not repaired, if it is not a plain query."""
     if not isinstance(reply, str) or len(reply) > MAX_REPLY:
@@ -84,6 +91,8 @@ def _read(reply, n):
         line = line[numbering.end():].strip() if numbering else line
         if len(line) >= 2 and line[0] in _QUOTES and line[-1] in _QUOTES:
             line = line[1:-1].strip()
+        if questions:
+            line = line.rstrip("?").rstrip()     # a question's mark is not a query's: the checks are the same otherwise
         line = textutil.clean(line, MAX_REPLY)
         if _plain(line) and _key(line) not in seen:
             seen.add(_key(line))
@@ -147,3 +156,41 @@ def make_queries(topic, n, chat, cache, prompt_version):
         return _fallback(topic, n)
     cache[key] = made
     return list(made)
+
+
+def checked_questions(value, n=None):
+    """The test questions of `value` that pass the checks of a query, in order, at most `n` (the plan's `test_questions`): a list read
+    back from the store, which other means may have written. The rest are left out."""
+    if not isinstance(value, list):
+        return []
+    kept = [q for q in value if _plain(q)]
+    return kept if n is None else kept[:n]
+
+
+def make_questions(topic, n, chat, cache):
+    """`(questions, made)`: at most `n` test questions for an agent topic, each passing the checks of a query (a question mark at the end
+    taken off), and whether the model made them. They are cached as the queries are, under `QUESTION_VERSION`, and read again before
+    they are trusted. With no model, a model that is down (a `KbError`) or a reply with no readable line, the topic's own text is its one
+    question, `made` is false, and nothing is cached, so that a later refill asks again (`docs/specs/crawl-topics.md`, "Serving a
+    request")."""
+    _topic(topic)
+    _number(n)
+    if not isinstance(cache, MutableMapping):
+        raise _refuse("the cache is a dictionary that can be written")
+    if chat is not None and not callable(chat):
+        raise _refuse("the model is a function of the prompt, or None")
+    key = f"{QUESTION_VERSION}|{n}|{topic}"
+    hit = _cached(cache.get(key), n)
+    if hit:
+        return list(hit), True
+    if chat is None:
+        return [topic], False
+    try:
+        reply = chat(_QUESTION_PROMPT.format(topic=topic, n=n))
+    except KbError:
+        return [topic], False
+    made = _read(reply, n, questions=True)
+    if made is None:
+        return [topic], False
+    cache[key] = made
+    return list(made), True

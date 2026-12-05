@@ -156,10 +156,13 @@ def measure(store, index_root, entry, *, window, threshold):
 
 # ---- the weights
 
-def weight(start, entry, floor):
+def weight(start, entry, floor, unserved=False):
     """A topic's weight for the day's quota: `start * SCALE` times the larger of `floor` and its novelty, rounded, at least 1. A topic
-    with no entry, or no novelty yet, keeps its full weight."""
+    with no entry, or no novelty yet, keeps its full weight. An `unserved` agent topic is at the floor whatever its novelty (plan
+    `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment E)."""
     full = start * SCALE
+    if unserved:
+        return max(1, min(full, round(full * floor)))
     if not entry or entry.get("novelty") is None:
         return full
     factor = max(floor, min(1.0, entry["novelty"]))

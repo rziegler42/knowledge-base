@@ -17,6 +17,7 @@ and `queued_per_domain`. What the runner gives `fill`:
 A topics file that cannot be read, or no matcher (the lists step did not run), makes the step raise `crawlrun.StepRefused`; a refill that fails is logged and the run goes on, since the candidates already queued
 can still be fetched. This module changes no candidate row itself (discovery inserts rows through `crawlqueue`), makes no request of its own and reads no environment variable of its own."""
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -26,8 +27,9 @@ from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import (KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlrun, crawlstate, crawltopics, discover, models, srcopenalex,
-               topiccursor, topicdecay, textutil, urlhaus, webaddr, webclient)
+from . import (KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, discover, models,
+               srcopenalex,
+               topiccursor, topicdecay, topicloaded, textutil, urlhaus, webaddr, webclient)
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -251,9 +253,10 @@ def _library_and_entry(ctx, open_store):
     return store, entry
 
 
-def _day_weights(ctx, plan, now, seed, agent, open_store):
-    """The day's decayed weights of the seed and agent topics, for the quota (`topicdecay`), and the day's note for the log: how many
-    topics are under their starting weight, or why the starting weights are used. The measure runs at most once a UTC day."""
+def _day_weights(ctx, plan, now, seed, agent, open_store, states=None):
+    """The day's decayed weights of the seed and agent topics, for the quota (`topicdecay`), the day's note for the log (how many
+    topics are under their starting weight, or why the starting weights are used) and the day's record, whose novelty can load an
+    agent topic. The measure runs at most once a UTC day. An unserved agent topic (`states`) is at the floor."""
     settings = crawlplan.decay_settings(plan)
     day = topicdecay.day_of(now)
 
@@ -264,12 +267,156 @@ def _day_weights(ctx, plan, now, seed, agent, open_store):
 
     record = topicdecay.for_day(ctx.index_root, day, compute, measured_today=bool(discover._counter(ctx.conn, day, MEASURED)))
     every = list(seed) + list(agent)
-    weights = [topicdecay.weight(t[1], record["topics"].get(t[0]), settings["floor"]) for t in every]
+    states = states or {}
+    unserved = [i >= len(seed) and states.get(t[0], {}).get("state") == "unserved" for i, t in enumerate(every)]
+    weights = [topicdecay.weight(t[1], record["topics"].get(t[0]), settings["floor"], unserved=u) for t, u in zip(every, unserved)]
     lowered = sum(1 for t, w in zip(every, weights) if w < t[1] * topicdecay.SCALE)
-    return weights, record["fallback"] or f"topic weights for {day}: {lowered} of {len(weights)} topics under their starting weight"
+    return weights, record["fallback"] or f"topic weights for {day}: {lowered} of {len(weights)} topics under their starting weight", record
 
 
-def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None):
+def _embedder(ctx):
+    """The embedding of the test questions: the entry the config sets for `card-embed`, the one that made the card vectors, each text as
+    a query (with the entry's query prefix, as a search by meaning sends it)."""
+    def embed(texts):
+        try:
+            name, _ = models.choose(ctx.cfg, "card-embed")
+        except (KeyError, TypeError) as e:
+            raise KbError(f"no embedding model is set ({type(e).__name__})") from None
+        return models.embed(ctx.cfg, name, texts, kind="query")
+    return embed
+
+
+def _rotated(items, now):
+    """`items` in their order, started at a place that the run's time chooses (a hash of it, so that runs at a fixed interval do not
+    always start at the same place): which topic the query model is asked for first changes from run to run."""
+    items = list(items)
+    if not items:
+        return []
+    start = int.from_bytes(hashlib.sha256(str(now).encode("utf-8")).digest()[:8], "big") % len(items)
+    return items[start:] + items[:start]
+
+
+def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, embed):
+    """At each run with an outstanding agent topic, after the refill point whether or not a refill searched (the owner's decision of
+    2026-12-05): each outstanding agent topic is loaded, unserved or left outstanding (`topicloaded`; plan
+    `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment E). Returns the notes for the log, fixed texts that hold no topic.
+
+    - **Test questions.** A topic searched at least once with none stored is given them by the query model (`crawlqueries.make_questions`),
+      stored, and read back with the checks of a query at the next run. With no query model, or a reply with no readable line, the
+      topic's own text is its one question, and nothing is stored. With a query model, a topic not yet searched waits for its questions.
+    - **Loaded.** The questions are embedded and compared with the available books (`topicloaded`); each stored question's best
+      closeness so far is kept.
+    - **Unserved.** The cursor's streak (not when the cursors last this run only) or the rows of this life all taken and none kept.
+    - **A model that is down** (the plan's assumption "the query model and the embedding model are on `ned`").
+      - A failed call to the query model holds only the topics that wait for their questions: that topic, and every later one with
+        none stored or cached, which is not asked at that run (the owner's decisions of 2026-12-05: a failure that depends on one
+        topic's reply must not hold every topic). A topic with its questions goes on. Each run starts asking at a different place.
+      - An embedding model that fails, or card vectors or a reply of another or unknown model (or vectors whose model cannot be
+        checked), hold every topic: no topic is marked loaded or unserved at that run, and the log says so.
+      - Card vectors, a catalog or numpy that cannot be had measure no closeness, and the novelty backstop and unserved still apply,
+        as they need none of them.
+
+    The stop file is looked at before the model calls. Nothing here stops the crawl: a failure is a note."""
+    outstanding = list(agent["outstanding"])
+    if not outstanding:
+        return []
+    notes = []
+    questions, stored, failed = {}, {}, []
+
+    def asking(prompt):                         # a failed call; a reply with no readable line is not one
+        try:
+            return chat(prompt)
+        except KbError:
+            failed.append(True)
+            raise
+
+    def not_asked(prompt):                      # after a failed call: the cache is read, the model is not asked
+        raise KbError("the query model is not asked again at this run")
+
+    waiting, need = set(), []                   # with a query model, a topic not yet searched waits for its questions
+    for text in outstanding:
+        kept = crawlqueries.checked_questions(agent["questions"].get(text, []), plan["test_questions"])
+        if kept:
+            questions[text], stored[text] = kept, True
+        elif chat is None:
+            questions[text], stored[text] = [text], False
+        elif cursors.get(discover.cursor_key(text))["searches"] == 0:
+            waiting.add(text)
+        else:
+            need.append(text)
+    for text in _rotated(need, now):            # a different first topic at each run: one whose call always fails holds no other for ever
+        made, by_model = crawlqueries.make_questions(text, plan["test_questions"], not_asked if failed else asking, cache)
+        if not by_model and failed:
+            waiting.add(text)                   # its call failed, or it was not asked after one: it waits, and holds no other topic
+            continue
+        if by_model:
+            try:
+                agenttopics.set_questions(ctx.index_root, topic=text, questions=made, now=now)
+                questions[text], stored[text] = made, True
+                continue
+            except KbError:
+                notes.append("the test questions of a topic could not be stored")
+        questions[text], stored[text] = [text], False
+    if failed:
+        notes.append("the query model failed: the topics with no test questions wait for them, and the others go on")
+    if not questions:
+        return notes                            # every topic waits: nothing to measure or decide
+    best, embed_down = {}, False
+    if crawlguard.stop_requested(ctx.index_root):
+        raise _Stopped()
+    try:
+        store, entry = _library_and_entry(ctx, open_store)
+        model, cards = topicloaded.available(store, ctx.index_root, entry)
+    except topicloaded.OtherModel:
+        cards, embed_down = None, True          # vectors of a different or unknown model: refused, and nothing changes
+        notes.append("the test questions were not measured: the card vectors are not of the embedding model the config sets, "
+                     "or their model cannot be checked")
+    except KbError:
+        cards = None
+        notes.append("the test questions were not measured: the card vectors or the catalog cannot be read")
+    if cards is not None:
+        try:
+            best = topicloaded.measure(questions, cards=cards, model=model, embed=embed)
+        except KbError:
+            embed_down = True
+            notes.append("the test questions were not measured: the embedding model is down or is not the one that made the card vectors")
+    held = embed_down
+    settings = crawlplan.decay_settings(plan)
+    fallback = bool(getattr(cursors, "fallback", False))
+    finished = {"loaded": 0, "unserved": 0}
+    for text in outstanding:
+        if text in waiting:
+            continue
+        closeness = best.get(text)
+        if closeness is not None and stored[text]:
+            try:
+                agenttopics.set_closeness(ctx.index_root, topic=text, best=dict(zip(questions[text], closeness)), now=now)
+            except KbError:
+                notes.append("the closeness of a topic's test questions could not be stored")
+        if held:
+            continue                            # an embedding model that is down changes no state at this run
+        entry = record["topics"].get(text) if isinstance(record, dict) and isinstance(record.get("topics"), dict) else None
+        novelty = entry.get("novelty") if isinstance(entry, dict) else None
+        books = entry.get("books") if isinstance(entry, dict) else None
+        streak = None if fallback else cursors.get(discover.cursor_key(text))["streak"]
+        since = agent["since"].get(text)
+        rows = topicloaded.rows_of_life(ctx.conn, text, since) if type(since) is int and since >= 0 else (0, 0, 0)
+        state = topicloaded.decide(best=closeness, novelty=novelty, books=books, streak=streak, rows=rows, closeness=plan["loaded_closeness"],
+                                   floor=settings["floor"], unserved_after=plan["unserved_after"], window=settings["window"])
+        if state is not None:
+            try:
+                agenttopics.finish(ctx.index_root, topic=text, state=state, now=now)
+                finished[state] += 1
+            except KbError:
+                notes.append("a topic could not be marked loaded or unserved")
+    if held:
+        notes.append("the measure cannot be used: no topic is marked loaded or unserved at this run")
+    if finished["loaded"] or finished["unserved"]:
+        notes.append(f"requests served: {finished['loaded']} loaded, {finished['unserved']} unserved")
+    return notes
+
+
+def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None, embed=None):
     plan, log, now = ctx.plan, ctx.log, ctx.clock()
     if ctx.matcher is None:
         raise crawlrun.StepRefused("the refill needs the matcher of the lists step, which did not run")
@@ -279,7 +426,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         raise crawlrun.StepRefused(f"the topics file cannot be used: {e}") from None
     agent = agenttopics.for_refill(ctx.index_root, now=now, bound=crawlplan.agent_bound(plan), seed=[t[0] for t in topics],
                                    weight=plan["agent_topics_weight"])
-    weights, day_note = _day_weights(ctx, plan, now, topics, agent["topics"], open_store)
+    weights, day_note, day_record = _day_weights(ctx, plan, now, topics, agent["topics"], open_store, agent["states"])
     suffixes = ctx.suffixes or None
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=crawllists.address_hook(ctx.index_root, ctx.matcher),
                               suffixes=suffixes, accept=ACCEPT)
@@ -397,26 +544,37 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
     notes = _Notes(log, now, held)
     cursors = topiccursor.open_cursors(ctx.index_root, queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     try:
-        result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
-                               cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
-                               pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
-                               agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors)
-        if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
-            if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
-                log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)
-            by_reason = {}                      # by their numbers and the reason, never their text; one line a reason, as the
-            for dropped in agent["dropped"]:    # bound of live topics drops many finished topics in ordinary use
-                by_reason.setdefault(dropped["reason"], []).append(dropped["id"])
-            for why, ids in by_reason.items():
-                shown = ", ".join(str(i) for i in ids[:MAX_DROPPED_IDS]) + (f" and {len(ids) - MAX_DROPPED_IDS} more" if len(ids) > MAX_DROPPED_IDS else "")
-                what = f"agent topic {shown}" if len(ids) == 1 else f"{len(ids)} agent topics ({shown})"
-                log.write("discover", "skipped", reason=log.safe(f"{what} left out: {why}"), now=now)
+        try:
+            result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
+                                   cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
+                                   pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
+                                   agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors)
+            if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
+                if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
+                    log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)
+                by_reason = {}                      # by their numbers and the reason, never their text; one line a reason, as the
+                for dropped in agent["dropped"]:    # bound of live topics drops many finished topics in ordinary use
+                    by_reason.setdefault(dropped["reason"], []).append(dropped["id"])
+                for why, ids in by_reason.items():
+                    shown = ", ".join(str(i) for i in ids[:MAX_DROPPED_IDS]) + (f" and {len(ids) - MAX_DROPPED_IDS} more" if len(ids) > MAX_DROPPED_IDS else "")
+                    what = f"agent topic {shown}" if len(ids) == 1 else f"{len(ids)} agent topics ({shown})"
+                    log.write("discover", "skipped", reason=log.safe(f"{what} left out: {why}"), now=now)
+        except KbError:
+            result = {"status": "failed", "added": 0}
+            log.write("discover", "failed", reason="the refill of the queue failed", now=now)
+        if agent["outstanding"]:                # at each run with an outstanding agent topic, whether or not a refill searched
+            try:
+                settled = _settle(ctx, plan, now, agent, cursors, chat if isinstance(entry, str) and entry else None, cache, day_record,
+                                  open_store, embed or _embedder(ctx))
+            except _Stopped:
+                settled = ["the stop file is present: no topic was measured"]
+            except Exception as e:              # the measure is never a reason to lose the refill
+                settled = [f"the measure of loaded and unserved topics failed ({type(e).__name__})"]
+            for said in settled:
+                log.write("discover", "ok" if said.startswith("requests served") else "skipped", reason=log.safe(said), now=now)
     except _Stopped:
         result = {"status": "stopped", "added": 0}
         log.write("discover", "skipped", reason="the stop file is present", now=now)
-    except KbError:
-        result = {"status": "failed", "added": 0}
-        log.write("discover", "failed", reason="the refill of the queue failed", now=now)
     finally:
         cursors.close()
         try:
@@ -440,11 +598,11 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         log.write("discover", "ok", reason=said, n=result["added"], now=now)
 
 
-def make_step(fetch=None, sources=None, call=None, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None):
+def make_step(fetch=None, sources=None, call=None, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None, embed=None):
     """The step for the `refill` point. `fetch` is `webclient.get` or a stand-in with its signature, `sources` replaces the source modules (tests), `call` is `models.call` or a stand-in, `rss_reader` reads the
     memory of a process group (`crawlfetch.pdf_limit`: with PDFs on and the memory readable, a work whose only text is a PDF is queued, and otherwise rejected for its type)."""
     def step(ctx):
-        _run(ctx, fetch or webclient.get, sources, call or models.call, rss_reader, openalex_key_path, post, langsearch_key_path, open_store)
+        _run(ctx, fetch or webclient.get, sources, call or models.call, rss_reader, openalex_key_path, post, langsearch_key_path, open_store, embed)
     return step
 
 

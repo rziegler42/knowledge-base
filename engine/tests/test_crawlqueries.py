@@ -338,5 +338,50 @@ class TopicChecks(unittest.TestCase):
         self.assertNotIn("acme.com opponent modelling", got)
 
 
+class TestQuestions(unittest.TestCase):
+    """An agent topic's test questions (plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment E)."""
+
+    def test_the_prompt_holds_the_topic_and_the_number_and_its_own_version(self):
+        chat = FakeChat("What is an opponent model\nHow are beliefs updated?\n")
+        got, made = crawlqueries.make_questions("Opponent modelling", 5, chat, {})
+        self.assertTrue(made)
+        self.assertEqual(got, ["What is an opponent model", "How are beliefs updated"])
+        self.assertIn("Opponent modelling", chat.prompts[0])
+        self.assertIn("5", chat.prompts[0])
+        self.assertNotEqual(crawlqueries.QUESTION_VERSION, crawlqueries.PROMPT_VERSION)
+
+    def test_a_trailing_question_mark_is_taken_off_and_each_question_passes_the_query_checks(self):
+        reply = "1. How are beliefs updated?\nsee https://example.org/x\n- What is -syntax here?\n\"Which games hide information?\"\n"
+        got, _made = crawlqueries.make_questions("Opponent modelling", 5, FakeChat(reply), {})
+        self.assertEqual(got, ["How are beliefs updated", "Which games hide information"])
+
+    def test_they_are_cached_under_their_own_version_and_read_back_with_the_checks(self):
+        cache = {}
+        chat = FakeChat("How are beliefs updated?\n")
+        crawlqueries.make_questions("Opponent modelling", 5, chat, cache)
+        self.assertEqual(list(cache), [f"{crawlqueries.QUESTION_VERSION}|5|Opponent modelling"])
+        again, made = crawlqueries.make_questions("Opponent modelling", 5, chat, cache)
+        self.assertEqual((again, made, len(chat.prompts)), (["How are beliefs updated"], True, 1))
+        cache[f"{crawlqueries.QUESTION_VERSION}|5|Opponent modelling"] = ["see https://example.org/x"]
+        _got, made = crawlqueries.make_questions("Opponent modelling", 5, FakeChat(KbError("down")), cache)
+        self.assertFalse(made)
+
+    def test_with_no_model_or_a_model_down_or_no_readable_line_the_topic_is_its_one_question_and_nothing_is_cached(self):
+        for chat in (None, FakeChat(KbError("down")), FakeChat("http://x.example\n")):
+            with self.subTest(chat=chat):
+                cache = {}
+                self.assertEqual(crawlqueries.make_questions("Opponent modelling", 5, chat, cache), (["Opponent modelling"], False))
+                self.assertEqual(cache, {})
+
+    def test_a_question_read_back_from_the_store_passes_the_query_checks_or_is_left_out(self):
+        self.assertEqual(crawlqueries.checked_questions(["How are beliefs updated", "a -b c", "what title:beliefs is", "ok words"]),
+                         ["How are beliefs updated", "ok words"])
+        self.assertEqual(crawlqueries.checked_questions("not a list"), [])
+
+    def test_the_questions_read_back_are_capped_at_the_plans_number(self):
+        self.assertEqual(crawlqueries.checked_questions(["one two three", "a -b c", "four five six", "seven eight"], 2),
+                         ["one two three", "four five six"])
+
+
 if __name__ == "__main__":
     unittest.main()

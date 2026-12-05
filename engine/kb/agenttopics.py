@@ -8,7 +8,8 @@ One SQLite file in the index root, outside what the crawl approval's digest cove
                  reason of its last add, when it was last added, when it expires, and when the owner removed it (or null)
       events     one row per add and per renewal, kept for good
       finishes   one row each time the crawl found a topic loaded (its books are available) or unserved (its searches find nothing)
-      questions  the test questions of a topic, which the crawl writes and reads back
+      questions  the test questions of a topic, which the crawl writes and reads back, each with its best closeness to an available
+                 book (or null until it is measured)
 
 **States.** A topic is live from its add until it expires or the owner removes it. A live topic is outstanding until a finish later
 than its last add or renewal says it is loaded or unserved; a renewal makes a finished topic outstanding again. So the state is worked
@@ -59,11 +60,11 @@ _NEW_TABLES = (
     "CREATE TABLE IF NOT EXISTS finishes (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
     "state TEXT NOT NULL CHECK (state IN ('loaded', 'unserved')), at INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
-    "question TEXT NOT NULL, at INTEGER NOT NULL)",
+    "question TEXT NOT NULL, at INTEGER NOT NULL, best REAL)",
 )
 _OLD_COLUMNS = {"topics": ["id", "topic", "key", "project", "reason", "added", "expires", "removed"],
                 "events": ["id", "topic_id", "kind", "at", "project", "reason"]}
-_COLUMNS = dict(_OLD_COLUMNS, finishes=["id", "topic_id", "state", "at"], questions=["id", "topic_id", "question", "at"])
+_COLUMNS = dict(_OLD_COLUMNS, finishes=["id", "topic_id", "state", "at"], questions=["id", "topic_id", "question", "at", "best"])
 
 # A mailbox: `@` before a name of at least three characters that starts with a letter (`admin@intranet`), so that a metric such as
 # `recall@k` or `nDCG@10` is not taken for one.
@@ -293,7 +294,8 @@ def _check_values(conn, shape):
         bad = conn.execute(
             "SELECT 1 FROM finishes WHERE typeof(topic_id) != 'integer' OR typeof(at) != 'integer' OR state IS NULL "
             "OR state NOT IN ('loaded', 'unserved') LIMIT 1").fetchone() or conn.execute(
-            "SELECT 1 FROM questions WHERE typeof(topic_id) != 'integer' OR typeof(question) != 'text' OR typeof(at) != 'integer' LIMIT 1").fetchone()
+            "SELECT 1 FROM questions WHERE typeof(topic_id) != 'integer' OR typeof(question) != 'text' OR typeof(at) != 'integer' "
+            "OR typeof(best) NOT IN ('real', 'null') OR best < -1 OR best > 1 LIMIT 1").fetchone()
     if bad:
         raise KbError("the store of agent topics holds a value of the wrong type: it is not one this engine writes")
 
@@ -303,7 +305,7 @@ def _read_store(conn, shape):
     rows = conn.execute("SELECT id, topic, key, project, reason, added, expires, removed FROM topics ORDER BY id").fetchall()
     events = conn.execute("SELECT id, topic_id, kind, at FROM events ORDER BY at, id").fetchall()
     finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes ORDER BY at, id").fetchall() if shape == "ok" else []
-    questions = conn.execute("SELECT topic_id, question FROM questions ORDER BY id").fetchall() if shape == "ok" else []
+    questions = conn.execute("SELECT topic_id, question, best FROM questions ORDER BY id").fetchall() if shape == "ok" else []
     return rows, events, finishes, questions
 
 
@@ -514,12 +516,36 @@ def set_questions(index_root, *, topic, questions, now):
     return _write(index_root, act)
 
 
+def set_closeness(index_root, *, topic, best, now):
+    """The crawl's: each test question's closeness to an available book now (`{question: a cosine from -1 to 1, or None}`); the store
+    keeps each question's best so far. A question the topic does not hold is passed over, so one stored question that the crawl cannot
+    read back does not keep the others from being kept. Only a live topic is measured."""
+    if not isinstance(best, dict) or not 1 <= len(best) <= MAX_QUESTIONS or not all(
+            isinstance(q, str) and (b is None or (type(b) is float and -1 <= b <= 1)) for q, b in best.items()):
+        raise KbError(f"the closeness is a table of 1 to {MAX_QUESTIONS} questions, each with a number from -1 to 1 or none")
+    t = _seconds(now)
+    key = key_of(topic) if isinstance(topic, str) else ""
+
+    def act(conn):
+        row = conn.execute("SELECT id, topic, expires, removed FROM topics WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            raise KbError("there is no agent topic of that name")
+        if row[3] is not None or row[2] <= t:
+            raise KbError("the topic is not live: only a live topic is measured")
+        conn.executemany("UPDATE questions SET best = MAX(COALESCE(best, -1), ?) WHERE topic_id = ? AND question = ?",
+                         [(b, row[0], q) for q, b in best.items() if b is not None])
+        return {"topic": row[1], "closeness": dict(best)}
+
+    return _write(index_root, act)
+
+
 def _listed(data, t):
     rows, events, finishes, questions = data
     ev, fin = _by_topic(events, finishes)
-    asked = {}
-    for topic_id, question in questions:
+    asked, best = {}, {}
+    for topic_id, question, closeness in questions:
         asked.setdefault(topic_id, []).append(question)
+        best.setdefault(topic_id, []).append(closeness)
     out = []
     for topic_id, text, _key, project, reason, added, expires, removed in sorted(rows, key=lambda r: (r[5], r[0])):
         renewals = [at for _id, _tid, kind, at in ev.get(topic_id, []) if kind == "renew" and at >= added]
@@ -530,7 +556,7 @@ def _listed(data, t):
         out.append({"topic": text, "status": status, "state": state, "state_at": None if state_at is None else _stamp(state_at),
                     "project": project, "reason": reason, "added": _stamp(added), "expires": _stamp(expires),
                     "removed": None if removed is None else _stamp(removed), "renewals": [_stamp(r) for r in sorted(renewals)],
-                    "questions": asked.get(topic_id, [])})
+                    "questions": asked.get(topic_id, []), "closeness": best.get(topic_id, [])})
     return out
 
 
@@ -691,7 +717,7 @@ def _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
 
     ids = {c["id"] for c in kept + done}
     asked = {}
-    for topic_id, question in questions:
+    for topic_id, question, _best in questions:
         if topic_id in ids:
             try:
                 ok = check_topic(question) == question
