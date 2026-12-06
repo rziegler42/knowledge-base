@@ -1,7 +1,7 @@
 # Library growth
 
 Status: Active
-Updated: 2026-12-05
+Updated: 2026-12-06
 
 ## Purpose
 
@@ -51,6 +51,19 @@ in `population.md` as designed and built later.
 - Dependencies: agent-topics.
 - Boundary: in, the queue bounds, the refill, the fetch order, loaded and unserved, the bound, status and the skill. Out, measuring
   the closeness, the books held by the scans, and new kinds of source.
+- Trigger: the owner asks for a plan.
+
+### keep-agent-topic-books: Keep the books of an agent topic by their topic, and make shelves for them
+
+- ID: keep-agent-topic-books
+- Outcome: a book that an agent topic brought in is kept when it is close enough to its topic, even when no shelf fits it, is held
+  on the `holding` shelf, and gets a shelf made for it by the system, without the owner's approval, when 3 close books wait, when
+  its topic ends, or after 30 days. The decision is
+  `docs/decisions/2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically.md`.
+- Dependencies: serve-requests-first.
+- Boundary: in, the topic test of the judge for agent rows, the `holding` shelf, the shelves the system makes and their file, the
+  measure of the cut-offs and the judgement again of old rejections. Out, shelf states, shelf visibility, an undo of a shelf, and the
+  topic test for seed topics.
 - Trigger: the owner asks for a plan.
 
 ### more-source-kinds: Take office files, plain text, Markdown and git repositories as books

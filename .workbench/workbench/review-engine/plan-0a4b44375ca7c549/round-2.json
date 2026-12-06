@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment F, step 1",
+      "problem": "The topic-ended trigger includes a topic that was removed. The accepted decision defines this trigger only for loaded, unserved, or expired topics. Removing a topic is an owner action and may mean the owner does not want that topic to cause a new shelf, so this expands the automatic-shelf behavior beyond the decision.",
+      "severity": "major",
+      "suggestion": "Do not treat removal as the topic-ended trigger unless the owner explicitly decides that it should do so; otherwise leave removed topics eligible only for the three-book and 30-day triggers."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment G, steps 1 and 3; Completion criterion 5",
+      "problem": "The plan can leave a 30-day-held book without a shelf: it refuses a generated name whose engine-made slug collides, while the fallback name is the topic text and is also subject to slug collision. Criterion 5 further permits “none.” This conflicts with the decision that a book waiting 30 days gets a shelf of its own and must not wait forever.",
+      "severity": "major",
+      "suggestion": "Specify a deterministic, checked unique-slug strategy for fallback names (for example a bounded suffix derived from stable topic identity), and test a collision case so the 30-day trigger either moves to a near existing shelf or creates its own shelf."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "Two material gaps remain: removed topics broaden the decision’s trigger, and slug collisions can defeat the required 30-day shelf creation.",
+  "verdict": "changes_needed"
+}

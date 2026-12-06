@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Candidate line",
+      "problem": "The plan declares no roadmap candidate even though it contains nine substantial increments and changes approved direction. That does not meet the project workflow requiring non-trivial work to move from a roadmap candidate into a plan, and prevents the required candidate-drift review.",
+      "severity": "major",
+      "suggestion": "Add the appropriate roadmap candidate before approval, or explicitly establish and record that this work is small enough to be exempt."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment D, steps 3–5",
+      "problem": "The accepted decision requires the topic-pass cutoff to be measured together with `loaded_closeness`. The plan explicitly leaves `loaded_closeness` unmeasured and says it is not set from the same sample, so it drifts from decision point 6.",
+      "severity": "major",
+      "suggestion": "Include a measured calibration of `loaded_closeness` in D, or obtain and record a superseding owner decision that separates it."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increments F and G",
+      "problem": "For a group near an existing dormant schema shelf, the decision requires moving the books there and activating that shelf. The plan only assigns or moves books to a near shelf; it explicitly leaves shelf states/activation unbuilt.",
+      "severity": "major",
+      "suggestion": "Plan and verify automatic activation of a dormant near schema shelf, including crash recovery, or revise the accepted decision first."
+    },
+    {
+      "id": "R1-F4",
+      "location": "Increment F, steps 1–4",
+      "problem": "The trigger “a topic ends” is not defined or implemented against the decision’s required states: loaded, unserved, or expired. The increment names neither the source of those states nor tests for each transition, so the automatic-shelf trigger is underspecified.",
+      "severity": "major",
+      "suggestion": "Specify how each of loaded, unserved, and expired is read for a held book’s agent topic, and add tests that each state triggers grouping while seed and unrelated topics do not."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has material workflow and decision-alignment gaps around its missing roadmap candidate, calibration, dormant-shelf activation, and completed-topic trigger.",
+  "verdict": "changes_needed"
+}
