@@ -615,6 +615,21 @@ class TypeGate(Net):
                     with self.assertRaises(webclient.Refused):
                         self.get("http://a.test/p", policy)
 
+    def test_an_archive_type_is_taken_only_by_a_policy_that_names_it_and_only_when_its_body_starts_like_gzip(self):
+        self.assertEqual(webclient.ARCHIVE_TYPES, ("application/x-gzip", "application/gzip", "application/octet-stream"))
+        policy = self.policy(types=webclient.ARCHIVE_TYPES)
+        for ctype in webclient.ARCHIVE_TYPES:
+            with self.subTest(ctype):
+                self.srv.routes["/a"] = reply(200, body=b"\x1f\x8b\x08 packed", ctype=ctype)
+                self.assertEqual(self.get("http://a.test/a", policy)[2], b"\x1f\x8b\x08 packed")
+                with self.assertRaises(webclient.Refused):
+                    self.get("http://a.test/a")                                     # the default policy takes no archive type
+                for name, body in {"page": b"<html>x</html>", "pdf": b"%PDF-1.7", "zip": b"PK\x03\x04 z", "empty": b""}.items():
+                    self.srv.routes["/b"] = reply(200, body=body, ctype=ctype)
+                    with self.subTest(body=name), self.assertRaises(webclient.Refused) as caught:
+                        self.get("http://a.test/b", policy)
+                    self.assertEqual(str(caught.exception), "the response says it is an archive but does not start like gzip")
+
     def test_a_pdf_must_start_like_one_and_a_page_posing_as_a_pdf_is_refused(self):
         policy = self.policy(types=("application/pdf",))
         self.srv.routes["/real"] = reply(200, body=b"%PDF-1.7\n...", ctype="application/pdf")

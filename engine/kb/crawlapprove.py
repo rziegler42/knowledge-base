@@ -273,6 +273,10 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         ("Plain text and Markdown files: none are taken (text_max_kb is 0)." if plan["text_max_kb"] == 0 else
          f"Plain text and Markdown files: taken up to {plan['text_max_kb']} KB each when they are readable text (UTF-8, or Latin-1 or Windows-1252 when the server says so; a file that declares another charset is refused), "
          "scanned before any conversion (in Markdown, a script, frame, meta refresh, event handler or javascript: address anywhere in the file, code included, is a finding, matched as bare text so that a heading such as JavaScript: The Good Parts counts too, and a finding in the hold list above holds the book)."),
+        ("Git repositories: off (repo_max_mb is 0): a repository's address is fetched as a page." if plan["repo_max_mb"] == 0 else
+         f"Git repositories: a candidate whose address is exactly a repository's root on github.com is taken as the archive of its default branch, up to {plan['repo_max_mb']} MB, from codeload.github.com "
+         "at the commit GitHub names (any other redirect is refused before it is requested); the archive is filed unopened, and scanned in the sandbox before anything is made of it, "
+         f"under the same limit of memory ({plan['tool_rss_mb']} MB); nothing in it is built or run. Where the memory of a tool cannot be read, a repository's address is fetched as a page."),
         ("Idle window: none (themes_window_s is 0): no themes are made between runs." if plan["themes_window_s"] == 0 else
          f"Idle window: after each run's fetch, up to {plan['themes_window_s']} seconds (never longer than the run's own time budget) make themes for books that have none, the vectors of the cards that have none, the vectors of the themes, and a repair of the weave when it is due; the stop file ends it"
          + (f"; once the day's fetches are used up the window is up to {plan['themes_window_full_s']} seconds (never past the end of the day, never longer than the run's own time budget)." if plan["themes_window_full_s"]

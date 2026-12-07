@@ -38,7 +38,8 @@ they have their own specs.
   After approval the pipeline runs the tool on any book without asking. A tool that parses untrusted files is raised for a security
   review once, when it is approved.
 - **[agreed]** Capture is by default, because the owner is not worried about the cost of storage or of processing with a local
-  model. A pointer-only book is for what cannot sensibly be copied, such as repositories, datasets and large media.
+  model. A pointer-only book is for what cannot sensibly be copied, such as repositories, datasets and large media; a repository
+  that the crawl takes under its cap is captured as its archive (the owner's decision of 2026-12-07, plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`).
 
 ## Behavior
 
@@ -64,6 +65,14 @@ they have their own specs.
   lists and code blocks, with raw HTML reduced to its text and the contents of `script` and `style` dropped.
 - **[proposed]** Its identity key is its address; `kb-text` alone converts it, and also makes quotes and table rows; its title is the
   first level-1 heading, else the first heading, else the first line.
+- **[agreed]** A **repository** taken by the crawl is captured as its archive (the owner's decision of 2026-12-07; built by the plan
+  `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`).
+- **[proposed]** It is a book of the kind `repository` whose original is one file, `repo.tar.gz`, the archive of its GitHub
+  repository at a commit; nothing in it is built or run, and the archive is never unpacked to disk. Only the exact root of a
+  repository on `github.com` is taken so (an address with anything after the root is a page); the archive is asked of
+  `github.com/<owner>/<repo>/archive/HEAD.tar.gz`, and its commit is the one named by GitHub's redirect to `codeload.github.com`,
+  which every hop must match; its identity key is the root address in lower case, and the commit is kept as `repo_commit` and in
+  the version's source; it is pinned at that commit and not taken again.
 - **[proposed]** A book of a kind with no profile is still filed as a plain captured or pointer book (see "Items"), and a profile
   can be added later and applied to it without changing its id.
 - **[proposed]** A web page is one of at least four shapes, and its profile says which: a **document** (an article or a page of
@@ -159,7 +168,8 @@ they have their own specs.
   deleted and rebuilt.
 - **[proposed]** A version's content is a list of **parts**. A paper has one part, which is its primary. A source with several
   files has a primary and supporting parts. A collection with no single primary, such as a repository, a documentation site or a
-  discussion thread, has many parts and no primary. Each part records its own path, hash, locator kind and size, so a part can be
+  discussion thread, has many parts and no primary (a repository captured as its archive has the archive as its primary, by the
+  owner's decision of 2026-12-07). Each part records its own path, hash, locator kind and size, so a part can be
   named, read, re-checked and cited alone. A part is not a book: the book stays one work with one card.
 - **[idea]** A rule that keeps the derived-items rule honest for media: a transcript made from a source's own captions is a
   captured item of the source, and a transcript made by the library from captured audio is derived from that audio. A transcript

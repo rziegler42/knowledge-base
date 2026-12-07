@@ -39,6 +39,7 @@ _V4_COMPATIBLE = ipaddress.ip_network("::/96")
 _SIXTOFOUR = ipaddress.ip_network("2002::/16")
 _NEVER_PUBLIC = (ipaddress.ip_network("168.63.129.16/32"),)   # a cloud platform's service address, which looks global
 _BINARY_MAGIC = (b"\x89PNG", b"GIF87a", b"GIF89a", b"\xff\xd8\xff")
+ARCHIVE_TYPES = ("application/x-gzip", "application/gzip", "application/octet-stream")   # the types of a gzip archive: taken only by a policy that names them (the request of a repository's archive)
 FORBIDDEN_HEADERS = frozenset(("host", "accept", "accept-encoding", "user-agent", "content-length", "transfer-encoding", "connection", "upgrade", "te", "keep-alive", "expect",
                                "proxy-authorization", "proxy-connection", "trailer", "authorization", "cookie"))
 # a credential header may be named `Authorization` (a bearer key is sent only so), and nothing else of the list above; a policy or a call may not carry it
@@ -244,7 +245,7 @@ def _connect(host, addresses, port, timeout, live, cancelled, deadline):
 
 def _sniff(ctype, body):
     """Refuse a body whose first bytes disagree with its declared type: a page, text, JSON or XML must not be a PDF, gzip or zip, or hold NUL bytes; a PDF must start like one; JSON must start with `{` or `[`;
-    XML with `<`; plain text and Markdown must not start with a UTF-16 byte order mark. A type with no rule here is checked only for those binary magic numbers."""
+    XML with `<`; plain text and Markdown must not start with a UTF-16 byte order mark; an archive type (`ARCHIVE_TYPES`) must start like gzip. A type with no rule here is checked only for those binary magic numbers."""
     head = body[:8192]
     stripped = head.lstrip(b" \t\r\n\x0c")
     pdf, gzip, zipped = stripped.startswith(b"%PDF-"), head.startswith(b"\x1f\x8b"), head.startswith(b"PK\x03\x04")
@@ -252,6 +253,10 @@ def _sniff(ctype, body):
     if ctype == "application/pdf":
         if not pdf:
             raise Refused("the response says it is a PDF but does not start like one")
+        return
+    if ctype in ARCHIVE_TYPES:
+        if not gzip:
+            raise Refused("the response says it is an archive but does not start like gzip")
         return
     if pdf or gzip or zipped or head.startswith(_BINARY_MAGIC) or b"\x00" in head:
         raise Refused(f"the response says it is {ctype} but its first bytes are binary or another format")

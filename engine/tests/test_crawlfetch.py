@@ -1101,6 +1101,169 @@ def unreadable(pgid):
     raise ValueError("ps gave no rows")
 
 
+class Repositories(StepCase):
+    """A GitHub repository's root (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment C): with `repo_max_mb` above 0, and the memory of a tool readable, it is taken as
+    its archive at the commit GitHub names; otherwise, or with anything after the root, it is fetched as a page, as before."""
+
+    def setUp(self):
+        super().setUp()
+        from engine.tests.test_capture_repo import ARCHIVE, COMMIT
+        self.archive, self.commit = ARCHIVE, COMMIT
+        self.plan.update(repo_max_mb=5)
+        for host in ("github.com", "codeload.github.com"):
+            self.dns[host] = [ALL_PUBLIC]
+        tls = mock.patch.object(webclient, "_tls_wrap", lambda sock, host: sock)
+        tls.start()
+        self.addCleanup(tls.stop)
+
+    def add_repo(self, owner="Owner", repo="Repo", tail=""):
+        self.rows_added += 1
+        address = f"https://github.com/{owner}/{repo}{tail}"
+        added = f"2026-11-16T10:00:{self.rows_added:02d}Z"
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                          (address, address, "web-search", "web:q", "verification", "github.com", 1, "queued", added, added))
+        return self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (address,)).fetchone()[0]
+
+    def serve(self, owner="Owner", repo="Repo", location=None, body=None, ctype="application/x-gzip"):
+        self.srv.routes[f"/{owner}/{repo}/archive/HEAD.tar.gz"] = reply(302, headers=[("Location", location or f"https://codeload.github.com/{owner}/{repo}/tar.gz/{self.commit}")], ctype="text/html")
+        self.srv.routes[f"/{owner}/{repo}/tar.gz/{self.commit}"] = reply(200, body=self.archive if body is None else body, ctype=ctype)
+
+    def go(self, **kw):
+        kw.setdefault("rss_reader", readable)
+        return self.run_step(**kw)
+
+    def test_a_repository_root_is_filed_as_its_archive_and_kept_as_a_crawl_book(self):
+        self.serve()
+        ident = self.add_repo()
+        self.go()
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept", row)
+        book = row["book_id"]
+        self.assertEqual(self.store.read_book(book)["kind"], "repository")
+        self.assertEqual(self.store.read_version(book, self.store.read_book(book)["current_version"])["primary"], "repo.tar.gz")
+        self.assertIn("crawl_found", self.names(book))
+
+    def test_the_redirect_to_codeload_takes_no_unit_of_another_site(self):
+        self.serve()
+        self.add_repo()
+        self.go()
+        units = {key: n for (_day, key), n in self.counters().items() if ":" in key}
+        self.assertEqual(units, {"fetch:github.com": 1})
+
+    def test_a_redirect_elsewhere_is_rejected_with_its_reason_and_not_retried(self):
+        self.dns["evil.example"] = [ALL_PUBLIC]
+        self.serve(location=f"https://evil.example/Owner/Repo/tar.gz/{self.commit}")
+        ident = self.add_repo()
+        self.go()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "no commit in the final address"))
+        self.assertEqual([p for p, _h in self.srv.hits], ["/Owner/Repo/archive/HEAD.tar.gz"])
+        self.assertNotIn("hop:evil.example", {k for (_d, k) in self.counters()})
+        self.assertEqual(self.active_books(), [])
+
+    def test_an_answer_that_is_not_an_archive_and_one_over_the_cap_are_rejected_and_not_retried(self):
+        self.plan.update(repo_max_mb=1)
+        self.serve(owner="A", body=b"<html>a page</html>", ctype="text/html")
+        self.serve(owner="B", body=b"\x1f\x8b" + b"x" * (MIB + 10))
+        a, b = self.add_repo("A"), self.add_repo("B")
+        self.go()
+        self.assertEqual((self.row(a)["status"], self.row(a)["reason"]), ("rejected", "not a repository archive"))
+        self.assertEqual((self.row(b)["status"], self.row(b)["reason"]), ("rejected", "over the size limit"))
+
+    def test_with_repo_max_mb_at_0_or_anything_after_the_root_the_address_is_fetched_as_a_page(self):
+        self.srv.routes["/Owner/Repo"] = reply(200, body=b"<html><body>the repository page</body></html>")
+        self.srv.routes["/Other/Repo/tree/main"] = reply(200, body=b"<html><body>a tree page</body></html>")
+        self.plan.update(repo_max_mb=0)
+        a = self.add_repo()
+        self.go()
+        self.plan.update(repo_max_mb=5)
+        b = self.add_repo("Other", tail="/tree/main")
+        self.go()
+        for ident in (a, b):
+            book = self.row(ident)["book_id"]
+            self.assertEqual(self.store.read_book(book)["kind"], "web page")
+        self.assertFalse(any("archive" in p for p, _h in self.srv.hits))
+
+    def test_where_the_memory_of_a_tool_cannot_be_read_a_repository_is_fetched_as_a_page_and_the_log_says_so(self):
+        self.srv.routes["/Owner/Repo"] = reply(200, body=b"<html><body>the repository page</body></html>")
+        ident = self.add_repo()
+        self.go(rss_reader=unreadable)
+        self.assertEqual(self.store.read_book(self.row(ident)["book_id"])["kind"], "web page")
+        self.assertIn(crawlfetch.REPOS_OFF, [l["reason"] for l in self.lines() if l["step"] == "fetch" and l["outcome"] == "skipped"])
+
+    def test_the_memory_is_read_once_for_pdfs_and_repositories(self):
+        self.plan.update(pdf_max_mb=5)
+        calls = []
+
+        def reader(pgid):
+            calls.append(pgid)
+            return 0
+
+        ctx = self.ctx()
+        self.assertEqual((crawlfetch.pdf_limit(ctx, reader), crawlfetch.repo_limit(ctx, reader)), (5 * MIB, 5 * MIB))
+        self.assertEqual(len(calls), 1)
+
+    def test_two_rows_that_differ_only_in_case_make_one_book_and_one_request(self):
+        self.serve()
+        a, b = self.add_repo("Owner", "Repo"), self.add_repo("owner", "repo")
+        self.go()
+        self.assertEqual(self.row(a)["status"], "kept")
+        self.assertEqual((self.row(b)["status"], self.row(b)["reason"], self.row(b)["book_id"]), ("rejected", "already held", self.row(a)["book_id"]))
+        self.assertEqual(sum(1 for p, _h in self.srv.hits if "archive" in p), 1)
+
+    def test_a_book_of_the_owners_at_the_repository_gets_no_request(self):
+        mine = self.store.create_book(title="mine", kind="web page", identity_keys={"url": "https://github.com/owner/repo"})
+        self.ident.reassign("url", "https://github.com/owner/repo", mine)
+        self.serve()
+        ident = self.add_repo()
+        self.go()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "already held"))
+        self.assertEqual(self.srv.hits, [])
+
+    def test_a_repository_root_on_a_url_list_is_blocked_with_no_request(self):
+        self.matcher.set_urls("urlhaus_recent", ["https://github.com/Owner/Repo"])
+        self.plan.update(urlhaus_recent="on")
+        self.serve()
+        ident = self.add_repo()
+        self.go()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "blocked by a public list"))
+        self.assertEqual(self.srv.hits, [])
+
+    def test_a_repository_duplicate_that_made_no_request_is_not_given_to_the_breaker(self):
+        page = self.store.create_book(title="a page", kind="web page", identity_keys={"url": "https://github.com/owner/repo"}, auto_filed=True)
+        self.ident.reassign("url", "https://github.com/owner/repo", page)
+        seen = []
+        with mock.patch.object(crawlguard, "record_fetch", lambda state, ok, plan: seen.append(ok)):
+            ident = self.add_repo()
+            self.go()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "already held"))
+        self.assertEqual((self.srv.hits, seen), ([], []))
+
+    def test_a_page_candidate_answered_with_an_archive_type_is_rejected_and_makes_no_book(self):
+        for n, ctype in enumerate(("application/x-gzip", "application/gzip", "application/octet-stream")):
+            with self.subTest(ctype):
+                self.srv.routes[f"/a{n}"] = reply(200, body=self.archive, ctype=ctype)
+                ident = self.add(f"/a{n}")
+                self.go()
+                self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "not a web page"))
+        self.assertEqual(self.active_books(), [])
+
+    def test_the_new_reasons_are_classified_as_rejections_with_no_retry(self):
+        from kb import capture_repo
+        for error, reason in ((webclient.Refused("refused: " + capture_repo.NOT_PINNED), "no commit in the final address"), (webclient.Refused(capture_repo.NOT_PINNED), "no commit in the final address"),
+                              (webclient.Refused(capture_repo.NOT_ARCHIVE), "not a repository archive")):
+            with self.subTest(str(error)):
+                got = crawlfetch.classify(error)
+                self.assertEqual((got.kind, got.reason, got.retry), ("rejected", reason, False))
+
+    def test_the_policy_takes_no_archive_type(self):
+        fp = crawlfetch.build(self.plan, self.matcher, SUFFIXES, self.index, repo_bytes=5 * MIB)
+        self.assertFalse(set(fp.policy.types) & set(webclient.ARCHIVE_TYPES))
+        self.assertEqual(fp.repo_bytes, 5 * MIB)
+        for bad in (0, -1, 1.5, "5"):
+            with self.subTest(bad), self.assertRaises(KbError):
+                crawlfetch.build(self.plan, self.matcher, SUFFIXES, self.index, repo_bytes=bad)
+
+
 class PdfsOn(StepCase):
     """With `pdf_max_mb` above 0 and a memory that can be read, a PDF is a book; with 0, or when the memory cannot be read, a PDF is rejected as before."""
 

@@ -1010,6 +1010,18 @@ class Hardening(Case):
         text, _ = self.approve()
         self.assertIn("Plain text and Markdown files: none are taken (text_max_kb is 0).", text)
 
+    def test_the_summary_says_that_repositories_are_off_by_default_and_how_they_are_taken_when_on(self):
+        self.set_plan()
+        text, _ = self.approve()
+        self.assertIn("Git repositories: off (repo_max_mb is 0)", text)
+        self.set_plan(PLAN_TEXT + "[repository]\nrepo_max_mb = 50\n")
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Git repositories:"))
+        self.assertIn("up to 50 MB", line)
+        self.assertIn("github.com", line)
+        self.assertIn("codeload.github.com", line)
+        self.assertNotIn("off (repo_max_mb", line)
+
     def test_the_summary_says_when_a_book_is_kept_by_its_topic_and_that_the_crawl_makes_shelves(self):
         self.set_plan()
         text, _ = self.approve()

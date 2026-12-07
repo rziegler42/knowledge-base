@@ -532,6 +532,39 @@ refused), so its review was read only; each finding acted on was reproduced firs
 
 Left for the owner: the `security-reviewer` still cannot probe in its scratch directory (on the todo list).
 
+### Increment C
+
+Reviewers: the `reviewer` agent (rounds 1 and 2) and the `security-reviewer` agent (round 1), on the session's model. 2 review
+rounds of 3; the second found nothing blocking. The `security-reviewer` again could run nothing (its scratch writes and probes
+were refused), so its review was read only; each finding acted on was reproduced first by a failing test. Before writing, the
+design was checked with the advisor, whose points (check the shapes at every hop before the crawl's hook can charge a site,
+fixed reasons matched exactly in `classify`, never open the archive, look the key up in lower case) were built in.
+
+- **Round 1, `reviewer`:** no blocking finding. **Round 1, `security-reviewer`:** no Critical, High or Medium finding; it found
+  the address, redirect and pin checks sound on reading (the check and the request use one canonical address per hop; a hop off
+  the shapes is refused before any lookup, connection, pacer turn or charge).
+  - Applied, Low 1: the URLhaus list (exact addresses) never saw the repository's root, so a listed root's archive would be
+    taken; the crawl's check is now asked about the root before the first hop. Seen in a failing test.
+  - Applied, Low 2: a repository duplicate, found with no request, was given to the breaker as a success; no longer.
+  - Applied, Low 4 and the reviewer's F4: a response with no Content-Type got the reason `not a web page`; now
+    `not a repository archive`.
+  - Applied, the reviewer's F1 and F2: `book.md`'s repository bullets split the text profile from its continuation, and were
+    marked `[agreed]` beyond the owner's decision; moved, and only the capture as an archive is `[agreed]`.
+  - Applied in part, the reviewer's F3 and Low 3: a page filed under another mix of capitals is not found, so a repository book
+    is made beside it. The spec's claim is narrowed to what the code finds; the case is deferred to the owner's todo list (the
+    identity index matches exact text).
+  - Applied, F6: `crawlfetch`'s docstring said `webclient.py` was not changed.
+  - Checked, the gap the security reviewer could not: no other policy names `application/octet-stream` (a search of
+    `engine/kb`), so the archive branch of the sniff loosens no other request.
+  - Deferred to the owner's todo list: `RESERVED` misses some of GitHub's own first path parts (`advisories`, `copilot`), which
+    become failed repository books after an HTTP 404; and comparing the pinned commit with the archive's pax comment, for
+    Increment D.
+- **Round 2, `reviewer`, on the fixes:** no blocking finding; asking the crawl's hook about the root changes no site's charge,
+  no refusal's class and no stop or deferral. Applied: F1, the spec named the day's units among the checks asked about the root
+  (the unit was taken when the row was reserved).
+
+Left for the owner: the `security-reviewer` still cannot probe; Increment D's archive scan most needs it.
+
 ## Deferred work
 
 - Loading text, Markdown and repositories from the owner's disk: the rest of `library-growth#more-source-kinds`.
@@ -576,7 +609,7 @@ Left for the owner: the `security-reviewer` still cannot probe in its scratch di
 the owner's todo list). The tests ran with the worktree's `engine/.venv` linked to the main checkout's environment; the link
 is untracked and not committed.
 
-### Increment B — done, not yet committed
+### Increment B — done, committed as cb83f82
 
 **What was built:**
 - `kb-text` (`kb/extract_text.py`, label 0.0.1, history line in `ToolVersionTest`; entry `convert_text.entry`), run in the sandbox
@@ -603,3 +636,33 @@ is untracked and not committed.
 - Not run: the rest of the engine's tests (the plan names none wider); nothing on the owner's library or the network.
 
 **Not done:** nothing of the increment's steps. The `security-reviewer` could not probe.
+
+### Increment C — done, not yet committed
+
+**What was built:**
+- `capture_repo` takes a candidate whose address is exactly a GitHub repository's root (https, `github.com`, GitHub's characters
+  for the names, at most a trailing slash, none of GitHub's own first path parts) as the archive of its default branch: one
+  request of `github.com/<owner>/<repo>/archive/HEAD.tar.gz`, with the archive types for that request only. Its hook asks the
+  crawl's checks about the root first, then allows the request as the first hop and only
+  `codeload.github.com/<owner>/<repo>/tar.gz/<40 hex>` of the same repository after it, each refused before it is requested and
+  before the crawl's hook can charge a site. The final address is checked again; its commit is the pin.
+- The archive is filed unopened as `repo.tar.gz`, in a book of the kind `repository`, keyed by the root in lower case, with
+  `repo_commit`; a failed fetch makes a `repository` book that a later try fills. The client takes an archive type only from a
+  policy that names it, and only with a body that starts like gzip.
+- The fetch routes a root to it when `repo_max_mb` (new, `[repository]`, 0 to 200, default 0) is above 0 and the memory of a tool
+  can be read (read once for PDFs and repositories; otherwise one log line, and the address is a page's). A book that `adopt`
+  would refuse at the key gets no request. `classify` gives `no commit in the final address` and `not a repository archive`,
+  rejected with no retry; an archive over the cap is `over the size limit`.
+- The approval summary has a line for repositories; `population.md` and `book.md` say what is built.
+- My calls, within the plan: the reserved first path parts; a trailing slash taken; a page of the crawl's at the address is a
+  duplicate that is not taken again; asking the crawl's checks about the root (after the review).
+
+**Verification as run** (`engine/.venv/bin/python -m unittest`, Python 3.15.0, at cb83f82 plus the uncommitted change):
+- The new tests were seen failing first: 40 errors and 6 failures before the code existed, 5 for the round-1 fixes.
+- The plan's verification, test_capture_repo, test_webclient, test_crawlfetch, test_crawlplan and test_crawlapprove, after the
+  last code change: "Ran 490 tests ... OK". The last change after it was a sentence of `population.md`.
+- Not run: the rest of the engine's tests (the plan names none wider); nothing on the owner's library or the network; GitHub's
+  real redirect was not asked again (the plan's evidence of 2026-12-07 stands).
+
+**Not done:** nothing of the increment's steps. Until Increment D a repository book's scan is skipped and the book is held as
+`scan_unavailable`, which is why `repo_max_mb` stays 0 until the plan is done.

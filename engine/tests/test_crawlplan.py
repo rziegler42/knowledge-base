@@ -81,7 +81,7 @@ class Defaults(Files):
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "shelf_group_min": 3, "shelf_wait_days": 30, "shelf_near": 0.45, "shelf_group_closeness": 0.6,
-            "threshold": None, "topic_keep_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
+            "threshold": None, "topic_keep_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "repo_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
         for key, value in expected.items():
@@ -119,6 +119,13 @@ class Defaults(Files):
         for bad in ("-1", "16385", "1.5", "lots"):
             with self.subTest(bad), self.assertRaises(KbError):
                 self.read(f"[text]\ntext_max_kb = {bad}\n")
+
+    def test_repo_max_mb_is_a_whole_number_of_megabytes_from_0_to_200_in_its_own_section_and_0_by_default(self):
+        self.assertEqual(self.read("")["repo_max_mb"], 0)
+        self.assertEqual(self.read("[repository]\nrepo_max_mb = 200\n")["repo_max_mb"], 200)
+        for bad in ("-1", "201", "1.5", "lots"):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.read(f"[repository]\nrepo_max_mb = {bad}\n")
 
     def test_the_example_in_the_spec_is_a_valid_plan_and_equals_the_defaults(self):
         self.assertEqual(self.read(spec_example()), self.read(""))
