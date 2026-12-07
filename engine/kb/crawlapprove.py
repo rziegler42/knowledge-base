@@ -266,6 +266,8 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
          "and waits on the holding shelf, still getting its card. The crawl then makes a shelf for such books, with no question to you, when "
          f"{plan['shelf_group_min']} books of one topic are close to one another and near no shelf, or the topic has ended with books waiting, or a book has waited {plan['shelf_wait_days']} days; it names the shelf with the "
          "shelf-name model on your server, or from the topic's own text, and moves the books onto it. (The keys: topic_keep_closeness in [judge]; shelf_group_min, shelf_wait_days, shelf_near, shelf_group_closeness in [shelves].)"),
+        "Books kept by a shelf the system made: a book whose best match is such a shelf waits on the holding shelf until it has its card, then goes to that shelf "
+        "(or to the shelf made for its own agent topic, if there is one); it never makes a shelf, and it waits if that shelf is gone.",
         ("PDF files: none are taken (pdf_max_mb is 0)." if plan["pdf_max_mb"] == 0 else
          f"PDF files: taken up to {plan['pdf_max_mb']} MB each, scanned before any conversion (a file with a finding in the hold list above is held), and converted in a tool that is killed above {plan['tool_rss_mb']} MB of memory."),
         ("Idle window: none (themes_window_s is 0): no themes are made between runs." if plan["themes_window_s"] == 0 else

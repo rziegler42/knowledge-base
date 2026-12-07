@@ -9,7 +9,7 @@ the writers return `False` when the book already has one.
 order found; `unapproved_books` lists those with a missing, malformed or unapproved digest, and `reconcile_unapproved` is the one place they are dealt with: it writes `crawl_unplaced` once and one log line, and calls no
 model, no move, no proposal and no capture. A book that is not `active` is not work. The owner's books (not `auto_filed`) are never read for these events, listed or touched.
 
-`record_held_by_topic` writes `crawl_held_by_topic` (`reason`) for a book that the judge kept by its topic and that `crawlholding.set_on_holding` has put on the `holding` shelf. The event is **not terminal**: the book is still
+`record_held_by_topic` writes `crawl_held_by_topic` (`reason`) for a book that the judge kept by its topic, or by a shelf the system made (the reason then names that shelf), and that `crawlholding.set_on_holding` has put on the `holding` shelf. The event is **not terminal**: the book is still
 unfinished work, so that it gets its card (a topic is loaded by card vectors). The move step then leaves the book on `holding` and ends it with `crawl_unplaced`; a later move to a shelf made for it appends `reshelved`, as `place-apply`
 does (`docs/decisions/2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically.md`).
 
@@ -185,7 +185,7 @@ def check_held_by_topic(store, book_id, reason):
 
 
 def record_held_by_topic(store, book_id, reason):
-    """The judge kept the book by its topic, so it is on the `holding` shelf (`crawlholding.set_on_holding` sets the shelf; this module sets none). One event, not terminal: the book is still unfinished work and
+    """The judge kept the book by its topic or by a shelf the system made, so it is on the `holding` shelf (`crawlholding.set_on_holding` sets the shelf; this module sets none). One event, not terminal: the book is still unfinished work and
     gets its card. Returns `False` when the book has a terminal event or the event already. A book the crawl did not file is refused."""
     reason = check_held_by_topic(store, book_id, reason)
     if reason is None:
@@ -203,17 +203,24 @@ def record_step_failed(store, book_id, step, reason, run):
 
 def record_judged(store, book_id, score, shelf, ok, via=None, closeness=None):
     """The judgement's verdict, recorded once (`False` if the book has one already): the best match's score and shelf, and whether it was enough. `via="topic"` says that a shelf did not keep the book and its
-    topic did, with the book's `closeness` to the topic (a number from -1 to 1); the two keys are written only then, and every reader of the event reads the keys it knows."""
+    topic did, with the book's `closeness` to the topic (a number from -1 to 1); `via="made-shelf"` says that a shelf the system made (`shelf`) kept it, and the book waits on `holding` to be moved there (the plan
+    `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`); the keys are written only then, and every reader of the event reads the keys it knows."""
     if not isinstance(ok, bool):
         raise KbError("a verdict is yes or no")
-    if via not in (None, "topic") or (via is None) != (closeness is None) or (via is not None and not ok):
-        raise KbError("a book kept by its topic says so with its closeness")
+    if via not in (None, "topic", "made-shelf") or (via is not None and not ok):
+        raise KbError("a verdict says how a book was kept only for a book that was kept")
+    if (via == "topic") != (closeness is not None):
+        raise KbError("a book kept by its topic says so with its closeness, and no other verdict has one")
+    if via == "made-shelf" and shelf is None:
+        raise KbError("a book kept by a made shelf names it")
     shelf = None if shelf is None else shelf
     if shelf is not None and (not isinstance(shelf, str) or not _SHELF.fullmatch(shelf)):
         raise KbError("a shelf is named by letters, digits, . _ -")
     data = {"score": _score(score, required=True), "shelf": shelf, "ok": ok}
-    if via is not None:
+    if via == "topic":
         data.update(via=via, closeness=_score(closeness, required=True))
+    elif via is not None:
+        data.update(via=via)
     if "crawl_judged" in _names(_crawl_events(store, book_id)):
         return False
     store.append_event(book_id, "crawl_judged", **data)

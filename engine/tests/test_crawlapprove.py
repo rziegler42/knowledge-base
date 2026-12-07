@@ -1011,6 +1011,14 @@ class Hardening(Case):
         for words in ("0.5", "agent topic", "no shelf keeps", "holding", "makes a shelf", "no question to you", "30 days", "3 books"):
             self.assertIn(words, line)
 
+    def test_the_summary_says_a_book_kept_by_a_made_shelf_waits_on_holding_and_then_goes_to_it(self):
+        for text_of_plan in (PLAN_TEXT, PLAN_TEXT.replace("threshold = 0.4\n", "threshold = 0.4\ntopic_keep_closeness = 0.5\n")):
+            self.set_plan(text_of_plan)
+            text, _ = self.approve()
+            line = next(x for x in text.splitlines() if x.startswith("Books kept by a shelf the system made:"))
+            for words in ("holding", "its card", "goes to that shelf", "never makes a shelf"):
+                self.assertIn(words, line)
+
     def test_the_summary_names_the_shelf_naming_task_among_the_settings_that_stop_every_run(self):
         self.set_plan()
         text, _ = self.approve()

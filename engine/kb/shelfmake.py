@@ -1,26 +1,30 @@
 """Which books on the `holding` shelf get a shelf, and which go to one that exists (the decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`; the plan of the same date,
 Increment F). It makes no shelf and moves no book: the naming, the making and the move are Increment G.
 
-`plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness, topics=None)` is **pure**. `books` are `{"id", "topic" (the key of the topic text, or None), "vector", "waited_days"}`; `shelves` is
+`plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness, topics=None)` is **pure**. `books` are `{"id", "topic" (the key of the topic text, or None), "vector", "waited_days"}`, and `"judged"`, the
+slug of the made shelf the judge kept the book by, or None; `shelves` is
 `{slug: vector}` for the home shelves of the schema and the shelves of the file of shelves the system made; `topics` is `{slug: topic}` for the shelves of the file (as the row keeps it, `libshelves.topic_field`);
 `ended` is the set of topic keys that have ended. It answers `{"assign", "make", "wait"}` (the plan `2026-12-07-assign-a-held-book-to-an-existing-shelf-only-when-the-book-itself-is-near-it`, by the owner's choice):
 
 1. **A book whose topic has a shelf the system made goes to it, however far** (`via` "topic"; the nearest, if the topic has two), so that a topic never gets a second shelf. A book with no topic, and a row whose topic
    is `(no topic)`, match nothing.
-2. **A book near a shelf goes to it, alone, whatever else is true.** A book whose cosine with its nearest shelf reaches `near` is assigned to that shelf (`via` "book"); it is not counted toward any group. This is the only
+2. **A book the judge kept by a shelf the system made goes to that shelf** (`via` "judged"; the plan `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`), with no new score: a score made
+   here can differ in its last places from the judge's, and a book just under `near` would be grouped and, of a seed topic or with no topic, found a shelf. Such a book is never grouped; if that shelf is no longer a
+   made shelf, it waits. This holds for a book of any topic or none, after the shelf of its own topic.
+3. **A book near a shelf goes to it, alone, whatever else is true.** A book whose cosine with its nearest shelf reaches `near` is assigned to that shelf (`via` "book"); it is not counted toward any group. This is the only
    way onto a shelf of the schema, or a made shelf of another topic: **a group's mean never sends books to a shelf**, because the mean of books that agree can be near a shelf that none of them is near.
-3. **A topic that has ended makes one group of whatever of its books are left** (trigger `topic_ended`), however few and however far from one another: the decision names the end of the topic as a trigger on its own. A topic that
+4. **A topic that has ended makes one group of whatever of its books are left** (trigger `topic_ended`), however few and however far from one another: the decision names the end of the topic as a trigger on its own. A topic that
    is not in `ended`, a topic that is not in the store of agent topics (a seed topic, an unknown text) and a book with no topic never trigger it.
-4. **Close books of one topic make a group when they reach `group_min`** (trigger `group`). The books of a topic are put in clusters, oldest waiting first: a book joins the cluster whose mean it is nearest to if that cosine
+5. **Close books of one topic make a group when they reach `group_min`** (trigger `group`). The books of a topic are put in clusters, oldest waiting first: a book joins the cluster whose mean it is nearest to if that cosine
    reaches `group_closeness`, else it starts one. Two topics never share a cluster. **`group_closeness` is a starting value that nothing measured** (the plan's Increment D measured the closeness of a book to its topic, not
    of books to one another); it is a plan key so that the owner can change it.
-5. **A book that has waited `wait_days` makes a group of itself** (trigger `waited`), so that no book is left on `holding` for ever; the books of its own cluster that are close to it go with it, because a second
+6. **A book that has waited `wait_days` makes a group of itself** (trigger `waited`), so that no book is left on `holding` for ever; the books of its own cluster that are close to it go with it, because a second
    shelf for them a day later would be a duplicate.
-6. **Every group makes a shelf, and the groups of one topic that trigger in one pass make one** (with the first of their triggers in `TRIGGERS`); groups of books with no topic stay apart. A shelf's vector for the plan is the
+7. **Every group makes a shelf, and the groups of one topic that trigger in one pass make one** (with the first of their triggers in `TRIGGERS`); groups of books with no topic stay apart. A shelf's vector for the plan is the
    unit vector of the sum of its books' unit vectors (the first book's, if they cancel).
-7. Every other book waits.
+8. Every other book waits.
 
-A book is in one group only: the shelf of its topic takes it first, then a near shelf, then the end of its topic, then the group of close books, then its own wait. The answer does not depend on the order of the books: they are put in order by how long they waited, then by id, and a
+A book is in one group only: the shelf of its topic takes it first, then the made shelf it was judged by, then a near shelf, then the end of its topic, then the group of close books, then its own wait. The answer does not depend on the order of the books: they are put in order by how long they waited, then by id, and a
 tie between shelves goes to the name that sorts first. Nothing given is changed.
 
 `holding_books`, `ended_topics` and `shelf_vectors` read what `plan` needs from the library, the store of agent topics and the shelves. `holding_books` makes one call of the entry of `place-embed` (the space of the shelf
@@ -114,7 +118,10 @@ def plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness, 
         days = item.get("waited_days")
         if type(days) not in (int, float) or not math.isfinite(days) or days < 0:
             raise KbError("the days a book has waited are a number from 0")
-        items.append({"id": item["id"], "topic": topic, "days": float(days), "vector": _unit(item.get("vector"), f"the vector of the book {item['id']}", dimension)})
+        judged = item.get("judged")
+        if judged is not None and (not isinstance(judged, str) or not judged):
+            raise KbError("the shelf a book was judged by is text or none")
+        items.append({"id": item["id"], "topic": topic, "days": float(days), "judged": judged, "vector": _unit(item.get("vector"), f"the vector of the book {item['id']}", dimension)})
     items.sort(key=lambda b: (-b["days"], b["id"]))
 
     of_topic = {}                                                          # the shelves the system made, by the topic they were made for
@@ -130,7 +137,16 @@ def plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness, 
             slot["books"].append(item["id"])
             slot["score"] = min(slot["score"], best[0])
             continue
-        best = _nearest(item["vector"], made)                              # 2. a book near a shelf goes to it alone
+        if item["judged"] is not None:                                     # 2. a book the judge kept by a made shelf goes to that shelf, with no new score; if it is gone the book waits, never grouped
+            if item["judged"] in made and item["judged"] in topics:
+                score = _dot(item["vector"], made[item["judged"]])
+                slot = assign.setdefault((item["judged"], "judged"), {"shelf": item["judged"], "books": [], "via": "judged", "score": score})
+                slot["books"].append(item["id"])
+                slot["score"] = min(slot["score"], score)
+            else:
+                wait.append(item["id"])
+            continue
+        best = _nearest(item["vector"], made)                              # 3. a book near a shelf goes to it alone
         if best is not None and best[0] >= near:
             slot = assign.setdefault((best[1], "book"), {"shelf": best[1], "books": [], "via": "book", "score": best[0]})
             slot["books"].append(item["id"])
@@ -142,10 +158,10 @@ def plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness, 
         by_topic.setdefault(item["topic"], []).append(item)
     for topic in sorted(by_topic, key=lambda t: (t is None, t or "")):
         rest = by_topic[topic]
-        if topic is not None and topic in ended:                           # 3. the end of the topic takes whatever is left of it
+        if topic is not None and topic in ended:                           # 4. the end of the topic takes whatever is left of it
             groups.append(("topic_ended", topic, rest))
             continue
-        clusters = []                                                      # 4. close books of one topic; each cluster keeps the sum of its books' vectors, so a book costs one dot product for each cluster
+        clusters = []                                                      # 5. close books of one topic; each cluster keeps the sum of its books' vectors, so a book costs one dot product for each cluster
         for item in rest:
             best, where = None, None
             for n, cluster in enumerate(clusters):
@@ -161,13 +177,13 @@ def plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness, 
             members = cluster["members"]
             if len(members) >= group_min:
                 groups.append(("group", topic, members))
-            elif any(m["days"] >= wait_days for m in members):             # 5. a book that has waited takes its close companions with it: a second shelf for them would be a duplicate
+            elif any(m["days"] >= wait_days for m in members):             # 6. a book that has waited takes its close companions with it: a second shelf for them would be a duplicate
                 groups.append(("waited", topic, members))
             else:
                 wait.extend(m["id"] for m in members)
 
     order = {name: n for n, name in enumerate(TRIGGERS)}
-    merged, at = [], {}                                                    # 6. the groups of one topic that trigger in one pass make one shelf; a group's mean never sends it to a shelf
+    merged, at = [], {}                                                    # 7. the groups of one topic that trigger in one pass make one shelf; a group's mean never sends it to a shelf
     for trigger, topic, members in groups:
         if topic is not None and topic in at:
             first = merged[at[topic]]
@@ -225,7 +241,8 @@ def _seconds(stamp):
 
 def holding_books(store, cfg, now, embed=None):
     """`(books, skipped, truncated)` for the crawl books on the `holding` shelf that wait for a shelf: active, with the event `crawl_held_by_topic`, oldest first, to `MAX_BOOKS`. Each is
-    `{"id", "topic" (the key), "topic_text", "title", "vector", "waited_days"}`; the days run from the time of that event. A book whose text cannot be read, or whose time cannot be read, is **skipped with a reason**
+    `{"id", "topic" (the key), "topic_text", "title", "vector", "waited_days", "judged"}`; the days run from the time of that event, and `judged` is the made shelf named by the book's newest verdict when that verdict's
+    `via` is "made-shelf", else None. A book whose text cannot be read, or whose time cannot be read, is **skipped with a reason**
     (`{"book", "why"}`) and is left alone. The texts go to the entry of `place-embed` a few at a time (`embed` replaces the call in a test); `KbError` when the model fails."""
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
         raise KbError("the time of the pass needs a time zone")
@@ -257,8 +274,10 @@ def holding_books(store, cfg, now, embed=None):
             skipped.append({"book": item["id"], "why": UNREADABLE_TEXT})
             continue
         topic = item["found"].get("topic")
+        verdict = next((e for e in reversed(item["events"]) if isinstance(e, dict) and e.get("event") == "crawl_judged"), {})
+        judged = verdict.get("shelf") if verdict.get("via") == "made-shelf" and isinstance(verdict.get("shelf"), str) and verdict.get("shelf") else None
         rows.append({"id": item["id"], "topic": agenttopics.key_of(topic) if isinstance(topic, str) and topic else None, "topic_text": topic if isinstance(topic, str) else None,
-                     "title": title, "sent": sent, "waited_days": max(0.0, (now - since).total_seconds() / 86400)})
+                     "title": title, "sent": sent, "waited_days": max(0.0, (now - since).total_seconds() / 86400), "judged": judged})
     for start in range(0, len(rows), BATCH):
         vectors = crawljudge._embed_texts(cfg, name, entry, [r["sent"] for r in rows[start:start + BATCH]], embed)
         for row, vector in zip(rows[start:start + BATCH], vectors):

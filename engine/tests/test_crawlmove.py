@@ -274,6 +274,15 @@ class TheHoldingShelf(Case):
         self.assertEqual(self.unplaced(book), [crawlmove.HELD_BY_TOPIC])
         self.assertEqual([(x["step"], x["outcome"], x["reason"]) for x in self.lines()], [("move", "refused", crawlmove.HELD_BY_TOPIC)])
 
+    def test_a_book_held_by_a_made_shelf_is_left_on_holding_with_a_reason_true_for_it(self):
+        book = self.crawl_book("The gene book", target="gene-editing")
+        crawlholding.set_on_holding(self.store, book, "near a shelf the system made, brand-new at 0.700")
+        self.run_step()
+        self.assertEqual((self.shelf(book), self.events(book, "placement_proposed")), ("holding", []))
+        (reason,) = self.unplaced(book)
+        self.assertNotIn("topic", reason)
+        self.assertIn("holding", reason)
+
     def test_a_second_run_changes_nothing(self):
         book = self.crawl_book("The gene book", target="gene-editing")
         crawlholding.set_on_holding(self.store, book, "close to its topic")

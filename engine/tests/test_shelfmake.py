@@ -243,6 +243,42 @@ class TopicShelves(unittest.TestCase):
                 plan([book("b", axis(0))], {"s": axis(0)}, topics=bad)
 
 
+class JudgedShelves(unittest.TestCase):
+    """A book the judge kept by a made shelf (the plan `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`) goes to that shelf with no new score, after its topic's own shelf; it is never grouped."""
+    SHELVES = {"brand-new": axis(0), "cribbage-shelf": axis(1), "schema-shelf": axis(2)}
+    TOPICS = {"brand-new": "poker", "cribbage-shelf": "cribbage"}
+
+    def held(self, ident, topic="chess", vector=None, days=1.0, judged="brand-new"):
+        return dict(book(ident, vector or axis(4), topic=topic, days=days), judged=judged)
+
+    def test_a_book_kept_by_a_made_shelf_goes_to_it_whatever_its_new_score(self):
+        for topic in ("chess", "A seed topic", None):
+            got = plan([self.held("b", topic=topic)], self.SHELVES, topics=self.TOPICS)
+            self.assertEqual([(a["shelf"], a["books"], a["via"]) for a in got["assign"]], [("brand-new", ["b"], "judged")], repr(topic))
+            self.assertEqual((got["make"], got["wait"]), ([], []))
+
+    def test_its_agent_topics_own_shelf_comes_first(self):
+        got = plan([self.held("b", topic="cribbage")], self.SHELVES, topics=self.TOPICS)
+        self.assertEqual([(a["shelf"], a["via"]) for a in got["assign"]], [("cribbage-shelf", "topic")])
+
+    def test_a_book_whose_judged_shelf_is_gone_waits_and_is_never_grouped_or_made_a_shelf(self):
+        books = [self.held(f"b{i}", judged="gone-shelf", days=40) for i in range(3)]
+        got = plan(books, self.SHELVES, topics=self.TOPICS, ended={"chess"})
+        self.assertEqual((got["assign"], got["make"], got["wait"]), ([], [], ["b0", "b1", "b2"]))
+
+    def test_a_judged_shelf_of_the_schema_is_not_one_a_book_is_sent_to_by_its_verdict(self):
+        got = plan([self.held("b", judged="schema-shelf", days=40)], self.SHELVES, topics=self.TOPICS)
+        self.assertEqual((got["assign"], got["make"], got["wait"]), ([], [], ["b"]))
+
+    def test_books_with_no_judged_shelf_are_grouped_as_before(self):
+        books = [book(f"a{i}", axis(5), topic="go") for i in range(3)]
+        self.assertEqual(make_of(plan(books, self.SHELVES, topics=self.TOPICS)), [("group", ["a0", "a1", "a2"])])
+
+    def test_a_judged_shelf_that_is_not_text_is_refused(self):
+        with self.assertRaises(KbError):
+            plan([self.held("b", judged=7)], self.SHELVES, topics=self.TOPICS)
+
+
 class OneShelfATopic(unittest.TestCase):
     def test_two_clusters_of_one_topic_that_trigger_in_one_pass_make_one_shelf(self):
         books = [book(f"a{i}", axis(0)) for i in range(3)] + [book(f"b{i}", axis(1)) for i in range(3)]

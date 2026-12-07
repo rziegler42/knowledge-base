@@ -1,4 +1,5 @@
-"""The `holding` shelf for a crawl book that the judge kept by its topic (the decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`; the plan of the same date, Increment A).
+"""The `holding` shelf for a crawl book that the judge kept by its topic (the decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`; the plan of the same date, Increment A),
+or by a shelf the system made (the plan `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`; the same event, with a reason that names the shelf).
 
 `set_on_holding(store, book_id, reason)` sets the book on the shelf `holding`, reads the shelf back, and then writes the event `crawl_held_by_topic` (`crawlbooks.record_held_by_topic`), which is not terminal: the book is
 still unfinished work and gets its card, because a topic is loaded by card vectors. The shelf is set first, so that a death between the two writes leaves a book on `holding` with no event, and a second call finishes it. What the

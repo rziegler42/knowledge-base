@@ -9,7 +9,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR  # noqa: F401
 from engine.tests.test_crawljudge import DIM, NOW, TOPIC, FakeEmbed, RecordCase, document
 
-from kb import KbError, agenttopics, crawljudge, crawlholding, libshelves, shelfmake
+from kb import KbError, agenttopics, crawlbooks, crawljudge, crawlholding, libshelves, shelfmake
 
 UTC = datetime.timezone.utc
 
@@ -50,6 +50,15 @@ class Books(RecordCase):
         self.store.set_shelf(owner, "holding")
         rows, _, _ = self.held()
         self.assertEqual([r["id"] for r in rows], [kept])
+
+    def test_a_book_kept_by_a_made_shelf_is_given_with_that_shelf_and_others_with_none(self):
+        by_topic = self.on_holding()
+        crawlbooks.record_judged(self.store, by_topic, 0.3, "gene-editing", True, via="topic", closeness=0.9)
+        by_shelf = self.on_holding()
+        crawlbooks.record_judged(self.store, by_shelf, 0.7, "brand-new", True, via="made-shelf")
+        no_verdict = self.on_holding()
+        rows, _, _ = self.held()
+        self.assertEqual({r["id"]: r["judged"] for r in rows}, {by_topic: None, by_shelf: "brand-new", no_verdict: None})
 
     def test_a_book_with_no_topic_is_given_with_none(self):
         self.on_holding(topic=None)

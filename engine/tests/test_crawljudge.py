@@ -1036,6 +1036,69 @@ class MadeShelvesTest(RecordCase):
         (event,) = self.named(book, "crawl_judged")
         self.assertEqual(event["shelf"], row["slug"])
 
+    def test_a_book_a_made_shelf_keeps_waits_on_holding_with_a_verdict_that_names_the_shelf(self):
+        """The plan `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`: the move step offers schema shelves only, so the book is held and the shelf step takes it to its shelf."""
+        row = self.made("Brand New", vector_for("pid", 0.9))
+        for topic in ("An agent topic", "A seed topic", None):
+            book, version, _ = self.crawl_book(document("pid", 0.3), topic=topic)
+            got, _ = self.judge_book(book, version)
+            self.assertEqual((got["outcome"], got["ok"], got["shelf"], got.get("via")), ("kept", True, row["slug"], "made-shelf"), repr(topic))
+            read = self.store.read_book(book)
+            self.assertEqual((read["shelf"], read["state"]), ("holding", "active"), repr(topic))
+            (held,) = self.named(book, "crawl_held_by_topic")
+            self.assertIn("near a shelf the system made", held["reason"])
+            self.assertIn(row["slug"], held["reason"])
+            (judged,) = self.named(book, "crawl_judged")
+            self.assertEqual((judged["ok"], judged["via"], judged["shelf"]), (True, "made-shelf", row["slug"]))
+            self.assertNotIn("closeness", judged)
+
+    def test_a_book_a_shelf_of_the_schema_keeps_stays_on_default_with_no_hold(self):
+        self.made("Far Away", vector_for("gene-editing", 0.9))
+        book, version, _ = self.crawl_book(document("pid", 0.7), topic="An agent topic")
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["shelf"], got.get("via"), self.store.read_book(book)["shelf"], self.named(book, "crawl_held_by_topic")), ("pid", None, "default", []))
+
+    def test_a_stop_between_the_hold_and_the_verdict_is_finished_by_the_next_run(self):
+        row = self.made("Brand New", vector_for("pid", 0.9))
+        book, version, _ = self.crawl_book(document("pid", 0.3))
+        with mock.patch.object(crawlbooks, "record_judged", side_effect=KbError("the log cannot take a line")):
+            with self.assertRaises(KbError):
+                self.judge_book(book, version)
+        self.assertEqual((self.store.read_book(book)["shelf"], self.named(book, "crawl_judged")), ("holding", []))
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got.get("via"), got["shelf"]), ("kept", "made-shelf", row["slug"]))
+        self.assertEqual((len(self.named(book, "crawl_held_by_topic")), len(self.named(book, "crawl_judged"))), (1, 1))
+
+    def test_a_book_left_on_holding_with_no_hold_whose_next_verdict_is_a_schema_shelf_goes_back_to_default(self):
+        """A stop between the shelf and the hold event, then a file of made shelves that cannot be used: the verdict is the schema's, and the book is not left on `holding` where no step sees it."""
+        book, version, _ = self.crawl_book(document("pid", 0.7))
+        self.store.set_shelf(book, "holding")
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["shelf"], got.get("via")), ("kept", "pid", None))
+        self.assertEqual((self.store.read_book(book)["shelf"], self.named(book, "crawl_held_by_topic")), ("default", []))
+
+    def test_a_book_held_with_its_event_whose_next_verdict_is_a_schema_shelf_goes_back_to_default_and_is_never_grouped(self):
+        """A stop between the hold event and the verdict, then a verdict on a shelf of the schema (the file of made shelves cannot be used, say): the book leaves `holding`, so the shelf step never sees it and a seed-topic
+        or no-topic book can never found a shelf."""
+        from kb import crawlholding, shelfmake
+        for topic in ("A seed topic", None):
+            book, version, _ = self.crawl_book(document("pid", 0.7), topic=topic)
+            crawlholding.set_on_holding(self.store, book, "near a shelf the system made, brand-new at 0.700")
+            got, _ = self.judge_book(book, version)
+            self.assertEqual((got["outcome"], got["shelf"], got.get("via")), ("kept", "pid", None), repr(topic))
+            self.assertEqual(self.store.read_book(book)["shelf"], "default", repr(topic))
+            rows, _, _ = shelfmake.holding_books(self.store, self.cfg, NOW, FakeEmbed())
+            self.assertNotIn(book, [r["id"] for r in rows], repr(topic))
+
+    def test_a_verdict_by_a_made_shelf_takes_no_closeness(self):
+        book, _, _ = self.crawl_book(document("pid", 0.3))
+        with self.assertRaises(KbError):
+            crawlbooks.record_judged(self.store, book, 0.7, "brand-new", True, via="made-shelf", closeness=0.5)
+        with self.assertRaises(KbError):
+            crawlbooks.record_judged(self.store, book, 0.7, "brand-new", False, via="made-shelf")
+        self.assertTrue(crawlbooks.record_judged(self.store, book, 0.7, "brand-new", True, via="made-shelf"))
+        self.assertEqual(self.named(book, "crawl_judged")[0]["via"], "made-shelf")
+
     def test_a_made_shelf_far_from_the_text_changes_nothing(self):
         self.made("Far Away", vector_for("gene-editing", 0.9))
         book, version, _ = self.crawl_book(document("pid", 0.7))

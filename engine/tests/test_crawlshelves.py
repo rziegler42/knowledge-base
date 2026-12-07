@@ -40,7 +40,7 @@ class StepCase(Case):
         return types.SimpleNamespace(**values)
 
     def gather(self, library, ctx, embed=None):
-        rows = [self.row(b) for b in self.books if self.shelf_of(b) == "holding"]
+        rows = [dict(self.row(b), judged=getattr(self, "judged", {}).get(b)) for b in self.books if self.shelf_of(b) == "holding"]
         return {"rows": rows, "shelves": dict(self.shelves), "topics": dict(getattr(self, "topics", {})), "ended": set(self.ended), "schema": self.schema, "notes": []}
 
     def step(self, **extra):
@@ -92,6 +92,18 @@ class Makes(StepCase):
         self.make_books(3)
         self.step(chat=lambda cfg, stopped=None: None)(self.ctx())
         self.assertEqual([s["name"] for s in self.made()], [TOPIC])
+
+    def test_a_book_of_a_seed_topic_kept_by_a_made_shelf_goes_to_it_and_never_makes_one(self):
+        self.make_books(3)
+        self.step()(self.ctx())
+        (shelf,) = self.made()
+        self.shelves = {shelf["slug"]: [-x for x in shelf["vector"]]}               # far from the book: its new score would never reach shelf_near
+        self.topics = {shelf["slug"]: shelf["topic"]}
+        seed = self.make_books(1, topic="A seed topic")
+        self.judged = {seed[0]: shelf["slug"]}
+        self.plan["shelf_wait_days"] = 1e-9                                         # by its wait it would found a shelf, if it were grouped
+        self.step()(self.ctx())
+        self.assertEqual((self.shelf_of(seed[0]), len(self.made())), (shelf["slug"], 1))
 
     def test_a_later_book_of_a_topic_with_a_shelf_goes_to_it_and_makes_no_second(self):
         self.make_books(3)

@@ -111,7 +111,28 @@ Not applied: none.
 
 **Round 3 (codex, gpt-6.1-sol, round 3 of 3).** No meaningful findings; the review converged.
 
-Left for the owner: approval of the plan.
+Left for the owner: approval of the plan (given 2026-12-07, region `f0fa96ea`).
+
+**Increment A (2026-12-07): the `reviewer` agent, 2 rounds.**
+
+Round 1, blocking. Applied:
+- **F1, blocking: a stop between the hold event and the verdict.** If the next verdict was a schema shelf, the book stayed on `holding` with its event. A seed-topic or no-topic book could then be grouped and found a shelf.
+  - Fix: a book that a shelf of the schema keeps and that is still on `holding` goes back to `default`, with or without the hold event.
+  - Why this is safe: the judge reaches a kept verdict only for a book with no verdict.
+  - This is wider than the condition step 2 names, "with no hold event". It is needed for the Goal's "never founds a shelf", and the owner decides whether it stands.
+- **F2: docstrings that named only the topic route.** Corrected in `crawljudge`, `crawlbooks`, `shelfapply` and `crawlmove`.
+
+Round 1, not applied:
+- **F3: the plan's list names `test_crawlbooks.py` for the test of `record_judged`.** The test is in `test_crawljudge.py` (`MadeShelvesTest`). Noted here, because the plan's body is not changed after approval.
+- **F4: a book the owner put on `holding` by hand, if a schema shelf keeps it, goes back to `default`.** Kept: the weed path already does the same.
+- **F5: a stop between `move_book`'s shelf and its `reshelved` line, for a book moved to an existing shelf, is never finished.** It predates this plan and is outside it. Added to the owner's todo list.
+
+Round 2, no blocking findings:
+- **F1 is closed.** The reviewer traced every reader of the hold event and found none broken.
+- **N2, and an older sentence of the `crawljudge` module docstring that left out the made shelves:** corrected.
+- **N1: two stops in a row can leave a book on `default` with a verdict naming a made shelf.** It needs two stops in narrow windows and cannot found a shelf. Added to the todo list.
+
+Left for the owner: whether the wider crash fix of F1 stands, and the commit.
 
 ## Deferred work
 
@@ -119,4 +140,29 @@ Left for the owner: approval of the plan.
 
 ## Result
 
-Empty until work starts.
+**Increment A (2026-12-07), not yet committed.**
+
+What was done:
+- **The judge** (`crawljudge._keep_by_made_shelf`) holds a crawl book whose best match is a made shelf. This applies to any topic, or none.
+  - `_best` tells it through its trace that the best match is a made shelf.
+  - The hold reason is "near a shelf the system made, <slug> at <score>", and the verdict has `via` "made-shelf".
+  - A book that a shelf of the schema keeps and that is left on `holding` goes back to `default` (see the review record, F1).
+- **`record_judged`** takes `via` "made-shelf", with a shelf and no closeness.
+- **`holding_books`** gives `judged`, the slug of the newest verdict whose `via` is "made-shelf".
+- **`plan`**, after the topic route, sends such a book to that slug if it is still a made shelf (`via` "judged", basis `near-shelf`). Otherwise the book waits, and it is never pooled.
+- **The move step's reason** is "the book is on the holding shelf".
+- **The approval summary** has the line "Books kept by a shelf the system made".
+- **Docs:** `shelf.md`, `crawl-topics.md`, `population.md`, `engine/README.md` and the docstrings are updated.
+
+Verification run, with the repository's `engine/.venv` Python on the uncommitted tree over c9c5f78:
+- **Command:** `python -B -m unittest` over test_crawljudge, test_crawlbooks, test_crawlholding, test_crawlmove, test_shelfmake, test_shelfmake_inputs, test_shelfapply, test_crawlshelves, test_crawlrejudge, test_crawlstatus and test_crawlapprove.
+- **Before the code:** the new tests gave 10 failures and 3 errors. The F1 test failed with 'holding' != 'default' before its fix.
+- **After the code:** 900 tests, OK, run again after the last docstring change.
+
+Not run:
+- The chain and soak tests (see "Verification for the plan as a whole").
+- No live crawl, because the stop file stays in place.
+
+Not done:
+- `test_crawlbooks.py` is unchanged; its test is in `test_crawljudge.py`.
+- The engine change voids the crawl approval, so the owner must approve the crawl again.

@@ -2,7 +2,7 @@
 
 A book is judged **once**, on the **converted text of its stored version** (`converted_text`: the stage `converted` is done and the conversion in use is read as `index` reads it), in two parts
 that are loose, as `docs/specs/shelf.md` asks of relevance. **The text must be a real document** (`is_document`): at least the plan's `min_chars` characters (counted after white space is made one
-space and the ends are cut), and not an error page, a login page or a menu. **Its best match among the home shelves of the schema must reach the plan's `threshold`**: the title (cut to 300 characters)
+space and the ends are cut), and not an error page, a login page or a menu. **Its best match among the home shelves of the schema (and the shelves the system made, `libshelves`) must reach the plan's `threshold`**: the title (cut to 300 characters)
 and the first 1,500 characters of the text, made plain, are embedded as one document by the existing embedding entry of the task `place-embed` (the measured model, as `placement` uses it) and
 compared by cosine with the vectors of the home shelves (`shelfvectors.load`, `shelfmatch.place`): a topic shelf or a custom shelf, never a domain, a field or a subfield. The best match is the
 `score` and its `shelf`; a score **at or over** the threshold keeps the book. The topics of the plan are not part of the test.
@@ -13,7 +13,8 @@ sent.** A model that fails or answers with something that is not a vector is a `
 refusal that is not that (no entry set, shelf vectors missing or stale, a model that is not the measured one) is a plain `KbError`: it is not a failed try and nothing is recorded for it.
 
 `judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None)` takes one crawl book through the judgement and its record, once: it **finds a verdict already recorded** (`crawl_judged`, or a
-`crawl_rejected` of the stage `judge`) and does not ask the model again; a kept book gets `crawlbooks.record_judged(..., True)`; a book under the threshold, or one that is not a document, is **weeded**
+`crawl_rejected` of the stage `judge`) and does not ask the model again; a kept book gets `crawlbooks.record_judged(..., True)`, and a book kept by a shelf the system made is first put on `holding` (its verdict
+says `via` made-shelf; the plan `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`), while a book a shelf of the schema keeps that a stopped hold left on `holding` goes back to `default`; a book under the threshold, or one that is not a document, is **weeded**
 (`crawlbooks.weed(..., "judge")`: the event `crawl_rejected` with the reason and the score, the state `weeded`, the files kept) and its queue row, if it is still `kept`, becomes `rejected`
 (`crawlstate.reject_kept`); a model that fails is a failed try (`crawlbooks.fail_step`), and at the plan's `retries` such tries the book is parked (weeded, stage `judge`) and its row rejected. It writes **one
 `judge` line of the log** for what it did (counts and the score only, no text of the page or the title). A book that is not one the crawl filed is refused; a book that is final already is left alone.
@@ -173,6 +174,7 @@ def _best(store, cfg, sent, embed, notes=None, trace=None):
         slug, cosine = shelfmatch.place(space, vector, k=1, extra=made)["home"][0]
         if trace is not None:
             trace["vector"] = shelfmatch.unit(vector)
+            trace["made"] = slug in made                    # the best shelf is one the system made, not one of the schema
     except KbError:
         raise ModelFailed(MODEL_ANSWER_BAD) from None
     return float(cosine), slug
@@ -286,9 +288,29 @@ def _keep_by_topic(store, book_id, nearness, score, shelf):
     return True
 
 
+def _keep_by_made_shelf(store, book_id, score, shelf):
+    """Keep a book that a shelf the system made keeps: set it on `holding` under the catalog lock, then record the verdict (`via` made-shelf), as `_keep_by_topic` does. The move step offers only shelves of the schema,
+    so the shelf step moves the book to `shelf` once it has its card (the plan `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`). False when the book did not end on `holding`: the caller
+    records the verdict as for any kept book."""
+    with catalog.lock(store.cfg["index_root"]):
+        crawlholding.set_on_holding(store, book_id, f"near a shelf the system made, {shelf} at {score:.3f}")
+        if store.read_book(book_id).get("shelf") != crawlholding.HOLDING:
+            return False
+    crawlbooks.record_judged(store, book_id, score, shelf, True, via="made-shelf")
+    return True
+
+
+def _left_on_holding(store, book_id):
+    """True for a book on `holding` that a shelf of the schema now keeps. The judge reaches a kept verdict only for a book with no verdict, so such a book was set there by a hold that stopped before its verdict, with or
+    without its `crawl_held_by_topic` event. It goes back to `default`, as a weeded book does: with no event no step would count or move it, and with one the shelf step would group it and could make a shelf for a
+    book of a seed topic or with none. On `default` no step moves or counts the book by its hold event (the shelf step and `crawl-status` read the shelf too; `crawlrejudge` reads
+    the event alone, but only to leave a weeded book out, and this book is not weeded), and the move step places the book."""
+    return store.read_book(book_id).get("shelf") == crawlholding.HOLDING
+
+
 def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True, keeper=None):
     """Take one crawl book through the judgement and its record. Returns `{"outcome", "ok", "score", "shelf", "reason"}`, `outcome` being `kept`, `rejected`, `retry`, `parked`, `already_kept`,
-    `already_rejected` or `final`. Refused (`KbError`) before anything is read of the book or sent: an empty or odd threshold, a run that is not a name, a time with no zone; and, before the model is
+    `already_rejected` or `final`, and with `"via"` "topic" or "made-shelf" for a book kept on `holding`. Refused (`KbError`) before anything is read of the book or sent: an empty or odd threshold, a run that is not a name, a time with no zone; and, before the model is
     asked, a book that is not one the crawl filed, a version that is not converted, and an entry, shelf vectors or model that are not right. **With `charge=False` a model that fails is not charged to the book:** the
     outcome is `model_failed` and nothing is recorded or written for the book (the caller asks whether the entry answers and then charges the try with `charge_failed_try`, or does not)."""
     threshold = _threshold(plan)
@@ -344,7 +366,13 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
     if not ok and nearness is not None and nearness >= keeper.cut and _keep_by_topic(store, book_id, nearness, score, shelf):
         line("ok", f"score {score:.3f} shelf {shelf}, kept by its topic at {nearness:.3f}", len(text), seconds)
         return dict(_result("kept", True, score, shelf), via="topic", closeness=nearness)
+    if ok and trace.get("made") is True and _keep_by_made_shelf(store, book_id, score, shelf):
+        line("ok", f"score {score:.3f} shelf {shelf}, a shelf the system made: it waits on holding", len(text), seconds)
+        return dict(_result("kept", True, score, shelf), via="made-shelf")
     if ok:
+        if _left_on_holding(store, book_id):
+            with catalog.lock(store.cfg["index_root"]):
+                store.set_shelf(book_id, "default")
         crawlbooks.record_judged(store, book_id, score, shelf, True)
         line("ok", f"score {score:.3f} shelf {shelf}", len(text), seconds)
         return _result("kept", True, score, shelf)

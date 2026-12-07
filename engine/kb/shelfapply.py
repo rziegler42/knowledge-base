@@ -7,7 +7,7 @@ Increment G).
    is on its row's shelf with no `reshelved` line gets one (`action: record`); a row moves or records only a book of its own topic, and a book on any other shelf is left alone. So a stop at any point, after the file was renamed into place and before the first move, between two moves, or between a shelf and its line, is
    finished by the next pass, and a group that holds a book of an earlier shelf makes **no second shelf** (it waits until that book has moved).
 2. **It moves the books that the plan assigned to a shelf that exists**: a book near a home shelf of the schema or a shelf of the file on its own (basis `near-shelf`), or a book whose topic has a shelf of the file
-   (basis `topic-shelf`); one `reshelved` line for each book, no shelf made.
+   (basis `topic-shelf`), or a book the judge kept by a shelf of the file, to that shelf (`via` judged, basis `near-shelf`); one `reshelved` line for each book, no shelf made.
 3. **It makes the shelf of each group the plan names**, one at a time: the name and the scope (`shelfname.choose`, the model of the task `shelf-name` or the topic's own text), the vector of `name. scope` by the entry of
    `place-embed` (the text a shelf of the schema is made from), **one row with the shelf and its vector in one rename** (`libshelves.add`, the slug made by the engine), then the moves.
 
@@ -18,8 +18,8 @@ be given one, and a topic is loaded by card vectors. A book that is not ended wa
 stops after `MAX_FAILED_CALLS` of them; a group whose books carry `NAME_TRIES` such events is named by the fallback with no call, so the 30 days always end in a shelf. A failed embedding changes nothing, counts no try and ends the
 pass. A file of shelves that cannot be used or written is said in a fixed sentence and no shelf is made. Exceptions of the writes themselves are not caught: a death at any point is healed as above.
 
-Each move holds the catalog lock for that one book (as `crawlmove` does), re-reads the root file and the event log, and refuses a book that is not an active book the crawl filed that was kept by its topic and is on
-`holding`. The report holds ids, slugs and counts, never a title, a topic or a page's text."""
+Each move holds the catalog lock for that one book (as `crawlmove` does), re-reads the root file and the event log, and refuses a book that is not an active book the crawl filed that has the event `crawl_held_by_topic` (kept by its topic or by a
+made shelf) and is on `holding`. The report holds ids, slugs and counts, never a title, a topic or a page's text."""
 from . import KbError, agenttopics, catalog, crawlbooks, crawlholding, crawljudge, libshelves, placeapply, shelfname, shelfvectors
 from .store import _SHELF
 
@@ -39,7 +39,7 @@ def _held(events):
 
 
 def move_book(store, book, to, basis):
-    """Move one book from `holding` to the shelf `to` with one `reshelved` line. Returns `MOVED`, or why it was left: `NOT_HELD` (not an active book of the crawl, kept by its topic, on `holding`), `NOT_READY` (not ended yet:
+    """Move one book from `holding` to the shelf `to` with one `reshelved` line. Returns `MOVED`, or why it was left: `NOT_HELD` (not an active book of the crawl, with the event `crawl_held_by_topic`, on `holding`), `NOT_READY` (not ended yet:
     no terminal event, so it has no card or the move step has not run) or `LOG_UNUSABLE`. A shelf that the store refuses, or a basis that is not one of `BASES`, is a refusal (`KbError`) and nothing is written."""
     if not isinstance(to, str) or not _SHELF.fullmatch(to) or to in (crawlholding.HOLDING, "default"):
         raise KbError("the shelf to move a book to is a shelf of the library other than holding and default")
