@@ -999,6 +999,23 @@ class Hardening(Case):
         self.assertIn("PDF files: taken up to 20 MB each, scanned before any conversion (a file with a finding in the hold list above is held), and converted in a tool that is killed above 1536 MB of memory", text)
         self.assertNotIn("none are taken", text)
 
+    def test_the_summary_says_when_a_book_is_kept_by_its_topic_and_that_the_crawl_makes_shelves(self):
+        self.set_plan()
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Books kept by their topic:"))
+        self.assertIn("off", line)                                                   # the key is empty in this plan
+        self.assertNotIn("0.5", line)
+        self.set_plan(PLAN_TEXT.replace("threshold = 0.4\n", "threshold = 0.4\ntopic_keep_closeness = 0.5\n"))
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Books kept by their topic:"))
+        for words in ("0.5", "agent topic", "no shelf keeps", "holding", "makes a shelf", "no question to you", "30 days", "3 books"):
+            self.assertIn(words, line)
+
+    def test_the_summary_names_the_shelf_naming_task_among_the_settings_that_stop_every_run(self):
+        self.set_plan()
+        text, _ = self.approve()
+        self.assertIn("embedding, shelf-naming and crawl-query tasks", text)
+
     def test_the_summary_says_how_long_the_idle_window_is_and_what_it_makes_and_that_zero_is_off(self):
         self.set_plan()
         text, _ = self.approve()

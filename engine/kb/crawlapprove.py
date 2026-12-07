@@ -261,6 +261,11 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"Scan findings that hold a book (it is filed, and not converted, indexed, carded or moved): {kinds}. A list named in the plan replaces the default list; it does not add to it.",
         f"Judgement: threshold: {plan['threshold'] if plan['threshold'] is not None else 'not set; a run refuses to fetch until one is set'}; at least {plan['min_chars']} characters of text.",
         f"moves by the model's pick: {_switch(plan['model_pick'])}.",
+        ("Books kept by their topic: off (topic_keep_closeness is empty): a book is kept only by a shelf of the schema or of the file of shelves the system made." if plan["topic_keep_closeness"] is None else
+         f"Books kept by their topic: on at {plan['topic_keep_closeness']}: a book that an agent topic brought in and that no shelf keeps is kept when it is that close to its topic or to one of the topic's test questions, "
+         "and waits on the holding shelf, still getting its card. The crawl then makes a shelf for such books, with no question to you, when "
+         f"{plan['shelf_group_min']} books of one topic are close to one another and near no shelf, or the topic has ended with books waiting, or a book has waited {plan['shelf_wait_days']} days; it names the shelf with the "
+         "shelf-name model on your server, or from the topic's own text, and moves the books onto it. (The keys: topic_keep_closeness in [judge]; shelf_group_min, shelf_wait_days, shelf_near, shelf_group_closeness in [shelves].)"),
         ("PDF files: none are taken (pdf_max_mb is 0)." if plan["pdf_max_mb"] == 0 else
          f"PDF files: taken up to {plan['pdf_max_mb']} MB each, scanned before any conversion (a file with a finding in the hold list above is held), and converted in a tool that is killed above {plan['tool_rss_mb']} MB of memory."),
         ("Idle window: none (themes_window_s is 0): no themes are made between runs." if plan["themes_window_s"] == 0 else
@@ -271,7 +276,7 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         + (" (a public list cannot block these; only your blacklist can), every one listed:" if allow_hosts else "") + ("" if allow_hosts else "."),
         *[f"    {_clean(h, 253)}" for h in allow_hosts],
         f"Code and model settings: fingerprint {fingerprint_hex[:12]}; the engine's code last changed on {date}. The digest on the last line covers the whole fingerprint, so code or model settings that change between your reading this and your approving are refused. Any later change to the engine's code, its schemas, or the "
-        "model settings of the card, placement, embedding and crawl-query tasks stops every run until you approve again. A change to your blacklist does not need a new approval; a change to the allow file does.",
+        "model settings of the card, placement, embedding, shelf-naming and crawl-query tasks stops every run until you approve again. A change to your blacklist does not need a new approval; a change to the allow file does.",
     ]
     return "\n".join(lines)
 
