@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints (“My call, not the owner's”) and Increment A",
+      "problem": "The proposed rule deliberately changes the current agreed shelf behavior: `shelf.md` says a group near any schema or system-made shelf goes there and no shelf is made. This plan instead permits a group near a schema shelf to make a new shelf. The plan names no owner-approved direction change or decision, and its Candidate is `none`, so it drifts from the cited spec without the authority needed to supersede it.",
+      "severity": "major",
+      "suggestion": "Obtain and cite the owner's direction change (and update the governing spec/decision accordingly) before implementation, or retain the current near-group rule."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Goal, Completion criterion 2, and Increment A step 2",
+      "problem": "The plan promises that an existing system-made shelf prevents a duplicate for its topic, but assigns a group to that shelf only when the group's mean is at least `shelf_near`. A later group of the same topic whose mean is below that threshold falls through to shelf creation, producing the duplicate the goal says cannot occur.",
+      "severity": "major",
+      "suggestion": "Specify the below-threshold same-topic behavior—such as waiting, or a separately approved assignment rule—and add a test for it. Alternatively, narrow the goal to state that duplicates are prevented only when the mean is near."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs authority for its deliberate departure from the agreed near-group rule and an explicit rule for same-topic groups below the near threshold.",
+  "verdict": "changes_needed"
+}

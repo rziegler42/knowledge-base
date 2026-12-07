@@ -1,0 +1,123 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-07T15:47:11Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Owner ruled on the near rule on 2026-12-07; the plan records the direction, its cost, and asks about a superseding decision record"
+    },
+    {
+      "at": "2026-12-07T15:47:12Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Owner chose that a topic with a made shelf sends every later book there at any score; one shelf per topic per pass; tests added to the criteria"
+    },
+    {
+      "at": "2026-12-07T15:51:37Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Increment B now decides each book from its current state, so a rerun after a stop between the two writes completes the correction and a finished book is left alone"
+    }
+  ],
+  "format": 1,
+  "generation": 7,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-07-assign-a-held-book-to-an-existing-shelf-only-when-the-book-itself-is-near-it.md",
+  "rounds": [
+    {
+      "at": "2026-12-07T15:42:39Z",
+      "bridge": "ask-codex",
+      "document_sha256": "6b06c914ed13cab72e665ece81330a8395bcc72967a2aea394dc8b6a9ecf2069",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "afc552f6ec55bd3213b5d093f66f800b20cc9fc41fb3e5cd366371fe9ecdd4a9",
+      "usage": {
+        "input_tokens": 643606,
+        "output_tokens": 4214,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-07T15:51:31Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c5c1dc7dd2c6b2799bc1c3393de8d8c392b332e09e1fdd342890ad8a8a006e0b",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "cc2284d5046bdf1b3748eca2681d3890b6659d69208f7069dac1c584e984fad4",
+      "usage": {
+        "input_tokens": 516565,
+        "output_tokens": 3037,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-07T15:52:08Z",
+      "bridge": "ask-codex",
+      "document_sha256": "b7edca16aba32f27e1564321bb1ab072e60061cc1dd9d5d24f8507750890d00f",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "8953fe134a7bc0e3dfb4e198a31e575bd819753f608615ea2e316576809550c8",
+      "usage": {
+        "input_tokens": 209150,
+        "output_tokens": 569,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "1c66b6703fd2b2cf4441ad20aefc4ec0f910da408a64ec54749cb2777827459a",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment B, steps 2–3",
+      "problem": "The correction is not recoverable if it stops after `set_shelf(..., \"holding\")` and before `append_event`. The planned rerun refuses a book that is no longer on the old shelf, leaving it without the required correction event and unable to meet completion criterion 6.",
+      "severity": "major",
+      "suggestion": "Specify an idempotent recovery path: recognize a qualifying book already on `holding` with no owner-correction event, append exactly that event after validating its prior move, and make reruns safe."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan’s rule change now aligns with the owner direction, but the two-book correction needs an interruption-safe recovery path.",
+  "verdict": "changes_needed"
+}
