@@ -17,8 +17,10 @@ from . import KbError, crawltopics, discover, scan_tool, weblists, webaddr
 
 MAX_BYTES = 64 * 1024
 HOME = "~/.config/knowledge-base/"
-# the kinds of scan finding that hold a book unless the plan says otherwise: the hostile ones (the spec's list), and never the three that almost every page has
-DEFAULT_HOLD = ("encrypted", "javascript", "launch_action", "embedded_files", "xfa_forms", "external_actions", "rich_media", "scan_incomplete", "malformed", "meta_refresh", "embedded_content")
+# the kinds of scan finding that hold a book unless the plan says otherwise: the hostile ones (the spec's list), and never the three that almost every page has. `embedded_content` (a frame or an object on a page)
+# does not hold by the owner's direction of 2026-12-07: the converter never loads what a frame points to, and half the pages it held embedded only an analytics frame (the plan
+# `2026-12-07-release-the-books-held-for-embedded-content-or-a-meta-refresh`)
+DEFAULT_HOLD = ("encrypted", "javascript", "launch_action", "embedded_files", "xfa_forms", "external_actions", "rich_media", "scan_incomplete", "malformed", "meta_refresh")
 NEVER_HOLD = ("script_elements", "event_handlers", "pattern_in_binary_data")
 _SECTION = re.compile(r"\[([a-z_]+)\]")
 _LINE = re.compile(r"([a-z_][a-z0-9_]*)[ \t]*=(.*)")

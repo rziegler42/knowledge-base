@@ -169,7 +169,18 @@ Not applied: none.
 
 **Round 2 (codex, gpt-5.6-terra, round 2 of 3).** No meaningful findings; the review converged.
 
-Left for the owner: approval of the plan, including the qualified `[agreed]` scan-flags sentence.
+Left for the owner: approval of the plan, including the qualified `[agreed]` scan-flags sentence (given 2026-12-07, region `b6feadf6`).
+
+**Increment A (2026-12-07): the `reviewer` agent, 1 round, and the `security-reviewer` agent.**
+- **Reviewer: no blocking findings.**
+  - Applied: the spec sentence said the converter "skips frames and objects", but `extract_std` skips only `iframe`, `object` and `embed`.
+  - Not acted on: a redundant line in the new step test, which states the default plan explicitly. It does no harm.
+- **Security review: nothing Critical, High or Medium; one Low.**
+  - **What was tested:** hostile pages through both extractors, on a copy, in the engine's sandbox profile and outside it under an audit hook, plus a FIFO test of every frame and entity target.
+  - **What was found:** nothing loads, fetches or inlines what a frame, object, embed, entity or DTD points to. The plan's stop condition is not met.
+  - **Low, applied in the spec:** `extract_std` keeps the fallback text of `applet`, `frameset` and `noframes` as page text. The plan's Assumptions sentence that `frame` and `applet` "hold no text of their own" is too strong, and the spec now says what is true.
+  - **Left to the owner** (added to the owner's todo list): whether to add the three tags to `extract_std.SKIP`, which means approving the tool again.
+  - **Informational:** a page whose `data:` frame was held only through `embedded_content` now passes, since `javascript_urls` never held by default. Neither extractor decodes or renders it.
 
 ## Deferred work
 
@@ -179,4 +190,19 @@ Left for the owner: approval of the plan, including the qualified `[agreed]` sca
 
 ## Result
 
-Empty until work starts.
+**Increment A (2026-12-07), not yet committed.**
+
+What was done:
+- `crawlplan.DEFAULT_HOLD` no longer has `embedded_content`, with a comment giving the reason.
+- The `[proposed]` scan-flags text of `population.md` says so, with what the converter does and does not do with frames.
+- New and changed tests:
+  - the default kinds (test_crawlplan);
+  - a page with only `embedded_content` not held, and one with `meta_refresh` held for that alone (test_crawlsteps);
+  - the approval summary's hold line without `embedded_content` (test_crawlapprove).
+
+Verification run, with the repository's `engine/.venv` Python on the uncommitted tree over `21c8c56`:
+- **Command:** `python -B -m unittest engine.tests.test_crawlplan engine.tests.test_crawlsteps engine.tests.test_crawlapprove`.
+- **Before the code:** the three tests failed.
+- **After the code:** 277 tests, OK, run again after the last spec edit.
+
+Not run: the chain and soak tests, which this increment does not touch.

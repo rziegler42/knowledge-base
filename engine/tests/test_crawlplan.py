@@ -99,8 +99,8 @@ class Defaults(Files):
 
     def test_the_default_scan_kinds_that_hold_are_the_hostile_ones_and_never_the_three_that_every_page_has(self):
         plan = self.read("")
-        self.assertEqual(set(plan["hold_kinds"]), {"encrypted", "javascript", "launch_action", "embedded_files", "xfa_forms", "external_actions", "rich_media", "scan_incomplete", "malformed", "meta_refresh",
-                                                    "embedded_content"})
+        self.assertEqual(set(plan["hold_kinds"]), {"encrypted", "javascript", "launch_action", "embedded_files", "xfa_forms", "external_actions", "rich_media", "scan_incomplete", "malformed", "meta_refresh"})
+        self.assertNotIn("embedded_content", plan["hold_kinds"])                  # the owner's direction of 2026-12-07: a frame on a page no longer holds it (the plan `2026-12-07-release-the-books-held-for-embedded-content-or-a-meta-refresh`)
         self.assertTrue(set(plan["hold_kinds"]) <= set(scan_tool.KINDS))
         for never in ("script_elements", "event_handlers", "pattern_in_binary_data"):
             self.assertNotIn(never, plan["hold_kinds"])

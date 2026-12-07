@@ -118,6 +118,16 @@ class Holds(Case):
                 hold = [x for x in self.lines() if x["step"] == "hold" and x["book"] == book]
                 self.assertEqual([(x["outcome"], x["reason"]) for x in hold], [("held", kind)])
 
+    def test_under_the_default_plan_embedded_content_alone_does_not_hold_and_a_meta_refresh_does(self):
+        self.plan["hold_kinds"] = list(crawlplan.DEFAULT_HOLD)
+        framed = self.filed()
+        self.run_step(FakeScan(["embedded_content"]))
+        self.assertIsNone(self.held(framed))
+        self.assertIn(framed, self.listed())
+        refreshed = self.filed()
+        self.run_step(FakeScan(["meta_refresh", "embedded_content"]))
+        self.assertEqual(self.held(refreshed), ["meta_refresh"])
+
     def test_the_kinds_that_hold_are_listed_and_the_others_found_with_them_are_not(self):
         book = self.filed()
         self.run_step(FakeScan(["javascript", "javascript_urls", "encrypted", "script_elements"]))
