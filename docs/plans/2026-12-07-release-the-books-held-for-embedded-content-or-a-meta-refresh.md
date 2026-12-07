@@ -1,6 +1,6 @@
 # Release the books held for embedded content or a meta refresh, and stop holding for embedded content
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-07
 Candidate: none (a correction that follows from a finding: the scan's hold for embedded content keeps ordinary pages out of the search)
 Specs: docs/specs/population.md
@@ -220,7 +220,7 @@ Verification run, with the repository's `engine/.venv` Python on the uncommitted
 
 Not run: the chain and soak tests, which this increment does not touch.
 
-**Increment B (2026-12-07), not yet committed.**
+**Increment B (2026-12-07), committed as `9309bd0`.**
 
 What was done:
 - `crawlbooks`: the event `crawl_released` and `record_released`, which writes it only for a crawl book with exactly one hold in force whose kinds it names, no other terminal event and no release yet; `live` leaves out each `crawl_held` before the last `crawl_released`; `released_kinds`.
@@ -238,3 +238,12 @@ Verification run, with the repository's `engine/.venv` Python on the uncommitted
 Not run: the soak test, as the plan says.
 
 After the commit, the crawl approval no longer matches the engine: the owner approves it again with `crawl-approve`, and then runs `release-held` in their own terminal.
+
+**The plan as a whole (2026-12-07).** Each increment's recorded verification stands; Increment B changed nothing that Increment A tested, so nothing was rerun. The soak test was not run, as the plan says.
+
+**Observed after the commits, not a test.**
+- The owner approved the crawl again (digest `569fe76f…`).
+- The listing gave 548 books, digest `b6261af8…`: 467 held for `embedded_content`, 77 for `meta_refresh` and 4 for both. Their titles were empty, since a held book was never converted.
+- The first release was refused twice because a crawl run held the run lock. The owner then had the stop file made, waited for the run to end, and released the 548 books in their own terminal. All 548 ended `active` with one `crawl_released`, the listing then gave none, and the stop file was removed.
+- 23 books stay held for other kinds: 19 `scan_incomplete`, 2 `encrypted` with `scan_incomplete`, 1 `external_actions` and 1 `embedded_files` with `scan_incomplete`.
+- In the first run after the release, read from `crawl-status` and the books' events at 18:32Z, part way through that run: 58 released books were judged in, 81 were weeded at convert as shorter than `min_chars` (mostly redirect stubs), 18 were weeded by the judge for shelf fit, 391 were not yet reached, and none was held again.
