@@ -32,8 +32,11 @@ candidate is not finished by it.
   - The crawl's fetch takes the content types `text/plain`, `text/markdown` and `text/x-markdown`.
   - A sniff check decides what a response is, never the server's type alone.
   - The file is stored as `text.txt` or `text.md`, in a book of the kind `text`.
-- **A scan for text and Markdown.** Plain text and Markdown are scanned. Markdown's raw HTML outside code goes through the HTML
-  scanner, so a Markdown file that embeds a script, a frame or a meta refresh is flagged as an HTML page would be. Without a scan,
+- **A scan for text and Markdown.** Plain text and Markdown are scanned. The whole of a Markdown file, code included, is searched
+  for the HTML kinds by fixed patterns that keep no parser state: a script, a frame or embedded object, a meta refresh, an event
+  handler and a `javascript:` address. So a Markdown file that embeds one is flagged as an HTML page would be. Code is not skipped
+  and the HTML parser is not used: the reviews of Increment A showed that a rule short of a full CommonMark parser can be led to
+  read live HTML as code, and that plain Markdown text can leave the parser inside a comment that never ends. Without a scan,
   every new book would be held as `scan_unavailable`, since a skipped scan holds the book (fail closed).
 - **A converter for text and Markdown** (`kb-text`): plain text to paragraphs, Markdown to headings, paragraphs, lists and code
   blocks. Raw HTML is reduced to its text, with the contents of `script` and `style` dropped, and never rendered. The parser is the
@@ -157,10 +160,10 @@ candidate is not finished by it.
   - The archive's structural kinds are held always, like `scan_unavailable`, since an owner's plan that lists its own `hold_kinds`
     would not name the new kinds.
   - The text and Markdown findings follow the HTML kinds and the plan's `hold_kinds`.
-  - HTML inside a Markdown code block or inline code is shown, not rendered, and is not scanned as HTML. So a tutorial that quotes
-    a meta refresh is not held for it. The scanner and `extract_text.py` each carry the rule that finds code, since the scanner
-    cannot import the engine, and a test holds the two equal. Otherwise a text the scanner read as code could reach the converter
-    as HTML it never scanned.
+  - A Markdown file is scanned whole, code included (the owner's decision of 2026-12-07, after the reviews of Increment A). So a
+    tutorial that quotes a meta refresh, even in a code block, is held for it. The converter may find code as it likes, since
+    everything in the file was scanned. It reads a file's bytes as the scanner does (UTF-8, else Latin-1), and a test holds the
+    two equal, so the converter never sees characters the scanner did not.
 - **The scanner's approval.** Any change to `scan_tool.py` raises `approvals.SCAN_VERSION`, with a line in the history that
   `ToolVersionTest` checks. The scan looks up exactly that version.
   - Until the owner approves the new scanner, every crawl book's scan is `failed`, and the book is held as `scan_unavailable`,
@@ -182,14 +185,15 @@ candidate is not finished by it.
 1. **Text and Markdown are taken.** A candidate whose response is plain text or Markdown, and passes the sniff check, is filed as
    `text.txt` or `text.md`. A response that fails the check is rejected `not text`. A file over `text_max_kb` is rejected over the
    size limit. Neither rejection is retried. (Tests.)
-2. **Markdown's HTML is scanned as HTML, outside code.**
-   - An embedded script, frame or meta refresh is flagged with the HTML kind.
+2. **Markdown's HTML is flagged wherever it is in the file.**
+   - An embedded script, frame, meta refresh, event handler or `javascript:` address is flagged with the HTML kind, inside code
+     too, and also when it is written with character references or split by white space where a browser would still read it.
    - The tests assert, for each kind, whether the default plan holds the book.
-   - The same tags inside a code block are not flagged.
+   - The inputs that the reviews of Increment A found to hide HTML from a scan that skipped code are flagged.
    (Tests.)
 3. **Text and Markdown are converted.** `kb-text` makes headings, paragraphs, lists and code blocks in the sandbox, drops the
-   contents of `script` and `style`, and runs only when approved for the format `text`. A test holds its rule for finding Markdown
-   code equal to the scanner's. (Tests.)
+   contents of `script` and `style`, and runs only when approved for the format `text`. A test holds its way of reading a file's
+   bytes equal to the scanner's. (Tests.)
 4. **A GitHub repository is taken at a commit.**
    - With `repo_max_mb` above 0, a candidate that is exactly a GitHub repository's root is filed as `repo.tar.gz`, with the
      repository address (lower-cased) and the 40-character commit.
@@ -242,7 +246,7 @@ candidate is not finished by it.
   - `engine/kb/webclient.py` (`_sniff` for the text types);
   - `engine/kb/crawlfetch.py` (the policy's types, `text_max_kb`, `classify`);
   - `engine/kb/crawlplan.py` and `engine/kb/crawlapprove.py` (`text_max_kb`);
-  - `engine/kb/scan.py` and `engine/kb/scan_tool.py` (the text format; Markdown's HTML outside code through the HTML scanner);
+  - `engine/kb/scan.py` and `engine/kb/scan_tool.py` (the text format; the HTML kinds found by pattern in the whole of a Markdown file);
   - `engine/kb/approvals.py` (the format `text`, the scanner's version).
 - Tests: `test_capture_url`, `test_webclient`, `test_crawlfetch`, `test_crawlplan`, `test_crawlapprove`, `test_scan`, and
   `test_convert` (the scanner's version history).
@@ -250,7 +254,7 @@ candidate is not finished by it.
 **Steps:**
 1. Test first, and see each fail: criteria 1, 2 and 9 for `text_max_kb`, and the scanner's version.
 2. The sniff check, `text.txt` and `text.md`, and the types and the cap in the crawl's policy; `classify` for the new reasons.
-3. The scan of text and Markdown, with HTML outside code through the HTML scanner.
+3. The scan of text and Markdown, with the HTML kinds found by pattern in the whole of a Markdown file.
 4. The format `text` in the approvals, and the scanner's version with its history line.
 5. The plan key and its summary line; the docs.
 **Verification:** test_capture_url, test_webclient, test_crawlfetch, test_crawlplan, test_crawlapprove, test_scan, test_convert.
