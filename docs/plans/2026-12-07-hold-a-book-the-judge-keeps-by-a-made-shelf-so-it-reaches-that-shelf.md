@@ -1,6 +1,6 @@
 # Hold a book the judge keeps by a made shelf, so that it reaches that shelf
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-07
 Candidate: none (a correction that follows from a finding: point 2 of the decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` is not met for a shelf the system made)
 Specs: docs/specs/shelf.md, docs/specs/crawl-topics.md, docs/specs/population.md
@@ -140,7 +140,9 @@ Left for the owner: whether the wider crash fix of F1 stands, and the commit.
 
 ## Result
 
-**Increment A (2026-12-07), not yet committed.**
+**The plan is completed (2026-12-07).** Its one increment is the local commit `fe49d94`, with the owner's word on the wider crash fix of F1. Its verification (900 tests, OK) is the plan's, and nothing changed after it. The owner approved the crawl again after the commit. No live run has used the change yet: the stop file stays in place by the owner's instruction.
+
+**Increment A (2026-12-07), committed as `fe49d94`.**
 
 What was done:
 - **The judge** (`crawljudge._keep_by_made_shelf`) holds a crawl book whose best match is a made shelf. This applies to any topic, or none.
