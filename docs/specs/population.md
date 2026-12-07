@@ -149,7 +149,7 @@ unserved_after = 3               # searches in a row that queued nothing new bef
 [shelves]
 shelf_group_min = 3              # books of one topic, close to one another, on `holding` that make a shelf (a starting value)
 shelf_wait_days = 30             # days a book waits on `holding` before it gets a shelf of its own (a starting value)
-shelf_near = 0.45                # a book or a group this close to a shelf goes to it and makes none (the judge's threshold, until measured)
+shelf_near = 0.45                # a book this close to a shelf on its own goes to it and makes none (the judge's threshold, until measured)
 shelf_group_closeness = 0.6      # how close a book is to the mean of the group it joins (a starting value that nothing measured)
 [decay]
 decay_window = 10                # a topic's last kept books that its novelty is measured on

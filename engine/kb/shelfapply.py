@@ -6,7 +6,8 @@ Increment G).
 1. **It finishes what an earlier pass began**, from the file of shelves the system made alone, whatever the grouping would now say: a book of a row's `books` that is still on `holding` moves to that row's shelf, and a book that
    is on its row's shelf with no `reshelved` line gets one (`action: record`); a row moves or records only a book of its own topic, and a book on any other shelf is left alone. So a stop at any point, after the file was renamed into place and before the first move, between two moves, or between a shelf and its line, is
    finished by the next pass, and a group that holds a book of an earlier shelf makes **no second shelf** (it waits until that book has moved).
-2. **It moves the books of a group that the plan assigned to a near shelf** (of the schema or of the file): one `reshelved` line for each book, no shelf made.
+2. **It moves the books that the plan assigned to a shelf that exists**: a book near a home shelf of the schema or a shelf of the file on its own (basis `near-shelf`), or a book whose topic has a shelf of the file
+   (basis `topic-shelf`); one `reshelved` line for each book, no shelf made.
 3. **It makes the shelf of each group the plan names**, one at a time: the name and the scope (`shelfname.choose`, the model of the task `shelf-name` or the topic's own text), the vector of `name. scope` by the entry of
    `place-embed` (the text a shelf of the schema is made from), **one row with the shelf and its vector in one rename** (`libshelves.add`, the slug made by the engine), then the moves.
 
@@ -26,7 +27,7 @@ MOVED, RECORDED, NOT_READY, NOT_HELD, LOG_UNUSABLE = "moved", "recorded", "not_r
 TRY_EVENT = "crawl_shelf_name_failed"
 NAME_TRIES = 3                                  # failed calls of the naming model for the books of a group before the topic's own text is used with no call
 MAX_FAILED_CALLS = 3                            # failed calls in one pass before it stops
-NO_TOPIC_KEY = "(no topic)"
+NO_TOPIC_KEY = libshelves.NO_TOPIC
 BASES = ("topic-shelf", "near-shelf")
 NO_SUCH_SHELF = "the shelf is not one of the schema or of the file of shelves the system made"
 FILE_FAILED = "the file of shelves the system made could not be written, so no shelf was made in this pass"
@@ -131,13 +132,7 @@ def _tries(store, book):
         return 0
 
 
-def _topic_field(key):
-    if isinstance(key, str) and key:
-        try:
-            return libshelves.check_topic(key[:libshelves.TOPIC_MAX])
-        except KbError:
-            pass
-    return NO_TOPIC_KEY
+_topic_field = libshelves.topic_field
 
 
 def run(store, cfg, schema, planned, rows, chat=None, embed=None, now=None, stopped=None):
@@ -173,8 +168,9 @@ def run(store, cfg, schema, planned, rows, chat=None, embed=None, now=None, stop
         if not isinstance(item.get("shelf"), str) or item["shelf"] not in known:
             report["skipped"].append({"shelf": item.get("shelf") if isinstance(item.get("shelf"), str) else None, "why": NO_SUCH_SHELF})
             continue
+        basis = "topic-shelf" if item.get("via") == "topic" else "near-shelf"
         for book in item["books"]:
-            moved_to(item["shelf"], book, "near-shelf", assigned=True)
+            moved_to(item["shelf"], book, basis, assigned=True)
     if made is None:
         return report
     held = {book for row in made for book in row["books"]}

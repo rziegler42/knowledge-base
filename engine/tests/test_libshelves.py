@@ -60,6 +60,26 @@ class Make(LibCase):
         self.assertEqual(self.rows(), [])
         self.assertEqual(libshelves.vectors_or_none(self.root, ENTRY_OF(self), self.schema), ({}, None))
 
+    def test_the_shelves_are_given_with_their_topics_for_the_shelf_step(self):
+        self.add()
+        self.add(name="Poker Odds", topic="poker", books=["b9"])
+        got, why = libshelves.shelves_or_none(self.root, ENTRY_OF(self), self.schema)
+        self.assertIsNone(why)
+        self.assertEqual({slug: v["topic"] for slug, v in got.items()}, {"card-games": "cribbage", "poker-odds": "poker"})
+        vectors, _ = libshelves.vectors_or_none(self.root, ENTRY_OF(self), self.schema)
+        self.assertEqual({slug: v["vector"] for slug, v in got.items()}, vectors)
+
+    def test_a_file_that_cannot_be_used_gives_no_shelves_and_its_sentence(self):
+        self.add()
+        self.sql("UPDATE shelves SET name = ?", "")
+        self.assertEqual(libshelves.shelves_or_none(self.root, ENTRY_OF(self), self.schema), ({}, libshelves.NOT_USABLE))
+
+    def test_the_topic_of_a_row_is_the_key_cut_to_its_length_or_no_topic(self):
+        self.assertEqual(libshelves.topic_field("cribbage"), "cribbage")
+        self.assertEqual(libshelves.topic_field("x" * 300), "x" * libshelves.TOPIC_MAX)
+        for nothing in (None, "", 7):
+            self.assertEqual(libshelves.topic_field(nothing), libshelves.NO_TOPIC)
+
     def test_the_vectors_file_of_the_schema_is_not_touched(self):
         self.build()
         before = Path(shelfvectors.path_of(self.root)).read_bytes()

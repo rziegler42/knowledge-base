@@ -41,7 +41,7 @@ class StepCase(Case):
 
     def gather(self, library, ctx, embed=None):
         rows = [self.row(b) for b in self.books if self.shelf_of(b) == "holding"]
-        return {"rows": rows, "shelves": dict(self.shelves), "ended": set(self.ended), "schema": self.schema, "notes": []}
+        return {"rows": rows, "shelves": dict(self.shelves), "topics": dict(getattr(self, "topics", {})), "ended": set(self.ended), "schema": self.schema, "notes": []}
 
     def step(self, **extra):
         parts = dict(open_store=lambda: self.store, inputs=self.gather, chat=lambda cfg, stopped=None: self.chat, embed=embed_fn)
@@ -92,6 +92,17 @@ class Makes(StepCase):
         self.make_books(3)
         self.step(chat=lambda cfg, stopped=None: None)(self.ctx())
         self.assertEqual([s["name"] for s in self.made()], [TOPIC])
+
+    def test_a_later_book_of_a_topic_with_a_shelf_goes_to_it_and_makes_no_second(self):
+        self.make_books(3)
+        self.step()(self.ctx())
+        (shelf,) = self.made()
+        self.shelves = {shelf["slug"]: [-x for x in shelf["vector"]]}               # the fixture's books all have one vector: the shelf is put as far from the book as it can be
+        self.topics = {shelf["slug"]: shelf["topic"]}
+        later = self.make_books(1)
+        self.plan["shelf_wait_days"] = 1e-9                                         # it would make a shelf of its own by its wait
+        self.step()(self.ctx())
+        self.assertEqual((self.shelf_of(later[0]), len(self.made())), (shelf["slug"], 1))
 
 
 class Limits(StepCase):
@@ -254,11 +265,11 @@ class InTheChain(unittest.TestCase):
 class Real(StepCase):
     def test_the_default_inputs_read_the_ended_topics_the_shelf_vectors_and_the_books_on_holding(self):
         with mock.patch.object(shelfmake, "ended_topics", return_value=({agenttopics.key_of(TOPIC)}, None)) as ended, \
-                mock.patch.object(shelfmake, "shelf_vectors", return_value=({}, None)) as vectors, \
+                mock.patch.object(shelfmake, "shelf_vectors", return_value=({}, {"made-shelf": "cribbage"}, None)) as vectors, \
                 mock.patch.object(shelfmake, "holding_books", return_value=([], [], False)) as holding, \
                 mock.patch.object(crawlshelves.shelfvectors, "load", return_value={"schema": self.schema, "vectors": {}}):
             got = crawlshelves.gather(self.store, self.ctx(), embed=embed_fn)
-        self.assertEqual((got["rows"], got["shelves"], got["ended"], got["schema"]), ([], {}, {agenttopics.key_of(TOPIC)}, self.schema))
+        self.assertEqual((got["rows"], got["shelves"], got["topics"], got["ended"], got["schema"]), ([], {}, {"made-shelf": "cribbage"}, {agenttopics.key_of(TOPIC)}, self.schema))
         for called in (ended, vectors, holding):
             self.assertEqual(called.call_count, 1)
         self.assertIsNotNone(shelfname)

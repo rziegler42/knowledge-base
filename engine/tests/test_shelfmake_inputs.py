@@ -157,18 +157,28 @@ class Ended(unittest.TestCase):
 
 class Shelves(RecordCase):
     def test_the_vectors_of_the_schema_and_the_file_are_given_as_unit_vectors(self):
-        made = {"my-shelf": [2.0] + [0.0] * (DIM - 1)}
-        with mock.patch.object(libshelves, "vectors_or_none", return_value=(made, None)):
-            got, why = shelfmake.shelf_vectors(self.store, self.cfg)
+        made = {"my-shelf": {"vector": [2.0] + [0.0] * (DIM - 1), "topic": "cribbage"}}
+        with mock.patch.object(libshelves, "shelves_or_none", return_value=(made, None)):
+            got, topics, why = shelfmake.shelf_vectors(self.store, self.cfg)
         self.assertIsNone(why)
         self.assertEqual(got["my-shelf"], [1.0] + [0.0] * (DIM - 1))
+        self.assertEqual(topics, {"my-shelf": "cribbage"})
         self.assertTrue(set(got) > {"my-shelf"})
         self.assertTrue(all(abs(sum(x * x for x in v) - 1.0) < 1e-9 for v in got.values()))
 
+    def test_only_the_home_shelves_of_the_schema_are_given_as_the_judge_scores(self):
+        from kb import shelfvectors
+        schema = shelfvectors.load(self.store.cfg["index_root"], self.cfg)["schema"]
+        with mock.patch.object(libshelves, "shelves_or_none", return_value=({}, None)):
+            got, _, _ = shelfmake.shelf_vectors(self.store, self.cfg)
+        self.assertTrue(got)
+        self.assertEqual(set(got), set(schema.home))
+        self.assertTrue(any(s["level"] not in ("topic", "custom") for s in schema.shelves))
+
     def test_a_file_that_cannot_be_used_is_left_out_with_its_sentence(self):
-        with mock.patch.object(libshelves, "vectors_or_none", return_value=({}, libshelves.NOT_USABLE)):
-            got, why = shelfmake.shelf_vectors(self.store, self.cfg)
-        self.assertEqual(why, libshelves.NOT_USABLE)
+        with mock.patch.object(libshelves, "shelves_or_none", return_value=({}, libshelves.NOT_USABLE)):
+            got, topics, why = shelfmake.shelf_vectors(self.store, self.cfg)
+        self.assertEqual((why, topics), (libshelves.NOT_USABLE, {}))
         self.assertNotIn("my-shelf", got)
 
 

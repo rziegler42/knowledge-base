@@ -119,4 +119,30 @@ Left for the owner: approval of the revised plan, and whether point 4 of the dec
 
 ## Result
 
-Empty until work starts.
+### Increment A (built 2026-12-07, not yet committed)
+
+**Done.**
+- `shelfmake.plan` takes `topics`. Its order is: the shelf of a book's topic (`via` topic, the nearest of two); then a book alone near a shelf (`via` book); then groups, which all make a shelf, with the groups of one topic in a pass merged into one. The group-mean assignment is gone.
+- `shelfmake.shelf_vectors` keeps only the home shelves of the schema and the made shelves, and also answers the made shelves' topics.
+- `libshelves` gains `topic_field`, `NO_TOPIC` and `shelves_or_none`. `vectors_or_none` is now a wrapper over `shelves_or_none` with the same answers. The plan said it would not change; it changed in form only, and the judge's tests pass.
+- `shelfapply` moves a book sent by the topic route with the basis `topic-shelf`.
+- `crawlshelves` passes the topics through.
+- The specs, the README, the docstrings and the comment of `shelf_near` are changed.
+
+**Verification run.**
+- The new and changed tests failed before the code change: 5 failures and 16 errors.
+- After it: test_shelfmake, test_shelfmake_inputs, test_libshelves, test_shelfapply, test_crawlshelves, test_crawljudge, test_crawlstatus and test_crawlplan, 734 tests, all OK, with `-W error::ResourceWarning`.
+- The step test of a later book of a topic at first passed without the topic route, because the fixture's books sit exactly on the shelf. It was changed, and it now fails when the topics given to `plan` are dropped (checked by a mock).
+- After the review fixes, test_shelfapply and test_crawlstatus were rerun: OK.
+
+**Review (`reviewer` agent, 1 round, 1 of 6 exchanges): no blocking findings.**
+- Applied: 1, the test helper's default `via` was still `group` (now `book`, and the test is renamed); 5, `shelf.md` now says the topic shelf wins over a near shelf.
+- Rejected:
+  - 2: criterion 2 is tested where the filter is (`shelf_vectors` answers exactly the home shelves), since `plan` is pure and is given only the shelves it may use.
+  - 3: recorded above.
+  - 4: `gather`'s answer of `topics` is checked by `test_crawlshelves.Real`.
+  - 6: a topic key that is not plain after its cut is accepted as rare, as the plan accepts the collision of the first 200 characters.
+
+**Not run:** the chain and soak tests (as the plan says), anything against the real library or the models on `ned`.
+
+**Open for the owner:** whether point 4 of the decision of 2026-12-06 needs a superseding record (step 4).

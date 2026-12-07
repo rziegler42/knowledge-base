@@ -17,13 +17,13 @@ NO_MODEL = "the naming model could not be asked, so the shelves were named from 
 
 
 def gather(library, ctx, embed=None):
-    """What `shelfmake.plan` is given: `{"rows", "shelves", "ended", "schema", "notes"}`. `KbError` when the embedding entry or the shelf vectors are not set up or the model fails (the caller says so and goes on)."""
+    """What `shelfmake.plan` is given: `{"rows", "shelves", "topics", "ended", "schema", "notes"}`. `KbError` when the embedding entry or the shelf vectors are not set up or the model fails (the caller says so and goes on)."""
     now = ctx.clock()
     ended, why_topics = shelfmake.ended_topics(ctx.index_root, now)
     loaded = shelfvectors.load(ctx.index_root, ctx.cfg)
-    shelves, why_file = shelfmake.shelf_vectors(library, ctx.cfg)
+    shelves, topics, why_file = shelfmake.shelf_vectors(library, ctx.cfg)
     rows, _skipped, _truncated = shelfmake.holding_books(library, ctx.cfg, now, embed=embed)
-    return {"rows": rows, "shelves": shelves, "ended": ended, "schema": loaded["schema"], "notes": [w for w in (why_topics, why_file) if w]}
+    return {"rows": rows, "shelves": shelves, "topics": topics, "ended": ended, "schema": loaded["schema"], "notes": [w for w in (why_topics, why_file) if w]}
 
 
 def _reason(report, extra):
@@ -68,7 +68,7 @@ def make_step(open_store=None, inputs=None, chat=None, embed=None, apply=None):
         if rows or data["shelves"] or data["ended"]:
             try:
                 planned = shelfmake.plan(rows, data["shelves"], data["ended"], group_min=ctx.plan["shelf_group_min"], wait_days=ctx.plan["shelf_wait_days"], near=ctx.plan["shelf_near"],
-                                         group_closeness=ctx.plan["shelf_group_closeness"])
+                                         group_closeness=ctx.plan["shelf_group_closeness"], topics=data.get("topics") or {})
             except Exception:
                 planned, refused = {"assign": [], "make": [], "wait": []}, True
                 extra.append(PLAN_REFUSED)

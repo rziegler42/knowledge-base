@@ -47,6 +47,7 @@ _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _DIMENSION = re.compile(r"[0-9]{1,4}")
 _HEX = set("0123456789abcdef")
 NOT_USABLE = "the file of shelves the system made cannot be used, so the schema alone is used"
+NO_TOPIC = "(no topic)"                     # the topic of a row made for books with no topic; it matches no book
 FOREIGN = "the file of shelves the system made was made for another model or dimension, so the schema alone is used"
 
 
@@ -188,9 +189,19 @@ def load(index_root, cfg, schema):
     return _read(path, entry, schema)
 
 
-def vectors_or_none(index_root, entry, schema):
-    """`({slug: vector}, why)` for the judge and the near-shelf check: the vectors of the shelves the system made, `{}` and `None` when there is no file, and `{}` and a fixed sentence when the file
-    cannot be used. It never raises and never says what is in a damaged file."""
+def topic_field(key):
+    """What a row keeps as its topic for the key of a topic's text (`agenttopics.key_of`): the key cut to `TOPIC_MAX`, or `NO_TOPIC` for no key or one that is not plain. The shelf step compares a book's topic
+    with a row's through this, so a long topic matches its own row."""
+    if isinstance(key, str) and key:
+        try:
+            return check_topic(key[:TOPIC_MAX])
+        except KbError:
+            pass
+    return NO_TOPIC
+
+
+def shelves_or_none(index_root, entry, schema):
+    """`({slug: {"vector", "topic"}}, why)` for the shelf step: as `vectors_or_none`, with each row's topic. It never raises and never says what is in a damaged file."""
     path = path_of(index_root)
     if not os.path.lexists(path):
         return {}, None
@@ -200,7 +211,14 @@ def vectors_or_none(index_root, entry, schema):
         return {}, (FOREIGN if str(e) == FOREIGN else NOT_USABLE)
     except Exception:                                      # whatever a damaged file does, it never stops the judge
         return {}, NOT_USABLE
-    return {row["slug"]: row["vector"] for row in rows}, None
+    return {row["slug"]: {"vector": row["vector"], "topic": row["topic"]} for row in rows}, None
+
+
+def vectors_or_none(index_root, entry, schema):
+    """`({slug: vector}, why)` for the judge: the vectors of the shelves the system made, `{}` and `None` when there is no file, and `{}` and a fixed sentence when the file
+    cannot be used. It never raises and never says what is in a damaged file."""
+    got, why = shelves_or_none(index_root, entry, schema)
+    return {slug: v["vector"] for slug, v in got.items()}, why
 
 
 def add(store, cfg, schema, name, scope, topic, books, vector, now=None):

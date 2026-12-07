@@ -149,18 +149,18 @@ class NearShelves(unittest.TestCase):
         got = plan(books, {"s": axis(0)})
         self.assertEqual((got["make"], sorted(got["wait"]), got["assign"][0]["books"]), ([], ["b0", "b1"], ["near"]))
 
-    def test_the_mean_of_a_group_can_be_near_a_shelf_that_no_book_is(self):
+    def test_a_group_whose_mean_is_on_a_shelf_that_no_book_is_near_makes_its_own(self):
         half = math.sqrt(0.5)
         p, q = [half, half, 0, 0, 0, 0], [half, -half, 0, 0, 0, 0]                  # each is 0.707 from the shelf; their mean is on it
         got = plan([book("p", p), book("q", q)], {"s": axis(0)}, ended={"cribbage"}, near=0.9)
-        self.assertEqual((got["make"], [(a["via"], a["shelf"], sorted(a["books"])) for a in got["assign"]]), ([], [("group", "s", ["p", "q"])]))
+        self.assertEqual((make_of(got), got["assign"]), ([("topic_ended", ["p", "q"])], []))
 
-    def test_a_group_of_close_books_whose_mean_is_near_a_shelf_is_assigned_to_it(self):
+    def test_three_close_books_each_under_the_number_with_a_mean_over_it_make_their_own_shelf(self):
+        """The case of the first live run (2026-12-07): three books of one topic, each from 0.41 to 0.449 from a shelf of the schema, whose mean reached 0.45."""
         half = math.sqrt(0.5)
         books = [book("p", [half, half, 0, 0, 0, 0]), book("q", [half, 0.5, -0.5, 0, 0, 0]), book("r", [half, 0.5, 0.5, 0, 0, 0])]
-        shelves = {"s": axis(0)}
-        got = plan(books, shelves, near=0.75, group_closeness=0.5)
-        self.assertEqual((got["make"], [(a["via"], sorted(a["books"])) for a in got["assign"]]), ([], [("group", ["p", "q", "r"])]))
+        got = plan(books, {"s": axis(0)}, near=0.75, group_closeness=0.5)
+        self.assertEqual((make_of(got), got["assign"]), ([("group", ["p", "q", "r"])], []))
 
     def test_books_of_no_topic_make_a_group_among_themselves_and_never_with_a_topic(self):
         books = [book(f"n{i}", axis(0), topic=None) for i in range(3)] + [book("t0", axis(0)), book("t1", axis(0))]
@@ -187,6 +187,80 @@ class NearShelves(unittest.TestCase):
         self.assertEqual(got["assign"][0]["shelf"], "alpha")
         got = plan([book("b", axis(0))], {"alphabet": axis(0), "alpha": axis(0)})
         self.assertEqual(got["assign"][0]["shelf"], "alpha")
+
+
+class TopicShelves(unittest.TestCase):
+    """A topic that has a shelf the system made keeps it: its later books go there whatever their closeness (the owner's choice of 2026-12-07)."""
+    SHELVES = {"cribbage-shelf": axis(0), "poker-shelf": axis(1), "schema-shelf": axis(2)}
+    TOPICS = {"cribbage-shelf": "cribbage", "poker-shelf": "poker"}
+
+    def test_a_book_of_a_topic_with_a_made_shelf_goes_to_it_however_far(self):
+        got = plan([book("b", axis(4))], self.SHELVES, topics=self.TOPICS)
+        self.assertEqual([(a["shelf"], a["books"], a["via"]) for a in got["assign"]], [("cribbage-shelf", ["b"], "topic")])
+        self.assertEqual((got["make"], got["wait"]), ([], []))
+
+    def test_a_group_of_a_topic_with_a_made_shelf_makes_no_second_shelf(self):
+        books = [book(f"b{i}", axis(4)) for i in range(4)] + [book("old", axis(5), days=40)]
+        got = plan(books, self.SHELVES, topics=self.TOPICS, ended={"cribbage"})
+        self.assertEqual(got["make"], [])
+        self.assertEqual([(a["shelf"], a["books"]) for a in got["assign"]], [("cribbage-shelf", ["b0", "b1", "b2", "b3", "old"])])
+
+    def test_the_topic_shelf_wins_over_a_shelf_the_book_is_near(self):
+        got = plan([book("b", axis(2))], self.SHELVES, topics=self.TOPICS)
+        self.assertEqual([(a["shelf"], a["via"]) for a in got["assign"]], [("cribbage-shelf", "topic")])
+
+    def test_with_two_shelves_of_one_topic_the_nearest_wins(self):
+        topics = {"cribbage-shelf": "cribbage", "cribbage-two": "cribbage"}
+        shelves = {"cribbage-shelf": axis(0), "cribbage-two": axis(1)}
+        got = plan([book("a", near(0, 3, 0.4)), book("b", near(1, 3, 0.3))], shelves, topics=topics)
+        self.assertEqual(sorted((a["shelf"], a["books"][0]) for a in got["assign"]), [("cribbage-shelf", "a"), ("cribbage-two", "b")])
+
+    def test_a_book_with_no_topic_and_a_row_with_no_topic_match_nothing(self):
+        shelves = {"none-shelf": axis(0)}
+        got = plan([book("n", axis(4), topic=None)], shelves, topics={"none-shelf": shelfmake.NO_TOPIC})
+        self.assertEqual((got["assign"], got["wait"]), ([], ["n"]))
+        got = plan([book("t", axis(4), topic=shelfmake.NO_TOPIC)], shelves, topics={"none-shelf": shelfmake.NO_TOPIC})
+        self.assertEqual((got["assign"], got["wait"]), ([], ["t"]))
+
+    def test_a_long_topic_matches_its_own_row(self):
+        long_key = "k" * 300
+        got = plan([book("b", axis(4), topic=long_key)], {"long-shelf": axis(0)}, topics={"long-shelf": "k" * 200})
+        self.assertEqual([(a["shelf"], a["via"]) for a in got["assign"]], [("long-shelf", "topic")])
+
+    def test_a_group_whose_mean_is_near_a_made_shelf_of_another_topic_makes_its_own(self):
+        half = math.sqrt(0.5)
+        books = [book("p", [0, half, half, 0, 0, 0], topic="chess"), book("q", [0, half, -half, 0, 0, 0], topic="chess")]
+        got = plan(books, {"poker-shelf": axis(1)}, topics={"poker-shelf": "poker"}, ended={"chess"}, near=0.9)
+        self.assertEqual((make_of(got), got["assign"]), ([("topic_ended", ["p", "q"])], []))
+
+    def test_a_book_near_a_made_shelf_of_another_topic_alone_goes_to_it(self):
+        got = plan([book("b", axis(1), topic="chess")], {"poker-shelf": axis(1)}, topics={"poker-shelf": "poker"})
+        self.assertEqual([(a["shelf"], a["via"]) for a in got["assign"]], [("poker-shelf", "book")])
+
+    def test_topics_that_are_not_a_map_of_text_are_refused(self):
+        for bad in ([], {"s": 7}, {7: "t"}):
+            with self.assertRaises(KbError):
+                plan([book("b", axis(0))], {"s": axis(0)}, topics=bad)
+
+
+class OneShelfATopic(unittest.TestCase):
+    def test_two_clusters_of_one_topic_that_trigger_in_one_pass_make_one_shelf(self):
+        books = [book(f"a{i}", axis(0)) for i in range(3)] + [book(f"b{i}", axis(1)) for i in range(3)]
+        got = plan(books)
+        self.assertEqual(make_of(got), [("group", ["a0", "a1", "a2", "b0", "b1", "b2"])])
+
+    def test_a_group_and_a_waited_book_of_one_topic_make_one_shelf(self):
+        books = [book(f"a{i}", axis(0)) for i in range(3)] + [book("old", axis(1), days=40)]
+        got = plan(books)
+        self.assertEqual(make_of(got), [("group", ["a0", "a1", "a2", "old"])])
+
+    def test_two_topics_still_make_two_shelves(self):
+        books = [book(f"a{i}", axis(0)) for i in range(3)] + [book(f"b{i}", axis(0), topic="poker") for i in range(3)]
+        self.assertEqual(sorted(m["topic"] for m in plan(books)["make"]), ["cribbage", "poker"])
+
+    def test_clusters_of_no_topic_stay_apart(self):
+        books = [book(f"a{i}", axis(0), topic=None) for i in range(3)] + [book(f"b{i}", axis(1), topic=None) for i in range(3)]
+        self.assertEqual(len(plan(books)["make"]), 2)
 
 
 class Checks(unittest.TestCase):

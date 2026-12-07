@@ -416,10 +416,10 @@ class Failures(Case):
 
 
 class Assign(Case):
-    def entry(self, shelf, books, via="group"):
+    def entry(self, shelf, books, via="book"):
         return {"shelf": shelf, "books": sorted(books), "via": via, "score": 0.8}
 
-    def test_the_books_of_a_group_near_a_shelf_of_the_schema_move_there_and_no_shelf_is_made(self):
+    def test_books_each_near_a_shelf_of_the_schema_move_there_and_no_shelf_is_made(self):
         books = [self.on_holding() for _ in range(2)]
         report = self.run_it(assign=[self.entry("pid", books)], books=books)
         self.assertEqual(([self.shelf_of(b) for b in books], self.made(), sorted(report["assigned"])), (["pid"] * 2, [], sorted(books)))
@@ -432,6 +432,14 @@ class Assign(Case):
         second = self.on_holding()
         self.run_it(assign=[self.entry(slug, [second], via="book")], books=[second])
         self.assertEqual((self.shelf_of(second), len(self.made())), (slug, 1))
+
+    def test_a_book_sent_to_the_shelf_of_its_topic_is_moved_with_the_basis_of_the_topic(self):
+        first = [self.on_holding()]
+        self.run_it(make=[self.group(first)], books=first, chat=lambda prompt: GOOD)
+        slug = self.made()[0]["slug"]
+        second = self.on_holding()
+        self.run_it(assign=[self.entry(slug, [second], via="topic")], books=[second])
+        self.assertEqual((self.shelf_of(second), self.reshelved(second)[0]["basis"], len(self.made())), (slug, "topic-shelf", 1))
 
     def test_a_shelf_that_exists_nowhere_is_not_moved_to(self):
         book = self.on_holding()

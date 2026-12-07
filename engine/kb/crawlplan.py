@@ -86,7 +86,7 @@ PLAN.update({
     "decay_floor": ("decay", "share_over_zero", 0.25, 0, 1),     # the least share of its starting weight a topic keeps
     "shelf_group_min": ("shelves", "int", 3, 1, 100),            # books of one topic, close to one another, on `holding` that make a shelf (starting value)
     "shelf_wait_days": ("shelves", "int", 30, 1, 3650),          # days a book waits on `holding` before it gets a shelf of its own (starting value)
-    "shelf_near": ("shelves", "threshold", 0.45, 0, 1),          # a book or a group this close to a shelf goes to it and makes none (the judge's threshold, until measured)
+    "shelf_near": ("shelves", "threshold", 0.45, 0, 1),          # a book this close to a shelf on its own goes to it and makes none (the judge's threshold, until measured)
     "shelf_group_closeness": ("shelves", "threshold", 0.6, 0, 1),  # how close a book is to the mean of the group it joins (a starting value that nothing measured)
     "topics": ("files", "path", HOME + "crawl-topics.txt", None, None),
     "blacklist": ("files", "path", HOME + "crawl-blacklist.txt", None, None),
