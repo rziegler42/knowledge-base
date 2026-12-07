@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Goal; Completion criterion 3; Increment A, step 4",
+      "problem": "The plan still gives an agent topic's own made shelf priority over the made shelf named by the judge: it says that the topic shelf “takes it instead” and plans the judged-shelf route only after the topic route. This contradicts the plan's stated 2026-12-07 owner direction that a book held by a made shelf reaches only the shelf named in its verdict, never through the topic route. It also means the Round 1 finding recorded as applied is not reflected in the executable steps.",
+      "severity": "major",
+      "suggestion": "Route every `via: \"made-shelf\"` holding book directly to the currently existing made shelf named by its verdict before, and independently of, the topic route. Remove the topic-shelf override from the goal, criterion 3, and tests for this book class; retain the topic route only for books held by their topic."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has one unresolved routing conflict: an agent topic can override the judge-named made shelf.",
+  "verdict": "changes_needed"
+}

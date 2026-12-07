@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Goal; Increment A, step 2",
+      "problem": "The plan applies the new holding route to any crawl book whose best match is a made shelf. That conflicts with the governing 2026-12-07 decision: a book with no topic must never match a made shelf, and the guaranteed made-shelf destination is for later books of the agent topic that owns it. The current matcher considers made shelves for all crawl books, so merely holding every made-shelf match would preserve and extend the prohibited no-topic case.",
+      "severity": "major",
+      "suggestion": "State and implement the intended eligibility rule before the made-shelf result is acted on—excluding made shelves for books with no agent-topic context, or explicitly seek a new decision to change that rule. Add tests for a no-topic/seed book near a made shelf as well as an eligible agent-topic book."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is otherwise coherent, but its made-shelf eligibility drifts from the governing decision.",
+  "verdict": "changes_needed"
+}
