@@ -1623,3 +1623,15 @@ An agent asks for a topic because the library lacks the subject, so the subject 
 - *The shelves.* They are rows of `library-shelves.sqlite` in the index root, each with its vector, and not of the schema, so no stored proposal turns stale. The slug is made by the engine. The name and a one-sentence scope come from the optional chat task `shelf-name` (set its entry in the config to use a model; with none, or when a reply is refused, the topic's own text names the shelf). The titles that reach that model are cleaned, cut and fenced as data, and its reply is read strictly. Changing the `shelf-name` entry voids the approval of the crawl.
 - *In `crawl-status`.* `holding` shows how many books wait, since when the oldest has waited and for how many hours; `shelves_today` shows the day's passes, shelves made and failed passes.
 - *Not built:* shelf states and approval of a shelf, visibility and counts per shelf, an undo of a shelf's making, retiring a shelf that stayed at one book, and placement reading the shelves the system made.
+
+## Releasing the books the scan held
+
+The crawl's scan holds a book for the findings its plan names: the book is filed and weeded with the event `crawl_held`, and not converted, carded or moved. `embedded_content` no longer holds by default; a book
+held for it, for `meta_refresh` or for both can be put back to work by the owner (`kb/crawlrelease.py`; the plan `2026-12-07-release-the-books-held-for-embedded-content-or-a-meta-refresh`; the design is
+`docs/specs/population.md`, the scan flags).
+
+- `python3 -m kb release-held` lists those books (weeded, found under an approved plan, with no other terminal event and never released), each with its address, topic, kinds and title from its events and root file,
+  cleaned and cut, and a digest. It writes nothing and reads no stored page.
+- `python3 -m kb release-held --digest D` (the digest of the list you read), in your own terminal and only while no crawl run holds the run lock, makes the list again under the catalog lock and refuses, with nothing
+  written, when it differs; then it sets each book `active` and writes `crawl_released` with its kinds. The next run converts, indexes and judges the books; a kind the book was not released from still holds it.
+- A book is released once. A stop between a book's state and its event leaves a book that the next run weeds again, and that the listing shows again after that run.

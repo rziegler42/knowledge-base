@@ -2,7 +2,8 @@
 
 A **crawl book** is a book the runner filed: `auto_filed` and with a `crawl_found` event (`candidate`, `source`, `found_from`, `topic`, `run`, `plan_digest`). Its state is what its events say, never what a run
 remembers, so that every step can be run again. The other events of the crawl are `crawl_judged` (`score`, `shelf`, `ok`), `crawl_step_failed` (`step`, `reason`, `run`) and the **terminal** ones: `crawl_rejected` (`reason`,
-`score`, `stage`), `crawl_held` (`kinds`), `crawl_unplaced` (`reason`) and `reshelved` (the move's, written elsewhere). A crawl book with none of the terminal events is unfinished work. A terminal event is written once:
+`score`, `stage`), `crawl_held` (`kinds`), `crawl_unplaced` (`reason`) and `reshelved` (the move's, written elsewhere). A crawl book with none of the terminal events is unfinished work. Two events of the owner's commands
+supersede a terminal event before them (`live`): `crawl_rejudged` a rejection (`crawlrejudge`) and `crawl_released` (`kinds`) a hold (`crawlrelease`). A terminal event is written once:
 the writers return `False` when the book already has one.
 
 **A book is acted on only if its `crawl_found` carries the digest of an approved plan** (`approved_digests`: the stored approvals that read strictly). `crawl_books` lists the unfinished books of an approved digest, in the
@@ -74,15 +75,27 @@ def _retries(plan):
 
 
 REJUDGED = "crawl_rejudged"                                            # written by `crawlrejudge` only: it supersedes the `crawl_rejected` events before it
+RELEASED = "crawl_released"                                            # written by `crawlrelease` only: it supersedes the `crawl_held` events before it
+RELEASABLE = frozenset({"embedded_content", "meta_refresh"})           # the hold kinds the owner may release (the plan `2026-12-07-release-the-books-held-for-embedded-content-or-a-meta-refresh`)
+
+
+def _last(events, name):
+    return max((i for i, e in enumerate(events) if isinstance(e, dict) and e.get("event") == name), default=-1)
 
 
 def live(events):
     """The events as every reader of the terminal events reads them: a `crawl_rejected` that has a `crawl_rejudged` after it is left out, because the owner's command (`crawlrejudge`) judged the book again and put it back to
-    work. A rejection written after the rejudging stands. Nothing else is changed or reordered, and an item that is not a dictionary is kept."""
-    last = max((i for i, e in enumerate(events) if isinstance(e, dict) and e.get("event") == REJUDGED), default=-1)
-    if last < 0:
+    work; and a `crawl_held` that has a `crawl_released` after it is left out, because the owner's command (`crawlrelease`) released the book. A rejection or a hold written after them stands. Nothing else is changed or
+    reordered, and an item that is not a dictionary is kept."""
+    rejudged, released = _last(events, REJUDGED), _last(events, RELEASED)
+    if rejudged < 0 and released < 0:
         return list(events)
-    return [e for i, e in enumerate(events) if not (i < last and isinstance(e, dict) and e.get("event") == "crawl_rejected")]
+    return [e for i, e in enumerate(events) if not (isinstance(e, dict) and ((i < rejudged and e.get("event") == "crawl_rejected") or (i < released and e.get("event") == "crawl_held")))]
+
+
+def released_kinds(events):
+    """The hold kinds the owner released this book from (every `crawl_released`), which no step holds it for again."""
+    return {k for e in events if isinstance(e, dict) and e.get("event") == RELEASED and isinstance(e.get("kinds"), list) for k in e["kinds"] if isinstance(k, str)}
 
 
 def _names(events):
@@ -343,6 +356,25 @@ def filed_count(store, scan=None):
     ceiling is never undercounted."""
     scan = scan or scan_crawl_books(store)
     return crawlstate.filed_total(filed_events(store, scan)) + len(scan.unreadable) + len(scan.orphans)
+
+
+def record_released(store, book_id, kinds):
+    """The owner released the book from its hold (`crawlrelease`, run in the owner's terminal): one event with the kinds, which supersedes the hold (`live`). `kinds` is a list of releasable kinds, none twice, and must be
+    exactly the kinds of the hold in force; `False`, and nothing written, when it is not, when the book has no hold in force, has another terminal event in force or was released once already. It sets no state: its caller
+    sets the state `active` first, so that a death before this event leaves an active book with a hold in force, which `finish_weeds` weeds again. A book the crawl did not file is refused."""
+    if not isinstance(kinds, list) or not kinds or len(set(map(str, kinds))) != len(kinds) or not all(isinstance(k, str) and k in RELEASABLE for k in kinds):
+        raise KbError("the kinds released are a list of " + " or ".join(sorted(RELEASABLE)) + ", none twice")
+    events = _crawl_events(store, book_id)
+    if RELEASED in [e.get("event") for e in events if isinstance(e, dict)]:
+        return False
+    names = _names(events)
+    if any(name in TERMINAL and name != "crawl_held" for name in names):
+        return False
+    held = [e for e in live(events) if isinstance(e, dict) and e.get("event") == "crawl_held"]
+    if len(held) != 1 or not isinstance(held[0].get("kinds"), list) or sorted(held[0]["kinds"]) != sorted(kinds):      # exactly one hold in force: a release never takes an earlier hold of another kind with it
+        return False
+    store.append_event(book_id, RELEASED, kinds=sorted(kinds))
+    return True
 
 
 def finish_weeds(store, scan=None):

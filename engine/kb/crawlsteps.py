@@ -8,7 +8,9 @@ step reads only what it leaves: the stage `scanned` and the caveats on the versi
 
 **Fail closed.** A scan that fails, that cannot run (the tool is not approved, cannot be started) or that is not made for the file holds the book at once, as `scan_failed`, `scan_unavailable` or `scan_timeout`
 (told apart by the fixed wording of the tool runner's own messages, never stored). **A scan is never tried again:** a book whose stage already says `failed` is held without a second scan, so a death between the
-scan and the hold costs nothing and loops nowhere. Releasing a held book is not built: the owner may set its state back to `active`, but the next run of a step would weed it again, because a hold whose state was not written and a book released cannot be told apart (a release would need a mark that `finish_weeds` honours).
+scan and the hold costs nothing and loops nowhere. **A book held only for embedded content or a meta refresh can be released by the owner** (`crawlrelease`, `python3 -m kb release-held`): its `crawl_released` event supersedes the hold for every reader of `crawlbooks.live`,
+`finish_weeds` included, and `_hold_kinds` takes the released kinds away at the scan step and the convert step alike, so the book goes on through its steps and is held again only for a kind it was not released from.
+Setting a held book's state back to `active` by hand is not a release: the next run weeds it again.
 
 **Refusals are not holds.** The stop file and the disk floors are looked at before each scan. A refusal by either ends the step quietly with one `skipped` line and leaves the book unscanned for the next run.
 
@@ -25,10 +27,16 @@ SPENT = "the time budget of the run is spent"
 FINISHED = "all the books are scanned"
 
 
-def _hold_kinds(plan, caveats):
-    """The kinds among `caveats` that the plan holds a book for, sorted (the three that never hold are never among them)."""
-    wanted = {k for k in (plan.get("hold_kinds") or []) if isinstance(k, str)} - NEVER_HOLD
+def _hold_kinds(plan, caveats, released=()):
+    """The kinds among `caveats` that the plan holds a book for, sorted (the three that never hold are never among them), less the kinds the owner `released` the book from (`crawlbooks.released_kinds`): the one place the
+    kinds that hold are worked out, for the scan step and the convert step alike."""
+    wanted = {k for k in (plan.get("hold_kinds") or []) if isinstance(k, str)} - NEVER_HOLD - set(released)
     return sorted({c["kind"] for c in caveats if isinstance(c, dict) and c.get("kind") in wanted})
+
+
+def _book_hold_kinds(plan, library, book_id, caveats):
+    """`_hold_kinds` for one book, with the kinds it was released from."""
+    return _hold_kinds(plan, caveats, crawlbooks.released_kinds(library.read_events(book_id)))
 
 
 def _failure_kind(reason):
@@ -87,7 +95,7 @@ def scan_and_hold(ctx, library, book_id, scan, statvfs):
     if status == "skipped":
         return _hold(ctx, library, book_id, ["scan_unavailable"]), None
     if status == "done":
-        kinds = _hold_kinds(ctx.plan, caveats)
+        kinds = _book_hold_kinds(ctx.plan, library, book_id, caveats)
         return (_hold(ctx, library, book_id, kinds), None) if kinds else ("already", None)
     why = _refusal(ctx, statvfs)
     if why:
@@ -98,7 +106,7 @@ def scan_and_hold(ctx, library, book_id, scan, statvfs):
         result = {"status": "failed", "reason": ""}
     if result.get("status") == "done":
         caveats = result.get("caveats") or []
-        kinds = _hold_kinds(ctx.plan, caveats)
+        kinds = _book_hold_kinds(ctx.plan, library, book_id, caveats)
         if kinds:
             return _hold(ctx, library, book_id, kinds), None
         ctx.log.write("scan", "ok", book=book_id, n=len(caveats), now=ctx.clock())
@@ -228,7 +236,7 @@ def convert_and_index(ctx, library, book_id, convert, index, statvfs, counts=Non
     if state is None or state["scanned"]["status"] != "done":
         return "skipped", None
     try:
-        kinds = _hold_kinds(ctx.plan, library.read_version(book_id, version).get("caveats", []))
+        kinds = _book_hold_kinds(ctx.plan, library, book_id, library.read_version(book_id, version).get("caveats", []))
     except KbError:
         kinds = ["scan_failed"]
     if kinds:                                                           # a scan that died before its hold was written: the hold is made here and the book is not converted

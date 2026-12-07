@@ -1087,6 +1087,25 @@ class TheOtherMachinesReaders(Mixed):
         self.assertEqual({e["event"] for b in self.books().values() for e in self.events(b)} - {"filed", "crawl_found", "crawl_judged", "crawl_rejected", "crawl_held", "placement_proposed", "reshelved", "crawl_unplaced"}, set())
 
 
+class AReleasedBook(Chain):
+    def test_a_meta_refresh_book_held_by_one_run_and_released_is_converted_indexed_and_judged_by_the_next(self):
+        from kb import crawlrelease
+        ident, _ = self.add("/refresh", title="Refresh book", target="gene-editing")
+        self.scan_kinds["/refresh"] = ["meta_refresh"]
+        self.assertEqual(self.go(), 0)
+        book = self.book_of(ident)
+        self.assertEqual((self.events(book, "crawl_held")[0]["kinds"], self.store.read_book(book)["state"]), (["meta_refresh"], "weeded"))
+        self.assertNotIn(("convert", book), self.order)
+        listed = crawlrelease.command(self.store, None, is_tty=lambda: False)
+        self.assertEqual([(i["book"], i["kinds"]) for i in listed["ready"]], [(book, ["meta_refresh"])])
+        self.assertEqual(crawlrelease.command(self.store, listed["digest"], is_tty=lambda: True)["released"], [book])
+        self.assertEqual(self.go(now=self.later(days=1)), 0)
+        self.assertIn(("convert", book), self.order)
+        self.assertIn(("index", book), self.order)
+        self.assertEqual(len(self.events(book, "crawl_judged")), 1)
+        self.assertEqual((len(self.events(book, "crawl_held")), self.store.read_book(book)["state"]), (1, "active"))
+
+
 class TheScanComesFirst(Chain):
     def test_a_book_is_converted_only_after_its_scan_is_done_and_a_held_book_never_reaches_a_later_step(self):
         self.set_plan(PLAN_TEXT.replace("batch = 4", "batch = 8"))

@@ -182,6 +182,19 @@ Left for the owner: approval of the plan, including the qualified `[agreed]` sca
   - **Left to the owner** (added to the owner's todo list): whether to add the three tags to `extract_std.SKIP`, which means approving the tool again.
   - **Informational:** a page whose `data:` frame was held only through `embedded_content` now passes, since `javascript_urls` never held by default. Neither extractor decodes or renders it.
 
+**Increment B (2026-12-07): the `reviewer` agent, 1 round, and the `security-reviewer` agent.**
+- **Reviewer: no blocking findings.**
+  - Applied, F1: the `crawlbooks` module docstring now names `crawl_rejudged` and `crawl_released` as the events that supersede a terminal event before them.
+  - Applied in the Result, F3 and F4: all three test failures that also fail on `2e1b3e5` are recorded, and Increment A is marked committed.
+  - Not acted on, F2: if `record_released` raises, the book is left active with its hold in force. This is the recovery the Assumptions describe, and a test covers it; the scan step calls `finish_weeds` first, so the test of `finish_weeds` stands for it.
+  - Noted, not a finding: a release exempts the book from its released kinds for good, a later version included, as criterion 4 asks.
+- **Security review: nothing Critical, High or Medium; one Low.**
+  - **What was tested, on a copy:** a hostile title and topic (an OSC 8 escape, BEL, U+202E, C1 CSI, a zero-width space, CR/LF, more than 400 characters) through the listing and `json.dumps`, which left no control, bidi or zero-width character; the kind checks of `record_released`; the binding of the digest; a released book still held for a kind not released at either step. The listing reads no stored page.
+  - **What was read:** only the HTML scanner emits the two kinds; `extract_std` ignores a meta refresh and skips iframe, object and embed; `extract_traf` parses with `no_network`; the converter runs in a sandbox that denies the network; nothing after a release fetches the book's address.
+  - **Low, applied:** `live` drops every `crawl_held` before the last release. A log with two holds in force (which no writer makes) could be listed and released, taking the earlier hold out of force too. `record_released` and the listing now require exactly one hold in force, with a test of each, seen to fail first.
+  - **Residual, not findings:** the terminal check passes under any pseudo-terminal, as for the other owner commands; the listing prints page and agent text unmarked, though cleaned and cut; between a book's state and its event, the book is active with its hold in force until the next run.
+  - **Open question, answered:** a book indexed before its hold and taken out of the index has its `indexed` stage put back to pending by `index.forget_inactive`, so the convert step indexes it again.
+
 ## Deferred work
 
 - Whether a meta refresh should keep holding new pages.
@@ -190,7 +203,7 @@ Left for the owner: approval of the plan, including the qualified `[agreed]` sca
 
 ## Result
 
-**Increment A (2026-12-07), not yet committed.**
+**Increment A (2026-12-07), committed as `2e1b3e5`.**
 
 What was done:
 - `crawlplan.DEFAULT_HOLD` no longer has `embedded_content`, with a comment giving the reason.
@@ -206,3 +219,22 @@ Verification run, with the repository's `engine/.venv` Python on the uncommitted
 - **After the code:** 277 tests, OK, run again after the last spec edit.
 
 Not run: the chain and soak tests, which this increment does not touch.
+
+**Increment B (2026-12-07), not yet committed.**
+
+What was done:
+- `crawlbooks`: the event `crawl_released` and `record_released`, which writes it only for a crawl book with exactly one hold in force whose kinds it names, no other terminal event and no release yet; `live` leaves out each `crawl_held` before the last `crawl_released`; `released_kinds`.
+- `crawlsteps`: `_hold_kinds` takes away the released kinds, and the scan step (both calls) and the convert step use it through one function; the module docstring says what a release does.
+- `crawlreport.book_facts` reads holds through `live`.
+- The new `crawlrelease` (`listing`, `release`, `command`) and the command `release-held [--digest D]` beside `rejudge-rejected`.
+- `population.md` (the `[agreed]` sentence gains "unless the owner releases it with `release-held`", and the command and the event are described), a new last section of `engine/README.md`, and the `crawlbooks` docstring.
+- Tests: `Releasing` (test_crawlbooks), `Released` (test_crawlsteps), a released book in the report (test_crawlreport), `AReleasedBook` through the chain of two runs (test_crawlchain), and the new test_crawlrelease (listing, release, refusals, the stop between state and event, the terminal, the command line).
+
+Verification run, with the repository's `engine/.venv` Python on the uncommitted tree over `2e1b3e5`:
+- **Before the code:** every new test failed (the module missing, `record_released` missing, the report listing a released book as held). The chain test was also seen to fail with `released_kinds` made empty. The two tests of two holds in force failed before the Low fix.
+- **Command:** `python -B -W error::ResourceWarning -m unittest engine.tests.test_crawlbooks engine.tests.test_crawlsteps engine.tests.test_crawlrelease engine.tests.test_crawlrejudge engine.tests.test_crawlreport engine.tests.test_crawlstatus engine.tests.test_crawlchain`.
+- **After the code and the review fixes:** 797 tests, 3 failures. All three fail the same on a clean checkout of `2e1b3e5`, so they are found and not fixed here: `test_crawlreport.BuildTest.test_the_fixture_has_every_step_and_outcome_of_the_spec` and `test_the_lines_by_step_and_outcome` (the fixture lacks the `shelf` and `weave-alike` steps), and `test_crawlchain.TheOtherMachinesReaders.test_the_files_a_whole_run_leaves_are_in_the_forms_the_readers_expect` (the topic decay counters).
+
+Not run: the soak test, as the plan says.
+
+After the commit, the crawl approval no longer matches the engine: the owner approves it again with `crawl-approve`, and then runs `release-held` in their own terminal.

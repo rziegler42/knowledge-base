@@ -1153,6 +1153,13 @@ class BooksTest(StoreCase):
         self.assertEqual({e["book"]: e["kinds"] for e in got["held"]}, {book: ["javascript", "embedded_files"], text: ["scan_failed"], weird: ["ok"]})
         self.assertEqual(got["left_default"], [])
 
+    def test_a_released_book_is_not_listed_as_held_and_a_hold_after_its_release_is(self):
+        released = self.book(events=[("crawl_held", {"kinds": ["meta_refresh"]}), ("crawl_released", {"kinds": ["meta_refresh"]})])
+        again = self.book(events=[("crawl_held", {"kinds": ["meta_refresh"]}), ("crawl_released", {"kinds": ["meta_refresh"]}), ("crawl_held", {"kinds": ["javascript"]})])
+        got = self.facts(released, again)
+        self.assertEqual({e["book"]: e["kinds"] for e in got["held"]}, {again: ["javascript"]})
+        self.assertEqual([e["book"] for e in got["left_default"]], [released])
+
     def test_a_judged_out_book_is_listed_with_its_reason_and_score(self):
         book = self.book(events=[("crawl_rejected", {"reason": "below the threshold", "score": 0.31})])
         odd = self.book(events=[("crawl_rejected", {"reason": 5, "score": "high"})])

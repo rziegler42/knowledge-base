@@ -327,6 +327,59 @@ class Holding(Case):
         self.assertEqual(self.store.read_book(owner)["state"], "active")
 
 
+class Releasing(Case):
+    """`crawl_released` (the plan `2026-12-07-release-the-books-held-for-embedded-content-or-a-meta-refresh`): the owner's release supersedes a hold of the kinds it names, for every reader that goes through `live`."""
+
+    def held(self, kinds):
+        ident = self.found()
+        crawlbooks.hold(self.store, ident, list(kinds))
+        return ident
+
+    def test_a_release_supersedes_the_hold_so_the_book_is_work_again_and_finish_weeds_leaves_it(self):
+        ident = self.held(["meta_refresh"])
+        self.store.set_state(ident, "active")
+        self.assertTrue(crawlbooks.record_released(self.store, ident, ["meta_refresh"]))
+        self.assertNotIn("crawl_held", crawlbooks._names(self.events(ident)))
+        self.assertIn("crawl_held", self.names(ident))                                      # the event stays in the log
+        self.assertEqual(crawlbooks.finish_weeds(self.store), [])
+        self.assertEqual(crawlbooks.crawl_books(self.store, {DIGEST}), [ident])
+        self.assertEqual(crawlbooks.released_kinds(self.events(ident)), {"meta_refresh"})
+
+    def test_a_hold_written_after_the_release_stays_in_force(self):
+        ident = self.held(["embedded_content"])
+        self.store.set_state(ident, "active")
+        crawlbooks.record_released(self.store, ident, ["embedded_content"])
+        self.assertTrue(crawlbooks.hold(self.store, ident, ["javascript"]))
+        self.assertEqual((self.store.read_book(ident)["state"], crawlbooks.crawl_books(self.store, {DIGEST})), ("weeded", []))
+
+    def test_a_release_is_written_only_for_the_exact_kinds_of_the_hold_in_force_and_once(self):
+        ident = self.held(["embedded_content", "meta_refresh"])
+        self.assertFalse(crawlbooks.record_released(self.store, ident, ["meta_refresh"]))
+        self.assertTrue(crawlbooks.record_released(self.store, ident, ["embedded_content", "meta_refresh"]))
+        self.assertFalse(crawlbooks.record_released(self.store, ident, ["embedded_content", "meta_refresh"]))
+        self.assertEqual(self.names(ident).count("crawl_released"), 1)
+        plain = self.found()
+        self.assertFalse(crawlbooks.record_released(self.store, plain, ["meta_refresh"]))     # no hold
+        other = self.held(["encrypted"])
+        with self.assertRaises(KbError):
+            crawlbooks.record_released(self.store, other, ["encrypted"])                       # a kind that is never released
+        rejected = self.found()
+        crawlbooks.weed(self.store, rejected, "too short", None, "convert")
+        self.assertFalse(crawlbooks.record_released(self.store, rejected, ["meta_refresh"]))
+
+    def test_a_book_with_two_holds_in_force_is_never_released(self):
+        ident = self.held(["scan_failed"])
+        self.store.append_event(ident, "crawl_held", kinds=["meta_refresh"])               # no writer does this; a hand-edited log could
+        self.assertFalse(crawlbooks.record_released(self.store, ident, ["meta_refresh"]))
+        self.assertNotIn("crawl_released", self.names(ident))
+
+    def test_the_kinds_must_be_a_list_of_known_releasable_kinds(self):
+        ident = self.held(["meta_refresh"])
+        for kinds in ([], "meta_refresh", ["meta_refresh", "meta_refresh"], [7], None):
+            with self.assertRaises(KbError, msg=repr(kinds)):
+                crawlbooks.record_released(self.store, ident, kinds)
+
+
 class Weeding(Case):
     def test_weed_sets_the_state_and_writes_the_rejection_once(self):
         ident = self.found()

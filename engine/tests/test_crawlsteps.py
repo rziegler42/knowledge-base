@@ -586,6 +586,46 @@ class ConvertCase(Case):
         return found[0] if found else None
 
 
+class Released(ConvertCase):
+    """A book the owner released (`crawlrelease`, the plan `2026-12-07-release-the-books-held-for-embedded-content-or-a-meta-refresh`) is never held again for the kinds it was released from, at the scan step or at the
+    convert step, and goes on through its steps; a kind it was not released from still holds it."""
+
+    def held_then_released(self, kinds=("meta_refresh",)):
+        book = self.filed(candidate=100 + self.stamp + 1)
+        self.conn.execute("INSERT INTO candidates(id, identity_key, address, source, domain, status, book_id, added, updated) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (100 + self.stamp, f"k{book}", f"http://a.test/{book}", "openalex", "a.test", "kept", book, "2026-11-16T10:00:00Z", "2026-11-16T10:00:00Z"))
+        self.run_step(FakeScan(list(kinds)))
+        self.assertEqual(self.held(book), sorted(kinds))
+        self.store.set_state(book, "active")
+        self.assertTrue(crawlbooks.record_released(self.store, book, sorted(kinds)))
+        return book
+
+    def test_the_scan_step_does_not_hold_a_released_book_again_and_lists_it_as_work(self):
+        book = self.held_then_released()
+        self.run_step()
+        self.assertEqual(self.store.read_book(book)["state"], "active")
+        self.assertEqual([e["event"] for e in self.events(book)].count("crawl_held"), 1)
+        self.assertIn(book, self.listed())
+
+    def test_the_convert_step_converts_a_released_meta_refresh_book_under_the_default_plan(self):
+        book = self.held_then_released()
+        self.run_step()
+        self.run_convert()
+        self.assertEqual((self.convert.calls, self.index_fake.calls), ([book], [book]))
+        self.assertEqual((self.stage(book, "converted"), self.stage(book, "indexed"), self.store.read_book(book)["state"]), ("done", "done", "active"))
+        self.assertEqual([e["event"] for e in self.events(book)].count("crawl_held"), 1)
+
+    def test_a_kind_the_book_was_not_released_from_still_holds_it_at_either_step(self):
+        book = self.held_then_released()
+        caveats = [{"kind": k, "count": 1, "detail": scan_tool.KINDS[k], "tool": scan.TOOL_LABEL} for k in ("meta_refresh", "javascript")]
+        self.store.set_version_caveats(book, self.version(book), caveats)
+        self.run_convert()
+        self.assertEqual(self.convert.calls, [])
+        self.assertEqual(self.store.read_book(book)["state"], "weeded")
+        holds = [e["kinds"] for e in self.events(book) if e["event"] == "crawl_held"]
+        self.assertEqual(holds, [["meta_refresh"], ["javascript"]])
+
+
 class ConvertAndIndex(ConvertCase):
     def test_a_scanned_book_is_converted_and_then_indexed_and_the_stages_and_lines_say_so(self):
         book = self.scanned_book()

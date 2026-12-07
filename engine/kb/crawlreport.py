@@ -243,7 +243,7 @@ def book_facts(store, book_ids):
             continue
         shelf = _short(root.get("shelf"), 100)
         reshelved = _events_named(events, "reshelved")
-        held = _events_named(events, "crawl_held")
+        held = _events_named(crawlbooks.live(events), "crawl_held")                # a hold the owner released (`crawlrelease`) is not counted
         rejected = _events_named(crawlbooks.live(events), "crawl_rejected")
         if reshelved and reshelved[-1].get("via") == "crawl" and reshelved[-1].get("basis") == "model-pick":
             add("moved", {"book": name, "from": _short(reshelved[-1].get("from"), 100), "to": _short(reshelved[-1].get("to"), 100), "shelf": shelf})
