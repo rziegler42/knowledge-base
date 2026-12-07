@@ -1369,6 +1369,7 @@ A version that has been fetched and scanned (or whose scan failed or was skipped
 | `trafilatura` | an article extractor, run with the packages pinned in `requirements.lock` (`kb/extract_traf.py`) | web page | `blocks.json` |
 | `kb-html-std` | the plain extractor, the Python standard library with a tag skip list (`kb/extract_std.py`) | web page | `blocks.json` |
 | `pdftotext` | poppler's text extractor | PDF | `text.txt` |
+| `kb-text` | the text extractor, the Python standard library only (`kb/extract_text.py`) | plain text (`text.txt`) and Markdown (`text.md`) | `blocks.json` |
 
 **Set up the tools.** The article extractor needs its environment, built from the hashes in the lock file (a package whose file
 differs from its hash is refused, and nothing outside the list is installed). The PDF tool needs poppler (`brew install poppler`).
@@ -1378,7 +1379,7 @@ Then, as for the scan, print the entries, read them, and paste them into `approv
 python3 -m venv engine/.venv
 engine/.venv/bin/python -m pip install --require-hashes --no-deps -r engine/requirements.lock
 cd engine
-python3 -m kb describe-tool all        # or one of: kb-scan, kb-html-std, trafilatura, pdftotext
+python3 -m kb describe-tool all        # or one of: kb-scan, kb-html-std, trafilatura, pdftotext, kb-text
 python3 -m kb tools                    # whether each approved entry still matches
 ```
 
@@ -1387,6 +1388,13 @@ environment's packages). For `pdftotext` look at the list of folders: it is the 
 a library from (found by reading its load commands, about two dozen under Homebrew). A Homebrew upgrade of poppler or of any library it uses changes those paths, and the entry then
 fails closed until you describe and approve it again, which is the intent. The version of each entry ends in `-kb1`: the number
 is the revision of our command line or wrapper, raised when its options change.
+
+`kb-text` is approved for the format `text` only and
+runs under `-I -S` like `kb-html-std`: plain text becomes paragraphs split at blank lines; Markdown becomes headings, paragraphs, list
+items, quotes, table rows and code blocks, with links and images as their text, and raw HTML reduced to its text with the contents of
+`script` and `style` dropped (HTML inside code is kept as the code's text). It reads the bytes as the scan does (UTF-8, else Latin-1).
+The title is the first level-1 heading, else the first heading, else the first line. It runs
+under the same limit of memory as a PDF tool (`tool_rss_mb` in the crawl, 2,048 MB otherwise).
 
 **A Python with numpy for the `kb` helper.** The helper runs the engine with the `python` that `~/.config/knowledge-base/helper.json` names,
 and it runs that file by its resolved path: a link is followed to its target first. `theme-walk` runs within the helper's 60-second

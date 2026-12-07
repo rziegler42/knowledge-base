@@ -386,11 +386,11 @@ def notes_prompt(title, piece, number, total):
     return _prompt(rules, [("TITLE", title), ("BOOK TEXT", piece)])
 
 
-_WORDS = {"preprint": "paper", "paper": "paper", "web page": "page", "page": "page"}
+_WORDS = {"preprint": "paper", "paper": "paper", "web page": "page", "page": "page", "text": "text"}
 
 
 def source_word(kind):
-    """The word for a kind of source in the card prompt: paper, page, or book for anything else."""
+    """The word for a kind of source in the card prompt: paper, page, text, or book for anything else."""
     return _WORDS.get(str(kind).strip().casefold(), "book")
 
 

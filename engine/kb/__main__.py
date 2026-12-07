@@ -5,7 +5,7 @@ import os
 import sys
 
 from . import (KbError, __version__, approvals, capture_arxiv, capture_file, capture_url, card, cardmake, catalog, config, convert_html,
-               convert_pdf, identity, index, library, models, process, read, scan, search, stages, textutil, trial)
+               convert_pdf, convert_text, identity, index, library, models, process, read, scan, search, stages, textutil, trial)
 from . import cardmarks, cardqueue
 from . import placeapply, placement, placereview, shelfbuild, shelfschema, shelfvectors, themerun, themereflag, themevectors, walk, weave
 from . import cardsample
@@ -19,7 +19,8 @@ from .store import Store
 
 # the tools the engine can describe for the owner to approve, in the order `all` prints them
 DESCRIBABLE = {"kb-scan": approvals.builtin_scan_entry, "kb-html-std": convert_html.std_entry,
-               "trafilatura": convert_html.trafilatura_entry, "pdftotext": convert_pdf.pdftotext_entry}
+               "trafilatura": convert_html.trafilatura_entry, "pdftotext": convert_pdf.pdftotext_entry,
+               "kb-text": convert_text.entry}
 
 
 def main(argv=None):
@@ -55,7 +56,7 @@ def main(argv=None):
     d = sub.add_parser("describe-tool", help="print the approved-list entry for a tool, to review and paste into "
                                              "approved_tools in the config (it changes nothing)")
     d.add_argument("tool", nargs="?", default="kb-scan", choices=[*DESCRIBABLE, "all"],
-                   help="which tool (default kb-scan); all prints the four as one list")
+                   help="which tool (default kb-scan); all prints the five as one list")
     sub.add_parser("tools", help="list the approved tools and say whether each still matches what was approved")
     pr = sub.add_parser("process", help="take every version through the stages it has not finished: scan, convert, index")
     pr.add_argument("--book", action="append", dest="books", metavar="BOOK_ID", help="only this book (may be repeated)")

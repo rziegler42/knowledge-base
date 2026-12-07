@@ -58,12 +58,12 @@ class Case(BooksCase):
         self.fake = FakeScan()
         self.stamp = 0
 
-    def filed(self, digest=None, **kw):
-        """A crawl book whose page is filed and fetched, found in the order the tests make them."""
+    def filed(self, digest=None, name="page.html", data=PAGE, **kw):
+        """A crawl book whose page (or the file `name` holding `data`) is filed and fetched, found in the order the tests make them."""
         self.stamp += 1
         book = self.found_at(digest or self.digest, f"2026-11-16T10:00:{self.stamp:02d}Z", **kw)
         version = self.store.add_version(book, source={"address_asked": "http://a.test/p"})
-        self.store.file_payload(book, version, "original", {"page.html": PAGE}, primary="page.html", tool="t")
+        self.store.file_payload(book, version, "original", {name: data}, primary=name, tool="t")
         stages.mark(self.store, book, version, "fetched", "done", tool="t")
         return book
 
@@ -807,6 +807,15 @@ class ConverterFailures(ConvertCase):
         book = self.scanned_book()
         crawlsteps.make_convert_step(index=self.index_fake, statvfs=roomy)(self.ctx())              # the real converter: this temporary config approves no tool
         self.assertEqual((self.names(book).count("crawl_step_failed"), self.stage(book, "converted")), (1, "failed"))
+
+    def test_a_text_book_is_converted_by_the_real_kb_text(self):
+        from engine.tests.test_convert_run import approve
+        from kb import convert_text
+        approve([convert_text.entry()])
+        book = self.scanned_book(name="text.md", data=b"# Notes on proofs\n\n" + b"Some words about proofs. " * 30)
+        crawlsteps.make_convert_step(index=self.index_fake, statvfs=roomy)(self.ctx())
+        self.assertEqual(self.stage(book, "converted"), "done")
+        self.assertEqual(self.store.read_version(book, self.version(book))["conversion_in_use"]["tool"], "kb-text")
 
     def test_the_real_converter_is_given_the_plans_memory_limit_and_a_given_one_is_called_as_before(self):
         book = self.scanned_book()

@@ -27,7 +27,8 @@ from engine.tests.test_placement import LONG, PlaceCase
 from engine.tests.test_webclient import Net, reply
 
 from kb import card, crawlapprove, crawlplan, crawlreport, crawlstatus, crawlbooks, crawlcards, crawlguard, crawllists, crawllog, crawlmove, crawlqueue, crawlrefill, crawlrun, crawlstate, crawlsteps, crawlfetch, crawlidle, stages, store, weblists
-from kb import capture_url
+from kb import capture_url, convert, convert_text
+from engine.tests.test_convert_run import approve
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -530,6 +531,49 @@ class PdfOffChain(Chain):
         self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "pdf not safe to convert"))
         self.assertNotIn("/paper.pdf", self.requests())
         self.assertEqual(self.crawl_books_all(), [])
+
+
+class TextChain(Chain):
+    """A Markdown page and a plain text page each go through fetch, scan, convert, index, judge, card, proposal and move in one run (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`,
+    Increment B). The converter of a text is the real `kb-text`, approved as the owner would; the scan and the index are the chain's fakes."""
+
+    def setUp(self):
+        super().setUp()
+        approve([convert_text.entry()])
+
+    def convert(self, library, book, version):
+        if not str(library.read_version(book, version).get("primary")).startswith("text."):
+            return super().convert(library, book, version)
+        self.order.append(("convert", book))
+        out = convert.convert_version(library, book, version)
+        self.hook("convert", book)
+        return out
+
+    def add_text(self, path, ctype, body_of, **kw):
+        ident, title = self.add(path, route=False, **kw)
+        self.srv.routes[path] = reply(200, body=body_of(title), ctype=ctype)
+        return ident, title
+
+    def test_a_markdown_page_and_a_text_page_go_through_the_whole_chain_in_one_run(self):
+        md, md_title = self.add_text("/notes.md", "text/markdown; charset=utf-8", lambda t: f"# {t}\n\n{PROSE * 2}\n\n- a point to keep\n".encode(), target="gene-editing")
+        txt, txt_title = self.add_text("/notes.txt", "text/plain", lambda t: f"{t}\n\n{PROSE * 2}\n".encode(), target="additive")
+        page_ident, _ = self.add("/p3", target="additive")
+        self.assertEqual(self.go(), 0)
+        for ident, title, name in ((md, md_title, "text.md"), (txt, txt_title, "text.txt")):
+            with self.subTest(name):
+                book = self.book_of(ident)
+                root = self.store.read_book(book)
+                version = root["current_version"]
+                self.assertEqual((root["auto_filed"], root["kind"], root["state"], root["title"]), (True, "text", "active", title))
+                self.assertEqual(self.store.read_version(book, version)["primary"], name)
+                self.assertEqual(self.store.read_version(book, version)["conversion_in_use"]["tool"], "kb-text")
+                (judged,) = self.events(book, "crawl_judged")
+                self.assertTrue(judged["ok"])
+                self.assertTrue(card.generations(self.store, book, version))
+                self.assertEqual(len(self.events(book, "reshelved")), 1)
+                self.assertEqual((self.row(ident)["status"], self.row(ident)["book_id"]), ("kept", book))
+                self.assertEqual([step for step, b in self.order if b == book][:3], ["capture", "scan", "convert"])
+        self.assertEqual(self.store.read_version(self.book_of(page_ident), self.store.read_book(self.book_of(page_ident))["current_version"])["primary"], "page.html")
 
 
 class TheOrder(Chain):

@@ -13,7 +13,7 @@ from engine.tests.test_convert_run import PROBE, SandboxCase, approve
 from engine.tests.test_store import StoreCase
 
 from kb import __version__ as kb_version
-from kb import KbError, approvals, card, config, convert, convert_html, convert_pdf, convert_run, locator, scan, stages, textutil
+from kb import KbError, approvals, card, config, convert, convert_html, convert_pdf, convert_run, convert_text, locator, scan, scan_tool, stages, textutil
 
 
 def tool_json(*blocks, truncated=False, fmt=1, **extra):
@@ -1913,7 +1913,7 @@ class ToolVersionTest(unittest.TestCase):
     new one, and a conversion or scan made again would adopt it as current. Each script's history: (label, sha256), oldest first.
     When a script changes, add a line with its new hash and a label that no earlier line has (raise `approvals.SCAN_VERSION` for the
     scan tool, `kb.__version__` for the plain extractor, the number after `kb` in `convert_html.TRAF_VERSION` for the article
-    extractor's wrapper).
+    extractor's wrapper, `convert_text.VERSION` for the text extractor).
     This catches a changed script and forces the history to be written, but it cannot make a person add a line and not edit the
     last one in place: that rests on this docstring and on review. (The earlier texts of 0.0.1 are not recorded, because several
     texts carried that one label, which is the fault this guards against.)"""
@@ -1929,11 +1929,12 @@ class ToolVersionTest(unittest.TestCase):
                          ("0.0.10", "d18c89293416333957ca188f4ea5b0fb1856b48f448d2e518e1f57bd259ddb34")],
         "extract_std.py": [("0.0.2", "803c21453f3eaf923f745cf51d760c4edaf4104153fadce6f693f37b6cbc35ff")],
         "extract_traf.py": [("2.3.1-kb1", "98ee329c2cb94b2b207648c655b55938eb824179283177f0593119df2bfb1774")],
+        "extract_text.py": [("0.0.1", "0dbbe89f0345f17758269986642f79e4f4e4703dbf753a176d646f103cb1b1d8")],
     }
 
     def current_label(self, script):
         return {"scan_tool.py": scan.TOOL_VERSION, "extract_std.py": convert_html.std_entry()["version"],
-                "extract_traf.py": convert_html.TRAF_VERSION}[script]
+                "extract_traf.py": convert_html.TRAF_VERSION, "extract_text.py": convert_text.VERSION}[script]
 
     def test_the_label_of_each_script_is_the_one_its_current_text_was_recorded_with(self):
         import hashlib
@@ -1965,6 +1966,149 @@ class ToolVersionTest(unittest.TestCase):
             self.assertEqual(approvals.builtin_scan_entry()["version"], approvals.SCAN_VERSION)
 
 
+MARKDOWN_DOC = (b"# Graph colouring\n\nA *short* introduction to **colouring** with a [link](http://a.test/x) and an ![image](i.png).\n\n"
+                b"Second title\n------------\n\n- first item\n- second item\n  continued\n1. numbered\n\n> a quoted line\n> and more\n\n"
+                b"```python\nprint('<b>hi</b>')\n```\n\n    indented code\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\n### Deep heading ###\n")
+
+
+def extracted(data, markdown=True):
+    from kb import extract_text
+    return extract_text.extract(data, markdown)
+
+
+class TextConvertTest(ConvertCase):
+    """`kb-text` (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment B): plain text and Markdown become blocks in the sandbox, raw HTML is reduced to its text with
+    `script` and `style` dropped, and the bytes are read as the scanner reads them."""
+
+    def test_the_entry_runs_the_extractor_under_I_and_S_and_is_for_text_only(self):
+        from kb import convert_text
+        entry = convert_text.entry()
+        self.assertEqual((entry["name"], entry["version"], entry["formats"]), ("kb-text", convert_text.VERSION, ["text"]))
+        self.assertEqual(entry["command"][1:3], ["-I", "-S"])
+        self.assertTrue(entry["command"][3].endswith("extract_text.py"))
+        self.assertEqual(convert.INPUTS["text.txt"], "text")
+        self.assertEqual(convert.INPUTS["text.md"], "text")
+        self.assertEqual([t[0] for t in convert.TOOLS["text"]], ["kb-text"])
+
+    def test_plain_text_is_converted_in_the_sandbox_into_paragraphs_with_its_first_line_as_the_title(self):
+        from kb import convert_text
+        approve([convert_text.entry()])
+        book, version = self.file_original(name="text.txt", data=b"Notes on colouring\n\nThe first   paragraph\nhas two lines.\n\n\nThe second.\n", title="")
+        result = convert.convert_version(self.store, book, version)
+        self.assertEqual(result["status"], "done", result)
+        _ref, mine, _ = convert.load_in_use(self.store, book, version)
+        self.assertEqual([(b.kind, b.text) for b in mine.blocks], [("paragraph", "Notes on colouring"), ("paragraph", "The first paragraph\nhas two lines."), ("paragraph", "The second.")])
+        self.assertEqual(self.store.read_book(book)["title"], "Notes on colouring")
+
+    def test_markdown_is_converted_in_the_sandbox_into_headings_paragraphs_lists_quotes_tables_and_code(self):
+        from kb import convert_text
+        approve([convert_text.entry()])
+        book, version = self.file_original(name="text.md", data=MARKDOWN_DOC, title="")
+        self.assertEqual(convert.convert_version(self.store, book, version)["status"], "done")
+        _ref, mine, _ = convert.load_in_use(self.store, book, version)
+        self.assertEqual([(b.kind, b.level, b.text) for b in mine.blocks], [
+            ("heading", 1, "Graph colouring"),
+            ("paragraph", None, "A short introduction to colouring with a link and an image."),
+            ("heading", 2, "Second title"),
+            ("list_item", None, "first item"), ("list_item", None, "second item\ncontinued"), ("list_item", None, "numbered"),
+            ("quote", None, "a quoted line\nand more"),
+            ("code", None, "print('<b>hi</b>')"),
+            ("code", None, "indented code"),
+            ("table_row", None, "a | b"), ("table_row", None, "1 | 2"),
+            ("heading", 3, "Deep heading")])
+        self.assertEqual(mine.quality, "full")
+        self.assertEqual(self.store.read_book(book)["title"], "Graph colouring")
+
+    def test_raw_html_is_reduced_to_its_text_and_the_contents_of_script_and_style_are_dropped(self):
+        md = (b"<div>\n<p>Kept <b>words</b> &amp; more</p>\n<script>steal()</script>\n<style>p {color: red}</style>\n</div>\n\n"
+              b"<script>\n\nvar hidden = 1;\n\n</script>\n\nA paragraph with <span onclick=\"x()\">inline html</span> and <script>evil()</script> in it.\n")
+        texts = [b["text"] for b in extracted(md)["blocks"]]
+        self.assertEqual(texts, ["Kept words & more", "A paragraph with inline html and in it."])
+        self.assertNotIn("steal", " ".join(texts))
+
+    def test_a_comment_that_never_ends_loses_only_its_own_block(self):
+        texts = [b["text"] for b in extracted(b"a <!-- b\n\nThe next paragraph survives.\n\n<x a=\"\n\nAnd this one.\n")["blocks"]]
+        self.assertIn("The next paragraph survives.", texts)
+        self.assertIn("And this one.", texts)
+
+    def test_html_inside_code_is_kept_as_the_text_of_the_code(self):
+        blocks = extracted(b"```html\n<script>x()</script>\n```\n\nInline `<b>tag</b>` code.\n")["blocks"]
+        self.assertEqual([(b["kind"], b["text"]) for b in blocks], [("code", "<script>x()</script>"), ("paragraph", "Inline <b>tag</b> code.")])
+
+    def test_links_images_emphasis_escapes_autolinks_and_reference_definitions_become_plain_text(self):
+        md = b"See [the *docs*][ref], <http://a.test/x>, \\*not emphasis\\*, __strong__ and _em_.\n\n[ref]: http://a.test/docs\n"
+        self.assertEqual([b["text"] for b in extracted(md)["blocks"]], ["See the docs, http://a.test/x, *not emphasis*, strong and em."])
+
+    def test_a_tool_not_approved_for_text_does_not_run(self):
+        from kb import convert_text
+        approve([dict(convert_text.entry(), formats=["html"])])
+        book, version = self.file_original(name="text.md", data=MARKDOWN_DOC)
+        result = convert.convert_version(self.store, book, version)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("not on the approved list for text files", result["reason"])
+
+    def test_the_bytes_are_read_as_the_scanner_reads_them(self):
+        from kb import extract_text
+        samples = (b"plain", "café".encode(), b"\xef\xbb\xbfbom", "café".encode("latin-1"), "“q”".encode("cp1252"), b"\xff\xfe\x00x", b"bad \xc3\x28 utf8")
+        for data in samples:
+            with self.subTest(data):
+                self.assertEqual(extract_text.decode_text(data), scan_tool.decode_text(data))
+
+    def test_a_character_reference_cannot_forge_the_marks_of_the_extractor(self):
+        for md in (b"x &#xE000;&#xE010;&#xE001; y\n", b"`code` and &#xE000;&#xE010;&#xE001;&#xE000;&#xE010;&#xE001; y\n", b"a &#xF003C;script&#xF003E; b\n", b"a &#983100;b\n"):
+            with self.subTest(md):
+                text = " ".join(b["text"] for b in extracted(md)["blocks"])
+                self.assertNotIn("<script>", text)
+                self.assertLessEqual(text.count("code"), 1)
+                self.assertFalse(any(0xE000 <= ord(c) <= 0xE01F or 0xF0000 <= ord(c) <= 0xFFFFD for c in text), repr(text))
+
+    def test_ordinary_references_are_read_as_the_scanner_reads_them(self):
+        import html
+        for md in ("I&#39d like it, and more text after it", "see http://a.test/?x=1&lang=fr and &hellip here", "R&D; then Q&A;", "&copyright here", "AT&T and &amp; &amp &#39; &#x27; &#39 end"):
+            with self.subTest(md):
+                self.assertEqual([b["text"] for b in extracted(md.encode())["blocks"]], [html.unescape(md)])
+
+    def test_a_decimal_reference_of_any_length_is_read_without_a_crash(self):
+        for md in (b"a &#" + b"9" * 5000 + b"; b\n", b"a &#" + b"0" * 5000 + b"65; b\n"):
+            with self.subTest(len(md)):
+                self.assertTrue(extracted(md)["blocks"])
+
+    def test_the_scanner_and_the_extractor_take_the_same_file_when_both_are_there(self):
+        from kb import extract_text
+        self.assertEqual(extract_text.INPUTS, scan.TEXT_NAMES)
+
+    def test_a_text_is_converted_under_the_default_limit_of_memory(self):
+        from kb import convert_text
+        approve([convert_text.entry()])
+        book, version = self.file_original(name="text.md", data=MARKDOWN_DOC)
+        other, other_version = self.file_original(name="text.txt", data=b"Another text.\n")
+        seen = []
+        real = convert._convert_with
+
+        def spy(*args):
+            seen.append(args[-1])
+            return real(*args)
+
+        with mock.patch.object(convert, "_convert_with", spy):
+            self.assertEqual(convert.convert_version(self.store, book, version)["status"], "done")
+            self.assertEqual(convert.convert_version(self.store, other, other_version, rss_limit_mb=777)["status"], "done")
+        self.assertEqual(seen, [convert_run.DEFAULT_PDF_RSS_MB, 777])
+
+    def test_plain_text_keeps_html_as_text(self):
+        self.assertEqual([b["text"] for b in extracted(b"An example: <b>bold</b> & <script>x()</script>\n", markdown=False)["blocks"]],
+                         ["An example: <b>bold</b> & <script>x()</script>"])
+
+    def test_a_hostile_markdown_file_of_16_mib_is_extracted_quickly(self):
+        size = 16 * 1024 * 1024
+        for label, unit in (("backticks", b"`a"), ("emphasis", b"** a "), ("links", b"[a]("), ("tags", b"<a "), ("comments", b"<!--"), ("lines", b"- x\n"), ("fences", b"```\n"), ("ampersands", b"&a"),
+                            ("underscores", b"_"), ("stars", b"*"), ("words with underscores", b"x" + b"_" * 200000 + b"x\n"), ("references", b"&#000065;"), ("hex references", b"&#xE000"), ("table spaces", b"|- " + b" " * 4000 + b"x\n")):
+            data = (unit * (size // len(unit) + 1))[:size]
+            with self.subTest(label):
+                started = time.monotonic()
+                extracted(data)
+                self.assertLess(time.monotonic() - started, 30)
+
+
 class DescribeToolsTest(ConvertCase):
     def run_kb(self, *args):
         import subprocess
@@ -1976,7 +2120,7 @@ class DescribeToolsTest(ConvertCase):
         with open(os.path.join(self.cfg, "config.json")) as f:
             before = f.read()
         expected = {"kb-html-std": convert_html.std_entry(), "trafilatura": convert_html.trafilatura_entry(),
-                    "pdftotext": convert_pdf.pdftotext_entry(), "kb-scan": approvals.builtin_scan_entry()}
+                    "pdftotext": convert_pdf.pdftotext_entry(), "kb-text": convert_text.entry(), "kb-scan": approvals.builtin_scan_entry()}
         for name, entry in expected.items():
             done = self.run_kb("describe-tool", name)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -1985,18 +2129,18 @@ class DescribeToolsTest(ConvertCase):
         with open(os.path.join(self.cfg, "config.json")) as f:
             self.assertEqual(f.read(), before)  # describing changes nothing
 
-    def test_all_describes_the_four_tools_in_one_list_and_an_unknown_name_is_refused(self):
+    def test_all_describes_the_five_tools_in_one_list_and_an_unknown_name_is_refused(self):
         done = self.run_kb("describe-tool", "all")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual([e["name"] for e in json.loads(done.stdout)], ["kb-scan", "kb-html-std", "trafilatura", "pdftotext"])
+        self.assertEqual([e["name"] for e in json.loads(done.stdout)], ["kb-scan", "kb-html-std", "trafilatura", "pdftotext", "kb-text"])
         self.assertEqual(self.run_kb("describe-tool", "curl").returncode, 2)
 
     def test_the_printed_entries_pasted_into_the_config_scan_and_convert_a_page_and_a_paper(self):
         approve(json.loads(self.run_kb("describe-tool", "all").stdout))
         done = self.run_kb("tools")
         self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertEqual([r["status"] for r in json.loads(done.stdout)], ["ok"] * 4)
-        for name, data, tool in (("page.html", ARTICLE.encode(), "trafilatura"), ("paper.pdf", THREE_PAGES, "pdftotext")):
+        self.assertEqual([r["status"] for r in json.loads(done.stdout)], ["ok"] * 5)
+        for name, data, tool in (("page.html", ARTICLE.encode(), "trafilatura"), ("paper.pdf", THREE_PAGES, "pdftotext"), ("text.md", MARKDOWN_DOC, "kb-text")):
             book, version = self.file_original(name=name, data=data, scanned=None)
             self.assertEqual(scan.scan_version(self.store, book, version)["status"], "done", name)
             self.assertEqual(convert.convert_version(self.store, book, version)["status"], "done", name)

@@ -495,6 +495,43 @@ failing test first.
 Left for the owner: the `security-reviewer`'s tools are refused in its scratch directory, so it cannot probe; worth mending
 before Increment D, whose archive scan most needs probing.
 
+### Increment B
+
+Reviewers: the `reviewer` agent (rounds 1 to 3) and the `security-reviewer` agent (round 1), all on the session's model. 3 review
+rounds of 3; the last found nothing blocking. The `security-reviewer` again could run nothing (its scratch writes and probes were
+refused), so its review was read only; each finding acted on was reproduced first, by a scratch run or a failing test.
+
+- **Round 1, `reviewer`:** no blocking finding. **Round 1, `security-reviewer`:** one High, the rest Low.
+  - Applied, High (and the reviewer's F1): a numeric character reference could make the extractor's private marks after its
+    guard, so a file could crash it, have one code span put back thousands of times (tens of GB, with no memory limit on the text
+    tool), or bring back `<script>` from a private-plane reference the scan read as something else. Seen in a test: an
+    IndexError, three copies of a span, and `<script>` in the output.
+  - Applied, the reviewer's F2 and the security reviewer's Medium: the emphasis pattern and the table separator pattern backtracked
+    in square time (3 s for 20,000 underscores between letters, 191 s for a 16 MiB table line of spaces in the test). The
+    emphasis pattern now takes each run once and whole, and the separator is read by hand.
+  - Applied: a decimal reference of more than 4,300 digits crashed the extractor; the extractor and the scan picked their input
+    in opposite orders (now the scan's, and a folder holding both is refused); a text is converted under the memory limit of a
+    PDF, `tool_rss_mb` or 2,048 MB, which also bounds the index of backtick runs (Low); `book.md` marked the title rule, quotes
+    and table rows `[agreed]` though the owner did not say them (now `[proposed]`); the README paragraph split the `pdftotext`
+    text; small docstrings and a test name.
+  - Not applied: Markdown removal can still join pieces into text that looks like a tag (`&lt;scr<b></b>ipt>` gives
+    `<script>`). The output is plain text that nothing renders as HTML, as the HTML extractors already give `&lt;script&gt;` as
+    `<script>`; the docstring that said otherwise is corrected. Not applied: a run of the scan's patterns over the output
+    (the same reason). Informational, left as they are: JSON escapes of control bytes could pass the output limit (unreachable,
+    the capture refuses more than one control byte in a hundred); text in a hiding style in Markdown is not flagged.
+  - The reviewer's F6 note that `TextChain` runs no PDF: the PDF chain tests cover it, unchanged.
+- **Round 2, `reviewer`, on the fixes:** no blocking finding. Applied: F1 and F2, the reference handlers written for round 1
+  changed ordinary text (`I&#39d like` lost its block, `&lang=fr` became `⟨=fr`, `R&D;` lost its `;`; seen in a failing test).
+  The parser decodes references itself again, as the scanner does, and only a numeric reference to a reserved character, or of
+  more than 8 significant digits, is rewritten to U+FFFD before parsing (leading zeros of a decimal dropped).
+- **Round 3, `reviewer`, on that rewrite only:** no blocking finding; no reference can decode to a mark, the rewrite makes no
+  new reference, `html.unescape` cannot raise, and the pattern is linear. Applied after the last round, with the verification run
+  again: F3, the guard stopped at U+FFFFF where the marks stop at U+FFFFD (U+FFFFE and U+FFFFF decode to nothing, as in the
+  scanner); F1 and F2, the module docstring said more than the code (a reference in code or in an element the parser keeps raw
+  stays as written; a raw HTML block keeps a private-use character as text).
+
+Left for the owner: the `security-reviewer` still cannot probe in its scratch directory (on the todo list).
+
 ## Deferred work
 
 - Loading text, Markdown and repositories from the owner's disk: the rest of `library-growth#more-source-kinds`.
@@ -508,7 +545,7 @@ before Increment D, whose archive scan most needs probing.
 
 ## Result
 
-### Increment A — done, not yet committed
+### Increment A — done, committed as 180a787
 
 **What was built:**
 - The crawl takes `text/plain`, `text/markdown` and `text/x-markdown` up to `text_max_kb` (a new key in `[text]`, default 2,048,
@@ -538,3 +575,31 @@ before Increment D, whose archive scan most needs probing.
 **Not done:** a retried capture keeps the kind `web page`, and an oversized text is downloaded before it is refused (both on
 the owner's todo list). The tests ran with the worktree's `engine/.venv` linked to the main checkout's environment; the link
 is untracked and not committed.
+
+### Increment B — done, not yet committed
+
+**What was built:**
+- `kb-text` (`kb/extract_text.py`, label 0.0.1, history line in `ToolVersionTest`; entry `convert_text.entry`), run in the sandbox
+  under `-I -S`, approved for the format `text` only, and under the memory limit of a PDF. It reads `text.txt` or `text.md` with
+  `O_NOFOLLOW`, decodes as the scanner does (UTF-8, else Latin-1; a test holds the two functions equal), and writes `blocks.json`.
+  Plain text gives paragraphs at blank lines. Markdown gives headings (`#` and underlined), paragraphs, list items, quotes, table
+  rows and code (fenced or indented, kept as written); links and images become their text, emphasis and escapes are taken off,
+  raw HTML is reduced to its text with the contents of `script` and `style` (and `template`, `noscript`, `svg` and a few others)
+  dropped. The title is the first level-1 heading, else the first heading, else the first line.
+- `convert.INPUTS` takes `text.txt` and `text.md` as `text`, `TOOLS["text"]` is `kb-text`; `describe-tool` lists five tools; the
+  card prompt calls a book of the kind `text` a text.
+- Docs: `population.md`, `book.md` (the text profile), `engine/README.md`.
+- My calls, within the plan: quotes and table rows as blocks; the title rule; the memory limit for a text (after the review).
+
+**Verification as run** (`engine/.venv/bin/python -m unittest`, Python 3.15.0, at 180a787 plus the uncommitted change):
+- The new tests were seen failing first: the converter, chain and convert-step tests (an ImportError before `convert_text`
+  existed), 8 for round 1's fixes, 1 for round 2's.
+- The plan's verification, test_convert, test_convert_run, test_crawlsteps and test_crawlchain, after the last change: "Ran 451
+  tests ... FAILED (failures=1)". The one failure is `test_crawlchain.TheOtherMachinesReaders.test_the_files_a_whole_run_leaves_are_in_the_forms_the_readers_expect`
+  (it finds the counters of the daily topic-decay measure); it fails the same way on `main` at 3b82b31, which has none of this
+  plan's code, and is on the owner's todo list. `ToolVersionTest`: 4 tests OK (not skipped).
+- The 16 MiB hostile-input test covers fourteen kinds of run and each finishes within its 30 s bound; the whole text class runs
+  in about 50 s.
+- Not run: the rest of the engine's tests (the plan names none wider); nothing on the owner's library or the network.
+
+**Not done:** nothing of the increment's steps. The `security-reviewer` could not probe.

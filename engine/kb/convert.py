@@ -7,7 +7,7 @@ before any of it is used. A conversion that does not pass is refused whole.
 
 Two kinds of tool output are read:
 
-    blocks.json   written by the HTML tools: {"format": 1, "truncated": false, "blocks": [{"kind", "level", "text"}, ...]}
+    blocks.json   written by the HTML tools and by kb-text (plain text and Markdown): {"format": 1, "truncated": false, "blocks": [{"kind", "level", "text"}, ...]}
     text.txt      written by pdftotext: the text of the PDF, a form feed at the end of each page
 
 The structure quality of a conversion is **full** (headings, and the text starts under one), **partial** (headings, but some
@@ -18,7 +18,7 @@ import os
 import re
 from collections import namedtuple
 
-from . import KbError, approvals, config, convert_html, convert_pdf, convert_run, incoming, stages, textutil
+from . import KbError, approvals, config, convert_html, convert_pdf, convert_run, convert_text, incoming, stages, textutil
 
 FORMAT = 1
 KINDS = ("heading", "paragraph", "list_item", "quote", "code", "table_row")
@@ -162,9 +162,10 @@ def check_partial(sizes, raw_bytes, truncated, ratio):
 # What is converted, and by which tools in which order: the file a capture names as its primary, the kind of file that is,
 # and for each kind the tools to try (name, the one file it writes, how that file is read). The first tool is the one used
 # when nothing speaks against it.
-INPUTS = {"page.html": "html", "paper.pdf": "pdf"}
+INPUTS = {"page.html": "html", "paper.pdf": "pdf", "text.txt": "text", "text.md": "text"}
 TOOLS = {"html": [(convert_html.TRAF_NAME, "blocks.json", "blocks-json"), (convert_html.STD_NAME, "blocks.json", "blocks-json")],
-         "pdf": [(convert_pdf.NAME, "text.txt", "paged-text")]}
+         "pdf": [(convert_pdf.NAME, "text.txt", "paged-text")],
+         "text": [(convert_text.NAME, "blocks.json", "blocks-json")]}
 MAX_RAW = 100_000_000
 MAX_FAILED_GENERATIONS = 5  # outputs of one version of a tool that failed their checks, kept beside each other, before it is not run again
 _ATTRS = ("tool", "version", "generation")
@@ -291,8 +292,8 @@ def convert_version(store, book_id, version_id, rss_limit_mb=None):
     extractor-size rule); the conversion to use is the first tool's unless the rule marks the book partial, in which case it
     is the one with the most text. The capture and the earlier stages are never changed.
 
-    `rss_limit_mb`, a limit of resident memory for each tool (see `convert_run.run`), is used for a PDF and for no other kind of file; **a PDF given none is converted under `convert_run.DEFAULT_PDF_RSS_MB`**, so a PDF
-    is never converted without a limit (where the memory cannot be read the conversion of a PDF fails, as the sandbox says)."""
+    `rss_limit_mb`, a limit of resident memory for each tool (see `convert_run.run`), is used for a PDF and a text (plain text or Markdown) and for no other kind of file; **a PDF or a text given none is converted under
+    `convert_run.DEFAULT_PDF_RSS_MB`**, so neither is converted without a limit (where the memory cannot be read their conversion fails, as the sandbox says)."""
     cfg = config.load()
     ratio = _ratio(cfg)
     version = store.read_version(book_id, version_id)
@@ -319,7 +320,7 @@ def convert_version(store, book_id, version_id, rss_limit_mb=None):
             continue
         label = f"{entry['name']} {entry['version']}"
         try:
-            made.append(_convert_with(store, book_id, version_id, entry, filename, parse, (convert_run.DEFAULT_PDF_RSS_MB if rss_limit_mb is None else rss_limit_mb) if kind == "pdf" else None))
+            made.append(_convert_with(store, book_id, version_id, entry, filename, parse, (convert_run.DEFAULT_PDF_RSS_MB if rss_limit_mb is None else rss_limit_mb) if kind in ("pdf", "text") else None))
         except (KbError, OSError, ValueError, MemoryError) as e:  # any failure of one tool is recorded, not raised
             notes[label] = textutil.clean(str(e), 400)
     if not made:

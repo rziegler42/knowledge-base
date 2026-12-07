@@ -59,6 +59,11 @@ they have their own specs.
   source terms are recorded. Adding a kind of content means adding a profile and a converter, and does not change the book.
 - **[proposed]** The first profiles are the arXiv paper and the PDF. A web article follows. A repository, a documentation site, a
   video or podcast and a discussion thread are named so the layout leaves room for them, and are not built first.
+- **[agreed]** A **text** (plain text or Markdown taken by the crawl; built by the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`)
+  is a book of the kind `text` whose original is one file, `text.txt` or `text.md`, converted by `kb-text` into headings, paragraphs,
+  lists and code blocks, with raw HTML reduced to its text and the contents of `script` and `style` dropped.
+- **[proposed]** Its identity key is its address; `kb-text` alone converts it, and also makes quotes and table rows; its title is the
+  first level-1 heading, else the first heading, else the first line.
 - **[proposed]** A book of a kind with no profile is still filed as a plain captured or pointer book (see "Items"), and a profile
   can be added later and applied to it without changing its id.
 - **[proposed]** A web page is one of at least four shapes, and its profile says which: a **document** (an article or a page of
