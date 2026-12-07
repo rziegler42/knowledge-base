@@ -1,6 +1,6 @@
 # Keep the books of an agent topic by their topic, hold them, and make a shelf for them automatically
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-06
 Candidate: library-growth#keep-agent-topic-books
 Specs: docs/specs/population.md, docs/specs/shelf.md, docs/specs/crawl-topics.md
