@@ -1,6 +1,6 @@
 # Assign a held book to an existing shelf only when the book itself is near it
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-07
 Candidate: none (a correction that follows from a finding of the first live run of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`)
 Specs: docs/specs/shelf.md, docs/specs/crawl-topics.md, docs/specs/population.md
@@ -146,3 +146,48 @@ Left for the owner: approval of the revised plan, and whether point 4 of the dec
 **Not run:** the chain and soak tests (as the plan says), anything against the real library or the models on `ned`.
 
 **Open for the owner:** whether point 4 of the decision of 2026-12-06 needs a superseding record (step 4).
+
+Committed as `23e9d93`.
+
+### Increment B (done 2026-12-07, on the owner's word)
+
+**What was run.** A one-off script, outside the repository, with SHA-256 `324f4e6f75b20308d4d34d34a418ef4b2c23a32e2813362f38655cdfa7bb4757`.
+- It holds the crawl's run lock for the whole run and the catalog lock for each book.
+- It decides each book from its current state: move, write the line only, nothing, or refuse.
+- Without `--apply` it only reads.
+
+**Before.** Both books were active, crawl-filed and kept by their topic, on `financial-distress-and-bankruptcy-prediction`. The newest line of each was the crawl's `reshelved` move with basis `near-shelf`, at 15:35:50 UTC. The dry run said `move` for both.
+
+**Written** (`--apply`, with the crawl stopped). For `01M95AMD0FF82P05ECGS9H218X` and `01M949NQ74KHG55H7PPC8849C8`: the shelf was set to `holding` and read back, then one line was appended: `reshelved {"from": "financial-distress-and-bankruptcy-prediction", "to": "holding", "action": "move", "basis": "owner-correction", "via": "owner"}`.
+
+**Read back.**
+- Both are active on `holding`, and the newest event of each is the correction line.
+- A second dry run says `nothing - already corrected` for both.
+- `crawl-status` counts 5 books on `holding`.
+
+**Dry plan (on the owner's word, 2026-12-07, at commit `23e9d93`).**
+
+What was run: `shelfmake.ended_topics`, `shelf_vectors` and `holding_books` (which embeds the 5 books' texts with the `place-embed` entry on `ned`), then `plan`, with the owner's crawl plan (`group_min` 3, `wait_days` 30, `near` 0.45, `group_closeness` 0.6). No shelves of the file exist yet, and nothing was written.
+
+Each book's nearest home shelf and nearest coarse shelf:
+
+| Book | Nearest home shelf | Score | Nearest coarse shelf |
+|---|---|---|---|
+| SAS Brier page | `financial-distress-and-bankruptcy-prediction` | 0.412 | 0.372 |
+| HandWiki Brier page | `financial-distress-and-bankruptcy-prediction` | 0.432 | 0.371 |
+| LLM forecasting paper | `artificial-intelligence-in-law` | 0.449 | 0.309 |
+| Anytime-valid paper | `advanced-statistical-process-monitoring` | 0.429 | 0.324 |
+| e-values page | `statistical-methods-and-bayesian-inference` | 0.423 | 0.366 |
+
+The means of the groups:
+- The three calibration books: 0.483 to `financial-distress-and-bankruptcy-prediction`.
+- The two anytime-valid books: 0.465 to `statistical-methods-and-bayesian-inference`.
+
+**Conclusion: the misplacement was the group's mean, not a coarse shelf.** No book reached 0.45 alone, and none came near a coarse shelf.
+
+The plan's answer under the new rule:
+- It assigns none.
+- It makes one shelf (trigger `group`) for the three calibration books.
+- The two anytime-valid books wait.
+
+Criterion 6 holds.
