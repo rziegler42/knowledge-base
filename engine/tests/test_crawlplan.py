@@ -14,7 +14,7 @@ from unittest import mock
 
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 
-from kb import KbError, crawlplan, discover, scan_tool, weblists
+from kb import KbError, crawlfetch, crawlplan, discover, scan_tool, weblists
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "crawl", "plan-discovery-only.txt")
@@ -81,7 +81,7 @@ class Defaults(Files):
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "shelf_group_min": 3, "shelf_wait_days": 30, "shelf_near": 0.45, "shelf_group_closeness": 0.6,
-            "threshold": None, "topic_keep_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
+            "threshold": None, "topic_keep_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
         for key, value in expected.items():
@@ -104,6 +104,21 @@ class Defaults(Files):
         self.assertTrue(set(plan["hold_kinds"]) <= set(scan_tool.KINDS))
         for never in ("script_elements", "event_handlers", "pattern_in_binary_data"):
             self.assertNotIn(never, plan["hold_kinds"])
+
+    def test_under_the_default_plan_markdown_html_holds_for_a_meta_refresh_and_not_for_a_script_or_a_frame(self):
+        from kb import crawlsteps
+        plan = self.read("")
+        caveat = lambda kind: [{"kind": kind, "count": 1}]                       # noqa: E731
+        held = {kind: bool(crawlsteps._hold_kinds(plan, caveat(kind))) for kind in ("meta_refresh", "script_elements", "embedded_content", "javascript_urls", "event_handlers", "malformed")}
+        self.assertEqual(held, {"meta_refresh": True, "script_elements": False, "embedded_content": False, "javascript_urls": False, "event_handlers": False, "malformed": True})
+
+    def test_text_max_kb_is_a_whole_number_of_kilobytes_from_0_to_16384_in_its_own_section(self):
+        self.assertEqual(self.read("[text]\ntext_max_kb = 0\n")["text_max_kb"], 0)
+        self.assertEqual(self.read("[text]\ntext_max_kb = 16384\n")["text_max_kb"], 16384)
+        self.assertLessEqual(16384 * 1024, crawlfetch.PAGE_MAX_BYTES)            # so a text never needs a larger request than a page
+        for bad in ("-1", "16385", "1.5", "lots"):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.read(f"[text]\ntext_max_kb = {bad}\n")
 
     def test_the_example_in_the_spec_is_a_valid_plan_and_equals_the_defaults(self):
         self.assertEqual(self.read(spec_example()), self.read(""))

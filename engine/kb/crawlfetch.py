@@ -9,11 +9,11 @@ Which of the spec's rules the policy has already, and which this module gives it
   at the first hop and at every redirect hop, and the address that was checked is the one dialled), ports 80 and 443 only, no credential in an address, no encoded response, a bound on size and time, a response with
   no `Content-Type` or one that disagrees with a sniff of its first bytes refused, one request at a time to a registrable domain and to an address, and an irregular gap.
 - Given here: the plan's user agent (`browser`: a common browser's string, or `generic`: the client's honest one), the plan's `min_gap_s` and `jitter` (and `min_gap_arxiv_s` for arXiv, with the same `jitter`: `Policy.site_gaps`), the plan's `fetch_timeout_s` as the whole time of one
-  hop, the page types only (`text/html`, `application/xhtml+xml`), at most 5 redirects, the stored Public Suffix List (a run says loudly when it has none), and the **address hook** of the `lists` step
+  hop, the page types (`text/html`, `application/xhtml+xml`), with the text types (`capture_url.TEXT_TYPES`) when the plan's `text_max_kb` is above 0 and `application/pdf` when a PDF limit is given, at most 5 redirects, the stored Public Suffix List (a run says loudly when it has none), and the **address hook** of the `lists` step
   (`crawllists.address_hook`) at every hop: the stop file first, then the matcher (the owner's blacklist, the public lists, the URL lists, the pinned hosts and the allow file, under the separate rules of
   `weblists`). No change to `webclient.py` was needed: the stop file between the hops of one fetch is the hook.
 - Said in `classify`: a block by the policy (`blocked`), the stop file (`stopped`), a refusal by a site (HTTP 401, 403, 429 or 451: `refused`, which a caller counts for the circuit breaker and does not count
-  as a failure), a candidate to reject for what it is (a PDF: `pdf not safe to convert`, a page over the size limit, a body that is not a web page: `rejected`, never tried again) and a failure (`failed`).
+  as a failure), a candidate to reject for what it is (a PDF: `pdf not safe to convert`, a page or a text over its size limit, a body that is not a web page, a text that is not readable text: `not text`; all `rejected`, never tried again) and a failure (`failed`).
   An abuse signal in a body, and the `Retry-After` and rate-limit headers, are not read here: only the status says (a recorded narrowing of the plan's "an abuse signal"). The tests of the text are of the start
   of the client's fixed messages, never of a part a server can fill (a content type, an encoding), so that a server cannot choose its own class.
 
@@ -45,6 +45,7 @@ SITE_REFUSALS = (401, 403, 429, 451)
 PDF_REASON = "pdf not safe to convert"
 MAX_ARXIV_ID = 40                                    # a real id is at most 20 characters (`math.GT/0309136`); a longer one is not read as a paper's
 NOT_A_PDF = "not a PDF"
+NOT_TEXT = "not text"                                  # a response of a text type that is not readable text (`capture_url.is_text`)
 PDFS_OFF = "PDF files are off for this run: the memory of a tool cannot be read here, so a limit of memory could not be enforced"
 MIB = 1024 * 1024
 
@@ -54,9 +55,10 @@ Outcome = namedtuple("Outcome", "kind reason retry")
 class FetchPolicy:
     """What a fetch is made under: `policy` (a `webclient.Policy`), `max_bytes`, `timeout` (one network operation) and `total_timeout` (one hop). Plain attributes."""
 
-    def __init__(self, policy, max_bytes, timeout, total_timeout, pdf_bytes=None):
+    def __init__(self, policy, max_bytes, timeout, total_timeout, pdf_bytes=None, text_bytes=None):
         self.policy, self.max_bytes, self.timeout, self.total_timeout = policy, max_bytes, timeout, total_timeout
         self.pdf_bytes = pdf_bytes                            # the largest PDF this fetch takes, in bytes; None takes none (`max_bytes` is then the page cap)
+        self.text_bytes = text_bytes                          # the largest plain text or Markdown file, in bytes (never above the page cap); None takes none
 
 
 def pdf_limit(ctx, reader=None):
@@ -115,9 +117,16 @@ def build(plan, matcher, suffixes, index_root, *, pacer=None, log=None, warn=Non
     policy = webclient.Policy(user_agent=agent, gap=gap, jitter=jitter, max_redirects=capture_url.MAX_REDIRECTS, follow_redirects=True, types=capture_url.PAGE_TYPES,
                               check=crawllists.address_hook(index_root, matcher), allow_private=False, suffixes=suffixes, pacer=pacer,
                               site_gaps={"arxiv.org": (arxiv_gap, jitter)})                 # arXiv's API host and its PDF host are one site (`arxiv.org`) to the pacer
+    text_kb = plan.get("text_max_kb", 0)
+    highest = crawlplan.PLAN["text_max_kb"][4]
+    if type(text_kb) is not int or not 0 <= text_kb <= highest:
+        raise _refuse(f"text_max_kb is a whole number of kilobytes, from 0 to {highest}")
+    text_bytes = min(text_kb * 1024, PAGE_MAX_BYTES) or None             # never above the cap of a page's request (the plan's bound keeps it under; this holds when the cap is lowered)
+    if text_bytes:
+        policy.types = policy.types + capture_url.TEXT_TYPES
     if pdf_bytes:
-        policy.types = capture_url.PAGE_TYPES + ("application/pdf",)
-    return FetchPolicy(policy, max(PAGE_MAX_BYTES, pdf_bytes) if pdf_bytes else PAGE_MAX_BYTES, min(capture_url.TIMEOUT, total), total, pdf_bytes)
+        policy.types = policy.types + ("application/pdf",)
+    return FetchPolicy(policy, max(PAGE_MAX_BYTES, pdf_bytes) if pdf_bytes else PAGE_MAX_BYTES, min(capture_url.TIMEOUT, total), total, pdf_bytes, text_bytes)
 
 
 DEFERRED = {"the site is stopped for the day": "the site it leads to is stopped for the day", "the site is at its limit for the day": "the site it leads to is at its limit for the day"}
@@ -152,6 +161,8 @@ def classify(error):
             return Outcome("rejected", NOT_A_PDF, False)
         if text == "not an expected type: its content type is application/pdf":
             return Outcome("rejected", PDF_REASON, False)
+        if any(text.startswith(f"the response says it is {t} but ") for t in capture_url.TEXT_TYPES):    # the type is one the policy took, so a fixed text
+            return Outcome("rejected", NOT_TEXT, False)
         if text.startswith("not an expected type: ") or text == "the response has no Content-Type" or text.startswith("the response says it is "):
             return Outcome("rejected", "not a web page", False)
         if text.startswith("too many redirects") or text == "a redirect with no usable Location was refused":
@@ -168,8 +179,12 @@ def classify(error):
             return Outcome("failed", f"HTTP {status}", True)
     if text == "the response says it is a PDF but does not begin with %PDF-":
         return Outcome("rejected", NOT_A_PDF, False)
-    if text.startswith("the response is larger than ") or text.startswith("the page is larger than "):
+    if text.startswith("the response is larger than ") or text.startswith("the page is larger than ") or text.startswith("the text is larger than "):
         return Outcome("rejected", "over the size limit", False)
+    if text == capture_url.NOT_TEXT:
+        return Outcome("rejected", NOT_TEXT, False)
+    if text == capture_url.TEXT_AS_PAGE:
+        return Outcome("rejected", "not a web page", False)
     if text == "the response looks like binary or compressed data, not a web page":
         return Outcome("rejected", "not a web page", False)
     return Outcome("failed", "timed out" if text.startswith("timed out") else "the fetch failed", True)
@@ -313,6 +328,8 @@ class _Run:
                                             total_timeout=self.fp.total_timeout, auto_filed=True)
             else:
                 more = {"pdf_max_bytes": self.fp.pdf_bytes, "page_max_bytes": PAGE_MAX_BYTES} if self.fp.pdf_bytes else {}       # with no PDF limit the capture is called exactly as before
+                if self.fp.text_bytes:
+                    more["text_max_bytes"] = self.fp.text_bytes
                 result = self.capture(self.library, self.ident, address, policy=self._policy(), types=self.fp.policy.types, auto_filed=True, max_bytes=self.fp.max_bytes,
                                       timeout=self.fp.timeout, total_timeout=self.fp.total_timeout, **more)
         except webclient.Refused as e:

@@ -14,9 +14,12 @@ TOOL_VERSION = approvals.SCAN_VERSION  # its own label, not the engine's: see ap
 TOOL_LABEL = f"{TOOL_NAME} {TOOL_VERSION}"
 MAX_CAVEATS = 50
 FORMATS = {".pdf": "pdf", ".html": "html", ".htm": "html"}
+TEXT_NAMES = ("text.txt", "text.md")  # the names the capture files a text under, and the only ones the scan tool reads as text
 
 
 def _format_of(primary):
+    if primary in TEXT_NAMES:
+        return "text"
     for ext, fmt in FORMATS.items():
         if primary and primary.lower().endswith(ext):
             return fmt
@@ -41,7 +44,7 @@ def _read_result(store, book_id, version_id, name):
         result = json.loads(raw)
     except (OSError, ValueError, TypeError, RecursionError) as e:  # RecursionError: deeply nested JSON
         raise KbError(f"the scan output cannot be read: {type(e).__name__}") from None
-    if not isinstance(result, dict) or result.get("format") != 1 or result.get("kind") not in ("pdf", "html"):
+    if not isinstance(result, dict) or result.get("format") != 1 or result.get("kind") not in ("pdf", "html", "text"):
         raise KbError("the scan output is not in the expected form")
     listed = result.get("caveats")
     if not isinstance(listed, list) or len(listed) > MAX_CAVEATS:

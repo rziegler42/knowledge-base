@@ -66,6 +66,7 @@ PLAN.update({
     "min_chars": ("judge", "int", 400, 1, 100_000),
     "model_pick": ("moves", "switch", True, None, None),
     "pdf_max_mb": ("pdf", "int", 0, 0, 200),                # the largest PDF the crawl takes, in megabytes; 0 takes none (the client holds a response whole in memory, about twice its size at peak)
+    "text_max_kb": ("text", "int", 2048, 0, 16_384),        # the largest plain text or Markdown file the crawl takes, in kilobytes; 0 takes none (at most 16 MiB, under the cap of a page's request)
     "tool_rss_mb": ("pdf", "int", 2048, 64, 100_000),       # the most resident memory a scan or a converter may use before the sandbox kills it
     "themes_window_s": ("idle", "int", 600, 0, 3600),       # the seconds a run may spend after its fetch on themes, the vectors of the themes and the weave; 0 is off
     "themes_window_full_s": ("idle", "int", 3600, 0, 3600), # the same, in a run whose day has used up its fetches (never past the end of the day); 0 is the same as `themes_window_s`

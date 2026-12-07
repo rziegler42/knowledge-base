@@ -244,7 +244,7 @@ def _connect(host, addresses, port, timeout, live, cancelled, deadline):
 
 def _sniff(ctype, body):
     """Refuse a body whose first bytes disagree with its declared type: a page, text, JSON or XML must not be a PDF, gzip or zip, or hold NUL bytes; a PDF must start like one; JSON must start with `{` or `[`;
-    XML with `<`. A type with no rule here is checked only for those binary magic numbers."""
+    XML with `<`; plain text and Markdown must not start with a UTF-16 byte order mark. A type with no rule here is checked only for those binary magic numbers."""
     head = body[:8192]
     stripped = head.lstrip(b" \t\r\n\x0c")
     pdf, gzip, zipped = stripped.startswith(b"%PDF-"), head.startswith(b"\x1f\x8b"), head.startswith(b"PK\x03\x04")
@@ -255,6 +255,8 @@ def _sniff(ctype, body):
         return
     if pdf or gzip or zipped or head.startswith(_BINARY_MAGIC) or b"\x00" in head:
         raise Refused(f"the response says it is {ctype} but its first bytes are binary or another format")
+    if ctype in ("text/plain", "text/markdown", "text/x-markdown") and head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise Refused(f"the response says it is {ctype} but its first bytes are binary or another format")   # UTF-16 text need hold no NUL byte (CJK text, say), and the library reads only charsets that keep ASCII
     if ctype == "application/json" and first not in (b"{", b"["):
         raise Refused("the response says it is JSON but does not start like JSON")
     if (ctype in ("application/xml", "text/xml") or ctype.endswith("+xml")) and ctype != "application/xhtml+xml" and first != b"<":

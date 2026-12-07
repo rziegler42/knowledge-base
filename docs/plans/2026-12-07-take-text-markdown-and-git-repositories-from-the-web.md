@@ -458,6 +458,43 @@ all applied:
   plan skips links. Increment D amends that rule.
 - **Round 3 (gpt-6.1-sol):** no meaningful findings; the review converged.
 
+### Increment A
+
+Reviewers: the `reviewer` agent and the `security-reviewer` agent (both on the session's model). 3 review rounds of 3; the last
+round found nothing blocking. The `security-reviewer` could run nothing in either of its rounds (its writes to the scratch
+directory and its probes were refused by its hooks), so its findings were read only; each one acted on was reproduced by a
+failing test first.
+
+- **Round 1, `reviewer`:** blocking F1: the Markdown scan skipped code by its own rule, and four inputs (a backtick in an
+  attribute, an escaped backtick, a span across a heading, a fence in a list item) hid live HTML. **Round 1, `security-reviewer`:**
+  the same class (M1 to M4), and M5: plain Markdown text could leave the HTML parser inside a comment that never ends.
+  - Applied by the owner's decision of 2026-12-07 (scan the whole file): the plan was amended and newly approved (3b82b31); the
+    scan finds the HTML kinds by stateless patterns over the whole file, code included. Every input of both reviews was seen to
+    hide HTML from the old scan in a test, and is flagged now.
+  - Applied: a test that a text body the client refuses ends `rejected: not text` (F3); the capture's reason asserted exactly
+    (F4); the fetch module's docstring (F7).
+  - Deferred to the owner's todo list: a retried capture keeps the book kind `web page` (F5, needs a store change; PDFs have it
+    too); a text over `text_max_kb` is downloaded before it is refused, as a page is (F8).
+  - Rejected: F6 (the UTF-16 byte-order-mark refusal also reaches lists downloaded as `text/plain`): the safe direction, and no
+    list is UTF-16. F2 (indented code is scanned) is moot after the amendment. Low items L1 (a declared Latin-1 lets almost any
+    body without NUL pass as text: it is still only stored as a text and scanned), L2 (the scan result's kind is not checked
+    against the file's format: the tool picks its input by exact name) and L4 (BOM and lone CR depend on the renderer: moot
+    after the amendment) are left as they are.
+- **Round 2, `reviewer`:** no blocking finding. Applied: F1, the `meta_refresh` pattern backtracked in square time on white
+  space after `=` (3.1 s for 30,000 spaces, in a test), now one run; F2, a Markdown backslash in a scheme
+  (`javascript\:`) hid a link, now allowed in the gap; F3, the hold test covers `event_handlers`; F4, the docs and the summary
+  say the patterns match bare text. **Round 2, `security-reviewer`:** no Critical, High or Medium finding. Applied: Low 2, a
+  decimal character reference of thousands of digits crashed the scan (Python's limit on digits), now capped as a browser reads
+  it; Low 5, a declared charset off the list (ISO-2022-JP) was accepted when the bytes were UTF-8, now refused. Not applied:
+  Low 3, no memory limit on a text scan: measured at 544 MB peak for 16 MiB of `&a` (about 70 MB at the default 2 MiB); a limit
+  would fail every text scan where a tool's memory cannot be read. Low 1 and Low 4 were round 2's F1 and F2.
+- **Round 3, `reviewer`, on the fixes of round 2 only:** no blocking finding; the patterns and the reference caps were found
+  linear and not to hide a finding. Applied: F1, the spec and the summary state the charset rule. Not applied: F2, a charset in
+  single quotes is refused (not valid HTTP quoting; fails safe).
+
+Left for the owner: the `security-reviewer`'s tools are refused in its scratch directory, so it cannot probe; worth mending
+before Increment D, whose archive scan most needs probing.
+
 ## Deferred work
 
 - Loading text, Markdown and repositories from the owner's disk: the rest of `library-growth#more-source-kinds`.
@@ -471,4 +508,33 @@ all applied:
 
 ## Result
 
-Empty until work starts.
+### Increment A — done, not yet committed
+
+**What was built:**
+- The crawl takes `text/plain`, `text/markdown` and `text/x-markdown` up to `text_max_kb` (a new key in `[text]`, default 2,048,
+  0 to 16,384, so never above the page cap of a request). A text is kept only with no NUL byte, at most one control byte in a
+  hundred (counted on the raw bytes, one rule in the capture and in the scanner, held equal by a test), decoding as UTF-8, or as
+  Latin-1 or Windows-1252 when declared; a declared charset off that list is refused. Anything else is `rejected: not text`, a
+  larger file `rejected: over the size limit`, neither retried. The client refuses a text type whose body starts like a PDF,
+  gzip, zip or a UTF-16 byte order mark. A text is filed as `text.md` (Markdown's type, or an address ending `.md` or
+  `.markdown`) or `text.txt`, in a book of the kind `text`; with no text limit, a text response is refused, never a page.
+- The scanner (`kb-scan` 0.0.10, approved for `pdf`, `html` and `text`; history line in `ToolVersionTest`) marks a text
+  `malformed` for a NUL byte or too many control bytes, and in Markdown finds a script, a frame or embedded object, a meta
+  refresh, an event handler and a `javascript:`, `vbscript:` or `data:text/html` address by stateless patterns over the whole
+  file, code included, after decoding character references. The scan reads a file as UTF-8, else Latin-1: **Increment B's
+  converter must read bytes the same way** (criterion 3, as amended).
+- The crawl approval summary states the text limit and the scan; `population.md` says what is built.
+- My call, within the plan: the upper bound of `text_max_kb` is 16,384, to stay under the page cap.
+
+**Verification as run** (`engine/.venv/bin/python -m unittest`, Python 3.15.0, at 3b82b31 plus the uncommitted change):
+- Each new test was seen failing first: 45 at the start, 13 for the whole-file scan, 3 for the round-2 fixes, 2 for the
+  reference cap and the charset rule.
+- The plan's verification, test_capture_url, test_webclient, test_crawlfetch, test_crawlplan, test_crawlapprove, test_scan and
+  test_convert: "Ran 953 tests ... OK". After the last wording change, test_crawlapprove and test_crawlplan: 156 OK.
+- Measured with a scratch script on 16 MiB inputs: the text scan takes at most 2.6 s and 544 MB (a run of `&a`); a hex
+  reference of 16 MiB 0.1 s.
+- Not run: the rest of the engine's tests (the plan names none wider); nothing on the owner's library or the network.
+
+**Not done:** a retried capture keeps the kind `web page`, and an oversized text is downloaded before it is refused (both on
+the owner's todo list). The tests ran with the worktree's `engine/.venv` linked to the main checkout's environment; the link
+is untracked and not committed.

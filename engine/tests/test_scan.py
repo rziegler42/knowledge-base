@@ -672,6 +672,125 @@ class PdfScanTest(ScanCase):
         self.assertEqual(kinds(result["caveats"]), {})
 
 
+class TextScanTest(ScanCase):
+    """Plain text and Markdown (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment A, as amended on 2026-12-07): text that is not text is `malformed`; the HTML kinds are found
+    by pattern in the whole of a Markdown file, code included."""
+
+    def test_clean_text_and_markdown_have_no_caveats(self):
+        self.approve_scan()
+        for name, data in (("text.txt", b"Plain notes.\n\nMore notes.\n"), ("text.md", b"# Notes\n\n- a list\n- of *things*\n")):
+            with self.subTest(name):
+                self.assertEqual(self.scan_bytes(name, data)[2], {"status": "done", "caveats": []})
+
+    def test_markdown_html_outside_code_is_scanned_as_a_page(self):
+        self.approve_scan()
+        md = b'# Title\n\n<script>x()</script>\n\n<iframe src="http://a.test/"></iframe>\n\n<meta http-equiv="refresh" content="0;url=http://b.test/">\n\nText <a href="javascript:x()">a</a>.\n'
+        found = kinds(self.scan_bytes("text.md", md)[2]["caveats"])
+        self.assertEqual(found, {"script_elements": 1, "embedded_content": 1, "meta_refresh": 1, "javascript_urls": 1})
+
+    def test_markdown_html_inside_fenced_or_inline_code_is_flagged_too(self):
+        self.approve_scan()
+        md = (b"# A tutorial\n\n```html\n<script>x()</script>\n<meta http-equiv=\"refresh\" content=\"0\">\n```\n\n"
+              b"~~~\n<iframe src=\"x\"></iframe>\n~~~\n\nInline `<script>y()</script>` code.\n")
+        self.assertEqual(kinds(self.scan_bytes("text.md", md)[2]["caveats"]), {"script_elements": 2, "meta_refresh": 1, "embedded_content": 1})
+
+    def markdown_kinds(self, md):
+        return kinds(scan_tool.scan_text(md, markdown=True))
+
+    def test_the_inputs_the_reviews_found_to_hide_html_from_a_scan_that_skipped_code_are_flagged(self):
+        refresh = b'<meta http-equiv="refresh" content="0;url=http://x.test/">'
+        cases = {
+            "a backtick inside an attribute": (b'see <b title="`">` ' + refresh + b' <b title="`">`\n', "meta_refresh"),
+            "an escaped backtick": (b"x \\`" + refresh + b"`\n", "meta_refresh"),
+            "a span across a heading": (b"# a`\nb " + refresh + b"`\n", "meta_refresh"),
+            "a fence inside a list item": (b"- item\n  ```\n" + refresh + b"\n", "meta_refresh"),
+            "a form feed taken for a blank line": (b"<div>\n\x0c\n`<script>alert(1)</script>`\n</div>\n", "script_elements"),
+            "a comment that never ends": (b"a <!-- b\n\n<script>alert(1)</script>\n", "script_elements"),
+            "an attribute that never ends": (b'<x a="\n\n<img src=x onerror=alert(1)>\n\n">\n', "event_handlers"),
+            "a span in a quote": (b"> <div>\n> `<script>alert(1)</script>`\n", "script_elements"),
+            "a handler after a backtick in an attribute": (b'x <img src="`" onerror="alert(1)">`\n', "event_handlers"),
+        }
+        for label, (md, kind) in cases.items():
+            with self.subTest(label):
+                self.assertIn(kind, self.markdown_kinds(md))
+
+    def test_the_kinds_are_found_however_a_browser_would_still_read_them(self):
+        cases = {
+            "a character reference in the refresh": (b'<meta http-equiv="&#x72;efresh" content="0">', "meta_refresh"),
+            "a refresh with no quotes and odd case": (b"<META HTTP-EQUIV = Refresh content=0>", "meta_refresh"),
+            "a refresh in single quotes": (b"<meta content='0' http-equiv='refresh'>", "meta_refresh"),
+            "a tab inside the scheme": (b'<a href="java&#x09;script:alert(1)">x</a>', "javascript_urls"),
+            "a line break inside the scheme": (b'<a href="JAVA\nSCRIPT:x()">x</a>', "javascript_urls"),
+            "a Markdown link": (b"[x](javascript:alert(1))", "javascript_urls"),
+            "vbscript and data html": (b'<a href="vbscript:x">a</a> <a href="data:text/html,<b>">b</a>', "javascript_urls"),
+            "a handler after a slash": (b"<IMG SRC=x/onerror=alert(1)>", "event_handlers"),
+            "a handler right after a quote": (b'<img src="x"onerror="alert(1)">', "event_handlers"),
+            "a script tag in capitals with a tab": (b"<SCRIPT\tsrc=x></SCRIPT>", "script_elements"),
+            "a script tag at the end": (b"text <script", "script_elements"),
+            "an object, an embed, an applet and a frame": (b"<object data=x></object><embed src=x><applet><frame src=x>", "embedded_content"),
+        }
+        for label, (md, kind) in cases.items():
+            with self.subTest(label):
+                self.assertIn(kind, self.markdown_kinds(md))
+
+    def test_words_that_only_look_like_the_kinds_are_not_flagged(self):
+        md = b"# Scripts and frames\n\nA <scripted> play, a <frameset-like> idea and a <metadata> note; javascript is a language.\n"
+        self.assertEqual(self.markdown_kinds(md), {})
+
+    def test_a_decimal_character_reference_with_thousands_of_digits_does_not_stop_the_scan(self):
+        self.approve_scan()
+        md = b"&#" + b"0" * 5000 + b"65; and &#" + b"9" * 5000 + b"; <meta http-equiv=&#00000114;efresh content=0>"
+        result = self.scan_bytes("text.md", md)[2]
+        self.assertEqual(result["status"], "done")
+        self.assertIn("meta_refresh", kinds(result["caveats"]))
+
+    def test_a_long_run_of_white_space_after_http_equiv_costs_linear_time(self):
+        started = time.monotonic()
+        scan_tool.scan_text(b"http-equiv=" + b" " * 30_000 + b"x", markdown=True)
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_a_markdown_backslash_escape_inside_a_scheme_is_still_found(self):
+        for md in (b"[x](javascript\\:alert(1))", b"[x](data\\:text\\/html,<b>)"):
+            with self.subTest(md):
+                self.assertIn("javascript_urls", self.markdown_kinds(md))
+
+    def test_the_scan_of_a_hostile_markdown_file_of_16_mib_is_quick(self):
+        size = 16 * 1024 * 1024
+        for label, unit in (("backticks", b"`a"), ("comment starts", b"<!--<a "), ("blank lines", b"\n"), ("tag starts", b"<scrip<meta http-equiv="), ("white space after http-equiv", b"http-equiv=" + b" " * 65_536), ("escaped scheme gaps", b"j\\\\\x01")):
+            data = (unit * (size // len(unit) + 1))[:size]
+            with self.subTest(label):
+                started = time.monotonic()
+                scan_tool.scan_text(data, markdown=True)
+                self.assertLess(time.monotonic() - started, 10)
+
+    def test_html_in_plain_text_is_not_scanned_as_a_page(self):
+        self.approve_scan()
+        self.assertEqual(self.scan_bytes("text.txt", b"An example: <script>x()</script> <iframe></iframe>\n")[2]["caveats"], [])
+
+    def test_text_in_windows_1252_or_latin_1_has_no_caveats(self):
+        self.approve_scan()
+        for name, data in (("text.txt", "“Quoted” – it’s a dash — here.\n".encode("cp1252") * 40),
+                           ("text.md", "# Café\n\nnaïve über\n".encode("latin-1"))):
+            with self.subTest(name):
+                self.assertEqual(self.scan_bytes(name, data)[2], {"status": "done", "caveats": []})
+
+    def test_the_rule_for_control_bytes_is_the_captures(self):
+        self.assertEqual(scan_tool.MAX_CONTROL_SHARE, capture_url.MAX_CONTROL_SHARE)
+        for data in (b"plain", b"a\x01" * 10, b"tab\there\r\n\x0c", b"x" * 99 + b"\x1b", b"x" * 98 + b"\x1b\x7f"):
+            with self.subTest(data[:12]):
+                self.assertEqual(scan_tool.too_many_controls(data), capture_url.too_many_controls(data))
+
+    def test_text_that_holds_nul_or_many_control_bytes_is_malformed(self):
+        self.approve_scan()
+        for n, data in enumerate((b"a\x00b", b"x\x01\x02\x03\x04\x05" * 50)):
+            for name in ("text.txt", "text.md"):
+                with self.subTest(n=n, name=name):
+                    self.assertIn("malformed", kinds(self.scan_bytes(name, data)[2]["caveats"]))
+
+    def test_the_scan_tool_is_approved_for_text(self):
+        self.assertIn("text", approvals.builtin_scan_entry()["formats"])
+
+
 class HtmlScanTest(ScanCase):
     def test_a_clean_page_has_no_caveats(self):
         self.approve_scan()

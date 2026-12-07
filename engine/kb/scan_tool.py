@@ -2,18 +2,20 @@
 
     python -I scan_tool.py INPUT_DIR OUTPUT_DIR
 
-It reads `paper.pdf` or `page.html` from INPUT_DIR and writes `scan.json` to OUTPUT_DIR, using only the standard library
+It reads `paper.pdf`, `page.html`, `text.txt` or `text.md` from INPUT_DIR and writes `scan.json` to OUTPUT_DIR, using only the standard library
 (it runs with `-I` and cannot import the engine). It looks for what a file might do or hide, not what it says:
 
   PDF   encryption, scripts (/JS, /JavaScript), embedded files, launch actions, forms that carry scripts (/XFA),
         also inside compressed streams, with names written in the #xx escape form read as what they spell
   HTML  script elements, event-handler attributes, javascript: addresses, a meta refresh, frames and embedded objects,
         and text that is hidden from a reader (the `hidden` attribute, or a style that hides it)
+  text  a NUL byte or many control bytes (`malformed`); in Markdown, the HTML kinds found by pattern anywhere in the file, code included
 
 Findings are counts and fixed sentences. Nothing taken from the file is copied into them, so a hostile file cannot put
 text of its own into a caveat. The file is untrusted: every loop here is bounded."""
 import base64
 import bisect
+import html
 import itertools
 import json
 import os
@@ -926,15 +928,72 @@ def scan_html(data):
     return caveats
 
 
+# ---- plain text and Markdown
+
+# the bytes that do not belong in text, counted on the raw bytes (the same in every charset the capture reads): `kb/capture_url.py` carries the same rule, and a test holds the two equal
+CONTROL_BYTES = bytes(b for b in range(32) if b not in (9, 10, 12, 13)) + b"\x7f"
+MAX_CONTROL_SHARE = 0.01
+
+
+def too_many_controls(data):
+    return len(data) - len(data.translate(None, CONTROL_BYTES)) > len(data) * MAX_CONTROL_SHARE
+
+
+def decode_text(data):
+    """A text file's characters: UTF-8, or Latin-1 when it is not UTF-8 (every byte is a character in Latin-1, so nothing is lost or hidden). The converter of text reads a file the same way."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+# the HTML kinds in a Markdown file, found by fixed patterns over the whole file, code included, after its character references are decoded (the plan, as amended on 2026-12-07). No parser is used
+# and nothing is skipped: a rule short of a full CommonMark parser can be led to take live HTML for code, and plain Markdown text can leave an HTML parser inside a comment that never ends. A pattern keeps no
+# state, so nothing earlier in the file can hide a later finding. White space and control characters inside a scheme are allowed where a browser drops them. Every pattern is linear in the length of the text
+_GAP = r"[\s\x00-\x1f\\]*"                       # white space and control characters a browser drops, and the backslash of a Markdown escape (`javascript\:` in a link)
+
+
+def _spaced(word):
+    return _GAP.join(re.escape(c) for c in word)
+
+
+MARKDOWN_PATTERNS = {
+    "script_elements": re.compile(r"<script(?=[\s/>]|$)", re.I),
+    "embedded_content": re.compile(r"<(?:iframe|frame|object|embed|applet)(?=[\s/>]|$)", re.I),
+    "meta_refresh": re.compile(r"http-equiv\s*=[\s\"']*refresh", re.I),          # one run after the = (two runs of white space around a quote would backtrack in square time)
+    "event_handlers": re.compile(r"[\s/\"'`]on[a-z]+\s*=", re.I),
+    "javascript_urls": re.compile("|".join([_spaced("javascript") + _GAP + ":", _spaced("vbscript") + _GAP + ":",
+                                            _spaced("data") + _GAP + ":" + _GAP + _spaced("text/html")]), re.I),
+}
+
+
+_LEADING_ZEROS = re.compile(r"&#0+(?=[0-9])")
+_LONG_DECIMAL = re.compile(r"&#[0-9]{8,};?")
+
+
+def scan_text(data, markdown=False):
+    """A plain text or Markdown file: `malformed` when it holds a NUL byte or more control bytes than text has; in Markdown, each HTML kind that `MARKDOWN_PATTERNS` finds anywhere in the file."""
+    caveats = [caveat("malformed")] if b"\x00" in data or too_many_controls(data) else []
+    if markdown:
+        text = html.unescape(_LONG_DECIMAL.sub("\ufffd", _LEADING_ZEROS.sub("&#", decode_text(data))))       # a decimal reference of more than 7 digits is past U+10FFFF, which a browser reads as U+FFFD; Python would refuse its thousands of digits
+        for kind, pattern in MARKDOWN_PATTERNS.items():
+            count = sum(1 for _ in itertools.islice(pattern.finditer(text), MAX_COUNT))
+            if count:
+                caveats.append(caveat(kind, count))
+    return caveats
+
+
+INPUTS = (("paper.pdf", "pdf", scan_pdf), ("page.html", "html", scan_html), ("text.txt", "text", scan_text), ("text.md", "text", lambda data: scan_text(data, markdown=True)))
+
+
 def main(argv):
     inp, out = argv[1], argv[2]
     names = sorted(os.listdir(inp))
-    if "paper.pdf" in names:
-        kind, scanner, name = "pdf", scan_pdf, "paper.pdf"
-    elif "page.html" in names:
-        kind, scanner, name = "html", scan_html, "page.html"
+    for name, kind, scanner in INPUTS:
+        if name in names:
+            break
     else:
-        sys.stderr.write("no paper.pdf or page.html in the input\n")
+        sys.stderr.write("no paper.pdf, page.html, text.txt or text.md in the input\n")
         return 2
     with open(os.path.join(inp, name), "rb") as f:
         data = f.read()

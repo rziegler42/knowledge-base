@@ -602,6 +602,19 @@ class TypeGate(Net):
                 with self.assertRaises(webclient.Refused):
                     self.get("http://a.test/p")
 
+    def test_a_text_type_is_taken_and_refused_when_its_body_is_binary_or_utf16(self):
+        policy = self.policy(types=("text/plain", "text/markdown", "text/x-markdown"))
+        self.srv.routes["/ok"] = reply(200, body=b"# notes\n", ctype="text/markdown")
+        self.assertEqual(self.get("http://a.test/ok", policy)[0], 200)
+        bodies = {"pdf": b"%PDF-1.7 x", "gzip": b"\x1f\x8bXYZ", "zip": b"PK\x03\x04 z", "nul": b"a\x00b",
+                  "utf-16 le": b"\xff\xfe" + "日本".encode("utf-16-le"), "utf-16 be": b"\xfe\xff" + "日本".encode("utf-16-be")}
+        for ctype in policy.types:
+            for name, body in bodies.items():
+                with self.subTest(ctype=ctype, body=name):
+                    self.srv.routes["/p"] = reply(200, body=body, ctype=ctype)
+                    with self.assertRaises(webclient.Refused):
+                        self.get("http://a.test/p", policy)
+
     def test_a_pdf_must_start_like_one_and_a_page_posing_as_a_pdf_is_refused(self):
         policy = self.policy(types=("application/pdf",))
         self.srv.routes["/real"] = reply(200, body=b"%PDF-1.7\n...", ctype="application/pdf")

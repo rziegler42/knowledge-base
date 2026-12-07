@@ -937,6 +937,74 @@ class PdfTest(CaptureCase):
         self.assertEqual(self.site.count("/p"), 0)
 
 
+TEXTS = ("text/html", "text/plain", "text/markdown", "text/x-markdown")
+NOTES = "Plain notes about graph colouring.\n\nA second paragraph, with é and tabs\tin it.\n".encode()
+MARKDOWN = b"# Title\n\nSome *text* and a [link](http://a.test/).\n\n```\ncode <b>\n```\n"
+
+
+class TextTest(CaptureCase):
+    """Plain text and Markdown are filed only when the caller gives `text_max_bytes` (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment A); with none, a capture is as it was."""
+
+    def test_plain_text_under_the_limit_is_filed_as_text_txt_with_the_kind_text(self):
+        self.site.add("/n", NOTES, content_type="text/plain; charset=utf-8")
+        result = self.capture("/n", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual(result["status"], "filed")
+        book, version = result["book_id"], result["version_id"]
+        self.assertEqual(self.store.read_version(book, version)["primary"], "text.txt")
+        self.assertEqual(self.store.read_book(book)["kind"], "text")
+        with open(os.path.join(self.store.payload_dir(book, version, "original"), "text.txt"), "rb") as f:
+            self.assertEqual(f.read(), NOTES)
+
+    def test_markdown_is_filed_as_text_md_by_its_type_or_by_an_md_address_served_as_plain_text(self):
+        for n, (path, ctype) in enumerate((("/a", "text/markdown"), ("/b", "text/x-markdown; charset=utf-8"), ("/c/readme.md", "text/plain"), ("/d/README.MARKDOWN", "text/plain"))):
+            with self.subTest(path):
+                self.site.add(path, MARKDOWN + str(n).encode(), content_type=ctype)
+                result = self.capture(path, types=TEXTS, text_max_bytes=10_000)
+                self.assertEqual(result["status"], "filed")
+                self.assertEqual(self.store.read_version(result["book_id"], result["version_id"])["primary"], "text.md")
+                self.assertEqual(self.store.read_book(result["book_id"])["kind"], "text")
+
+    def test_text_over_the_limit_is_a_failed_fetch_that_says_how_large_it_may_be(self):
+        self.site.add("/n", NOTES, content_type="text/plain")
+        result = self.capture("/n", types=TEXTS, text_max_bytes=len(NOTES) - 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(result["reason"].startswith(f"the text is larger than {len(NOTES) - 1} bytes"), result["reason"])
+        self.assertIsNone(self.store.read_version(result["book_id"], result["version_id"]).get("primary"))
+
+    def test_a_body_that_is_not_text_whatever_its_type_says_is_refused_as_not_text(self):
+        bodies = {"latin junk": b"\xff\xfe\xfa not utf-8 \xc3\x28", "controls": b"a\x01\x02\x03\x04\x05\x06\x07\x08b" * 20, "utf-16": "hello".encode("utf-16-le")}
+        for n, (label, body) in enumerate(bodies.items()):
+            with self.subTest(label):
+                self.site.add(f"/x{n}", body, content_type="text/plain")
+                result = self.capture(f"/x{n}", types=TEXTS, text_max_bytes=10_000)
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["reason"], capture_url.NOT_TEXT)
+                self.assertIsNone(self.store.read_version(result["book_id"], result["version_id"]).get("primary"))
+
+    def test_a_declared_charset_from_the_short_list_is_read_and_another_is_refused(self):
+        self.site.add("/l", "café au lait, naïve\n".encode("latin-1"), content_type="text/plain; charset=ISO-8859-1")
+        self.assertEqual(self.capture("/l", types=TEXTS, text_max_bytes=10_000)["status"], "filed")
+        self.site.add("/w", "“quoted” – it’s\n".encode("cp1252") * 30, content_type="text/plain; charset=windows-1252")
+        self.assertEqual(self.capture("/w", types=TEXTS, text_max_bytes=10_000)["status"], "filed")
+        self.site.add("/k", "日本語".encode("shift_jis"), content_type="text/plain; charset=shift_jis")
+        result = self.capture("/k", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual((result["status"], result["reason"]), ("failed", capture_url.NOT_TEXT))
+
+    def test_a_declared_charset_off_the_list_is_refused_even_when_the_bytes_are_utf8(self):
+        self.site.add("/j", b"plain ascii words\n" * 10, content_type="text/plain; charset=iso-2022-jp")    # a browser would read escapes in it that the scan does not
+        result = self.capture("/j", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual((result["status"], result["reason"]), ("failed", capture_url.NOT_TEXT))
+
+    def test_with_no_text_limit_a_text_response_is_refused_and_a_page_is_filed_as_before(self):
+        self.site.add("/n", NOTES, content_type="text/plain")
+        result = self.capture("/n", types=TEXTS)
+        self.assertEqual(result["status"], "failed")
+        self.assertIsNone(self.store.read_version(result["book_id"], result["version_id"]).get("primary"))
+        self.site.add("/p", PAGE)
+        page = self.capture("/p", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual(self.store.read_version(page["book_id"], page["version_id"])["primary"], "page.html")
+
+
 class CommandLineTest(CaptureCase):
     def run_kb(self, *args):
         return subprocess.run([sys.executable, "-m", "kb", *args], cwd=ENGINE_DIR,

@@ -26,7 +26,7 @@ import unicodedata
 
 from . import KbError, config
 
-KNOWN_FORMATS = ("pdf", "html")
+KNOWN_FORMATS = ("pdf", "html", "text")
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,40}")
 _VERSION = re.compile(r"[0-9A-Za-z._-]{1,40}")
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -197,7 +197,7 @@ def describe(name, version, command, reads, formats, timeout=30, max_output=1_00
                            "max_output": max_output})
 
 
-SCAN_VERSION = "0.0.9"  # the scan tool's own label: raised, with a line in the history of ToolVersionTest, whenever scan_tool.py changes
+SCAN_VERSION = "0.0.10"  # the scan tool's own label: raised, with a line in the history of ToolVersionTest, whenever scan_tool.py changes
 
 
 def builtin_scan_entry():

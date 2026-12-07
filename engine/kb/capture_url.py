@@ -27,6 +27,18 @@ USER_AGENT = f"knowledge-base/{__version__} (single GET; personal research libra
 TOOL = f"capture-url {__version__}"
 KEPT_HEADERS = ("content-type", "content-encoding", "last-modified", "etag", "content-language", "cache-control", "date")
 PAGE_TYPES = ("text/html", "application/xhtml+xml")
+TEXT_TYPES = ("text/plain", "text/markdown", "text/x-markdown")   # taken only when the caller gives `text_max_bytes`
+MARKDOWN_TYPES = ("text/markdown", "text/x-markdown")
+MARKDOWN_SUFFIXES = (".md", ".markdown")                           # a `text/plain` response at such an address is Markdown
+# the charsets a text may declare besides UTF-8 (which is always tried first); another declared charset is not read
+TEXT_CHARSETS = {"utf-8": "utf-8", "utf8": "utf-8", "us-ascii": "utf-8", "ascii": "utf-8", "iso-8859-1": "latin-1", "latin1": "latin-1", "latin-1": "latin-1",
+                 "windows-1252": "cp1252", "cp1252": "cp1252"}
+NOT_TEXT = "the response is not readable text"
+TEXT_AS_PAGE = "the response is text, not a web page"
+# the bytes that do not belong in text: the C0 controls but tab, line feed, form feed and carriage return, and DEL. Counted on the raw bytes, which is the same in every charset above (all
+# keep ASCII as it is), so a text in Windows-1252 full of curly quotes is not taken for binary. `scan_tool` carries the same rule (it cannot import the engine): a test holds the two equal
+CONTROL_BYTES = bytes(b for b in range(32) if b not in (9, 10, 12, 13)) + b"\x7f"
+MAX_CONTROL_SHARE = 0.01
 MAX_BYTES = 20_000_000
 TIMEOUT = 10.0
 TOTAL_TIMEOUT = 30.0
@@ -368,13 +380,54 @@ def require_allowed(address, allow_private, total_timeout=TOTAL_TIMEOUT):
         pass
 
 
+def too_many_controls(data):
+    """Whether more than `MAX_CONTROL_SHARE` of the bytes are control bytes (`CONTROL_BYTES`)."""
+    return len(data) - len(data.translate(None, CONTROL_BYTES)) > len(data) * MAX_CONTROL_SHARE
+
+
+_CHARSET = re.compile(r";\s*charset\s*=\s*\"?([A-Za-z0-9_.:-]{1,40})\"?\s*(?:;|$)", re.I)
+
+
+def is_text(body, content_type):
+    """Whether a body is text the library can read: no NUL byte, few control bytes, and it decodes as UTF-8 or, failing that, as the charset `content_type` declares when that is one of `TEXT_CHARSETS`.
+    The server's type alone never makes a body text."""
+    if b"\x00" in body or too_many_controls(body):
+        return False
+    declared = re.search(r";\s*charset\s*=", content_type or "", re.I)
+    found = _CHARSET.search(content_type or "")
+    codec = TEXT_CHARSETS.get(found.group(1).lower()) if found else None
+    if declared and codec is None:
+        return False                    # a charset off the list (ISO-2022-JP, UTF-7) is refused even when the bytes are UTF-8: a reader that honours it would see what the scan did not
+    try:
+        body.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        pass
+    if codec is None or codec == "utf-8":
+        return False
+    try:
+        body.decode(codec)
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def _is_markdown(kind_of, final):
+    if kind_of in MARKDOWN_TYPES:
+        return True
+    try:
+        return urlsplit(final).path.lower().endswith(MARKDOWN_SUFFIXES)
+    except ValueError:
+        return False
+
+
 def _limit(name, value):
     if value is not None and (type(value) is not int or value < 1):
         raise KbError(f"{name} is a whole number of bytes, at least 1")
 
 
 def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, timeout=TIMEOUT,
-            total_timeout=TOTAL_TIMEOUT, policy=None, types=None, auto_filed=False, pdf_max_bytes=None, page_max_bytes=None):
+            total_timeout=TOTAL_TIMEOUT, policy=None, types=None, auto_filed=False, pdf_max_bytes=None, page_max_bytes=None, text_max_bytes=None):
     """Capture one web page into the library. Returns a dict whose status is:
 
     filed      the page was fetched and stored as a new book (or into a book whose earlier fetch had failed or stopped);
@@ -391,9 +444,14 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
 
     **A PDF is filed only when the caller gives `pdf_max_bytes`** (and `types` names `application/pdf`): a response of that type whose body begins with `%PDF-` exactly (no white space before it) and is no larger than
     the limit is filed as the primary file `paper.pdf` of a book of the kind `paper`, and the check for binary data is not made for it; a larger one, or one that does not begin so, is a failed fetch with a fixed reason. With
-    no `pdf_max_bytes` a capture is as it always was, and a PDF is refused as binary data. `page_max_bytes`, when given, is the size a page may have when `max_bytes` was raised for a PDF: a larger page is a failed fetch."""
+    no `pdf_max_bytes` a capture is as it always was, and a PDF is refused as binary data. `page_max_bytes`, when given, is the size a page may have when `max_bytes` was raised for a PDF: a larger page is a failed fetch.
+
+    **Plain text and Markdown are filed only when the caller gives `text_max_bytes`** (and `types` names their types, `TEXT_TYPES`): a response of such a type, no larger than the limit, that `is_text` finds readable, is filed
+    as `text.md` when it is Markdown (its type is one of `MARKDOWN_TYPES`, or its final address ends in `.md` or `.markdown`) and as `text.txt` otherwise, in a book of the kind `text`. A larger one is a failed fetch
+    that says the limit; one that is not readable text is a failed fetch with the reason `NOT_TEXT`. With no `text_max_bytes` a response of a text type is a failed fetch (`TEXT_AS_PAGE`), never a page."""
     _limit("pdf_max_bytes", pdf_max_bytes)
     _limit("page_max_bytes", page_max_bytes)
+    _limit("text_max_bytes", text_max_bytes)
     asked = identity.normalize_address(address) if policy is None else webaddr.canon_address(address)
     store._guard()
     if policy is None:
@@ -411,7 +469,7 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
         if resumed:
             return resumed
 
-    is_pdf = False
+    is_pdf = is_text_kind = False
     try:
         if policy is None:
             page = fetch(asked, allow_private, max_bytes, timeout, total_timeout, **({} if types is None else {"types": tuple(types)}))
@@ -419,9 +477,17 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
             page = policy_fetch(policy, asked, max_bytes, timeout, total_timeout, types)
         kind_of = str(page.headers.get("content-type") or "").split(";")[0].strip().lower()
         is_pdf = pdf_max_bytes is not None and kind_of == "application/pdf"
+        is_text_kind = text_max_bytes is not None and kind_of in TEXT_TYPES
         if kind_of == "application/pdf" and not is_pdf:
             raise FetchError("the response looks like binary or compressed data, not a web page")       # a PDF is never filed as a page, whatever bytes it has
-        if is_pdf:
+        if kind_of in TEXT_TYPES and not is_text_kind:
+            raise FetchError(TEXT_AS_PAGE)                                                              # nor is a text: it would be stored as page.html
+        if is_text_kind:
+            if len(page.body) > text_max_bytes:
+                raise FetchError(f"the text is larger than {text_max_bytes} bytes")
+            if page.body[:2] == b"\x1f\x8b" or not is_text(page.body, page.headers.get("content-type")):
+                raise FetchError(NOT_TEXT)
+        elif is_pdf:
             if len(page.body) > pdf_max_bytes:
                 raise FetchError(f"the response is larger than {pdf_max_bytes} bytes")
             if page.body[:5] != b"%PDF-":
@@ -475,9 +541,9 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
         for value in [final] + aliases:
             ident.reassign("url", value, book_id)  # recorded first, so a stop after the book is made still finds it
         keys = {"url": final, **({"url_alias": aliases} if aliases else {})}
-        store.create_book(title="", kind="paper" if is_pdf else "web page", identity_keys=keys, book_id=book_id, auto_filed=auto_filed)
+        store.create_book(title="", kind="paper" if is_pdf else "text" if is_text_kind else "web page", identity_keys=keys, book_id=book_id, auto_filed=auto_filed)
         version_id = store.add_version(book_id, source=source)
-    name = "paper.pdf" if is_pdf else "page.html"
+    name = "paper.pdf" if is_pdf else ("text.md" if _is_markdown(kind_of, final) else "text.txt") if is_text_kind else "page.html"
     store.file_payload(book_id, version_id, "original", {name: page.body}, primary=name, tool=TOOL)
     _register_from_source(store, ident, book_id, version_id)
     store.append_event(book_id, "filed", address_asked=asked, address_final=final, sha256=digest, retrieved=retrieved)

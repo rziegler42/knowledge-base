@@ -77,7 +77,8 @@ class Fields(Case):
         fp = self.build(min_gap_s=7, jitter=1.5, fetch_timeout_s=33)
         p = fp.policy
         self.assertEqual((p.gap, p.jitter, p.max_redirects, p.follow_redirects), (7, 1.5, 5, True))
-        self.assertEqual(p.types, ("text/html", "application/xhtml+xml"))
+        self.assertEqual(p.types, ("text/html", "application/xhtml+xml", "text/plain", "text/markdown", "text/x-markdown"))     # the default plan takes text (text_max_kb 2048)
+        self.assertEqual(self.build(text_max_kb=0).policy.types, ("text/html", "application/xhtml+xml"))
         self.assertEqual((p.allow_private, p.credential_headers, p.credential_host, p.headers), (False, None, None, None))
         self.assertEqual(p.suffixes, SUFFIXES)
         self.assertTrue(callable(p.check))
@@ -792,7 +793,7 @@ class OneCandidate(StepCase):
         self.assertLess(steps.index("stop"), first)
         self.assertEqual([x for x in steps[first:] if x != "stop"][:3], ["capture", "found", "finish"])      # (the hook asks the stop file at each hop of the capture)
         capture = order[first]
-        self.assertEqual(capture[1:], ("fetching", True, ("text/html", "application/xhtml+xml"), crawlfetch.PAGE_MAX_BYTES))
+        self.assertEqual(capture[1:], ("fetching", True, capture_url.PAGE_TYPES + capture_url.TEXT_TYPES, crawlfetch.PAGE_MAX_BYTES))     # the default plan takes text
         self.assertIn(("found", "fetching"), order[first:])
 
     def test_an_address_the_library_holds_already_is_rejected_as_held_with_the_books_id_and_the_owners_book_is_untouched(self):
@@ -1041,6 +1042,53 @@ class Pdfs(StepCase):
         self.assertEqual(self.store.list_books(), [])
 
 
+class Texts(StepCase):
+    """Plain text and Markdown (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment A): taken under `text_max_kb`; a body that is not text, or is too large, is rejected and not tried again."""
+
+    def test_a_text_and_a_markdown_file_are_filed_as_books_of_the_kind_text(self):
+        self.srv.routes["/notes"] = reply(200, body=b"Some notes on proofs.\n" * 30, ctype="text/plain; charset=utf-8")
+        self.srv.routes["/readme.md"] = reply(200, body=b"# Proofs\n\nA *readme*.\n" * 30, ctype="text/plain")
+        a, b = self.add("/notes"), self.add("/readme.md")
+        self.run_step()
+        books = {self.row(i)["status"] for i in (a, b)}
+        self.assertNotIn("rejected", books)
+        primaries = sorted(self.store.read_version(x, self.store.read_book(x)["current_version"])["primary"] for x in self.store.list_books())
+        self.assertEqual(primaries, ["text.md", "text.txt"])
+        self.assertEqual({self.store.read_book(x)["kind"] for x in self.store.list_books()}, {"text"})
+
+    def test_a_text_that_is_not_text_or_is_over_the_limit_is_rejected_and_not_retried(self):
+        self.plan["text_max_kb"] = 1
+        self.srv.routes["/junk"] = reply(200, body=b"\x01\x02\x03\x04ab" * 40, ctype="text/plain")
+        self.srv.routes["/big"] = reply(200, body=b"words " * 400, ctype="text/plain")
+        a, b = self.add("/junk"), self.add("/big")
+        self.run_step()
+        self.assertEqual((self.row(a)["status"], self.row(a)["reason"]), ("rejected", "not text"))
+        self.assertEqual((self.row(b)["status"], self.row(b)["reason"]), ("rejected", "over the size limit"))
+
+    def test_with_text_max_kb_at_0_a_text_response_is_rejected_as_not_a_web_page_and_makes_no_book(self):
+        self.plan["text_max_kb"] = 0
+        self.srv.routes["/notes"] = reply(200, body=b"notes\n", ctype="text/plain")
+        ident = self.add("/notes")
+        self.run_step()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "not a web page"))
+        self.assertEqual(self.store.list_books(), [])
+
+    def test_the_new_reasons_are_classified_as_rejections_with_no_retry(self):
+        for text, reason in ((capture_url.NOT_TEXT, "not text"), ("the text is larger than 2097152 bytes", "over the size limit")):
+            with self.subTest(text):
+                got = crawlfetch.classify(capture_url.FetchError(text))
+                self.assertEqual((got.kind, got.reason, got.retry), ("rejected", reason, False))
+
+    def test_a_text_body_the_client_refuses_is_rejected_as_not_text_with_no_retry(self):
+        for n, (ctype, body) in enumerate((("text/plain", b"a\x00b"), ("text/markdown", b"\x1f\x8bpacked"), ("text/x-markdown", b"\xff\xfe" + "日本".encode("utf-16-le")))):
+            with self.subTest(ctype):
+                self.srv.routes[f"/r{n}"] = reply(200, body=body, ctype=ctype)
+                ident = self.add(f"/r{n}")
+                self.run_step()
+                self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "not text"))
+        self.assertEqual(self.active_books(), [])
+
+
 PDF_BODY = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Type /Catalog >>\nendobj\n\x00\x01 binary\ntrailer\n%%EOF\n"
 MIB = 1024 * 1024
 
@@ -1164,9 +1212,9 @@ class PdfsOn(StepCase):
         self.assertEqual((len(self.srv.hits), self.store.list_books()), (hits, []))
 
     def test_the_policy_takes_the_type_and_the_larger_cap_only_when_a_pdf_limit_is_given(self):
-        off = crawlfetch.build(dict(self.plan), self.matcher, SUFFIXES, self.index)
+        off = crawlfetch.build(dict(self.plan, text_max_kb=0), self.matcher, SUFFIXES, self.index)
         self.assertEqual((off.policy.types, off.max_bytes, off.pdf_bytes), (capture_url.PAGE_TYPES, crawlfetch.PAGE_MAX_BYTES, None))
-        on = crawlfetch.build(dict(self.plan), self.matcher, SUFFIXES, self.index, pdf_bytes=3 * crawlfetch.PAGE_MAX_BYTES)
+        on = crawlfetch.build(dict(self.plan, text_max_kb=0), self.matcher, SUFFIXES, self.index, pdf_bytes=3 * crawlfetch.PAGE_MAX_BYTES)
         self.assertEqual((on.policy.types, on.max_bytes, on.pdf_bytes), (capture_url.PAGE_TYPES + ("application/pdf",), 3 * crawlfetch.PAGE_MAX_BYTES, 3 * crawlfetch.PAGE_MAX_BYTES))
         small = crawlfetch.build(dict(self.plan), self.matcher, SUFFIXES, self.index, pdf_bytes=MIB)
         self.assertEqual((small.max_bytes, small.pdf_bytes), (crawlfetch.PAGE_MAX_BYTES, MIB))

@@ -1002,6 +1002,14 @@ class Hardening(Case):
         self.assertIn("PDF files: taken up to 20 MB each, scanned before any conversion (a file with a finding in the hold list above is held), and converted in a tool that is killed above 1536 MB of memory", text)
         self.assertNotIn("none are taken", text)
 
+    def test_the_summary_says_how_large_a_text_file_may_be_and_when_none_is_taken(self):
+        self.set_plan()
+        text, _ = self.approve()
+        self.assertIn("Plain text and Markdown files: taken up to 2048 KB each", text)
+        self.set_plan(PLAN_TEXT + "[text]\ntext_max_kb = 0\n")
+        text, _ = self.approve()
+        self.assertIn("Plain text and Markdown files: none are taken (text_max_kb is 0).", text)
+
     def test_the_summary_says_when_a_book_is_kept_by_its_topic_and_that_the_crawl_makes_shelves(self):
         self.set_plan()
         text, _ = self.approve()

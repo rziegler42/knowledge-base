@@ -270,6 +270,9 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         "(or to the shelf made for its own agent topic, if there is one); it never makes a shelf, and it waits if that shelf is gone.",
         ("PDF files: none are taken (pdf_max_mb is 0)." if plan["pdf_max_mb"] == 0 else
          f"PDF files: taken up to {plan['pdf_max_mb']} MB each, scanned before any conversion (a file with a finding in the hold list above is held), and converted in a tool that is killed above {plan['tool_rss_mb']} MB of memory."),
+        ("Plain text and Markdown files: none are taken (text_max_kb is 0)." if plan["text_max_kb"] == 0 else
+         f"Plain text and Markdown files: taken up to {plan['text_max_kb']} KB each when they are readable text (UTF-8, or Latin-1 or Windows-1252 when the server says so; a file that declares another charset is refused), "
+         "scanned before any conversion (in Markdown, a script, frame, meta refresh, event handler or javascript: address anywhere in the file, code included, is a finding, matched as bare text so that a heading such as JavaScript: The Good Parts counts too, and a finding in the hold list above holds the book)."),
         ("Idle window: none (themes_window_s is 0): no themes are made between runs." if plan["themes_window_s"] == 0 else
          f"Idle window: after each run's fetch, up to {plan['themes_window_s']} seconds (never longer than the run's own time budget) make themes for books that have none, the vectors of the cards that have none, the vectors of the themes, and a repair of the weave when it is due; the stop file ends it"
          + (f"; once the day's fetches are used up the window is up to {plan['themes_window_full_s']} seconds (never past the end of the day, never longer than the run's own time budget)." if plan["themes_window_full_s"]
