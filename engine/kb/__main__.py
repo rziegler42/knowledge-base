@@ -228,6 +228,13 @@ def main(argv=None):
     cc.add_argument("--yes", action="store_true", help="clear it (in your own terminal)")
     cr = sub.add_parser("crawl-run", help="one run of the unattended crawl: the checks in the spec's order, then the steps (the stalled rows, the lists, the earlier work, the refill and the fetch, each new book through scan, convert, judge, cards and move); exit 0 done or another run is going, 3 refused, 4 the breaker is tripped")
     cr.add_argument("--dry-run", action="store_true", help="show each check and what a run would do; it takes no lock, writes nothing and makes no request")
+    ts = sub.add_parser("topic-sample", help="list books that agent topics brought in, kept and rejected, from the nearest to their topic to the farthest, each with its closeness to its topic, the judge's own verdict and a short "
+                                             "extract, for you to say which are on topic; it reads only (no write), and it sends the books' texts and the topics' test questions to the embedding models on your network")
+    ts.add_argument("--limit", type=int, default=30, metavar="N", help="how many books to list, from 1 to 200 (default: 30)")
+    rj = sub.add_parser("rejudge-rejected", help="list the weeded books of agent topics that are close enough to their topic to be kept now (read only: it writes nothing, and it sends the books' texts and the topics' questions "
+                                                 "to the embedding models on your network); with --digest, the digest of that list, move exactly those books to the holding shelf, in your own terminal and only while no crawl run holds the run lock")
+    rj.add_argument("--closeness", type=float, required=True, metavar="N", help="a number from 0 to 1: the closeness to the topic that keeps a book (the plan's topic_keep_closeness)")
+    rj.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it moves the books")
     cs_ = sub.add_parser("crawl-status", help="show the state of the unattended crawl as one JSON object: whether it runs, is stopped or paused, the approved plan, the counters against their ceilings, "
                                               "the queue, the books it filed, the last run, the disk, the lists and the holds; it only reads (no request, no model, no write)")
     cp_ = sub.add_parser("crawl-report", help="write the report of one day of the unattended crawl to crawl/report/crawl-report-YYYY-MM-DD.md in the index root and print its path; it reads the log, "
@@ -519,6 +526,19 @@ def main(argv=None):
             out = agenttopics.command(cfg["index_root"], cfg, args.action, topic=getattr(args, "topic", None), reason=getattr(args, "reason", None),
                                       project=getattr(args, "project", None), now=datetime.datetime.now(datetime.timezone.utc))
             print(json.dumps(out, indent=1))
+            return 0
+        if args.command == "topic-sample":
+            import datetime
+            from . import topicsample
+            cfg = config.load()
+            print(json.dumps(topicsample.sample(Store.open(write=False), cfg, datetime.datetime.now(datetime.timezone.utc), limit=args.limit), indent=1))
+            return 0
+        if args.command == "rejudge-rejected":
+            import datetime
+            from . import crawlrejudge
+            cfg = config.load()
+            print(json.dumps(crawlrejudge.command(Store.open(write=args.digest is not None), cfg, datetime.datetime.now(datetime.timezone.utc), args.closeness, args.digest,
+                                                  is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty()), indent=1))
             return 0
         if args.command in ("crawl-status", "crawl-report"):
             import datetime

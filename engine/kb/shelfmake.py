@@ -1,0 +1,244 @@
+"""Which books on the `holding` shelf get a shelf, and which go to one that exists (the decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`; the plan of the same date,
+Increment F). It makes no shelf and moves no book: the naming, the making and the move are Increment G.
+
+`plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness)` is **pure**. `books` are `{"id", "topic" (the key of the topic text, or None), "vector", "waited_days"}`; `shelves` is `{slug: vector}` for every shelf
+of the schema and of the file of shelves the system made; `ended` is the set of topic keys that have ended. It answers `{"assign", "make", "wait"}`:
+
+1. **A book near a shelf goes to it, alone, whatever else is true.** A book whose cosine with its nearest shelf reaches `near` is assigned to that shelf (`via` "book"); it is not counted toward any group.
+2. **A topic that has ended makes one group of whatever of its books are left** (trigger `topic_ended`), however few and however far from one another: the decision names the end of the topic as a trigger on its own. A topic that
+   is not in `ended`, a topic that is not in the store of agent topics (a seed topic, an unknown text) and a book with no topic never trigger it.
+3. **Close books of one topic make a group when they reach `group_min`** (trigger `group`). The books of a topic are put in clusters, oldest waiting first: a book joins the cluster whose mean it is nearest to if that cosine
+   reaches `group_closeness`, else it starts one. Two topics never share a cluster. **`group_closeness` is a starting value that nothing measured** (the plan's Increment D measured the closeness of a book to its topic, not
+   of books to one another); it is a plan key so that the owner can change it.
+4. **A book that has waited `wait_days` makes a group of itself** (trigger `waited`), so that no book is left on `holding` for ever; the books of its own cluster that are close to it go with it, because a second
+   shelf for them a day later would be a duplicate.
+5. **A group whose mean vector is near a shelf is assigned to it** (`via` "group") instead of making a shelf; the mean is the unit vector of the sum of the books' unit vectors (the first book's, if they cancel).
+6. Every other book waits.
+
+A book is in one group only: the end of its topic takes it first, then the group of close books, then its own wait. The answer does not depend on the order of the books: they are put in order by how long they waited, then by id, and a
+tie between shelves goes to the name that sorts first. Nothing given is changed.
+
+`holding_books`, `ended_topics` and `shelf_vectors` read what `plan` needs from the library, the store of agent topics and the shelves. `holding_books` makes one call of the entry of `place-embed` (the space of the shelf
+vectors and of the judge) for a few books at a time, the one model call of this module, and takes the embedding function as a parameter so that a test gives a fake one."""
+import datetime
+import math
+
+from . import KbError, agenttopics, crawlbooks, crawljudge, crawlholding, libshelves, shelfvectors, topicsample
+
+TRIGGERS = ("topic_ended", "group", "waited")
+MAX_BOOKS = 500                            # the most books on `holding` that one pass looks at
+BATCH = 8                                  # texts to a call of the embedding model
+UNREADABLE_TOPICS = "the store of agent topics could not be read, so no topic is taken to have ended in this pass"
+UNREADABLE_TEXT = "its converted text cannot be read"
+UNKNOWN_AGE = "the time it was put on the holding shelf cannot be read"
+
+
+# ---- checks
+
+def _number(value, what, low, high, whole=False):
+    if type(value) not in ((int,) if whole else (int, float)) or not math.isfinite(value) or not low <= value <= high:
+        raise KbError(f"{what} is {'a whole number' if whole else 'a number'} from {low} to {high}")
+    return value
+
+
+def _unit(vector, what, dimension=None):
+    if not isinstance(vector, (list, tuple)) or not vector or any(type(x) not in (int, float) or not math.isfinite(x) for x in vector):
+        raise KbError(f"{what} is a vector of numbers")
+    if dimension is not None and len(vector) != dimension:
+        raise KbError(f"{what} is not as long as the others")
+    length = math.sqrt(sum(x * x for x in vector))
+    if not length:
+        raise KbError(f"{what} has no direction")
+    return [x / length for x in vector]
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _direction(total, fallback):
+    """The unit vector of a sum of unit vectors, or `fallback` (a book's vector) when they cancel."""
+    length = math.sqrt(sum(x * x for x in total))
+    return [x / length for x in total] if length > 1e-12 else list(fallback)
+
+
+def _mean(vectors):
+    return _direction([sum(column) for column in zip(*vectors)], vectors[0])
+
+
+def _nearest(vector, shelves):
+    """`(score, slug)` of the nearest shelf, a tie to the name that sorts first, or None with no shelf."""
+    if not shelves:
+        return None
+    return min(((_dot(vector, v), slug) for slug, v in shelves.items()), key=lambda t: (-t[0], t[1]))
+
+
+# ---- the plan
+
+def plan(books, shelves, ended, *, group_min, wait_days, near, group_closeness):
+    _number(group_min, "the size of a group", 1, 10_000, whole=True)
+    _number(wait_days, "the days a book waits", 0.0, 100_000)
+    if wait_days <= 0:
+        raise KbError("the days a book waits is a number above 0")
+    _number(near, "the number for a near shelf", 0, 1)
+    _number(group_closeness, "the closeness of books in a group", 0, 1)
+    if not isinstance(ended, (set, frozenset)) or not all(isinstance(k, str) for k in ended):
+        raise KbError("the ended topics are a set of keys")
+    dimension = None
+    if books:
+        dimension = len(books[0].get("vector") or []) if isinstance(books[0], dict) else None
+    if dimension is None and shelves:
+        dimension = len(next(iter(shelves.values())))
+    made = {}
+    for slug, vector in sorted(shelves.items()):
+        if not isinstance(slug, str) or not slug:
+            raise KbError("a shelf is named by text")
+        made[slug] = _unit(vector, f"the vector of the shelf {slug}", dimension)
+    seen, items = set(), []
+    for item in books:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] or item["id"] in seen:
+            raise KbError("a book is named by an id of its own")
+        seen.add(item["id"])
+        topic = item.get("topic")
+        if topic is not None and not isinstance(topic, str):
+            raise KbError("a book's topic is text or none")
+        days = item.get("waited_days")
+        if type(days) not in (int, float) or not math.isfinite(days) or days < 0:
+            raise KbError("the days a book has waited are a number from 0")
+        items.append({"id": item["id"], "topic": topic, "days": float(days), "vector": _unit(item.get("vector"), f"the vector of the book {item['id']}", dimension)})
+    items.sort(key=lambda b: (-b["days"], b["id"]))
+
+    assign, groups, wait, pool = {}, [], [], []
+    for item in items:                                                     # 1. a book near a shelf goes to it alone
+        best = _nearest(item["vector"], made)
+        if best is not None and best[0] >= near:
+            slot = assign.setdefault((best[1], "book"), {"shelf": best[1], "books": [], "via": "book", "score": best[0]})
+            slot["books"].append(item["id"])
+            slot["score"] = min(slot["score"], best[0])
+        else:
+            pool.append(item)
+    by_topic = {}
+    for item in pool:
+        by_topic.setdefault(item["topic"], []).append(item)
+    for topic in sorted(by_topic, key=lambda t: (t is None, t or "")):
+        rest = by_topic[topic]
+        if topic is not None and topic in ended:                           # 2. the end of the topic takes whatever is left of it
+            groups.append(("topic_ended", topic, rest))
+            continue
+        clusters = []                                                      # 3. close books of one topic; each cluster keeps the sum of its books' vectors, so a book costs one dot product for each cluster
+        for item in rest:
+            best, where = None, None
+            for n, cluster in enumerate(clusters):
+                score = _dot(item["vector"], _direction(cluster["sum"], cluster["members"][0]["vector"]))
+                if score >= group_closeness and (best is None or score > best):
+                    best, where = score, n
+            if where is None:
+                clusters.append({"members": [item], "sum": list(item["vector"])})
+            else:
+                clusters[where]["members"].append(item)
+                clusters[where]["sum"] = [a + b for a, b in zip(clusters[where]["sum"], item["vector"])]
+        for cluster in clusters:
+            members = cluster["members"]
+            if len(members) >= group_min:
+                groups.append(("group", topic, members))
+            elif any(m["days"] >= wait_days for m in members):             # 4. a book that has waited takes its close companions with it: a second shelf for them would be a duplicate
+                groups.append(("waited", topic, members))
+            else:
+                wait.extend(m["id"] for m in members)
+
+    make = []
+    for trigger, topic, members in groups:                                 # 5. a group near a shelf goes to it
+        vector = _mean([m["vector"] for m in members])
+        best = _nearest(vector, made)
+        ids = sorted(m["id"] for m in members)
+        if best is not None and best[0] >= near:
+            assign[(best[1], "group", tuple(ids))] = {"shelf": best[1], "books": ids, "via": "group", "score": best[0]}
+        else:
+            make.append({"topic": topic, "books": ids, "trigger": trigger, "vector": vector})
+    order = {name: n for n, name in enumerate(TRIGGERS)}
+    make.sort(key=lambda m: (order[m["trigger"]], m["books"][0]))
+    out = [dict(a, books=sorted(a["books"])) for _, a in sorted(assign.items(), key=lambda kv: (kv[1]["shelf"], kv[1]["via"], kv[1]["books"]))]
+    return {"assign": out, "make": make, "wait": sorted(wait)}
+
+
+# ---- what the plan is given
+
+def ended_topics(index_root, now):
+    """`(keys, why)`: the keys of the agent topics that have ended, and `None`; or an empty set and a fixed sentence when the store cannot be read (the 30 days still make a shelf for every book). A topic has ended when
+    its newest row has a finish of the state `loaded` or `unserved`, or its life has run out (`expired`). A topic that is outstanding, and one that was removed with no finish, has not: removal is the owner's act and is
+    not an end. A topic added again is one topic, judged by its newest row. Read only, never upgraded."""
+    try:
+        rows = agenttopics.listing(index_root, now=now, upgrade=False)
+    except Exception:                                                      # whatever a damaged store does, it never stops the pass
+        return set(), UNREADABLE_TOPICS
+    newest = {}
+    for row in rows:
+        topic = row.get("topic") if isinstance(row, dict) else None
+        if isinstance(topic, str) and topic:
+            newest[agenttopics.key_of(topic)] = row
+    return {key for key, row in newest.items() if row.get("state") in agenttopics.FINISHED or row.get("status") == "expired"}, None
+
+
+def shelf_vectors(store, cfg):
+    """`{slug: unit vector}` for every shelf of the schema and every shelf in the file of shelves the system made. The schema's vectors are checked as the judge checks them; a file that cannot be used is left out and said
+    in the second value (`libshelves.vectors_or_none`, a fixed sentence), and the schema alone then decides."""
+    _, entry = shelfvectors.entry_for(cfg)
+    loaded = shelfvectors.load(store.cfg["index_root"], cfg)
+    made, why = libshelves.vectors_or_none(store.cfg["index_root"], entry, loaded["schema"])
+    both = dict(loaded["vectors"])
+    both.update(made)
+    return {slug: _unit(vector, f"the vector of the shelf {slug}") for slug, vector in both.items()}, why
+
+
+def _seconds(stamp):
+    """The time of an event as the store writes it (ISO 8601 with a zone), or None for anything else, a time with no zone included."""
+    try:
+        at = datetime.datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo is not None else None
+
+
+def holding_books(store, cfg, now, embed=None):
+    """`(books, skipped, truncated)` for the crawl books on the `holding` shelf that wait for a shelf: active, with the event `crawl_held_by_topic`, oldest first, to `MAX_BOOKS`. Each is
+    `{"id", "topic" (the key), "topic_text", "title", "vector", "waited_days"}`; the days run from the time of that event. A book whose text cannot be read, or whose time cannot be read, is **skipped with a reason**
+    (`{"book", "why"}`) and is left alone. The texts go to the entry of `place-embed` a few at a time (`embed` replaces the call in a test); `KbError` when the model fails."""
+    if not isinstance(now, datetime.datetime) or now.tzinfo is None:
+        raise KbError("the time of the pass needs a time zone")
+    name, entry = shelfvectors.entry_for(cfg)
+    rows, skipped, truncated = [], [], False
+    for item in crawlbooks.scan_crawl_books(store).entries:
+        if item["state"] != "active" or crawlbooks.HELD_BY_TOPIC not in crawlbooks._names(item["events"]):
+            continue
+        try:
+            root = store.read_book(item["id"])
+        except KbError:
+            continue
+        if root.get("shelf") != crawlholding.HOLDING:
+            continue
+        if len(rows) + len(skipped) >= MAX_BOOKS:
+            truncated = True
+            break
+        held = next((e for e in reversed(item["events"]) if isinstance(e, dict) and e.get("event") == crawlbooks.HELD_BY_TOPIC), {})
+        since = _seconds(held.get("at"))
+        if since is None:
+            skipped.append({"book": item["id"], "why": UNKNOWN_AGE})
+            continue
+        try:
+            title, text = crawljudge.converted_text(store, item["id"], root.get("current_version"))
+            sent = crawljudge.embedded_text(title, text[:topicsample.CUT_TEXT])
+        except (KbError, OSError, ValueError, UnicodeError):
+            sent = ""
+        if not sent.strip():
+            skipped.append({"book": item["id"], "why": UNREADABLE_TEXT})
+            continue
+        topic = item["found"].get("topic")
+        rows.append({"id": item["id"], "topic": agenttopics.key_of(topic) if isinstance(topic, str) and topic else None, "topic_text": topic if isinstance(topic, str) else None,
+                     "title": title, "sent": sent, "waited_days": max(0.0, (now - since).total_seconds() / 86400)})
+    for start in range(0, len(rows), BATCH):
+        vectors = crawljudge._embed_texts(cfg, name, entry, [r["sent"] for r in rows[start:start + BATCH]], embed)
+        for row, vector in zip(rows[start:start + BATCH], vectors):
+            row["vector"] = vector
+    for row in rows:
+        del row["sent"]
+    return rows, skipped, truncated

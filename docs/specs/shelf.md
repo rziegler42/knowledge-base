@@ -170,7 +170,7 @@ spec and that record differ, the record wins.
   priority, the counts and the state of a shelf are the library's data, not the file's. A shelf with no entry there is dormant and takes its parent's priority.
 - **[proposed]** Every OpenAlex topic is in the file from the start. A drill-down therefore activates a shelf already in the file and adds nothing to it.
   Only a topic OpenAlex does not have (a custom shelf), a new OpenAlex snapshot, or a finer shelf under a parent is a **revision** of the file, recorded
-  and approved by the owner. A shelf is never deleted, and only the books of a parent shelf are placed again after a revision.
+  and approved by the owner, **except the shelves the system makes for the books of an agent topic** (below, "Emptying and removing a shelf"): they are kept in a file of their own and need no approval. A shelf is never deleted, and only the books of a parent shelf are placed again after a revision.
 - **[proposed]** The Library of Congress part is a short, reviewed list of subclasses for fields OpenAlex does not cover (crafts and trades,
   recreation, the military, the arts and the humanities), as shelves of level custom. Only names and codes of subclasses are kept.
 - **[agreed]** The tooling bundles no classification schedule. The file holds names and codes only, so the rights of any schedule are not the
@@ -237,7 +237,7 @@ spec and that record differ, the record wins.
   it finds goes through the normal relevance filter and filing.
 - **[proposed]** A wanted topic that falls on a dormant shelf or on a scout becomes a proposal to activate it (a scout to become active, or a dormant
   topic to become a scout or an active shelf); one that fits no shelf of the schema becomes a proposal for a schema revision (a custom or a finer
-  shelf). It is never applied on its own. Approval is the usual governed action (`shelf-approve`), or the owner's acceptance of a revision.
+  shelf). It is never applied on its own, except that the books of an agent topic that fit no shelf get a shelf the system makes (below). Approval is the usual governed action (`shelf-approve`), or the owner's acceptance of a revision.
 - **[agreed]** A research agent may propose a topic of interest, a shelf to fill or a scout to become active, and does not command the engine.
 - **[proposed]** A topic proposed by an agent enters as a wanted topic of its own kind, under the same repetition rule, the same cap and the
   same logged and dismissible queries as a topic derived from gaps, so that an agent's own knowledge, which is common, cannot steer growth alone.
@@ -299,9 +299,12 @@ The schema is fixed, so shelves are not split or merged. The library may still s
   for each book and any change of visibility, and approved as a list.
 - **[agreed]** A book that fits no other shelf goes to a holding shelf, one per library, and not into deletion. It is searchable
   by the owner, and it is a candidate for any shelf created later. The holding shelf is private, because hiding a book from a guest
-  can be undone and exposing one cannot, and the proposal shows the change of visibility.
-- **[agreed]** The holding shelf is named `holding`. Only books moved from other shelves go onto it. The crawler and relevance
-  scoring never file onto it directly.
+  can be undone and exposing one cannot, and the proposal shows the change of visibility (**not built**: the shelf is not yet private).
+- **[agreed]** The holding shelf is named `holding`. Only books moved from other shelves go onto it, **with one exception** (the decision
+  `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`): the crawler puts there a book of an agent topic that passed the judge by its topic and not by a shelf.
+  Relevance scoring never files onto it.
+- **[agreed]** **The system makes a shelf for the books on `holding`, with no approval, when the first of three things happens:** a group of 3 books of one topic that are close to one another and near no shelf; the topic ends (loaded, unserved or expired) with books waiting; or a book has waited 30 days (a book that has waited takes with it the books of its own cluster that are close to it, and a lone book gets a shelf of its own). **No duplicate:** a book or a group near a shelf of the schema or of the file goes to that shelf and none is made.
+- **[builder]** **Built** (`shelfmake`, `shelfapply`, `shelfname`, `crawlshelves`): the shelves the system made are rows of one file, `library-shelves.sqlite` in the index root (a shelf and its vector in one row, written whole and renamed into place; the engine makes the slug; a link, a file others can write, a file not the owner's or a damaged one is refused), and not of the schema, so no stored proposal turns stale. The judge and the near-shelf check read this file as well as the schema's vectors, so a book near a made shelf is kept by that shelf and not by its topic. The name and one scope sentence come from the optional chat task `shelf-name` (the owner sets its entry; with none, or when its reply is refused, the topic's own text names the shelf), the vector is the embedding of `name. scope`, and the books then move with one `reshelved` line each (basis `topic-shelf` or `near-shelf`). A book moves only when it has its card (the move step ended it). The step runs in the crawl after the move, makes at most 20 shelves a run, and honours the stop file. A shelf is never deleted. The numbers 3 and 30 and the two closeness keys are starting values (`population.md`); the group closeness 0.6 and the 20 a run are the builder's, and the owner has not acknowledged them. **Not built:** shelf states and approval of a shelf, visibility and counts per shelf, a tie margin, an undo of a shelf's making, retiring a shelf that stayed at one book, placement and `place-propose` reading the made shelves, and a guarantee of the 30 days when the file of shelves cannot be used.
 - **[proposed]** Weeding every book on a shelf is a different action, not a form of emptying. It is the governed weeding action
   (`book-weed`), run on the whole shelf, and it is listed and approved as a list.
 - **[proposed]** An emptied shelf is paused, because its scope would otherwise let the crawler refill it at the next steady-mode run.
@@ -345,7 +348,7 @@ The schema is fixed, so shelves are not split or merged. The library may still s
   (the plan's Result). Read from the books' event logs on 2026-12-04, read only: 1,923 books have been moved, 20 on 2026-11-16 by the
   owner's answers one at a time, 419 on 2026-11-20 by the owner's taking of the model's picks (the plan
   `2026-11-20-accept-the-models-picks-for-all-proposed-books-in-one-step`) and 1,484 by the crawl on the model's pick, under the crawl
-  plan's standing approval (`population.md`). Not built: moving books the owner has not answered (other than those the crawl fetched itself), an undo, placement at capture, placement by an OpenAlex primary topic, the sampling and audit of choices, counts per shelf, the holding shelf
+  plan's standing approval (`population.md`). Not built: moving books the owner has not answered (other than those the crawl fetched itself), an undo, placement at capture, placement by an OpenAlex primary topic, the sampling and audit of choices, counts per shelf, the privacy and visibility of the holding shelf
   and the tie margin.
 - **[proposed]** What an owner's answer is, and what it is not: the confirmation command refuses unless its input is a terminal, which stops a pipe, a file and an argument, but it is an interlock of the
   command line and **not proof that a person typed** (a program that holds a pseudo-terminal passes it, and anything that can write the library as the owner can append the same line). **A

@@ -336,21 +336,21 @@ def _reconcile(ctx):
 
 def default_steps(parts=None):
     """The registry of a real run, for `run(steps=...)`. In the spec's order: at `lists`, the stalled rows and then the lists (which make the matcher the later steps need); at `earlier_work`, the books of a plan that is
-    not approved are named and then every unfinished crawl book is taken through the steps it has not finished: scan and hold, convert and index, judge, cards, proposal and move (each step takes the books oldest
+    not approved are named and then every unfinished crawl book is taken through the steps it has not finished: scan and hold, convert and index, judge, cards, proposal and move, and the shelves that are due (`crawlshelves`; each step takes the books oldest
     first, each looks at the stop file and the disk floors itself); at `refill`, discovery; at `fetch`, up to `batch` new candidates and then **the same chain again**, so that each new book goes through the steps in the
     same run. Between two steps of the chain the stop file and the time budget are looked at, and a step does not begin after either. The scan comes before the conversion in every pass. At `idle`, last, the window of `themes_window_s` seconds makes themes for the books that have none (`crawlidle`). `parts` replaces a
-    step by name (`stale`, `lists`, `reconcile`, `scan`, `convert`, `judge`, `cards`, `move`, `refill`, `fetch`, `idle`: tests, with the steps given their own fakes); the steps are made when this is called and none is run."""
-    from . import crawlcards, crawlfetch, crawlidle, crawllists, crawlmove, crawlrefill, crawlsteps
+    step by name (`stale`, `lists`, `reconcile`, `scan`, `convert`, `judge`, `cards`, `move`, `shelves`, `refill`, `fetch`, `idle`: tests, with the steps given their own fakes); the steps are made when this is called and none is run."""
+    from . import crawlcards, crawlfetch, crawlidle, crawllists, crawlmove, crawlrefill, crawlshelves, crawlsteps
     given = dict(parts or {})
-    unknown = sorted(set(given) - {"stale", "lists", "reconcile", "scan", "convert", "judge", "cards", "move", "refill", "fetch", "idle"})
+    unknown = sorted(set(given) - {"stale", "lists", "reconcile", "scan", "convert", "judge", "cards", "move", "shelves", "refill", "fetch", "idle"})
     if unknown:
-        raise KbError("a part of the assembly is one of: stale, lists, reconcile, scan, convert, judge, cards, move, refill, fetch, idle")
+        raise KbError("a part of the assembly is one of: stale, lists, reconcile, scan, convert, judge, cards, move, shelves, refill, fetch, idle")
 
     def part(name, real):
         return given[name] if name in given else real
 
     chain = [("scan", part("scan", crawlsteps.step)), ("convert", part("convert", crawlsteps.convert_step)), ("judge", part("judge", crawlsteps.judge_step)),
-             ("cards", part("cards", crawlcards.step)), ("move", part("move", crawlmove.step))]
+             ("cards", part("cards", crawlcards.step)), ("move", part("move", crawlmove.step)), ("shelves", part("shelves", crawlshelves.step))]
     stale, lists, reconcile = part("stale", _requeue_stale), part("lists", crawllists.step), part("reconcile", _reconcile)
     refill, fetch = part("refill", crawlrefill.step), part("fetch", crawlfetch.step)
     idle = part("idle", crawlidle.step)

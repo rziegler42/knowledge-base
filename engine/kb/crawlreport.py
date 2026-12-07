@@ -18,7 +18,7 @@ import re
 import stat
 from pathlib import Path
 
-from . import KbError, crawlstatus as cs
+from . import KbError, crawlbooks, crawlstatus as cs
 
 FOLDER = "report"                      # `<index root>/crawl/report/`
 MAX_FILED = 5000                       # the most books listed in a report (the total is said)
@@ -244,7 +244,7 @@ def book_facts(store, book_ids):
         shelf = _short(root.get("shelf"), 100)
         reshelved = _events_named(events, "reshelved")
         held = _events_named(events, "crawl_held")
-        rejected = _events_named(events, "crawl_rejected")
+        rejected = _events_named(crawlbooks.live(events), "crawl_rejected")
         if reshelved and reshelved[-1].get("via") == "crawl" and reshelved[-1].get("basis") == "model-pick":
             add("moved", {"book": name, "from": _short(reshelved[-1].get("from"), 100), "to": _short(reshelved[-1].get("to"), 100), "shelf": shelf})
         if held:

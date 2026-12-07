@@ -60,6 +60,7 @@ PLAN.update({
     "pinned_hosts": ("lists", "hosts", list(weblists.DEFAULTS["pinned_hosts"]), None, None),
     "hold_kinds": ("scan", "kinds", list(DEFAULT_HOLD), None, None),
     "threshold": ("judge", "threshold", None, -1, 1),
+    "topic_keep_closeness": ("judge", "threshold", None, 0, 1),   # an agent topic's book that no shelf keeps is kept when it is this close to its topic or a test question; empty is off (set from samples)
     "min_chars": ("judge", "int", 400, 1, 100_000),
     "model_pick": ("moves", "switch", True, None, None),
     "pdf_max_mb": ("pdf", "int", 0, 0, 200),                # the largest PDF the crawl takes, in megabytes; 0 takes none (the client holds a response whole in memory, about twice its size at peak)
@@ -83,12 +84,16 @@ PLAN.update({
     "decay_window": ("decay", "int", 10, 1, 1000),               # a topic's last kept books that its novelty is measured on
     "decay_threshold": ("decay", "number", 0.85, 0, 1),          # a book closer than this to an earlier book is not new
     "decay_floor": ("decay", "share_over_zero", 0.25, 0, 1),     # the least share of its starting weight a topic keeps
+    "shelf_group_min": ("shelves", "int", 3, 1, 100),            # books of one topic, close to one another, on `holding` that make a shelf (starting value)
+    "shelf_wait_days": ("shelves", "int", 30, 1, 3650),          # days a book waits on `holding` before it gets a shelf of its own (starting value)
+    "shelf_near": ("shelves", "threshold", 0.45, 0, 1),          # a book or a group this close to a shelf goes to it and makes none (the judge's threshold, until measured)
+    "shelf_group_closeness": ("shelves", "threshold", 0.6, 0, 1),  # how close a book is to the mean of the group it joins (a starting value that nothing measured)
     "topics": ("files", "path", HOME + "crawl-topics.txt", None, None),
     "blacklist": ("files", "path", HOME + "crawl-blacklist.txt", None, None),
     "allow": ("files", "path", HOME + "crawl-allow.txt", None, None),
 })
 SECTIONS = frozenset(spec[0] for spec in PLAN.values())
-_EMPTY_OK = ("hold_kinds", "threshold")
+_EMPTY_OK = ("hold_kinds", "threshold", "topic_keep_closeness")
 
 
 def _refuse(number, message):

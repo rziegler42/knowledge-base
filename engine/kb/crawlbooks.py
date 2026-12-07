@@ -9,6 +9,10 @@ the writers return `False` when the book already has one.
 order found; `unapproved_books` lists those with a missing, malformed or unapproved digest, and `reconcile_unapproved` is the one place they are dealt with: it writes `crawl_unplaced` once and one log line, and calls no
 model, no move, no proposal and no capture. A book that is not `active` is not work. The owner's books (not `auto_filed`) are never read for these events, listed or touched.
 
+`record_held_by_topic` writes `crawl_held_by_topic` (`reason`) for a book that the judge kept by its topic and that `crawlholding.set_on_holding` has put on the `holding` shelf. The event is **not terminal**: the book is still
+unfinished work, so that it gets its card (a topic is loaded by card vectors). The move step then leaves the book on `holding` and ends it with `crawl_unplaced`; a later move to a shelf made for it appends `reshelved`, as `place-apply`
+does (`docs/decisions/2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically.md`).
+
 `weed` writes `crawl_rejected` (which holds the reason and the stage) and sets the book's state to `weeded`, and `hold` does the same for `crawl_held`; a death between the two is finished by `finish_weeds` or by a second call. `fail_step` records
 a failed try of a step and, at the plan's `retries` such failures of one step, weeds the book (**parked**: weeded, terminal, never listed again). This module reads and writes the books' events and states and nothing else:
 no request, no model, no environment variable."""
@@ -69,8 +73,20 @@ def _retries(plan):
     return value
 
 
+REJUDGED = "crawl_rejudged"                                            # written by `crawlrejudge` only: it supersedes the `crawl_rejected` events before it
+
+
+def live(events):
+    """The events as every reader of the terminal events reads them: a `crawl_rejected` that has a `crawl_rejudged` after it is left out, because the owner's command (`crawlrejudge`) judged the book again and put it back to
+    work. A rejection written after the rejudging stands. Nothing else is changed or reordered, and an item that is not a dictionary is kept."""
+    last = max((i for i, e in enumerate(events) if isinstance(e, dict) and e.get("event") == REJUDGED), default=-1)
+    if last < 0:
+        return list(events)
+    return [e for i, e in enumerate(events) if not (i < last and isinstance(e, dict) and e.get("event") == "crawl_rejected")]
+
+
 def _names(events):
-    return [e.get("event") for e in events if isinstance(e, dict)]
+    return [e.get("event") for e in live(events) if isinstance(e, dict)]
 
 
 def _has_terminal(events):
@@ -139,9 +155,43 @@ def record_rejected(store, book_id, reason, score, stage):
     return _terminal(store, book_id, "crawl_rejected", reason=_text(reason, "reason"), score=_score(score), stage=_stage(stage))
 
 
+def record_rejudged(store, book_id, closeness):
+    """The book was weeded by the judge and is judged again by its topic (`crawlrejudge`, run in the owner's terminal): one event, with the book's `closeness` to its topic (a number from -1 to 1), that supersedes the
+    rejection (`live`). `False`, and nothing written, when the book has no rejection in force, has another terminal event or was judged again once already (a book is rescued once). It sets no state and no shelf: its caller does, and a death after this event leaves a weeded
+    book that the caller finishes. A book the crawl did not file is refused."""
+    closeness = _score(closeness, required=True)
+    events = _crawl_events(store, book_id)
+    names = _names(events)
+    if REJUDGED in [e.get("event") for e in events if isinstance(e, dict)] or "crawl_rejected" not in names or any(name in TERMINAL and name != "crawl_rejected" for name in names):
+        return False
+    store.append_event(book_id, REJUDGED, closeness=closeness)
+    return True
+
+
 def record_unplaced(store, book_id, reason):
     """The book stays on the default shelf, with this reason. Terminal."""
     return _terminal(store, book_id, "crawl_unplaced", reason=_text(reason, "reason"))
+
+
+HELD_BY_TOPIC = "crawl_held_by_topic"                                  # the event that says why a crawl book is on the `holding` shelf; not terminal
+
+
+def check_held_by_topic(store, book_id, reason):
+    """The reason as it would be written, cleaned, or `None` when there is nothing to write (the book has a terminal event or the event already). A reason that is not text, an empty one, and a book the crawl did not file are
+    refused. It writes nothing: `crawlholding.set_on_holding` asks it before it sets a shelf."""
+    reason = _text(reason, "reason")
+    events = _crawl_events(store, book_id)
+    return None if _has_terminal(events) or HELD_BY_TOPIC in _names(events) else reason
+
+
+def record_held_by_topic(store, book_id, reason):
+    """The judge kept the book by its topic, so it is on the `holding` shelf (`crawlholding.set_on_holding` sets the shelf; this module sets none). One event, not terminal: the book is still unfinished work and
+    gets its card. Returns `False` when the book has a terminal event or the event already. A book the crawl did not file is refused."""
+    reason = check_held_by_topic(store, book_id, reason)
+    if reason is None:
+        return False
+    store.append_event(book_id, HELD_BY_TOPIC, reason=reason)
+    return True
 
 
 def record_step_failed(store, book_id, step, reason, run):
@@ -151,14 +201,19 @@ def record_step_failed(store, book_id, step, reason, run):
     store.append_event(book_id, "crawl_step_failed", **data)
 
 
-def record_judged(store, book_id, score, shelf, ok):
-    """The judgement's verdict, recorded once (`False` if the book has one already): the best match's score and shelf, and whether it was enough."""
+def record_judged(store, book_id, score, shelf, ok, via=None, closeness=None):
+    """The judgement's verdict, recorded once (`False` if the book has one already): the best match's score and shelf, and whether it was enough. `via="topic"` says that a shelf did not keep the book and its
+    topic did, with the book's `closeness` to the topic (a number from -1 to 1); the two keys are written only then, and every reader of the event reads the keys it knows."""
     if not isinstance(ok, bool):
         raise KbError("a verdict is yes or no")
+    if via not in (None, "topic") or (via is None) != (closeness is None) or (via is not None and not ok):
+        raise KbError("a book kept by its topic says so with its closeness")
     shelf = None if shelf is None else shelf
     if shelf is not None and (not isinstance(shelf, str) or not _SHELF.fullmatch(shelf)):
         raise KbError("a shelf is named by letters, digits, . _ -")
     data = {"score": _score(score, required=True), "shelf": shelf, "ok": ok}
+    if via is not None:
+        data.update(via=via, closeness=_score(closeness, required=True))
     if "crawl_judged" in _names(_crawl_events(store, book_id)):
         return False
     store.append_event(book_id, "crawl_judged", **data)

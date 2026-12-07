@@ -6,6 +6,7 @@ none reads the owner's config, library or plan. Run them with `python3 -W error:
 import datetime
 import json
 import os
+from pathlib import Path
 import types
 import unittest
 from unittest import mock
@@ -946,8 +947,8 @@ class FakeJudge:
     def __init__(self, results=None, default="kept", error=None):
         self.results, self.default, self.error, self.calls = results or {}, default, error, []
 
-    def __call__(self, store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True):
-        self.calls.append({"book": book_id, "version": version_id, "run": run, "now": now, "embed": embed, "plan": plan, "cfg": cfg, "charge": charge})
+    def __call__(self, store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True, keeper=None):
+        self.calls.append({"book": book_id, "version": version_id, "run": run, "now": now, "embed": embed, "plan": plan, "cfg": cfg, "charge": charge, "keeper": keeper})
         if self.error is not None:
             raise self.error
         outcome = self.results.get(book_id, self.default)
@@ -990,6 +991,39 @@ class JudgeCase(ConvertCase):
 
     def clock_state(self):
         return crawlguard.load_state(self.index)[0]["entries_down"].get("emb")
+
+
+class TheTopicTestInTheStep(JudgeCase):
+    """The judge step hands the keeper of the agent topics to the judgement only when the plan's `topic_keep_closeness` is set (Increment C of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`)."""
+
+    def lines(self, outcome=None):
+        folder = os.path.join(self.index, "crawl", "log")
+        found = [json.loads(line) for name in sorted(os.listdir(folder)) for line in Path(folder, name).read_text().splitlines()] if os.path.isdir(folder) else []
+        return [line for line in found if outcome is None or line["outcome"] == outcome]
+
+    def test_with_the_cut_off_empty_no_keeper_is_given_and_the_store_of_topics_is_not_read(self):
+        self.ready()
+        with mock.patch.object(crawlsteps.topickeep.agenttopics, "listing", side_effect=AssertionError("read")):
+            self.run_judge()
+        self.assertEqual([c["keeper"] for c in self.judge.calls], [None])
+
+    def test_with_the_cut_off_set_the_judgement_is_given_one_keeper_for_every_book_of_the_run(self):
+        self.plan["topic_keep_closeness"] = 0.8
+        self.ready(), self.ready()
+        with mock.patch.object(crawlsteps.topickeep.agenttopics, "listing", return_value=[{"topic": "Cribbage", "questions": ["How is a hand scored?"]}]):
+            self.run_judge()
+        keepers = [c["keeper"] for c in self.judge.calls]
+        self.assertEqual(len(keepers), 2)
+        self.assertIs(keepers[0], keepers[1])
+        self.assertEqual((keepers[0].cut, sorted(keepers[0].topics)), (0.8, ["cribbage"]))
+
+    def test_a_store_of_topics_that_cannot_be_read_is_said_once_and_the_judgement_goes_on_with_no_keeper(self):
+        self.plan["topic_keep_closeness"] = 0.8
+        self.ready(), self.ready()
+        with mock.patch.object(crawlsteps.topickeep.agenttopics, "listing", side_effect=KbError("the store of agent topics cannot be read (boom)")):
+            self.run_judge()
+        self.assertEqual([c["keeper"] for c in self.judge.calls], [None, None])
+        self.assertEqual([line["reason"] for line in self.lines("skipped")], [crawlsteps.topickeep.UNREADABLE])
 
 
 class JudgingOrder(JudgeCase):

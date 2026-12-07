@@ -25,7 +25,7 @@ import sys
 
 from . import KbError, crawlplan, crawltopics, textutil, webaddr
 
-CRAWL_TASKS = ("card-notes", "card", "card-check", "card-more", "place", "card-embed", "place-embed", "crawl-query")
+CRAWL_TASKS = ("card-notes", "card", "card-check", "card-more", "place", "card-embed", "place-embed", "crawl-query", "shelf-name")
 ENTRY_FIELDS = ("bridge", "server", "model", "max_output", "thinking", "timeout", "kind", "dimension", "query_prefix", "document_prefix")
 PREFIX = "engine/kb/"
 FINGERPRINT_LINE = b"kb-fingerprint-1\n"

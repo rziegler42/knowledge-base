@@ -80,7 +80,8 @@ class Defaults(Files):
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
-            "threshold": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
+            "shelf_group_min": 3, "shelf_wait_days": 30, "shelf_near": 0.45, "shelf_group_closeness": 0.6,
+            "threshold": None, "topic_keep_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
         for key, value in expected.items():
@@ -220,6 +221,26 @@ topics = ~/somewhere/topics.txt
         for bad in ("abc", "nan", "inf", "1.01", "-1.01", "1e3", "0x1", "0.5.5", "--1", "+0.5 0"):
             with self.subTest(bad):
                 self.refused(f"[judge]\nthreshold = {bad}\n", "line 2")
+
+    def test_the_topic_keep_closeness_is_empty_by_default_and_read_as_a_number_from_0_to_1(self):
+        self.assertIsNone(self.read("")["topic_keep_closeness"])
+        self.assertIsNone(self.read("[judge]\ntopic_keep_closeness =\n")["topic_keep_closeness"])
+        for good, value in (("0", 0), ("0.5", 0.5), ("1", 1)):
+            self.assertEqual(self.read(f"[judge]\ntopic_keep_closeness = {good}\n")["topic_keep_closeness"], value)
+        for bad in ("abc", "nan", "inf", "1.01", "-0.1", "-1", "1e3", "0x1"):
+            with self.subTest(bad):
+                self.refused(f"[judge]\ntopic_keep_closeness = {bad}\n", "line 2")
+
+    def test_the_keys_of_the_shelves_the_system_makes_have_their_starting_values_and_ranges(self):
+        plan = self.read("")
+        self.assertEqual((plan["shelf_group_min"], plan["shelf_wait_days"], plan["shelf_near"], plan["shelf_group_closeness"]), (3, 30, 0.45, 0.6))
+        got = self.read("[shelves]\nshelf_group_min = 5\nshelf_wait_days = 60\nshelf_near = 0.5\nshelf_group_closeness = 0.7\n")
+        self.assertEqual((got["shelf_group_min"], got["shelf_wait_days"], got["shelf_near"], got["shelf_group_closeness"]), (5, 60, 0.5, 0.7))
+        for key, bad in (("shelf_group_min", "0"), ("shelf_group_min", "1.5"), ("shelf_group_min", "101"), ("shelf_wait_days", "0"), ("shelf_wait_days", "3651"), ("shelf_near", "1.01"), ("shelf_near", "-0.1"),
+                         ("shelf_near", "nan"), ("shelf_near", ""), ("shelf_group_closeness", "2"), ("shelf_group_closeness", "")):
+            with self.subTest(f"{key} {bad}"):
+                self.refused(f"[shelves]\n{key} = {bad}\n", "line 2")
+        self.refused("[judge]\nshelf_near = 0.5\n", "line 2")                           # a key in another section than its own
 
     def test_an_empty_hold_list_means_the_default_and_a_list_may_be_all_the_kinds_the_scan_knows_but_never_the_three_that_do_not_hold(self):
         default = self.read("")["hold_kinds"]

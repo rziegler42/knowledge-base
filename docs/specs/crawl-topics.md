@@ -285,6 +285,16 @@ is over its `queue_high`, or whose `max_live` is under its `max_outstanding`, is
   configured embedding model, any other error), when the record cannot be written, and when it is lost after the day's measure; a
   record that cannot be read gives the starting weights until the owner removes it. No failure of the measure stops the refill.
 
+### Books kept by their topic, and the shelves made for them
+
+The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` changes what happens to a book that an agent topic brought in and that no shelf keeps (of the schema, or of the file of shelves the system made).
+
+- **[agreed]** Such a book is kept when it is close enough to its own topic: its title and first 1,500 characters, embedded as the judge embeds them, against the topic's text and its test questions (`topic_keep_closeness`). It applies only to a row of an agent topic; a seed row is judged as before. **The rule is off until the owner sets the number**, from samples: `python3 -m kb topic-sample [--limit N]` lists books from the nearest to their topic to the farthest, each with its closeness, the judge's own verdict and a short extract, for the owner to say which are on topic (it reads only and sends texts to the embedding models on the owner's network). On the first sample (62 books of 6 topics, 7 of the 10 rejected books on topic) any value from about 0.40 to 0.59 gave the same result, and 0.5 is proposed. `loaded_closeness` (0.7) is not settled by that sample.
+- **[agreed]** The book goes to the `holding` shelf with the event `crawl_held_by_topic`, still gets its card (a topic is loaded by card vectors), and waits there. `python3 -m kb rejudge-rejected --closeness N [--digest D]` lists the weeded books of agent topics that are close enough now, and with the digest it moves exactly those to `holding`, once each, in the owner's terminal and only while no crawl run holds the run lock.
+- **[agreed]** The system makes a shelf for the books on `holding` when 3 close books of one topic near no shelf, or the topic ends with books waiting, or a book has waited 30 days; a book or a group near a shelf goes to it and none is made (`shelf.md`, "Emptying and removing a shelf").
+- **[builder]** The shelf step (the log step `shelf`) does this, and names the shelf by the optional chat task `shelf-name` (page titles are cleaned and fenced as data and the reply is read strictly; the slug is the engine's), or from the topic's own text. Changing the `shelf-name` entry changes what runs, so it voids the approval of the crawl, as the other chat entries do.
+- **[builder]** `crawl-status` shows the books waiting on `holding` (how many, since when the oldest has waited and for how many hours) and the shelf passes of the day (passes, shelves made, failed passes). The log has one line, step `shelf`, for each pass that found something due or has something to say (books waiting for their cards, a failed naming, a refused plan): counts and fixed sentences, never a title, a topic or a name. `shelves_today` counts those lines.
+
 ### What the owner sees and does
 
 - **[builder]** `crawl-status` lists the topics as one list, each marked `seed` or `agent`. It shows each topic's starting weight,
@@ -406,7 +416,8 @@ is over its `queue_high`, or whose `max_live` is under its `max_outstanding`, is
 
 - Decisions: `2026-12-04-agents-add-crawl-topics-within-a-bound` (accepted 2026-12-04). It overrides part of `population.md`.
   `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` (accepted 2026-12-05) supersedes its bound and its fixed share.
+  `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` (accepted 2026-12-06) overrides, for a book an agent topic brought in, the same judge for every book.
 - Roadmap: `library-growth#agent-topics`.
-- Related specs: `population.md` (the crawl plan, the topics file, the approval), `shelf.md` (shelves and scouts, not changed here),
+- Related specs: `population.md` (the crawl plan, the topics file, the approval), `shelf.md` (shelves and scouts; the holding shelf and the shelves the system makes),
   `knowledge-base.md` (the library's purpose).
 - References: none.

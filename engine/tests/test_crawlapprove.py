@@ -23,7 +23,7 @@ PLAN_TEXT = "# a plan\n[limits]\nbatch = 4\nfetches_per_day = 12\n[sources]\nweb
 TOPICS_TEXT = "[core weight=10]\nverification\nformal methods\n[exploratory weight=5]\nquantum error correction\n[low weight=1]\nsystemverilog\n"
 ALLOW_TEXT = "# hosts a public list must not block\nexample.org\n"
 NAMES_STORED = ("plan.txt", "topics.txt", "allow.txt", "fingerprint", "summary.txt")
-CRAWL_TASKS = ("card-notes", "card", "card-check", "card-more", "place", "card-embed", "place-embed", "crawl-query")
+CRAWL_TASKS = ("card-notes", "card", "card-check", "card-more", "place", "card-embed", "place-embed", "crawl-query", "shelf-name")
 FIELDS = ("bridge", "server", "model", "max_output", "thinking", "timeout", "kind", "dimension", "query_prefix", "document_prefix")
 
 
@@ -232,6 +232,7 @@ class Fingerprint(Case):
                        lambda c: c["models"]["gemma"].__setitem__("thinking", True), lambda c: c["models"]["gemma"].__setitem__("max_output", 100),
                        lambda c: c["models"]["gemma"].__setitem__("timeout", 5), lambda c: c.__setitem__("models_on", False),
                        lambda c: c["tasks"].__setitem__("card", "gemma"), lambda c: c["tasks"].__setitem__("crawl-query", "gpt"), lambda c: c["tasks"].__setitem__("place-embed", "gemma"),
+                       lambda c: c["tasks"].__setitem__("shelf-name", "gpt"),
                        lambda c: c["tasks"].pop("place")):
             changed = copy.deepcopy(self.cfg)
             mutate(changed)

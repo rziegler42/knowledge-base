@@ -16,7 +16,7 @@ What reaches an event or a log line is a kind from a fixed list and a fixed reas
 (filed by the crawl under an approved digest, with no terminal event). It makes no request and no model call, reads no environment variable and starts no program of its own; the tool runner does."""
 import os
 
-from . import KbError, convert as convert_stage, crawlbooks, crawlguard, crawljudge, crawlrun, crawlstate, index as index_stage, scan as scan_stage, stages
+from . import KbError, convert as convert_stage, crawlbooks, crawlguard, crawljudge, crawlrun, crawlstate, index as index_stage, scan as scan_stage, stages, topickeep
 from . import store as library_store
 
 NEVER_HOLD = frozenset({"script_elements", "event_handlers", "pattern_in_binary_data"})
@@ -171,7 +171,7 @@ def _reject_row(ctx, library, book_id, reason):
 
 
 def _rejection_reason(library, book_id):
-    event = next((e for e in library.read_events(book_id) if isinstance(e, dict) and e.get("event") == "crawl_rejected"), None)
+    event = next((e for e in reversed(crawlbooks.live(library.read_events(book_id))) if isinstance(e, dict) and e.get("event") == "crawl_rejected"), None)
     return event.get("reason") if event else None
 
 
@@ -218,7 +218,7 @@ def convert_and_index(ctx, library, book_id, convert, index, statvfs, counts=Non
     skipped or is held is never converted here, whatever the stage file would let `process` do. `counts` (a dictionary) is given what was converted and indexed."""
     counts = counts if counts is not None else {}
     events = library.read_events(book_id)
-    if any(isinstance(e, dict) and e.get("event") in crawlbooks.TERMINAL for e in events):
+    if crawlbooks._has_terminal(events):
         return "final", None
     try:
         version = library.read_book(book_id).get("current_version")
@@ -276,7 +276,7 @@ def _finish_rejections(ctx, library):
     scan = crawlbooks.scan_crawl_books(library)
     finished = crawlbooks.finish_weeds(library, scan)
     for entry in scan.entries:
-        if any(isinstance(e, dict) and e.get("event") == "crawl_rejected" for e in entry["events"]):
+        if "crawl_rejected" in crawlbooks._names(entry["events"]):
             _reject_row(ctx, library, entry["id"], _rejection_reason(library, entry["id"]) or PARKED_TEXT)
     return finished
 
@@ -375,6 +375,10 @@ def make_judge_step(judge=None, embed=None, open_store=None, statvfs=None, probe
         approved = crawlbooks.approved_digests(ctx.index_root)
         listed = crawlbooks.crawl_books(library, approved, crawlbooks.scan_crawl_books(library))
         report, ended, streak, answered = {"kept": 0, "rejected": 0, "retry": 0, "parked": 0}, JUDGED, 0, False
+        keeper, unreadable = topickeep.load(ctx.index_root, ctx.plan.get("topic_keep_closeness"), ctx.clock())
+        if unreadable:
+            ctx.log.write("judge", "skipped", reason=unreadable, now=ctx.clock())
+        extra = {} if keeper is None else {"keeper": keeper}              # (with the cut-off empty the call is the call it always was)
         try:
             for book_id in listed:
                 version = _ready_for_the_judge(library, book_id)
@@ -386,7 +390,7 @@ def make_judge_step(judge=None, embed=None, open_store=None, statvfs=None, probe
                     ctx.log.write("judge", "skipped", reason=ctx.log.safe(why), now=ctx.clock())
                     break
                 try:
-                    result = (judge or crawljudge.judge_book)(library, ctx.conn, ctx.cfg, ctx.plan, book_id, version, ctx.run, ctx.clock(), embed=embed, charge=False)
+                    result = (judge or crawljudge.judge_book)(library, ctx.conn, ctx.cfg, ctx.plan, book_id, version, ctx.run, ctx.clock(), embed=embed, charge=False, **extra)
                 except Exception as error:                                   # (anything a damaged book does to the judgement is that book's failed try, and never a crash that the next run would meet again at the same book)
                     book_fault = not isinstance(error, KbError)
                     if not book_fault:

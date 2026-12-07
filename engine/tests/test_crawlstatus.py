@@ -2258,6 +2258,75 @@ class CountersTest(QueueBase):
         self.assertEqual({n for n, _, _ in self.listing()} - {"candidates.sqlite"}, SIDE_FILES)
 
 
+class OnHoldingTest(StoreCase):
+    """The books the judge kept by their topic and that wait on `holding` for a shelf (Increment H of the plan of the shelves made for the topics of agents)."""
+
+    def held(self, shelf="holding", state="active", held=True, at="2026-11-01T00:00:00+00:00", found=True):
+        book = self.store.create_book(title="A page", kind="preprint", auto_filed=True)
+        if found:
+            self.store.append_event(book, "crawl_found", candidate="https://example.org/a", source="arxiv")
+        if held:
+            with open(self.store.events_file(book), "a") as f:
+                f.write(json.dumps({"event": "crawl_held_by_topic", "at": at, "reason": "close to its topic"}) + "\n")
+        if shelf != "default":
+            self.store.set_shelf(book, shelf)
+        if state != "active":
+            self.store.set_state(book, state)
+        return book
+
+    def test_the_books_on_holding_are_counted_and_the_oldest_time_is_given(self):
+        self.held(at="2026-11-03T00:00:00+00:00")
+        self.held(at="2026-11-01T00:00:00+00:00")
+        got = cs.crawl_books(self.store)
+        self.assertEqual((got["on_holding"], got["oldest_on_holding"]), (2, "2026-11-01T00:00:00Z"))
+
+    def test_a_book_that_is_not_active_on_holding_with_the_event_and_a_filing_of_the_crawl_is_not_counted(self):
+        self.held(shelf="default")
+        self.held(shelf="pid")
+        self.held(state="weeded")
+        self.held(held=False)
+        self.held(found=False)
+        got = cs.crawl_books(self.store)
+        self.assertEqual((got["on_holding"], got["oldest_on_holding"]), (0, None))
+
+    def test_an_event_time_that_cannot_be_read_counts_the_book_and_gives_no_age(self):
+        self.held(at="not a time")
+        self.held(at="2026-11-01T00:00:00")                                          # no zone
+        got = cs.crawl_books(self.store)
+        self.assertEqual((got["on_holding"], got["oldest_on_holding"]), (2, None))
+
+    def test_the_status_gives_the_hours_the_oldest_has_waited(self):
+        self.held(at="2026-11-01T00:00:00+00:00")
+        now = datetime.datetime(2026, 11, 2, 12, 0, tzinfo=datetime.timezone.utc)
+        got = cs.holding_part(cs.crawl_books(self.store), now)
+        self.assertEqual(got, {"n": 1, "oldest_since": "2026-11-01T00:00:00Z", "oldest_hours": 36.0})
+
+    def test_a_books_part_that_failed_gives_a_part_that_failed(self):
+        now = datetime.datetime(2026, 11, 2, 12, 0, tzinfo=datetime.timezone.utc)
+        self.assertEqual(set(cs.holding_part({"error": "x"}, now)), {"error"})
+
+
+class ShelfLinesTest(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.now = datetime.datetime(2026, 11, 16, 10, 0, tzinfo=datetime.timezone.utc)
+        self.log = crawllog.Log(self.root, "r1", clock=lambda: self.now)
+
+    def test_the_shelves_made_in_a_day_and_the_failed_passes_are_counted_from_the_lines(self):
+        self.log.write("shelf", "ok", reason="made 2, moved 6", n=2, now=self.now)
+        self.log.write("shelf", "ok", reason="made 1, moved 3", n=1, now=self.now)
+        self.log.write("shelf", "failed", reason="made 0", n=0, now=self.now)
+        self.log.write("idle", "ok", reason="deadline", n=1, seconds=3, now=self.now)
+        got = cs.shelf_counts(self.root, datetime.date(2026, 11, 16), "UTC")
+        self.assertEqual((got["passes"], got["made"], got["failed"], got["problem"]), (3, 3, 1, None))
+
+    def test_with_no_lines_the_counts_are_zero(self):
+        got = cs.shelf_counts(self.root, datetime.date(2026, 11, 17), "UTC")
+        self.assertEqual((got["passes"], got["made"], got["failed"]), (0, 0, 0))
+
+
 class CrawlBooksTest(StoreCase):
     within = Base.within
 

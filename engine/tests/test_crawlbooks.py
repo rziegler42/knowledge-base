@@ -246,6 +246,46 @@ class Writers(Case):
         self.assertEqual(crawlbooks.TERMINAL, ("crawl_rejected", "crawl_held", "reshelved", "crawl_unplaced"))
 
 
+class HeldByTopic(Case):
+    """The event of a book that the judge kept by its topic (`docs/decisions/2026-12-06-...`, Increment A of its plan): not terminal, written once, and no shelf is set here."""
+
+    def test_the_event_is_written_once_and_the_book_is_still_work_for_the_card_step(self):
+        digest = self.approve()
+        ident = self.found(digest)
+        self.assertTrue(crawlbooks.record_held_by_topic(self.store, ident, "close to its topic"))
+        self.assertFalse(crawlbooks.record_held_by_topic(self.store, ident, "again"))
+        self.assertEqual(self.names(ident), ["crawl_found", "crawl_held_by_topic"])
+        self.assertEqual(self.events(ident)[-1]["reason"], "close to its topic")
+        self.assertNotIn("crawl_held_by_topic", crawlbooks.TERMINAL)
+        self.assertEqual(crawlbooks.crawl_books(self.store, {digest}), [ident])                       # not finished: the card step still takes it
+        self.assertEqual(self.store.read_book(ident)["shelf"], "default")                              # this module sets no shelf
+
+    def test_the_book_can_still_end_with_a_terminal_event_and_then_take_a_later_move(self):
+        digest = self.approve()
+        ident = self.found(digest)
+        crawlbooks.record_held_by_topic(self.store, ident, "close to its topic")
+        self.assertTrue(crawlbooks.record_unplaced(self.store, ident, "held by its topic"))
+        self.assertEqual(crawlbooks.crawl_books(self.store, {digest}), [])
+        self.store.append_event(ident, "reshelved", **{"from": "holding", "to": "x", "via": "crawl"})        # the later move appends a line after the terminal one
+        self.assertEqual(self.names(ident)[-1], "reshelved")
+
+    def test_a_book_the_crawl_did_not_file_a_finished_book_and_an_empty_reason_write_nothing(self):
+        owner, plain = self.book(auto_filed=False), self.book()
+        for ident in (owner, plain):
+            with self.assertRaises(KbError):
+                crawlbooks.record_held_by_topic(self.store, ident, "close to its topic")
+            self.assertEqual(self.events(ident), [])
+        done = self.found()
+        crawlbooks.record_unplaced(self.store, done, "none")
+        self.assertFalse(crawlbooks.record_held_by_topic(self.store, done, "late"))
+        self.assertEqual(self.names(done), ["crawl_found", "crawl_unplaced"])
+        fresh = self.found()
+        for reason in ("", None, 7):
+            with self.assertRaises(KbError):
+                crawlbooks.record_held_by_topic(self.store, fresh, reason)
+        self.assertEqual(self.names(fresh), ["crawl_found"])
+
+
 class Holding(Case):
     def test_a_hold_writes_the_event_first_and_then_weeds_the_book_so_that_no_other_command_walks_it(self):
         ident = self.found()

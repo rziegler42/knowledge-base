@@ -23,7 +23,7 @@ import math
 import re
 import time
 
-from . import KbError, convert, crawlbooks, crawllog, crawlstate, models, placement, shelfmatch, shelfvectors, stages
+from . import KbError, catalog, convert, crawlbooks, crawlholding, crawllog, crawlstate, libshelves, models, placement, shelfmatch, shelfvectors, stages
 
 MAX_TEXT = 1500                      # characters of the converted text that are embedded (the spec's rule)
 MAX_TITLE = 300                      # characters of the title that are embedded
@@ -146,11 +146,16 @@ def below_threshold(shelf, score, threshold):
     return f"the best shelf is {shelf} at {score:.3f}, under the threshold {threshold:g}"
 
 
-def _best(store, cfg, sent, embed):
-    """`(score, shelf)` of the best home shelf for the text `sent`. The entry and the shelf vectors are checked before the model is asked."""
+def _best(store, cfg, sent, embed, notes=None, trace=None):
+    """`(score, shelf)` of the best home shelf for the text `sent`: a home shelf of the schema, or a shelf the system made (`libshelves`). The entry and the shelf vectors are checked before the model is
+    asked. A file of made shelves that cannot be used is left out, and its fixed sentence is added to `notes` (a list) when one is given; it never stops the judgement. `trace` (a dictionary), when given, is handed the
+    unit vector of the text under `vector`, which the topic test reuses."""
     name, entry = shelfvectors.entry_for(cfg)
     loaded = shelfvectors.load(store.cfg["index_root"], cfg)
     space = shelfmatch.build_space(loaded["schema"], loaded["vectors"])
+    made, why = libshelves.vectors_or_none(store.cfg["index_root"], entry, loaded["schema"])
+    if why is not None and notes is not None:
+        notes.append(why)
     embed = embed or models.embed
     try:
         got = embed(cfg, name, [sent], kind="document")
@@ -165,17 +170,48 @@ def _best(store, cfg, sent, embed):
     if not isinstance(vector, list) or len(vector) != entry["dimension"]:
         raise ModelFailed(MODEL_ANSWER_BAD)
     try:
-        slug, cosine = shelfmatch.place(space, vector, k=1)["home"][0]
+        slug, cosine = shelfmatch.place(space, vector, k=1, extra=made)["home"][0]
+        if trace is not None:
+            trace["vector"] = shelfmatch.unit(vector)
     except KbError:
         raise ModelFailed(MODEL_ANSWER_BAD) from None
     return float(cosine), slug
 
 
-def _verdict(store, cfg, plan, threshold, title, text, embed):
+def _embed_texts(cfg, name, entry, texts, embed):
+    """One unit vector for each of `texts`, by the entry of `place-embed`: a model that fails, or answers with something that is not that many vectors of the entry's length, is a `ModelFailed`."""
+    try:
+        got = (embed or models.embed)(cfg, name, texts, kind="document")
+    except (KbError, OSError):
+        raise ModelFailed(MODEL_FAILED) from None
+    vectors = got.get("vectors") if isinstance(got, dict) else None
+    if not isinstance(vectors, list) or len(vectors) != len(texts):
+        raise ModelFailed(MODEL_ANSWER_BAD)
+    if got.get("model") != shelfvectors.MEASURED_MODEL:
+        raise KbError("the embedding model the bridge reports is not the measured one; nothing was recorded")
+    try:
+        made = [shelfmatch.unit(v) for v in vectors]
+    except KbError:
+        raise ModelFailed(MODEL_ANSWER_BAD) from None
+    if any(len(v) != entry["dimension"] for v in made):
+        raise ModelFailed(MODEL_ANSWER_BAD)
+    return made
+
+
+def topic_closeness(cfg, keeper, topic, vector, embed):
+    """The closeness of a book (its unit `vector`) to its topic and the topic's test questions, when `topic` is an agent topic of the keeper; else None. The topic's embeddings are made once and kept by the keeper."""
+    key = keeper.key(topic)
+    if key is None:
+        return None
+    name, entry = shelfvectors.entry_for(cfg)
+    return keeper.closeness(key, vector, lambda texts: _embed_texts(cfg, name, entry, texts, embed), placement.plain)
+
+
+def _verdict(store, cfg, plan, threshold, title, text, embed, notes=None, trace=None):
     ok, reason = is_document(text, plan)
     if not ok:
         return False, None, None, reason
-    score, shelf = _best(store, cfg, embedded_text(title, text), embed)
+    score, shelf = _best(store, cfg, embedded_text(title, text), embed, notes, trace)
     if score >= threshold:
         return True, score, shelf, None
     return False, score, shelf, below_threshold(shelf, score, threshold)
@@ -230,7 +266,7 @@ def charge_failed_try(store, conn, plan, book_id, why, run, now, chars=None):
     why = why if why in (MODEL_FAILED, MODEL_ANSWER_BAD) else MODEL_FAILED          # (only one of the judge's own fixed sentences is ever written)
     state = crawlbooks.fail_step(store, plan, book_id, "judge", why, run)
     if state == "parked":
-        parked = _newest(store.read_events(book_id), "crawl_rejected")
+        parked = _newest(crawlbooks.live(store.read_events(book_id)), "crawl_rejected")
         reason = parked.get("reason") if parked is not None else why
         if _reject_row(conn, plan, row, reason, now):
             log.write("judge", "rejected", candidate=row if type(row) is int else None, book=book_id, n=chars, reason=reason, now=now)
@@ -239,7 +275,18 @@ def charge_failed_try(store, conn, plan, book_id, why, run, now, chars=None):
     return _result("retry", None, None, None, why)
 
 
-def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True):
+def _keep_by_topic(store, book_id, nearness, score, shelf):
+    """Keep a book by its topic: set it on `holding` under the catalog lock, then record the verdict (`via` topic). The shelf is set first, so that a stop between the two writes leaves a book on `holding` with no verdict,
+    which the next run judges again. False when the book did not end on `holding` (it is not active, or has ended): the caller goes on to weed it."""
+    with catalog.lock(store.cfg["index_root"]):
+        crawlholding.set_on_holding(store, book_id, f"close to its topic, {nearness:.3f}")
+        if store.read_book(book_id).get("shelf") != crawlholding.HOLDING:
+            return False
+    crawlbooks.record_judged(store, book_id, score, shelf, True, via="topic", closeness=nearness)
+    return True
+
+
+def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True, keeper=None):
     """Take one crawl book through the judgement and its record. Returns `{"outcome", "ok", "score", "shelf", "reason"}`, `outcome` being `kept`, `rejected`, `retry`, `parked`, `already_kept`,
     `already_rejected` or `final`. Refused (`KbError`) before anything is read of the book or sent: an empty or odd threshold, a run that is not a name, a time with no zone; and, before the model is
     asked, a book that is not one the crawl filed, a version that is not converted, and an entry, shelf vectors or model that are not right. **With `charge=False` a model that fails is not charged to the book:** the
@@ -259,11 +306,13 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
 
     def weed(reason, score, chars, seconds):
         weeded = crawlbooks.weed(store, book_id, reason, score, "judge")
+        if store.read_book(book_id).get("shelf") == crawlholding.HOLDING:          # a book set on `holding` by an earlier run that this run does not keep (the cut-off was raised, say) goes back to `default`
+            store.set_shelf(book_id, "default")
         moved = _reject_row(conn, plan, row, reason, now)
         if weeded or moved:
             line("rejected", reason, chars, seconds)
 
-    judged, rejected = _newest(events, "crawl_judged"), _newest(events, "crawl_rejected")
+    judged, rejected = _newest(events, "crawl_judged"), _newest(crawlbooks.live(events), "crawl_rejected")
     if judged is not None and judged.get("ok") is True:
         return _result("already_kept", True, _number(judged.get("score")), _name(judged.get("shelf")))
     if rejected is not None:
@@ -280,13 +329,21 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
         return _result("rejected", False, score, shelf, reason)
     title, text = converted_text(store, book_id, version_id)
     started = time.monotonic()
+    notes, trace, nearness = [], {}, None
     try:
-        ok, score, shelf, reason = _verdict(store, cfg, plan, threshold, title, text, embed)
+        ok, score, shelf, reason = _verdict(store, cfg, plan, threshold, title, text, embed, notes, trace)
+        if not ok and score is not None and keeper is not None and "vector" in trace:         # no shelf keeps the book: an agent topic's book may be kept by its topic
+            nearness = topic_closeness(cfg, keeper, found.get("topic"), trace["vector"], embed)
     except ModelFailed as failed:
         if not charge:
             return _result("model_failed", None, None, None, failed.why)
         return charge_failed_try(store, conn, plan, book_id, failed.why, run, now, len(text))
     seconds = round(time.monotonic() - started, 3) if score is not None else None
+    for note in notes:                                      # the file of made shelves was not usable: said once for this book, the verdict is on the schema alone
+        line("skipped", note)
+    if not ok and nearness is not None and nearness >= keeper.cut and _keep_by_topic(store, book_id, nearness, score, shelf):
+        line("ok", f"score {score:.3f} shelf {shelf}, kept by its topic at {nearness:.3f}", len(text), seconds)
+        return dict(_result("kept", True, score, shelf), via="topic", closeness=nearness)
     if ok:
         crawlbooks.record_judged(store, book_id, score, shelf, True)
         line("ok", f"score {score:.3f} shelf {shelf}", len(text), seconds)

@@ -16,6 +16,7 @@ What the step does, for one book at a time, oldest first:
 3. A book whose proposal is `none` or malformed, whose shelf fails a check, or which the store refuses, stays where it is and gets `crawl_unplaced` once, with a fixed reason, and is not tried again. A book whose shelf read
    back is not the one set is logged as failed and gets `crawl_unplaced` too; it trips nothing. A book whose event log cannot safely take another line is left alone and logged (a line appended to it would corrupt it).
 4. A book of an unapproved, missing or malformed plan digest is neither proposed nor moved: `crawlbooks.reconcile_unapproved` gives it `crawl_unplaced` once.
+5. A book on the `holding` shelf (kept by its topic: `crawlholding.set_on_holding`) is neither proposed nor moved and no model is asked for it: it has its card, and it gets `crawl_unplaced` once, with the fixed reason `HELD_BY_TOPIC`.
 
 What it guards: the stop file before each model call and before each move; the disk floors before each model call (before each proposal; a move writes a few bytes); a refusal by either ends the step with one `skipped` line
 and leaves the book as it was (not unplaced, not a failed try). A chat model that fails for a book is a failed try of the book (`crawlbooks.fail_step`, step `propose`; parked at the plan's `retries`), **but only when
@@ -32,7 +33,7 @@ import contextlib
 import os
 import re
 
-from . import KbError, card, catalog, crawlbooks, crawlguard, crawlrun, models, placeapply, placement, placereview, shelfvectors
+from . import KbError, card, catalog, crawlbooks, crawlguard, crawlholding, crawlrun, models, placeapply, placement, placereview, shelfvectors
 from . import store as library_store
 from .store import _SHELF as STORE_SHELF
 
@@ -53,6 +54,7 @@ NOT_HOME = "the shelf chosen is not a home shelf of the schema"
 NAME_REFUSED = "the store would refuse the shelf's name"
 STORE_REFUSED = "the store refused the move"
 NOT_ON_DEFAULT = "the book is not on the shelf default"
+HELD_BY_TOPIC = "the book is on the holding shelf, kept by its topic"
 CHANGED = "the book changed while it was being moved"
 READBACK = "the shelf read back was not the one set"
 LOG_UNUSABLE = "its event log cannot take another line"
@@ -194,6 +196,13 @@ class _Run:
             self.say("move", "failed", LOG_UNUSABLE, book)
             return
         try:
+            on_holding = library.read_book(book).get("shelf") == crawlholding.HOLDING
+        except KbError:
+            on_holding = False
+        if on_holding:                                            # kept by its topic: it has its card, the model is not asked for a shelf, and the book is ended where it is
+            self.unplaced(book, HELD_BY_TOPIC)
+            return
+        try:
             items, _left = placement.select(library, [book])
         except KbError:
             items = []
@@ -240,7 +249,7 @@ class _Run:
             root = library.read_book(book)                        # read again, under the lock: it must still be what the proposal was made for
             if root.get("state") != "active" or root.get("current_version") != item["version"]:
                 return self.say("move", "skipped", CHANGED, book)
-            if any(isinstance(e, dict) and e.get("event") in crawlbooks.TERMINAL for e in library.read_events(book)):
+            if crawlbooks._has_terminal(library.read_events(book)):
                 return self.say("move", "skipped", CHANGED, book)          # another writer (a `place-apply`) finished the book since the scan: nothing is moved and no second line is written
             where = root.get("shelf")
             if where == shelf:

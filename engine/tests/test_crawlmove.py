@@ -16,7 +16,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 from engine.tests.test_placement import LONG, PlaceCase
 
-from kb import KbError, catalog, crawlbooks, crawlguard, crawllog, crawlmove, crawlplan, crawlqueue, crawlrun, placement, placereview, shelfvectors
+from kb import KbError, catalog, crawlbooks, crawlguard, crawlholding, crawllog, crawlmove, crawlplan, crawlqueue, crawlrun, placement, placereview, shelfvectors
 
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=datetime.timezone.utc)
 DIGEST = "a" * 32
@@ -257,6 +257,47 @@ class TheMove(Case):
         (item,), _ = placement.select(self.store, book_ids=[book])
         (proposal,) = self.events(book, "placement_proposed")
         self.assertEqual((proposal["generation"], proposal["version"], proposal["text_sha256"]), (item["generation"], item["version"], item["text_sha256"]))
+
+
+class TheHoldingShelf(Case):
+    """A book kept by its topic sits on `holding` (Increment A of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`): the step asks no model for it and ends it."""
+
+    def test_a_carded_book_on_holding_is_not_proposed_or_moved_and_ends_with_a_fixed_reason(self):
+        book = self.crawl_book("The gene book", target="gene-editing")
+        crawlholding.set_on_holding(self.store, book, "close to its topic")
+        calls = (len(self.embedded), len(self.prompts))
+        self.run_step()
+        self.assertEqual((len(self.embedded), len(self.prompts)), calls)
+        self.assertEqual(self.events(book, "placement_proposed"), [])
+        self.assertEqual(self.events(book, "reshelved"), [])
+        self.assertEqual(self.shelf(book), "holding")
+        self.assertEqual(self.unplaced(book), [crawlmove.HELD_BY_TOPIC])
+        self.assertEqual([(x["step"], x["outcome"], x["reason"]) for x in self.lines()], [("move", "refused", crawlmove.HELD_BY_TOPIC)])
+
+    def test_a_second_run_changes_nothing(self):
+        book = self.crawl_book("The gene book", target="gene-editing")
+        crawlholding.set_on_holding(self.store, book, "close to its topic")
+        self.run_step()
+        before = self.snapshot([book])
+        self.run_step()
+        self.assertEqual(self.snapshot([book]), before)
+
+    def test_place_propose_over_every_book_leaves_a_book_on_holding_alone(self):
+        held = self.crawl_book("The gene book", target="gene-editing")
+        crawlholding.set_on_holding(self.store, held, "close to its topic")
+        before = self.snapshot([held])
+        self.propose()                                                                  # no ids: every book on `default`
+        self.assertEqual(self.snapshot([held]), before)
+        self.assertEqual(self.events(held, "placement_proposed"), [])
+
+    def test_a_book_on_holding_does_not_stop_the_books_behind_it(self):
+        held = self.crawl_book("The gene book", target="gene-editing")
+        other = self.crawl_book("The stars book", target="gene-editing")
+        crawlholding.set_on_holding(self.store, held, "close to its topic")
+        self.run_step()
+        self.assertEqual(self.unplaced(held), [crawlmove.HELD_BY_TOPIC])
+        self.assertEqual(len(self.events(other, "reshelved")), 1)
+        self.assertNotEqual(self.shelf(other), "holding")
 
 
 class OnlyTheCrawlsBooks(Case):

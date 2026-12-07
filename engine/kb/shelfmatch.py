@@ -132,12 +132,26 @@ def build_space(schema, vectors):
     return Space(schema, vectors)
 
 
-def place(space, query, k=5):
-    """The k nearest shelves of the home ranking and of each level ranking for the vector of one text."""
+def place(space, query, k=5, extra=None):
+    """The k nearest shelves of the home ranking and of each level ranking for the vector of one text. `extra` (a dictionary from slug to vector) adds home shelves that the schema does not have,
+    the shelves the system made (`libshelves`): each must have a slug that is not in the schema and a vector of the space's length. With none the answer is what it always was; the level rankings
+    never include them."""
     q = unit(query)
     if len(q) != space.dim:
         raise KbError("the query has %d numbers and the shelves have %d" % (len(q), space.dim))
-    out = {"home": rank(q, space.home, space.home_vectors, k)}
+    slugs, vectors = space.home, space.home_vectors
+    if extra:
+        if type(extra) is not dict:
+            raise KbError("the extra shelves must be a dictionary from a shelf's slug to its vector")
+        made = {}
+        for slug, vector in extra.items():
+            if type(slug) is not str or slug in space.schema.by_slug:
+                raise KbError("an extra shelf must have a slug that is not in the schema")
+            made[slug] = unit(vector)
+            if len(made[slug]) != space.dim:
+                raise KbError("an extra shelf has %d numbers and the shelves have %d" % (len(made[slug]), space.dim))
+        slugs, vectors = space.home + list(made), space.home_vectors + list(made.values())
+    out = {"home": rank(q, slugs, vectors, k)}
     for level in COARSE:
         out[level] = rank(q, space.levels[level], space.level_vectors[level], k)
     return out

@@ -44,7 +44,7 @@ PARAM_WITHHELD = "[withheld]"
 
 # The steps and outcomes of the spec's log, in its order (a test reads the spec's own text and compares).
 STEPS = ("run_start", "refuse", "list_update", "discover", "enqueue", "block", "fetch", "capture", "scan", "hold", "convert", "index", "judge",
-         "reject", "card", "propose", "move", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "weave-fit-together", "weave-alike", "fail", "breaker", "stop", "run_end", "report")
+         "reject", "card", "propose", "move", "shelf", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "weave-fit-together", "weave-alike", "fail", "breaker", "stop", "run_end", "report")
 OUTCOMES = ("ok", "skipped", "rejected", "failed", "blocked", "held", "refused", "tripped")
 FIELDS = ("ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds")
 BREAKER_KINDS = ("consecutive_failures", "failure_share", "model_down", "stage_bound")  # the runner plan's contract for `crawl/breaker.json`
@@ -799,6 +799,21 @@ def idle_counts(index_root, day, zone):
     return count_idle(lines_of_day(index_root, day, zone))
 
 
+def shelf_counts(index_root, day, zone):
+    """The passes of the shelf step in a day of `zone`, from its `shelf` lines: how many lines, the shelves made (the sum of `n`) and the passes that failed."""
+    return count_shelves(lines_of_day(index_root, day, zone))
+
+
+def count_shelves(found):
+    passes = made = failed = 0
+    for record in found["lines"]:
+        if record["step"] == "shelf":
+            passes += 1
+            made += _number(record["n"])
+            failed += record["outcome"] == "failed"
+    return {"day": found["day"], "passes": passes, "made": int(made), "failed": failed, "bad": found["bad"], "cut": found["cut"], "unreadable": found["unreadable"], "problem": found["problem"]}
+
+
 def count_idle(found):
     """`idle_counts` over the answer of `lines_of_day` that the caller already has (so that a report that needs the day's lines for other things does not read the files twice)."""
     windows = seconds = books = themes_failed = vector_texts = vectors_failed = weave_repairs = weave_added = weave_failed = card_texts = cards_failed = 0
@@ -1120,7 +1135,7 @@ def crawl_books(store, *, max_books=MAX_BOOKS, max_events_bytes=MAX_EVENTS_READ,
         if type(bound) is not int or bound < 1:
             raise _refuse("a bound is a whole number of at least 1")
     out = {"books_scanned": 0, "filed_total": 0, "unreviewed": 0, "events_read": 0, "events_bytes": 0, "unreadable": 0, "cut": False,
-           "stopped_by": "no_more_books", "problem": None,
+           "stopped_by": "no_more_books", "problem": None, "on_holding": 0, "oldest_on_holding": None,
            "basis": "books whose events log has a crawl_found event, every book looked at; unreviewed: books whose root file has auto_filed true"}
     try:
         book_ids = store.list_books()
@@ -1158,7 +1173,40 @@ def crawl_books(store, *, max_books=MAX_BOOKS, max_events_bytes=MAX_EVENTS_READ,
         out["events_bytes"] += len(events.data)
         if _has_event(events.data, "crawl_found"):
             out["filed_total"] += 1
+            if record.get("state") == "active" and record.get("shelf") == "holding":
+                present, since = _held_since(events.data)
+                if present:
+                    out["on_holding"] += 1
+                    if since is not None and (out["oldest_on_holding"] is None or since < out["oldest_on_holding"]):
+                        out["oldest_on_holding"] = since
     return out
+
+
+def _held_since(data):
+    """`(present, time)` for the event `crawl_held_by_topic` of a book's events log: whether it is there, and the time of its last line as `YYYY-MM-DDTHH:MM:SSZ`, or None when that time has no zone or cannot be read."""
+    needle, found = b'"crawl_held_by_topic"', None
+    for line in data.split(b"\n"):
+        if needle in line:
+            record = _object(line)
+            if record is not None and record.get("event") == "crawl_held_by_topic":
+                found = record.get("at")
+    if found is None:
+        return False, None
+    try:
+        when = datetime.datetime.fromisoformat(found) if isinstance(found, str) else None
+    except ValueError:
+        when = None
+    if when is None or when.tzinfo is None:
+        return True, None
+    return True, when.astimezone(datetime.timezone.utc).strftime(_TS_FORMAT)
+
+
+def holding_part(books, now):
+    """The books that wait on `holding` for a shelf, from the answer of `crawl_books`: how many, since when the oldest has waited and for how many hours. A books part that failed is a part that failed."""
+    if not isinstance(books, dict) or "error" in books:
+        return {"error": WITHHELD if not isinstance(books, dict) else books.get("error", WITHHELD)}
+    since = books.get("oldest_on_holding")
+    return {"n": books.get("on_holding", 0), "oldest_since": since, "oldest_hours": _age_hours(since, now)}
 
 
 # --- the lists, the reasons, the holds ----------------------------------------------------------------------------------------------------------
@@ -1458,6 +1506,8 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
         "last_run": last,
         "runs_today": runs,
         "idle_today": idle,
+        "holding": _part(holding_part, books, now),
+        "shelves_today": _part(shelf_counts, index_root, today, zone),
         "disk": _part(disk, bulk_root, index_root, {k: effective.get(k) for k in ("bulk_floor_gb", "index_floor_gb")}, statvfs),
         "lists": {"public": _part(public_lists, index_root, effective, now), "urlhaus": _part(urlhaus_state, index_root, effective, now)},
         "holds": holds,

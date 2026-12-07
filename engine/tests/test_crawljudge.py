@@ -21,7 +21,7 @@ from engine.tests.test_shelfmatch import schema_data
 from engine.tests.test_shelfvectors import MEASURED, ShelfCase
 from engine.tests.test_store import StoreCase
 
-from kb import KbError, convert, crawlbooks, crawljudge, crawlplan, crawlqueue, shelfmatch, shelfvectors, stages
+from kb import KbError, agenttopics, convert, crawlbooks, crawljudge, crawlplan, crawlqueue, libshelves, shelfmatch, shelfvectors, stages, topickeep
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -594,7 +594,7 @@ class RecordCase(StoreCase):
         self.addCleanup(shelf.__exit__, None, None, None)
         self.cfg = {"models_on": True}
 
-    def crawl_book(self, text=None, title="A page", status="kept", candidate=None):
+    def crawl_book(self, text=None, title="A page", status="kept", candidate=None, topic=None):
         stamp = "2026-11-16T05:00:00Z"
         number = len(self.texts)
         cursor = self.conn.execute("INSERT INTO candidates (identity_key, address, source, status, domain, reason, added, updated) VALUES (?,?,?,?,?,?,?,?)",
@@ -602,7 +602,7 @@ class RecordCase(StoreCase):
         row = cursor.lastrowid
         book = self.store.create_book(title=title, kind="preprint", auto_filed=True)
         version = self.store.add_version(book, label="v1")
-        crawlbooks.record_found(self.store, book, candidate=row if candidate is None else candidate, source=crawlqueue.SOURCES[0], found_from=None, topic=None, run="r1", plan_digest=DIGEST)
+        crawlbooks.record_found(self.store, book, candidate=row if candidate is None else candidate, source=crawlqueue.SOURCES[0], found_from=None, topic=topic, run="r1", plan_digest=DIGEST)
         self.texts[book] = (title, document() if text is None else text)
         return book, version, row
 
@@ -1019,6 +1019,219 @@ class JudgeBookTest(RecordCase):
         self.judge_book(book, version, embed=FakeEmbed(fail=KbError("down")))
         self.assertEqual(self.named(book, "crawl_step_failed")[0]["step"], "judge")
         self.assertEqual(self.log_lines()[0]["step"], "judge")
+
+
+class MadeShelvesTest(RecordCase):
+    """The shelves the system made (`libshelves`, Increment B of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`) are read with the schema, and a file that cannot be used never stops the judgement."""
+
+    def made(self, name, slug_vector):
+        return libshelves.add(self.store, self.cfg, SCHEMA, name, "Works on a new subject.", "topic-key", ["b1"], slug_vector)
+
+    def test_a_made_shelf_nearer_than_any_shelf_of_the_schema_is_the_best_shelf_and_keeps_the_book(self):
+        row = self.made("Brand New", vector_for("pid", 0.9))
+        book, version, _ = self.crawl_book(document("pid", 0.3))
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["shelf"]), ("kept", row["slug"]))
+        self.assertGreater(got["score"], 0.6)
+        (event,) = self.named(book, "crawl_judged")
+        self.assertEqual(event["shelf"], row["slug"])
+
+    def test_a_made_shelf_far_from_the_text_changes_nothing(self):
+        self.made("Far Away", vector_for("gene-editing", 0.9))
+        book, version, _ = self.crawl_book(document("pid", 0.7))
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["shelf"]), ("kept", "pid"))
+        self.assertAlmostEqual(got["score"], 0.7, places=9)
+        self.assertEqual([line for line in self.log_lines() if line["outcome"] == "skipped"], [])
+
+    def test_a_file_that_cannot_be_used_is_said_once_for_the_book_and_the_schema_alone_judges_it(self):
+        path = libshelves.path_of(self.store.cfg["index_root"])
+        with open(path, "wb") as f:
+            f.write(b"junk")
+        os.chmod(path, 0o600)
+        book, version, _ = self.crawl_book(document("pid", 0.7))
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["shelf"]), ("kept", "pid"))
+        skipped = [line for line in self.log_lines() if line["outcome"] == "skipped"]
+        self.assertEqual([(line["step"], line["reason"]) for line in skipped], [("judge", libshelves.NOT_USABLE)])
+        self.assertNotIn("junk", json.dumps(self.log_lines()))
+
+
+TOPIC = "Cribbage scoring"
+TOPIC_MARK = " [[pid 0.1]]"              # what the fake embedding of the topic's text and its question are made from: a vector that is nearly all on the spare axis
+
+
+class TopicTest(RecordCase):
+    """The judge's second test for the books of an agent topic (`topickeep`, Increment C of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`): a book that no shelf keeps (here `gene-editing` at 0.3 under the
+    threshold 0.4) is kept by its topic when its closeness to the topic or a test question reaches the cut-off; it is then on `holding`, with a verdict that says `via` topic."""
+
+    def keeper(self, cut=0.8, questions=("How is a hand scored?" + TOPIC_MARK,)):
+        return topickeep.Keeper(cut, {agenttopics.key_of(TOPIC): (TOPIC + TOPIC_MARK, list(questions))})
+
+    def book(self, topic=TOPIC, slug="gene-editing", score=0.3, text=None):
+        return self.crawl_book(document(slug, score) if text is None else text, topic=topic)
+
+    def judge_with(self, book, version, keeper, embed=None):
+        embed = embed or FakeEmbed()
+        return crawljudge.judge_book(self.store, self.conn, self.cfg, plan(), book, version, "r1", NOW, embed=embed, keeper=keeper), embed
+
+    def test_with_no_keeper_a_book_under_the_threshold_is_weeded_as_it_always_was(self):
+        book, version, row = self.book()
+        got, embed = self.judge_with(book, version, None)
+        self.assertEqual((got["outcome"], len(embed.calls), self.store.read_book(book)["shelf"], self.store.read_book(book)["state"]), ("rejected", 1, "default", "weeded"))
+        self.assertNotIn("via", got)
+
+    def test_an_agent_book_close_to_its_topic_is_kept_on_holding_with_a_verdict_that_says_why(self):
+        book, version, row = self.book()
+        got, embed = self.judge_with(book, version, self.keeper())
+        self.assertEqual((got["outcome"], got["ok"], got["via"], got["shelf"]), ("kept", True, "topic", "gene-editing"))
+        self.assertGreater(got["closeness"], 0.9)
+        self.assertEqual(len(embed.calls), 2)                                  # the book, and the topic with its question in one call
+        self.assertEqual(len(embed.calls[1]["texts"]), 2)
+        read = self.store.read_book(book)
+        self.assertEqual((read["shelf"], read["state"]), ("holding", "active"))
+        (judged,) = self.named(book, "crawl_judged")
+        self.assertEqual((judged["ok"], judged["via"], judged["shelf"]), (True, "topic", "gene-editing"))
+        self.assertAlmostEqual(judged["score"], 0.3, places=9)
+        self.assertAlmostEqual(judged["closeness"], got["closeness"], places=9)
+        self.assertEqual(len(self.named(book, "crawl_held_by_topic")), 1)
+        self.assertEqual((self.named(book, "crawl_rejected"), self.row(row)["status"]), ([], "kept"))
+        self.assertEqual([line["outcome"] for line in self.log_lines()], ["ok"])
+        self.assertIn("kept by its topic", self.log_lines()[0]["reason"])
+
+    def test_a_book_under_the_cut_off_is_weeded_as_before_and_stays_off_holding(self):
+        book, version, row = self.book()
+        got, _ = self.judge_with(book, version, self.keeper(cut=0.999))
+        self.assertEqual((got["outcome"], self.store.read_book(book)["shelf"], self.named(book, "crawl_held_by_topic"), self.row(row)["status"]), ("rejected", "default", [], "rejected"))
+
+    def test_the_cut_off_is_inclusive(self):
+        book, version, _ = self.book()
+        first, _ = self.judge_with(book, version, self.keeper(cut=0.5))
+        closeness = first["closeness"]
+        other, version2, _ = self.book()
+        got, _ = self.judge_with(other, version2, self.keeper(cut=closeness))
+        self.assertEqual(got["outcome"], "kept")
+
+    def test_a_row_of_a_seed_topic_or_with_no_topic_is_weeded_whatever_its_closeness_and_asks_no_second_call(self):
+        for topic in ("A seed topic", None, ""):
+            book, version, _ = self.book(topic=topic)
+            got, embed = self.judge_with(book, version, self.keeper(cut=0.0))
+            self.assertEqual((got["outcome"], len(embed.calls), self.store.read_book(book)["shelf"]), ("rejected", 1, "default"), repr(topic))
+
+    def test_a_topic_written_with_another_case_or_spacing_is_the_same_topic(self):
+        book, version, _ = self.book(topic="  CRIBBAGE   scoring ")
+        got, _ = self.judge_with(book, version, self.keeper())
+        self.assertEqual(got["outcome"], "kept")
+
+    def test_a_book_that_is_not_a_document_is_weeded_whatever_its_closeness_and_asks_no_call(self):
+        book, version, _ = self.book(text="too short")
+        got, embed = self.judge_with(book, version, self.keeper(cut=0.0))
+        self.assertEqual((got["outcome"], embed.calls, self.store.read_book(book)["shelf"]), ("rejected", [], "default"))
+
+    def test_a_book_a_shelf_keeps_is_not_asked_about_its_topic(self):
+        book, version, _ = self.book(slug="pid", score=0.7)
+        got, embed = self.judge_with(book, version, self.keeper(cut=0.0))
+        self.assertEqual((got["outcome"], got.get("via"), len(embed.calls), self.store.read_book(book)["shelf"]), ("kept", None, 1, "default"))
+        self.assertNotIn("via", self.named(book, "crawl_judged")[0])
+
+    def test_the_topic_is_embedded_once_for_all_the_books_of_one_run(self):
+        keeper, embed = self.keeper(), FakeEmbed()
+        for _ in range(3):
+            book, version, _ = self.book()
+            self.judge_with(book, version, keeper, embed)
+        self.assertEqual(len(embed.calls), 4)                                  # three books and the topic once
+
+    def test_a_stop_between_the_shelf_and_the_verdict_leaves_a_book_on_holding_that_the_next_run_finishes(self):
+        book, version, _ = self.book()
+        keeper = self.keeper()
+        with mock.patch.object(crawlbooks, "record_judged", side_effect=KbError("the log cannot take a line")):
+            with self.assertRaises(KbError):
+                self.judge_with(book, version, keeper)
+        self.assertEqual((self.store.read_book(book)["shelf"], self.named(book, "crawl_judged")), ("holding", []))
+        got, _ = self.judge_with(book, version, keeper)
+        self.assertEqual((got["outcome"], got["via"]), ("kept", "topic"))
+        self.assertEqual((len(self.named(book, "crawl_held_by_topic")), len(self.named(book, "crawl_judged"))), (1, 1))
+
+    def test_a_book_set_on_holding_that_the_next_run_does_not_keep_is_weeded_and_goes_back_to_default(self):
+        book, version, row = self.book()
+        with mock.patch.object(crawlbooks, "record_judged", side_effect=KbError("the log cannot take a line")):
+            with self.assertRaises(KbError):
+                self.judge_with(book, version, self.keeper())
+        self.assertEqual(self.store.read_book(book)["shelf"], "holding")
+        got, _ = self.judge_with(book, version, self.keeper(cut=0.999))
+        self.assertEqual(got["outcome"], "rejected")
+        read = self.store.read_book(book)
+        self.assertEqual((read["state"], read["shelf"], self.row(row)["status"]), ("weeded", "default", "rejected"))
+
+    def test_a_second_judgement_of_a_kept_book_changes_nothing(self):
+        book, version, _ = self.book()
+        keeper = self.keeper()
+        self.judge_with(book, version, keeper)
+        got, embed = self.judge_with(book, version, keeper)
+        self.assertEqual((got["outcome"], embed.calls), ("already_kept", []))
+        self.assertEqual((len(self.events(book)), self.store.read_book(book)["shelf"]), (len(self.events(book)), "holding"))
+
+    def test_a_model_that_fails_on_the_topic_is_a_failed_try_and_the_book_is_left_alone(self):
+        book, version, _ = self.book()
+        embed = FakeEmbed()
+        real = embed.__call__
+        def second_fails(cfg, name, texts, launcher=None, root=None, kind="document"):
+            if embed.calls:
+                embed.calls.append({})
+                raise KbError("down")
+            return real(cfg, name, texts, kind=kind)
+        got, _ = self.judge_with(book, version, self.keeper(), second_fails)
+        self.assertEqual(got["outcome"], "retry")
+        self.assertEqual((self.store.read_book(book)["shelf"], self.named(book, "crawl_held_by_topic"), self.named(book, "crawl_judged")), ("default", [], []))
+
+    def test_a_book_that_is_no_longer_active_is_not_set_on_holding_and_is_weeded(self):
+        book, version, _ = self.book()
+        self.store.set_state(book, "removed")
+        got, _ = self.judge_with(book, version, self.keeper())
+        self.assertNotEqual(got.get("via"), "topic")
+        self.assertEqual((self.store.read_book(book)["shelf"], self.named(book, "crawl_held_by_topic")), ("default", []))
+
+    def test_a_verdict_by_topic_needs_its_closeness_and_a_yes(self):
+        book, version, _ = self.book()
+        for kw in (dict(via="topic"), dict(closeness=0.5), dict(via="other", closeness=0.5), dict(via="topic", closeness=2.0)):
+            with self.assertRaises(KbError, msg=str(kw)):
+                crawlbooks.record_judged(self.store, book, 0.3, "pid", True, **kw)
+        with self.assertRaises(KbError):
+            crawlbooks.record_judged(self.store, book, 0.3, "pid", False, via="topic", closeness=0.5)
+        self.assertEqual(self.named(book, "crawl_judged"), [])
+
+
+class RejudgedTest(RecordCase):
+    """A rejection that a `crawl_rejudged` event supersedes is not final for the judge (`crawlbooks.live`, Increment E of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`)."""
+    keeper, book, judge_with = TopicTest.keeper, TopicTest.book, TopicTest.judge_with
+
+    def weeded(self):
+        book, version, row = self.book()
+        got, _ = self.judge_with(book, version, None)
+        self.assertEqual((got["outcome"], self.store.read_book(book)["state"]), ("rejected", "weeded"))
+        return book, version
+
+    def test_a_weeded_book_is_still_already_rejected(self):
+        book, version = self.weeded()
+        got, embed = self.judge_with(book, version, self.keeper())
+        self.assertEqual((got["outcome"], len(embed.calls)), ("already_rejected", 0))
+
+    def test_a_rejudged_book_is_judged_again_and_kept_by_its_topic(self):
+        book, version = self.weeded()
+        self.assertTrue(crawlbooks.record_rejudged(self.store, book, 0.9))
+        self.store.set_state(book, "active")
+        got, embed = self.judge_with(book, version, self.keeper())
+        self.assertEqual((got["outcome"], got.get("via"), self.store.read_book(book)["shelf"]), ("kept", "topic", "holding"))
+        self.assertEqual(len(embed.calls), 2)
+
+    def test_a_rejudged_book_that_the_topic_does_not_keep_is_weeded_again_with_a_new_rejection(self):
+        book, version = self.weeded()
+        crawlbooks.record_rejudged(self.store, book, 0.9)
+        self.store.set_state(book, "active")
+        got, _ = self.judge_with(book, version, self.keeper(cut=0.999))
+        self.assertEqual((got["outcome"], self.store.read_book(book)["state"], len(self.named(book, "crawl_rejected"))), ("rejected", "weeded", 2))
+        again, embed = self.judge_with(book, version, self.keeper())
+        self.assertEqual((again["outcome"], len(embed.calls)), ("already_rejected", 0))
 
 
 class WiringTest(RecordCase):
