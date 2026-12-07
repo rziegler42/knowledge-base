@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 3,
+  "summary": "The earlier findings are resolved. No further definite defects or drift from the named roadmap candidate and specs were found.",
+  "verdict": "no_meaningful_changes"
+}

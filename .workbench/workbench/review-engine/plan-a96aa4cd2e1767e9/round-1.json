@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Scope — “A scan of the archive”; Increment D; docs/specs/book.md:185-187",
+      "problem": "The plan caps member count, expanded bytes, and header size, but omits the maximum decompression ratio required by the named book spec for archives. The 500 MB expanded-byte ceiling bounds total output but still permits arbitrarily high expansion ratios and does not meet the stated archive constraint.",
+      "severity": "major",
+      "suggestion": "Specify a decompression-ratio limit for the gzip archive, enforce it while streaming in both the scanner and converter, and add passing and exceeding-ratio fixtures to Increment D/E tests."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment C — Affected areas and steps; Assumptions — “A repository is captured as its archive”; docs/specs/book.md:41 and 155-158",
+      "problem": "Increment C enables a captured repository archive and makes it the primary, but defers the required book-spec profile and amendments until Increment E. That leaves the verified C commit implementing behavior contrary to the current spec, which says repositories are pointer-only and collections have no primary.",
+      "severity": "major",
+      "suggestion": "Move the repository profile and agreed-line amendments in book.md into Increment C, or defer enabling repository capture until the increment that updates the spec."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "Two major gaps: the archive design drifts from the required decompression-ratio constraint, and Increment C temporarily conflicts with the book specification.",
+  "verdict": "changes_needed"
+}

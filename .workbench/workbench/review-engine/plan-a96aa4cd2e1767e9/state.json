@@ -1,0 +1,123 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-07T18:59:28Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "book.md asks for a ratio limit; a 100 to 1 ratio over the stream is now a cap of the scan and the converter, with fixtures"
+    },
+    {
+      "at": "2026-12-07T18:59:28Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "the book.md repository profile and both amended lines move into Increment C, the commit that first files an archive"
+    },
+    {
+      "at": "2026-12-07T19:00:48Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Increment D now amends the proposed archive rule of book.md: a link member is skipped, never followed or written, by a reader that unpacks nothing"
+    }
+  ],
+  "format": 1,
+  "generation": 7,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-07-take-text-markdown-and-git-repositories-from-the-web.md",
+  "rounds": [
+    {
+      "at": "2026-12-07T18:59:09Z",
+      "bridge": "ask-codex",
+      "document_sha256": "7ef80540e0fa2612fc37c4449c4f39e338c33b22818f86137d0b8ca22c1a0171",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "666f7f1a1e9204524a5c699f1bfe9837e6f18d8a983f6d3a711c492d0d791237",
+      "usage": {
+        "input_tokens": 271603,
+        "output_tokens": 2650,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-07T19:00:36Z",
+      "bridge": "ask-codex",
+      "document_sha256": "9b1ce8530336619665aa2fdf0261c940077f52ee5bc80699003b3c2f2b46b2f1",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "13df0e7352ba8747d3562e7dcfe41656eb097799c4e29b0c4d23a214b3c5ce88",
+      "usage": {
+        "input_tokens": 304566,
+        "output_tokens": 2352,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-07T19:01:10Z",
+      "bridge": "ask-codex",
+      "document_sha256": "a614c3a133f1c3d747becd503551b241831df3c01a76f7bbc1feb849ed30a688",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "49a3f541ed8bc884d9027a1a310c4d99f28051fc98e8b90b6f04a40e3fc3f8f0",
+      "usage": {
+        "input_tokens": 257739,
+        "output_tokens": 406,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "164de8cdd35908365d43d349a5aad7b9486f7f07475024d8968e4ace493f61f4",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

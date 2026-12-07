@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope — “A scan of the archive”; Increment C/D affected docs; docs/specs/book.md:185-187",
+      "problem": "The plan deliberately accepts a GitHub-shaped archive containing link members by skipping them, but the named book spec currently requires an archive reader to permit “no links.” Increment D updates only population.md, and Increment C’s listed book.md amendments do not include this archive rule. The planned passing fixture therefore drifts from the current spec.",
+      "severity": "major",
+      "suggestion": "Before relying on the plan, explicitly amend book.md’s archive rule to allow link entries only when they are neither extracted nor followed (or instead make links a hold/refusal), and name that amendment in the increment that introduces the behavior."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "One unresolved major drift remains: the archive-link behavior conflicts with the named book spec.",
+  "verdict": "changes_needed"
+}
