@@ -1,6 +1,6 @@
 # List the books each agent topic brought in
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-08
 Candidate: none (a read-only report of what an existing feature already brought in, too small to need roadmap direction)
 Specs: docs/specs/crawl-topics.md
