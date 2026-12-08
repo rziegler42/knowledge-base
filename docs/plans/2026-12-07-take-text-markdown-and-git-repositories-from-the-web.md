@@ -1,6 +1,6 @@
 # Take plain text, Markdown and git repositories from the web
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-07
 Candidate: library-growth#more-source-kinds
 Specs: docs/specs/population.md, docs/specs/book.md
