@@ -1591,6 +1591,14 @@ plan (the `[agents]` keys).
   `expired` or `removed`), its `state` (`outstanding`, `loaded` or `unserved`, for a live topic) and when it was reached, project,
   reason, when it was added, when it expires, when it was removed, its renewals and its test questions. It gives no closeness: the
   helper's reader refuses a number with a fraction, and `crawl-status` shows it. With no store it lists nothing and makes no file.
+- *books* (`crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit N]`; plan
+  `2026-12-08-list-the-books-each-agent-topic-brought-in`). The books one agent topic brought in, read-only and with no approval, newest
+  first by the book's `added`: each book's id, outcome (`kept` or `rejected`), rejection reason, state and date, and for an active book
+  its title, kind and shelf; then the counts of the topic's rows `queued`, `fetching`, `failed`, `blocked` and `already_held` (rejected
+  because someone else's book held it; never listed), and `left_out`. A judge's reason, which holds its score and shelf, is shown as a
+  fixed text, and a book that cannot be read is listed as `unreadable` whatever `--since` says. The topic is found in any spelling; a
+  topic not in the store, or removed, is refused. No address, project, reason, question or number with a fraction is shown. The store
+  is read as it is (an old one is not upgraded) and the queue as `crawl-status` opens it; a busy queue is a refusal.
 - *In the crawl* (`agenttopics.for_refill`, read by the refill at each run and by the fetch). The crawl reads the topics live now: the
   outstanding ones, at most `max_outstanding` and `max_per_project` from one project, the oldest added first, then the finished ones,
   the most recently finished first, up to `max_live` live in all. It leaves out, with a log line that gives its number and the reason

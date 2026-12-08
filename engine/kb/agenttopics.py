@@ -29,6 +29,7 @@ are whole seconds since the epoch, in UTC."""
 
 import bisect
 import datetime
+import json
 import os
 import re
 import sqlite3
@@ -763,7 +764,127 @@ def _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
     out["since"] = {c["text"]: c["since"] for c in kept}
 
 
-def command(index_root, cfg, action, *, topic=None, reason=None, project=None, now, kb_root=None):
+# The books an agent topic brought in (plan `2026-12-08-list-the-books-each-agent-topic-brought-in`, increment A)
+MAX_BOOKS = 200
+DEFAULT_BOOKS = 50
+MAX_BOOKS_REPLY = 61000      # as printed: the helper's reader takes at most 65,536 characters, its marker lines included (as `problem-search`)
+MAX_BOOK_TITLE = 300
+MAX_BOOK_REASON = 200
+BOOK_STATES = ("active", "weeded", "removed", "duplicate")
+BOOK_COUNTS = ("queued", "fetching", "failed", "blocked", "already_held")
+_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# A reason that holds a number with a fraction is the judge's (its score, the threshold and the best shelf, `crawljudge`): those are the
+# owner's, as the shelf of a book that is not active is, so the agent is told only what they mean (review of increment A, F2)
+NO_SHELF_NEAR = "no shelf of the library was close enough to keep it"
+_FRACTION = re.compile(r"[0-9]\.[0-9]")
+
+
+def _shown_reason(reason):
+    text = textutil.clean(_normal(reason or ""), MAX_BOOK_REASON) or None
+    return NO_SHELF_NEAR if text and _FRACTION.search(_normal(reason)) else text
+
+
+def _book_added(value):
+    """A book's `added` time as `YYYY-MM-DDTHH:MM:SSZ` in UTC, or None when it is not a time with a zone."""
+    try:
+        when = datetime.datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    if when is None or when.tzinfo is None:
+        return None
+    return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _book_entry(store, outcome, reason, book_id):
+    """One listed book. Only an active book shows its title, kind and shelf (as `read` and `card --agent` refuse any other); a book
+    that cannot be read shows its outcome and `unreadable` and nothing else, so that no error text (which can hold the id or a path of
+    the library) is shown."""
+    try:
+        root = store.read_book(book_id)
+    except (KbError, OSError, ValueError):
+        return {"outcome": outcome, "state": "unreadable"}
+    state = root.get("state")
+    if state not in BOOK_STATES:
+        return {"outcome": outcome, "state": "unreadable"}
+    entry = {"book": book_id, "outcome": outcome, "reason": None if outcome == "kept" else _shown_reason(reason),
+             "state": state, "added": _book_added(root.get("added"))}
+    if state == "active":
+        for name, limit in (("title", MAX_BOOK_TITLE), ("kind", 40), ("shelf", 120)):
+            value = root.get(name)
+            entry[name] = textutil.clean(_normal(value), limit) or None if isinstance(value, str) else None
+    return entry
+
+
+def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
+    """The books one agent topic brought in, read only: for each queue row of the topic (in any spelling of it) whose book the crawl
+    made for that row, the book, its outcome and, for an active book, its title, kind and shelf, newest first by the book's `added`;
+    and the counts of the topic's other rows. A row the crawl rejected as `already held` names a book that someone else brought in,
+    perhaps the owner, so it is only counted. No address is shown (the address asked can hold a token, as `card --agent` says), nor
+    the topic's project, reason or questions, nor any number with a fraction. A topic not in the store, or removed, is refused; a seed
+    topic is not in it. The store is read as it is, and the queue as `crawl-status` reads it."""
+    t = _seconds(now)
+    if type(limit) is not int or not 1 <= limit <= MAX_BOOKS:
+        raise KbError(f"the limit is a whole number from 1 to {MAX_BOOKS}")
+    if since is not None:
+        try:
+            if not isinstance(since, str) or not _DATE.fullmatch(since):
+                raise ValueError
+            datetime.date.fromisoformat(since)
+        except ValueError:
+            raise KbError("since is a date, YYYY-MM-DD") from None
+    key = key_of(topic) if isinstance(topic, str) else ""
+    rows = _read_listing(index_root, t, upgrade=False)[0] if key else []
+    found = [r for r in rows if key_of(r["topic"]) == key]
+    if not found:
+        raise KbError("there is no agent topic of that name")
+    listed = found[0]
+    if listed["status"] == "removed":
+        raise KbError("the topic was removed")
+    from . import crawlfetch, crawlstatus
+    from .store import Store
+    counts = dict.fromkeys(BOOK_COUNTS, 0)
+    picked = []
+    opened = crawlstatus.open_queue(index_root)
+    if opened.status == "busy":
+        raise KbError("the crawl queue is busy: try again in a minute")
+    if opened.status not in ("ok", "missing"):
+        raise KbError("the crawl queue cannot be read")
+    if opened.conn is not None:
+        with closing(opened.conn) as conn:
+            try:
+                data = conn.execute("SELECT topic, status, reason, book_id FROM candidates WHERE topic IS NOT NULL ORDER BY id").fetchall()
+            except sqlite3.Error:
+                raise KbError("the crawl queue cannot be read") from None
+        keys = {}
+        for text, status, reason, book_id in data:
+            if not isinstance(text, str):
+                continue
+            if text not in keys:
+                keys[text] = key_of(text)
+            if keys[text] != key:
+                continue
+            if status in ("queued", "fetching", "failed", "blocked"):
+                counts[status] += 1
+            elif status == "rejected" and reason == crawlfetch.ALREADY_HELD:
+                counts["already_held"] += 1
+            elif status in ("kept", "rejected") and isinstance(book_id, str) and book_id:
+                picked.append((status, reason, book_id))
+            # a row rejected before any book was made is neither listed nor counted: the plan's reply has no field for it
+    store = Store(cfg, write=False)
+    entries = [_book_entry(store, status, reason, book_id) for status, reason, book_id in picked]
+    if since is not None:
+        # a book with no usable date (one that cannot be read included) is listed whatever the date asked (review of increment A, F3, round 2)
+        entries = [e for e in entries if not e.get("added") or e["added"] >= since]
+    entries.sort(key=lambda e: (e.get("added") or "", e.get("book") or ""), reverse=True)
+    out = {"topic": listed["topic"], "state": listed["state"], "books": entries[:limit], "counts": counts,
+           "left_out": max(len(entries) - limit, 0)}
+    while out["books"] and len(json.dumps(out, indent=1)) > MAX_BOOKS_REPLY:   # measured as `__main__` prints it
+        out["books"].pop()
+        out["left_out"] += 1
+    return out
+
+
+def command(index_root, cfg, action, *, topic=None, reason=None, project=None, since=None, limit=DEFAULT_BOOKS, now, kb_root=None):
     """The `crawl-topic` command. `add` and `renew` take the bound from the approved crawl plan, and `add` compares against its
     approved seed topics, as the crawl does; with no approved plan (or one the engine's code or model settings no longer match) they
     are refused. `remove` and `list` need no approval."""
@@ -783,4 +904,6 @@ def command(index_root, cfg, action, *, topic=None, reason=None, project=None, n
     if action == "list":            # changes nothing, as the helper says: a store of the old shape is read as it is
         # no closeness: the helper's reader refuses a number with a fraction, and the owner sees it in `crawl-status`
         return {"topics": [{k: v for k, v in t.items() if k != "closeness"} for t in listing(index_root, now=now, upgrade=False)]}
-    raise KbError("the action is add, renew, remove or list")
+    if action == "books":           # changes nothing; needs no approval, as `list`
+        return books(index_root, cfg, topic=topic, since=since, limit=limit, now=now)
+    raise KbError("the action is add, renew, remove, list or books")

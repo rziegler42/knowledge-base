@@ -250,7 +250,7 @@ def main(argv=None):
     cst.add_argument("--python", metavar="PATH", default="python3", help="the python program the agent runs: python3 (the default) or a full path, which launchd may need")
     cst.add_argument("--path", metavar="FOLDER", default=None, help="the folder that holds wb, which the agent's PATH gets (default: the folder of the wb found on your own PATH)")
     said = ("the crawl topics that agents add beside the owner's seed topics, within a bound (docs/specs/crawl-topics.md): add, renew or list "
-            "them, or, the owner's alone, remove one; the store is crawl/agent-topics.sqlite in the index root; prints one JSON object")
+            "them, list the books one brought in, or, the owner's alone, remove one; the store is crawl/agent-topics.sqlite in the index root; prints one JSON object")
     ctp = sub.add_parser("crawl-topic", help=said, description=said)
     ctsub = ctp.add_subparsers(dest="action", required=True)
     cta = ctsub.add_parser("add", help="add a topic for the crawl, in general words that name no project, person or anything private: "
@@ -263,6 +263,12 @@ def main(argv=None):
     ctm = ctsub.add_parser("remove", help="the owner's: take an agent topic out of the crawl; its record stays")
     ctm.add_argument("--topic", required=True)
     ctsub.add_parser("list", help="every agent topic ever added, with its status, project, reason and dates")
+    ctb = ctsub.add_parser("books", help="the books one agent topic brought in, newest first, and the counts of its other rows; reads only, "
+                                         "and shows no address, no project or reason, and no title of a book that is not active")
+    ctb.add_argument("--topic", required=True, help="the agent topic, in any spelling of it")
+    ctb.add_argument("--since", metavar="YYYY-MM-DD", default=None, help="only books added on or after this UTC date")
+    ctb.add_argument("--limit", type=int, default=agenttopics.DEFAULT_BOOKS,
+                     help=f"at most this many books, 1 to {agenttopics.MAX_BOOKS} (default {agenttopics.DEFAULT_BOOKS})")
     cx = sub.add_parser("card-search", help="keyword search of the cards; every word of the query must match in one card")
     cx.add_argument("query")
     cx.add_argument("--book", metavar="BOOK_ID", help="only the cards of this book")
@@ -528,7 +534,8 @@ def main(argv=None):
             import datetime
             cfg = config.load()
             out = agenttopics.command(cfg["index_root"], cfg, args.action, topic=getattr(args, "topic", None), reason=getattr(args, "reason", None),
-                                      project=getattr(args, "project", None), now=datetime.datetime.now(datetime.timezone.utc))
+                                      project=getattr(args, "project", None), since=getattr(args, "since", None),
+                                      limit=getattr(args, "limit", agenttopics.DEFAULT_BOOKS), now=datetime.datetime.now(datetime.timezone.utc))
             print(json.dumps(out, indent=1))
             return 0
         if args.command == "topic-sample":

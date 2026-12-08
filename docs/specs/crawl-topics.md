@@ -67,6 +67,20 @@ fixed share ("The bound", "Serving a request").
 - **[builder]** The package's helper passes `add`, `renew` and `list` to the engine, and refuses `remove`. Through the helper, `list`
   shows each topic's text and dates only, so that one project does not read another's reasons. Only the owner removes a
   topic, by running the engine directly (`python3 -m kb crawl-topic remove`).
+- **[builder]** `crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit N]` lists, read-only, the books one agent topic
+  brought in (plan `2026-12-08-list-the-books-each-agent-topic-brought-in`). The topic is found by its key, so any spelling of it
+  serves, and so do rows queued under an earlier spelling; a topic not in the store, or removed, is refused, and a seed topic is not in
+  it. For each queue row of the topic whose book the crawl made for that row, newest first by the book's `added` (1 to 200, 50 by
+  default; `--since` a UTC date): the book, the outcome (`kept` or `rejected`), the rejection reason, the book's state, when it was
+  added, and, for an active book only, its title, kind and shelf, as `read` and `card --agent` show no book that is not active; a book
+  that cannot be read shows only its outcome and `unreadable`; a book with no usable date, unreadable or not, is listed whatever `--since` says. A reason that holds a number with a fraction
+  is the judge's (its score, the threshold and the best shelf, which are the owner's) and is shown as a fixed text that no shelf was close
+  enough. A row rejected before any book was made is neither listed nor counted. Then counts of the topic's rows `queued`, `fetching`, `failed`,
+  `blocked` and `already_held` (a rejected row whose book is one someone else brought in, perhaps the owner, which is never listed),
+  and `left_out`, the books not shown, cut to keep the reply under 61,000 characters as printed. It shows no
+  address (the address asked can hold a token), no project, reason or question of the topic, and no number with a fraction. Rows found
+  by following citation links carry no topic and are not counted. It needs no approval, as `list`. A seed topic that the owner later gives the same key as an agent topic would have its
+  rows listed under the agent topic, as the queue does not say which kind of topic a row came from.
 - **[builder]** `--reason` and `--project` are checked too: a length limit, cleaned, no line break or control character. Everything
   the store holds is printed as literal text.
 - **[builder]** The command checks the text before storing it:

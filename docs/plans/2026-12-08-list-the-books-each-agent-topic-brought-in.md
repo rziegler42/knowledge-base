@@ -160,6 +160,20 @@ Nothing wider is run unless a review names a reason.
   - the date and order are the book's `added`, and the module docstring is named.
 - **Round 2, Codex (`gpt-5.6-terra`) through the review engine, 1 round of 3, on the revised plan:** no findings; converged.
 
+### Increment A
+
+The `reviewer` agent, 2 rounds of 3.
+- **Round 1:** one blocking finding, applied: the reply carried the topic's `status` and a sixth count, `rejected_without_book`,
+  neither in criterion 1, which B's helper would refuse; both were removed, so a row rejected before any book was made is neither
+  listed nor counted. Applied too: a rejection reason that holds a number with a fraction (the judge's score, threshold and best
+  shelf) is shown as a fixed text; a book that cannot be read is listed whatever `--since` says. Not changed, named in the spec as a
+  limit: a seed topic later given the key of an agent topic would have its rows listed under it, since a queue row does not say which
+  kind of topic found it.
+- **Round 2:** no blocking finding; the round-1 fixes confirmed. Applied: a readable book with no usable date is listed whatever
+  `--since` says. Not changed: the fraction rule is broad (any digit, a dot and a digit), the safer default for showing no score,
+  at the cost of mislabelling a future reason that holds a version number. Left as a question: a book that `rejudge-rejected` makes
+  active again while its row stays `rejected` would show a title with the fixed reason; it exposes nothing that `card` does not.
+
 ## Deferred work
 
 - Saying in `crawl-topic add`'s reply when the topic is first searched (on the owner's list).
@@ -167,4 +181,14 @@ Nothing wider is run unless a review names a reason.
 
 ## Result
 
-Empty until work starts.
+### Increment A — done
+
+- `python3 -m kb crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit N]` (`agenttopics.books`) lists, read-only, the books an
+  agent topic brought in, with exactly the fields of criterion 1; the spec and the README say what it shows and hides.
+- **Departures:** a rejected row with no book is neither listed nor counted (step 1 said such a row is "only counted", but criterion 1
+  has no count for it); a judge's reason is shown as a fixed text; a book with no usable date is listed whatever `--since` says.
+- **Verification as run** (Python 3.15.0, `main`'s engine environment, at `6497bb8` plus the change):
+  `engine.tests.test_agenttopics engine.tests.test_crawltopics`: "Ran 181 tests", OK. The new tests were seen failing first; three test
+  slips (a helper that replaced a `None` topic, and two limit counts) were corrected in the tests. A read-only run on the owner's library
+  for the distributional reinforcement learning topic printed 3 books and `left_out` 11, against 12 kept and 2 rejected rows in its
+  queue, with no address, project or fraction and no title for its weeded book; repeated with the final code and `--limit 2`: the reply's fields were exactly `topic`, `state`, `books`, `counts`, `left_out`, with 2 books and `left_out` 12.

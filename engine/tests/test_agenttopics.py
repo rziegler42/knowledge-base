@@ -1167,5 +1167,224 @@ class Closeness(StoreCase):
         self.assertIsNone(agenttopics.for_refill(self.root, now=at(600), bound=BOUND, seed=SEED, weight=5)["unusable"])
 
 
+class Books(StoreCase):
+    """The books one agent topic brought in (plan `2026-12-08-list-the-books-each-agent-topic-brought-in`, increment A)."""
+
+    TOPIC = "Opponent modelling in card games"
+
+    def setUp(self):
+        super().setUp()
+        self.bulk = os.path.join(self.root, "bulk")
+        os.makedirs(os.path.join(self.bulk, "books"))
+        self.cfg = {"bulk_root": self.bulk, "library_id": "d253123dc1b6eb0513b264398531f140", "index_root": self.root}
+        self.add(self.TOPIC)
+        from kb import crawlqueue
+        self.queue = crawlqueue.connect(self.root)
+        self.addCleanup(self.queue.close)
+        self.n = 0
+
+    def book(self, state="active", title="A book", kind="paper", shelf="game-theory", added="2026-12-06T10:00:00+00:00"):
+        from kb import ids
+        self.n += 1
+        book_id = ids.new_book_id(now_ms=1_700_000_000_000 + self.n, rand=self.n)
+        folder = os.path.join(self.bulk, "books", ids.shard(book_id), book_id)
+        os.makedirs(folder)
+        with open(os.path.join(folder, "book.json"), "w") as f:
+            json.dump({"book_id": book_id, "state": state, "title": title, "kind": kind, "shelf": shelf, "added": added}, f)
+        return book_id
+
+    def row(self, status, topic=None, book=None, reason=None, depth=0):
+        self.n += 1
+        self.queue.execute("INSERT INTO candidates (identity_key, address, source, topic, weight, depth, status, reason, book_id, added, updated) "
+                           "VALUES (?, ?, 'openalex', ?, 5, ?, ?, ?, ?, '2026-12-05T00:00:00Z', '2026-12-06T00:00:00Z')",
+                           (f"url:https://example.org/{self.n}", f"https://example.org/{self.n}?token=s3cret", self.TOPIC if topic is None else topic,
+                            depth, status, reason, book))
+        self.queue.commit()
+
+    def books(self, topic=None, since=None, limit=50, now=T0):
+        return agenttopics.books(self.root, self.cfg, topic=self.TOPIC if topic is None else topic, since=since, limit=limit, now=now)
+
+    def test_the_books_of_the_topic_newest_first_with_the_counts(self):
+        old = self.book(title="Older", added="2026-12-05T09:00:00+00:00")
+        new = self.book(title="Newer", added="2026-12-07T09:00:00+00:00")
+        self.row("kept", book=old)
+        self.row("kept", book=new)
+        for status in ("queued", "queued", "fetching", "failed", "blocked"):
+            self.row(status)
+        self.row("kept", topic="Another topic", book=self.book(title="Not this topic"))
+        got = self.books()
+        self.assertEqual(set(got), {"topic", "state", "books", "counts", "left_out"})      # the fields of the plan's criterion 1, no more
+        self.assertEqual((got["topic"], got["state"]), (self.TOPIC, "outstanding"))
+        self.assertEqual([(b["book"], b["title"], b["outcome"]) for b in got["books"]], [(new, "Newer", "kept"), (old, "Older", "kept")])
+        self.assertEqual(got["books"][0], {"book": new, "outcome": "kept", "reason": None, "state": "active", "added": "2026-12-07T09:00:00Z",
+                                           "title": "Newer", "kind": "paper", "shelf": "game-theory"})
+        self.assertEqual(got["counts"], {"queued": 2, "fetching": 1, "failed": 1, "blocked": 1, "already_held": 0})
+        self.assertEqual(got["left_out"], 0)
+
+    def test_rows_under_another_spelling_of_the_topic_are_found(self):
+        self.row("kept", topic="opponent  MODELLING in card games", book=self.book(title="Old spelling"))
+        self.assertEqual([b["title"] for b in self.books(topic="Opponent modelling in card games")["books"]], ["Old spelling"])
+        self.assertEqual([b["title"] for b in self.books(topic="OPPONENT MODELLING IN CARD GAMES")["books"]], ["Old spelling"])
+
+    def test_a_book_that_is_not_active_shows_no_title_kind_or_shelf(self):
+        for state in ("weeded", "removed", "duplicate"):
+            self.row("rejected", book=self.book(state=state, title=f"Title of a {state} book"), reason="the page is a menu or a list of links")
+        got = self.books()["books"]
+        self.assertEqual(sorted(b["state"] for b in got), ["duplicate", "removed", "weeded"])
+        for b in got:
+            self.assertEqual(set(b), {"book", "outcome", "reason", "state", "added"})
+            self.assertEqual((b["outcome"], b["reason"]), ("rejected", "the page is a menu or a list of links"))
+        self.assertNotIn("Title of", json.dumps(self.books()))
+
+    def test_an_already_held_row_is_only_counted_and_its_book_never_shown(self):
+        owners = self.book(title="The owner's own book")
+        self.row("rejected", book=owners, reason="already held")
+        got = self.books()
+        self.assertEqual(got["books"], [])
+        self.assertEqual(got["counts"]["already_held"], 1)
+        self.assertNotIn(owners, json.dumps(got))
+        self.assertNotIn("owner's own", json.dumps(got))
+
+    def test_a_row_with_no_book_and_a_walked_row_are_not_listed(self):
+        self.row("rejected", reason="not a web page")
+        self.row("kept", topic=None, book=self.book(title="Walked"), depth=1)
+        self.queue.execute("UPDATE candidates SET topic = NULL WHERE depth = 1")
+        self.queue.commit()
+        got = self.books()
+        self.assertEqual(got["books"], [])
+        self.assertEqual(set(got["counts"].values()), {0})
+
+    def test_since_and_limit(self):
+        for day in (4, 5, 6, 7):
+            self.row("kept", book=self.book(title=f"Day {day}", added=f"2026-12-0{day}T08:00:00+00:00"))
+        self.assertEqual([b["title"] for b in self.books(since="2026-12-06")["books"]], ["Day 7", "Day 6"])
+        from kb import ids
+        self.row("kept", book=ids.new_book_id(now_ms=1_700_000_000_000, rand=4242))      # names no book: listed whatever --since says
+        self.assertEqual([b.get("title", b["state"]) for b in self.books(since="2026-12-06")["books"]], ["Day 7", "Day 6", "unreadable"])
+        self.row("kept", book=self.book(title="No zone", added="2026-12-01T08:00:00"))    # review of increment A, round 2: no usable date
+        self.assertIn("No zone", [b.get("title") for b in self.books(since="2026-12-06")["books"]])
+        got = self.books(limit=1)
+        self.assertEqual(([b["title"] for b in got["books"]], got["left_out"]), (["Day 7"], 5))     # three days, the unreadable book and the one with no zone
+        for since in ("2026-13-01", "yesterday", "2026-12-6", 20261206):
+            with self.subTest(since=since), self.assertRaises(KbError):
+                self.books(since=since)
+        for limit in (0, 201, "5", True, 2.0):
+            with self.subTest(limit=limit), self.assertRaises(KbError):
+                self.books(limit=limit)
+
+    def test_a_topic_not_in_the_store_a_removed_one_and_a_seed_topic_are_refused(self):
+        for topic in ("Nothing like it", SEED[0], "", None):
+            with self.subTest(topic=topic), self.assertRaises(KbError):
+                agenttopics.books(self.root, self.cfg, topic=topic, now=T0)
+        self.row("kept", book=self.book(title="Hidden"))
+        agenttopics.remove(self.root, topic=self.TOPIC, now=at(60))
+        with self.assertRaises(KbError) as refused:
+            self.books(now=at(120))
+        self.assertNotIn("Hidden", str(refused.exception))
+
+    def test_titles_and_reasons_are_cleaned_and_cut(self):
+        self.row("kept", book=self.book(title="Line\none‮​" + "x" * 400))
+        self.row("rejected", book=self.book(state="weeded"), reason="why\x07 " + "y" * 400)
+        got = self.books()["books"]
+        kept = next(b for b in got if b["outcome"] == "kept")
+        rejected = next(b for b in got if b["outcome"] == "rejected")
+        self.assertTrue(kept["title"].startswith("Line one" + "x"))
+        self.assertLessEqual(len(kept["title"]), agenttopics.MAX_BOOK_TITLE)
+        self.assertFalse(any(c in kept["title"] for c in "\n‮​"))
+        self.assertLessEqual(len(rejected["reason"]), agenttopics.MAX_BOOK_REASON)
+        self.assertNotIn("\x07", rejected["reason"])
+
+    def test_a_book_id_that_names_no_readable_book_gives_unreadable_and_no_error_text(self):
+        from kb import ids
+        missing = ids.new_book_id(now_ms=1_700_000_000_000, rand=999)
+        broken = self.book()
+        with open(os.path.join(self.bulk, "books", ids.shard(broken), broken, "book.json"), "w") as f:
+            f.write("{not json")
+        for book in (missing, broken, "../../etc/passwd"):
+            self.row("kept", book=book)
+        got = self.books()["books"]
+        self.assertEqual(got, [{"outcome": "kept", "state": "unreadable"}] * 3)
+        printed = json.dumps(self.books())
+        for text in (self.bulk, "passwd", "cannot be read", "not a book id"):
+            self.assertNotIn(text, printed)
+
+    def test_no_address_float_project_reason_or_question_is_in_the_reply(self):
+        self.row("kept", book=self.book())
+        self.row("rejected", book=self.book(state="weeded"), reason="the best shelf is spam-and-phishing-detection at 0.392, under the threshold 0.45")
+        self.row("rejected", book=self.book(state="weeded"), reason="some other reason at 0.5 of the way")
+        printed = json.dumps(self.books())
+        # review of increment A, F2: the judge's score, threshold and shelf are the owner's, as for a book that is not active
+        self.assertEqual(sorted(b["reason"] for b in self.books()["books"] if b["outcome"] == "rejected"),
+                         [agenttopics.NO_SHELF_NEAR, agenttopics.NO_SHELF_NEAR])
+        for text in ("example.org", "s3cret", "cribbage", "a gap the project met", "questions", "closeness", "0.392", "0.45", "spam", "0.5"):
+            self.assertNotIn(text, printed)
+
+        def walk(value):
+            if isinstance(value, dict):
+                for v in value.values():
+                    walk(v)
+            elif isinstance(value, list):
+                for v in value:
+                    walk(v)
+            else:
+                self.assertNotIsInstance(value, float)
+                self.assertNotIsInstance(value, bool)
+        walk(self.books())
+
+    def test_a_reply_over_the_bound_is_cut_with_left_out(self):
+        for n in range(200):
+            self.row("kept", book=self.book(title=f"{n:03d} " + "t" * 290, added=f"2026-12-06T10:{n // 60:02d}:{n % 60:02d}+00:00"))
+        got = self.books(limit=200)
+        self.assertLessEqual(len(json.dumps(got, indent=1)), agenttopics.MAX_BOOKS_REPLY)
+        self.assertGreater(got["left_out"], 0)
+        self.assertEqual(len(got["books"]) + got["left_out"], 200)
+        self.assertTrue(got["books"][0]["title"].startswith("199"))      # the newest are kept
+
+    def test_a_missing_queue_gives_no_books_and_a_busy_one_is_refused(self):
+        from kb import crawlqueue, crawlstatus
+        from unittest import mock
+        self.queue.close()
+        os.remove(os.path.join(self.root, crawlqueue.FILE))
+        got = self.books()
+        self.assertEqual((got["books"], set(got["counts"].values())), ([], {0}))
+        with mock.patch.object(crawlstatus, "open_queue", return_value=crawlstatus.QueueOpen(None, "busy", "the queue is busy")):
+            with self.assertRaises(KbError) as refused:
+                self.books()
+        self.assertIn("busy", str(refused.exception))
+
+    def test_nothing_is_written_and_an_old_store_is_not_upgraded(self):
+        import hashlib
+        import sqlite3
+        from kb import crawlqueue
+        self.row("kept", book=self.book())
+        files = [agenttopics.path_of(self.root), os.path.join(self.root, crawlqueue.FILE)]
+
+        def digest():
+            return [hashlib.sha256(open(p, "rb").read()).hexdigest() for p in files]
+        before = digest()
+        self.books()
+        self.assertEqual(digest(), before)
+        os.remove(agenttopics.path_of(self.root))
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        for statement in OLD_SCHEMA:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 1")
+        t = int(T0.timestamp())
+        conn.execute("INSERT INTO topics VALUES (1, ?, ?, 'cribbage', 'a gap', ?, ?, NULL)", (self.TOPIC, agenttopics.key_of(self.TOPIC), t, t + 30 * DAY))
+        conn.execute("INSERT INTO events VALUES (1, 1, 'add', ?, 'cribbage', 'a gap')", (t,))
+        conn.commit()
+        conn.close()
+        os.chmod(agenttopics.path_of(self.root), 0o600)
+        self.assertEqual(len(self.books()["books"]), 1)
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+        conn.close()
+
+    def test_the_command_takes_books_and_prints_json(self):
+        self.row("kept", book=self.book(title="Printed"))
+        got = agenttopics.command(self.root, self.cfg, "books", topic=self.TOPIC, since=None, limit=50, now=T0)
+        self.assertEqual([b["title"] for b in got["books"]], ["Printed"])
+
+
 if __name__ == "__main__":
     unittest.main()
