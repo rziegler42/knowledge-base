@@ -309,6 +309,24 @@ Reviewers: the `reviewer` agent (round 1) and the `security-reviewer` agent (rou
   owner or repository in another case) is still accepted, `_canonical` returns a bool for any input, and a further 700,000 fuzzed
   addresses found nothing odd.
 
+### Increment C
+
+Reviewers: the `reviewer` agent (round 1) and the `security-reviewer` agent (rounds 1 and 2). 2 rounds of 3.
+- **Round 1, `reviewer`:** no blocking finding. Applied: an answer that is not a status, headers and a body is a refusal; the request
+  carries the sources' timeout. Recorded, not changed: the interface as built (`min_stars` and `max_size_kb`, not one `floor`) and
+  the description test of visible text (see the Result). Left for D: `discover.ask` must catch `QuerySkipped` and pass both keywords.
+- **Round 1, `security-reviewer`:** no Critical, High or Medium finding. Applied, each with a failing test first:
+  - L1: a compatibility form of OR, AND or NOT (fullwidth, mathematical bold, superscript) reached the query; words are compared
+    in their NFKC form, case folded.
+  - L2: a long query in a script with no spaces built an address over the client's 2,048 characters, which would turn the
+    source off for the day; the words are now cut to GitHub's 256 characters and the address to 2,048 before any request.
+  - L3: a malformed answer raised outside the contract (the same as the reviewer's point).
+  - Informational: a description of only U+200B counted.
+- **Round 2, `security-reviewer`, on the fixes:** no material finding (1,626 adversarial searches in 13 scripts: every address
+  within 2,048 and canonical, every query within 256, no operator in any form, no server words in a refusal). Applied: Low, a
+  combining mark alone or a blank filler counted as a description; now it does not. Not changed, outside what an answer can reach:
+  a non-`KbError` exception from the caller's own `get` passes through, as in every source.
+
 ## Deferred work
 
 - A GitHub token for code search and a higher search rate, if the owner ever wants one.
@@ -402,3 +420,19 @@ Measurements (raw data: the probe's two JSON files, untracked):
 - **Verification as run** (`engine/.venv/bin/python -m unittest engine.tests.test_capture_repo engine.tests.test_crawlfetch`, Python
   3.15.0, at `f1af348` plus the change): the new tests failed first (12 subtests for `root`, then 9 for the hop checks and `models`);
   after the last change, "Ran 213 tests", OK.
+
+### Increment C — done
+
+- `engine/kb/srcgithub.py`: `search(query, get, limit, page=1, *, min_stars, max_size_kb, words=3)` returns
+  `{"candidates", "rejected": [], "skipped": {reason: n}}`. The query is its first `words` content words (stop words and AND, OR, NOT
+  dropped in any form), cut to 256 characters and an address within 2,048, plus `archived:false stars:>=N`; no request for a query
+  with no content word. Only `full_name`, `fork`, `archived`, `stargazers_count`, `size` and whether `description` holds a visible
+  character are read; the address is `https://github.com/` and the name, kept only when `capture_repo.root` gives back the same owner
+  and name. Floor rejects are counted, never returned. 403, 429, any other refusal or a malformed answer is a `SourceRefused`;
+  422 is a `QuerySkipped`. Tests in `engine/tests/test_srcgithub.py`.
+- **Departures from the plan's wording:** the outcome named one `floor=` argument; the source takes `min_stars` and `max_size_kb`
+  (in KB), and D turns `github_size_factor` times `repo_max_mb` into KB. The Assumptions say the description is checked for
+  presence only; the source checks that it holds a visible character, and still never keeps its text.
+- **Verification as run** (`engine/.venv/bin/python -m unittest engine.tests.test_srcgithub engine.tests.test_capture_repo`, Python
+  3.15.0, at `ff38df4` plus the change): the tests were seen failing first (an import error before the source; then 12 for the
+  review fixes; then 1 for the description fix); after the last change, "Ran 43 tests", OK.
