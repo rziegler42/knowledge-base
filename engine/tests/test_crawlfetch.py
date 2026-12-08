@@ -1143,6 +1143,14 @@ class Repositories(StepCase):
         self.assertEqual(self.store.read_version(book, self.store.read_book(book)["current_version"])["primary"], "repo.tar.gz")
         self.assertIn("crawl_found", self.names(book))
 
+    def test_a_repository_root_with_one_trailing_slash_is_still_filed_as_its_archive(self):
+        self.serve()
+        ident = self.add_repo(tail="/")
+        self.go()
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept", row)
+        self.assertEqual(self.store.read_book(row["book_id"])["kind"], "repository")
+
     def test_the_redirect_to_codeload_takes_no_unit_of_another_site(self):
         self.serve()
         self.add_repo()

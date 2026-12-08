@@ -292,6 +292,23 @@ not blocking; all applied in the Result:
 7. Per-query counts, the unmeasured share, parentheses, tool versions and the stale "for the owner's approval" are fixed.
 8. The amendment: no finding.
 
+### Increment B
+
+Reviewers: the `reviewer` agent (round 1) and the `security-reviewer` agent (rounds 1 and 2). 2 rounds of 3.
+- **Round 1, `reviewer`:** no blocking finding; it confirmed the callers already pass a canonical address, so the new rule refuses
+  nothing on the crawl's path, and that a leading space or a line break, which `urlsplit` drops silently, is now refused.
+- **Round 1, `security-reviewer`:** no Critical, High or Medium finding. Tested: about 70 hand-picked addresses and 300,000 random
+  repository names through `root`, and 400,000 random whole names under the rule C will use; every accepted one is exactly one
+  repository's root and moves neither the archive request nor the codeload pin. Applied, both with failing tests first:
+  - Low: `pinned` and `_is_request` did not require the canonical form themselves (no exposure today, since the client
+    canonicalises first): the three checks now share `_canonical`.
+  - Low: `models` is a GitHub path that `root` accepted: added to `RESERVED`.
+  - Deferred to the owner's todo list, Low and older than the plan: the owner pattern refuses older owner names with a trailing
+    or doubled hyphen, so such repositories are not taken.
+- **Round 2, `security-reviewer`, on the fix:** no material finding; every hop the client can build (an upper-case commit, an
+  owner or repository in another case) is still accepted, `_canonical` returns a bool for any input, and a further 700,000 fuzzed
+  addresses found nothing odd.
+
 ## Deferred work
 
 - A GitHub token for code search and a higher search rate, if the owner ever wants one.
@@ -375,3 +392,13 @@ Measurements (raw data: the probe's two JSON files, untracked):
 - `web_search_markdown_words` `markdown README` and `web_search_markdown_domains` `raw.githubusercontent.com`: the form that gave
   38 of 100. A recommended `web_search_markdown_share` of 0.2 is **not measured**: it is a guess at one search in five, and the
   default stays 0.
+
+### Increment B — done
+
+- `capture_repo.root` refuses a repository name made only of dots and an address that `webaddr.canon_address` would change (white
+  space, a line break, an empty query or fragment, a scheme or host not in lower case); one trailing slash stays a root. `pinned`
+  and `_is_request`, the hop checks, ask the same `_canonical`. `RESERVED` gains `advisories`, `copilot` and `models`.
+- `population.md`, the repository rule of the type gate, says so.
+- **Verification as run** (`engine/.venv/bin/python -m unittest engine.tests.test_capture_repo engine.tests.test_crawlfetch`, Python
+  3.15.0, at `f1af348` plus the change): the new tests failed first (12 subtests for `root`, then 9 for the hop checks and `models`);
+  after the last change, "Ran 213 tests", OK.

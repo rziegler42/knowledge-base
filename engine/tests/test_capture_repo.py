@@ -53,6 +53,34 @@ class Root(unittest.TestCase):
             with self.subTest(address):
                 self.assertIsNone(root(address))
 
+    def test_a_root_must_be_in_its_canonical_form_and_name_a_real_repository(self):
+        # plan 2026-12-07-find-github-repositories-and-markdown-files-for-a-topic, increment B: the search builds addresses from names
+        root = capture_repo().root
+        for address in ("https://github.com/owner/...", "https://github.com/owner/....", " https://github.com/owner/repo", "https://github.com/owner/repo\n",
+                        "https://github.com/owner/repo?", "https://github.com/owner/repo#", "https://github.com/owner/repo/?", "https://GitHub.com/owner/repo",
+                        "HTTPS://github.com/owner/repo", "https://github.com/advisories/GHSA-x", "https://github.com/copilot/chat", "https://github.com/Advisories/x"):
+            with self.subTest(address):
+                self.assertIsNone(root(address))
+        self.assertIsNone(root("https://github.com/models/x"))
+        self.assertEqual(root("https://github.com/owner/repo/"), ("owner", "repo"))     # one trailing slash stays a root (population.md, Safeguards)
+        self.assertEqual(root("https://github.com/owner/.repo"), ("owner", ".repo"))    # a name with a dot and a letter is a real name
+        self.assertEqual(root("https://github.com/owner/a..b"), ("owner", "a..b"))
+
+    def test_the_hop_checks_take_only_an_address_in_its_canonical_form(self):
+        # a hop is checked by the client after it canonicalises it; the checks do not rely on that (security review of increment B, Low)
+        mod = capture_repo()
+        commit = "a" * 40
+        self.assertEqual(mod.pinned(f"https://codeload.github.com/owner/repo/tar.gz/{commit}", "owner", "repo"), commit)
+        self.assertTrue(mod._is_request("https://github.com/owner/repo/archive/HEAD.tar.gz", "owner", "repo"))
+        for bad in (f"https://codeload.github.com/ow\tner/repo/tar.gz/{commit}", f"https://codeload.github.com/owner/repo/tar.gz/{commit}\n",
+                    f" https://codeload.github.com/owner/repo/tar.gz/{commit}", f"https://codeload.github.com/owner/repo/tar.gz/{commit}?"):
+            with self.subTest(bad):
+                self.assertIsNone(mod.pinned(bad, "owner", "repo"))
+        for bad in ("https://github.com/ow\tner/repo/archive/HEAD.tar.gz", "https://github.com/owner/repo/archive/HEAD.tar.gz\r",
+                    "https://github.com/owner/repo/archive/HEAD.tar.gz#", "https://GitHub.com/owner/repo/archive/HEAD.tar.gz"):
+            with self.subTest(bad):
+                self.assertFalse(mod._is_request(bad, "owner", "repo"))
+
     def test_the_identity_key_is_the_root_in_lower_case(self):
         self.assertEqual(capture_repo().repository_key("Owner", "Repo"), "https://github.com/owner/repo")
 

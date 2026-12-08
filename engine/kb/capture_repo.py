@@ -18,7 +18,7 @@ import hashlib
 import re
 from urllib.parse import urlsplit
 
-from . import KbError, __version__, capture_url, ids, stages, textutil, webclient
+from . import KbError, __version__, capture_url, ids, stages, textutil, webaddr, webclient
 from .capture_url import FetchError
 from .store import now
 
@@ -37,11 +37,24 @@ _CODELOAD_PATH = re.compile(rf"/({_OWNER})/({_REPO})/tar\.gz/([0-9A-Fa-f]{{40}})
 # first parts of a path on github.com that are GitHub's own pages and never an owner (GitHub reserves them as names)
 RESERVED = frozenset({"about", "apps", "collections", "contact", "customer-stories", "enterprise", "events", "explore", "features", "issues", "login", "marketplace", "new", "notifications",
                       "orgs", "organizations", "pricing", "pulls", "readme", "search", "security", "settings", "site", "solutions", "sponsors", "team", "topics", "trending", "users", "codespaces",
-                      "resources", "join", "edu", "mobile", "premium-support", "why-github", "account", "dashboard", "watching", "stars"})
+                      "resources", "join", "edu", "mobile", "premium-support", "why-github", "account", "dashboard", "watching", "stars",
+                      "advisories", "copilot", "models"})
+
+
+def _canonical(address):
+    """Whether `address` is already in its canonical form: `webaddr.canon_address` leaves it unchanged (no white space or control character, no empty
+    query or fragment, the scheme and host in lower case). `urlsplit` alone drops a tab or a line break without a word, so every check here asks this first."""
+    try:
+        return webaddr.canon_address(address) == address
+    except KbError:
+        return False
 
 
 def root(address):
-    """`(owner, repo)` when `address` is exactly the root of a GitHub repository (https, the host `github.com`, no port, query or fragment, at most a trailing slash), else None. Makes no request."""
+    """`(owner, repo)` when `address` is exactly the root of a GitHub repository (https, the host `github.com`, no port, query or fragment, at most a trailing slash), else None. Makes no request.
+
+    The address must already be in its canonical form (`webaddr.canon_address` leaves it unchanged: no white space, no empty query or fragment, the
+    scheme and host in lower case), and a repository's name made only of dots is none."""
     try:
         parts = urlsplit(address)
         port = parts.port
@@ -50,7 +63,9 @@ def root(address):
     if parts.scheme != "https" or parts.hostname != HOST or parts.netloc.lower() != HOST or port is not None or parts.query or parts.fragment:
         return None
     m = _ROOT.fullmatch(parts.path)
-    if not m or m.group(1).lower() in RESERVED or m.group(2) in (".", "..") or m.group(2).lower().endswith(".git"):
+    if not m or m.group(1).lower() in RESERVED or set(m.group(2)) == {"."} or m.group(2).lower().endswith(".git"):
+        return None
+    if not _canonical(address):
         return None
     return m.group(1), m.group(2)
 
@@ -74,7 +89,7 @@ def pinned(address, owner, repo):
     if parts.scheme != "https" or parts.hostname != CODELOAD or parts.netloc.lower() != CODELOAD or port is not None or parts.query or parts.fragment:
         return None
     m = _CODELOAD_PATH.fullmatch(parts.path)
-    return m.group(3).lower() if _same(m, owner, repo) else None
+    return m.group(3).lower() if _same(m, owner, repo) and _canonical(address) else None
 
 
 def _is_request(address, owner, repo):
@@ -85,7 +100,7 @@ def _is_request(address, owner, repo):
         return False
     if parts.scheme != "https" or parts.hostname != HOST or parts.netloc.lower() != HOST or port is not None or parts.query or parts.fragment:
         return False
-    return _same(_ARCHIVE_PATH.fullmatch(parts.path), owner, repo)
+    return _same(_ARCHIVE_PATH.fullmatch(parts.path), owner, repo) and _canonical(address)
 
 
 def _policy(policy, owner, repo, address):
