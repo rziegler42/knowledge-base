@@ -355,7 +355,7 @@ the scan as well (and so all three), and prints what it put back, version by ver
 the conversion again, and each tool is run again only if its **version** is not the one that made the output already filed; the
 output of another version is not adopted, it is kept beside the new one as the next generation (`derived/<tool>/2`), and a tool
 whose version did not change is not run again. So a tool whose script changes must carry a new version: the plain extractor carries
-the engine's version (`kb.__version__`, now 0.0.2), the scan tool a label of its own (`approvals.SCAN_VERSION`, now 0.0.11, so that
+the engine's version (`kb.__version__`, now 0.0.2), the scan tool a label of its own (`approvals.SCAN_VERSION`, now 0.0.12, so that
 changing the scan does not re-label and re-convert the extractor), the article extractor's wrapper the number after `kb` in its
 version, and a test fails when a script's text changes without a new label. A version that has not been fetched, and a book that is
 not active, are left alone; a book named that is not there is a refusal before anything is changed; a version whose state cannot
@@ -1375,6 +1375,7 @@ A version that has been fetched and scanned (or whose scan failed or was skipped
 | `kb-html-std` | the plain extractor, the Python standard library with a tag skip list (`kb/extract_std.py`) | web page | `blocks.json` |
 | `pdftotext` | poppler's text extractor | PDF | `text.txt` |
 | `kb-text` | the text extractor, the Python standard library only (`kb/extract_text.py`) | plain text (`text.txt`) and Markdown (`text.md`) | `blocks.json` |
+| `kb-repo-docs` | the repository extractor, the Python standard library only (`kb/extract_repo.py`, which loads `kb/scan_tool.py` and `kb/extract_text.py`) | a repository's archive (`repo.tar.gz`) | `blocks.json` |
 
 **Set up the tools.** The article extractor needs its environment, built from the hashes in the lock file (a package whose file
 differs from its hash is refused, and nothing outside the list is installed). The PDF tool needs poppler (`brew install poppler`).
@@ -1384,7 +1385,7 @@ Then, as for the scan, print the entries, read them, and paste them into `approv
 python3 -m venv engine/.venv
 engine/.venv/bin/python -m pip install --require-hashes --no-deps -r engine/requirements.lock
 cd engine
-python3 -m kb describe-tool all        # or one of: kb-scan, kb-html-std, trafilatura, pdftotext, kb-text
+python3 -m kb describe-tool all        # or one of: kb-scan, kb-html-std, trafilatura, pdftotext, kb-text, kb-repo-docs
 python3 -m kb tools                    # whether each approved entry still matches
 ```
 
@@ -1400,6 +1401,14 @@ items, quotes, table rows and code blocks, with links and images as their text, 
 `script` and `style` dropped (HTML inside code is kept as the code's text). It reads the bytes as the scan does (UTF-8, else Latin-1).
 The title is the first level-1 heading, else the first heading, else the first line. It runs
 under the same limit of memory as a PDF tool (`tool_rss_mb` in the crawl, 2,048 MB otherwise).
+
+`kb-repo-docs` is approved for the format `repository` only and runs under `-I -S` and the same limit of memory. It reads the archive
+with the scan's own reader and makes the blocks with `kb-text`'s rules, by loading `scan_tool.py` and `extract_text.py` from its own
+folder; its entry pins all three files, so a change to the scan tool or the text extractor also stops `kb-repo-docs` until you approve it
+again (its version is raised with them). It reads exactly the documentation files the scan read (the README in the top folder and the
+text files under `docs/` or `doc/`, up to 200 files and 2 MB), each under a heading of level 1 that names its path, the file's own headings
+one level down, and refuses an archive the crawl always holds. Code and every other file give no text; nothing is unpacked or run. The
+book keeps its title, owner/repo.
 
 **A Python with numpy for the `kb` helper.** The helper runs the engine with the `python` that `~/.config/knowledge-base/helper.json` names,
 and it runs that file by its resolved path: a link is followed to its target first. `theme-walk` runs within the helper's 60-second

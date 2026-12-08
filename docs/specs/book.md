@@ -329,7 +329,10 @@ All of these are provisional until the spec is approved.
 - **Granularity of a large collection.** One book has one card, which is too coarse for a repository or a documentation site. Part
   level cards may be needed, and whether they are is open until a collection kind is built.
 - **What the search sees of a pointer-only book.** A repository book has a README snapshot, so its code and pages cannot be
-  searched. Whether to capture a bounded text snapshot of selected paths at the pin is open.
+  searched. Whether to capture a bounded text snapshot of selected paths at the pin is open. **Answered for a GitHub repository the
+  crawl takes** (plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment E): its archive is captured at the
+  pin, and its text is the README in the top folder and the text files under `docs/` or `doc/` (up to 200 files and 2 MB), each under
+  its path; code is not searched.
 - **Whether a kind profile is data or code.** A profile could be a declared table that tools read, or a small program per kind.
   The first two kinds will show which.
 

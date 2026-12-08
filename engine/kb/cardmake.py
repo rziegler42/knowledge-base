@@ -386,7 +386,7 @@ def notes_prompt(title, piece, number, total):
     return _prompt(rules, [("TITLE", title), ("BOOK TEXT", piece)])
 
 
-_WORDS = {"preprint": "paper", "paper": "paper", "web page": "page", "page": "page", "text": "text"}
+_WORDS = {"preprint": "paper", "paper": "paper", "web page": "page", "page": "page", "text": "text", "repository": "repository"}
 
 
 def source_word(kind):

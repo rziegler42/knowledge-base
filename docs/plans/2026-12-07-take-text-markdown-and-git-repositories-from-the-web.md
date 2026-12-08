@@ -609,6 +609,40 @@ read, measure the ratio on a real shape, bound memory per read) were built in.
 
 Left for the owner: Increment E must read the archive with this reader (a copy held equal by a test), never with `tarfile`.
 
+### Increment E
+
+Reviewers: the `reviewer` agent (round 1) and the `security-reviewer` agent (rounds 1 and 2), on the session's model. 2 review rounds
+of 3. Before writing, the advisor checked the design (the runner rechecks every pinned file before each run; compile the loaded
+files from source; one version for the three files; one block cap for the whole repository) and said to put the choice to the owner.
+
+**The owner's decision of 2026-12-07, during this increment:** asked whether `kb-repo-docs` should carry copies of the archive reader
+and of `kb-text`'s rules held equal by tests (as the Assumptions and D's record say) or load the pinned `scan_tool.py` and
+`extract_text.py` themselves, the owner chose loading. That widened E beyond its affected areas: `scan_tool.py` (a hook that hands
+each documentation file to its caller, and the six number fields deferred from D's round 3), `approvals.py` (`SCAN_VERSION` 0.0.12)
+and `test_scan` in the verification.
+
+- **Round 1, `reviewer`:** one blocking finding, F1: the plan's text still says copies held equal by tests, and E's affected areas
+  and verification do not name `scan_tool.py`, `approvals.py` or `test_scan`; it asked for the plan to be amended and approved
+  again, as Increment A's change was. Not applied by me: changing the plan beyond its record and result is the owner's act; put to
+  the owner with the report.
+  - Applied, F3 (a by-name test of `describe-tool kb-repo-docs`), F4 (the spec said a refused archive's book is rejected at once;
+    a failed conversion is retried, and in the crawl the scan holds such a book first) and F5 (the version test's docstring).
+  - Deferred to the owner's todo list, F2: documentation skipped by the caps does not set `truncated`, so the extractor-size rule
+    does not mark such a book partial; the fix is a count from the scan, so a new scanner version.
+- **Round 1, `security-reviewer`:** no Critical, High or Medium finding. Tested: about 330,000 mutated archives, none giving text
+  that the scan did not hand over and none passing with a kind the crawl always holds; the loaded files are the only files opened,
+  are compiled from source and are not in `sys.modules`; a pinned file replaced by a link fails; the number-field check passes
+  archives that `tarfile` writes in PAX, GNU and USTAR form and git's. Applied, Low 1: 200 path headings of 64 KB pax paths made a
+  `blocks.json` past the 60 MB cap (it failed closed); a heading now drops control characters and is cut to 1,000 characters.
+  Deferred, Low 2 (the same as F2).
+- **Round 2, `security-reviewer`, on the heading cap:** no material finding; headings now add at most about 0.8 MB, and the largest
+  output built was 18.2 MB of 60 MB. Noted, not acted on: a cut, or dropped control characters, can make two files' headings read
+  the same, which a repository author could already do with duplicate names; each file's text stays under its own heading.
+- In both rounds the `security-reviewer` once started `git status` on the worktree, which its rules do not allow; it reads the tree
+  and may refresh the index's stat cache, and its hashes showed every working file unchanged.
+
+Left for the owner: whether the plan is amended for the owner's decision and approved again (the reviewer's F1).
+
 ## Deferred work
 
 - Loading text, Markdown and repositories from the owner's disk: the rest of `library-growth#more-source-kinds`.
@@ -711,7 +745,7 @@ is untracked and not committed.
 **Not done:** nothing of the increment's steps. Until Increment D a repository book's scan is skipped and the book is held as
 `scan_unavailable`, which is why `repo_max_mb` stays 0 until the plan is done.
 
-### Increment D — done, not yet committed
+### Increment D — done, committed as 6b1717d
 
 **What was built:**
 - `scan_tool.scan_archive` reads `repo.tar.gz` as a stream and never unpacks it, through its own gzip reader (`zlib`, one member and
@@ -750,3 +784,36 @@ is untracked and not committed.
 
 **Not done:** nothing of the increment's steps. Repository books are still not converted (Increment E), so `repo_max_mb` stays 0
 until the plan is done.
+
+### Increment E — done, not yet committed
+
+**What was built:**
+- `kb-repo-docs` (`extract_repo.py`, entry in `convert_repo.py`), approved for the format `repository`, run in the sandbox under
+  `-I -S` and the memory limit of a PDF. It loads `scan_tool.py` and `extract_text.py` from its own folder by their pinned paths,
+  compiled from their source, and reads the archive with `scan_tool.scan_archive`, so it takes exactly the documentation files the
+  scan read, in its order and caps. It refuses, with no output, an archive with any kind in `REFUSE` (equal to
+  `crawlsteps.ALWAYS_HOLD`, by a test). Each documentation file becomes a heading of level 1 naming its path (control characters
+  dropped, at most 1,000 characters), then its blocks by `kb-text`'s rules, its headings one level down; at most 150,000 blocks in
+  all. The book keeps its title, owner/repo; the card calls it a repository.
+- The scanner (0.0.12): the hook `on_doc`, and the mode, uid, gid, mtime and device fields of every header checked as octal.
+- `convert.py` (`INPUTS`, `TOOLS`, `LIMITED`), `__main__.py` (`describe-tool kb-repo-docs`), `cardmake.py` (the word `repository`).
+- `ToolVersionTest` records a script that loads others by the hash of all its files together, so a change to `scan_tool.py` or
+  `extract_text.py` raises `kb-repo-docs`'s version too.
+- Docs: `population.md` (the converter), `book.md` (the open question on what the search sees of a repository, answered for
+  GitHub), `engine/README.md` (the tool table, `kb-repo-docs`, `describe-tool`, the scanner's version).
+- My calls, within the owner's decision: a file's headings one level below its path's; the book's title kept; one block cap for the
+  repository; `kb-repo-docs` 0.0.1's hash rewritten in place as the review changed it, since it was never committed.
+
+**Verification as run** (`engine/.venv/bin/python -m unittest`, Python 3.15.0, at 6b1717d plus the uncommitted change):
+- The new tests were seen failing first: 17 errors and 6 failures before the code; 1 for the heading cap.
+- The plan's verification, test_convert, test_convert_run, test_crawlsteps and test_crawlchain, with test_scan (the scanner changed,
+  by the owner's decision), after the last code change: "Ran 743 tests", one failure, `TheOtherMachinesReaders` (below), none skipped (so `ToolVersionTest` and the sandbox tests ran).
+- `TheOtherMachinesReaders` fails on `main` too, before this plan (on the owner's todo list since Increment B).
+- A real archive: `git archive --format=tar.gz` (git 2.54.0) of a throwaway repository with a link, a path over 100 characters and
+  a deep `docs/` folder scans as `archive_links: 1` and converts to its README and its deep page under their paths.
+- The chain test takes an archive shaped like GitHub's through fetch (a fake server at `github.com`), the real `kb-scan`, the real
+  `kb-repo-docs`, index, judge, card, proposal and move beside a page, and holds a hostile one at the real scan.
+- Not run: the rest of the engine's tests; a real GitHub archive (no request was made).
+
+**Not done:** nothing of the increment's steps. The plan's last steps are the owner's: bringing the branch to `main` by a
+fast-forward with the crawl stopped, then the approvals in the order of "Risks and sensitive actions".

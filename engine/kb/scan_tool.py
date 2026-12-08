@@ -1143,7 +1143,10 @@ def _pax(data):
     return records
 
 
-def _read_tar(stream, add):
+_NUMBER_FIELDS = ((100, 108), (108, 116), (116, 124), (136, 148), (329, 337), (337, 345))   # mode, uid, gid, mtime, devmajor, devminor: tarfile parses each, and a header it refuses would let a reader that reads on find members inside a file's data
+
+
+def _read_tar(stream, add, on_doc):
     top, members, docs, doc_bytes, pending = None, 0, 0, 0, {}
     while True:
         block = stream.read(512)
@@ -1159,6 +1162,8 @@ def _read_tar(stream, add):
                 if rest.count(0) != len(rest):
                     raise _Stop("archive_bad_tar")
         _checked(block)
+        for start, end in _NUMBER_FIELDS:
+            _octal(block[start:end])
         kind, size = block[156:157], _octal(block[124:136])
         if kind in (b"x", b"g", b"L", b"K"):                         # a header for what follows: read whole, so capped before it is read
             if size > ARCHIVE_MAX_HEADER:
@@ -1217,31 +1222,36 @@ def _read_tar(stream, add):
             add("archive_special_member")
         if not regular:
             continue
-        doc = None
+        doc = rel = None
         if not unsafe and not sparse and len(parts) > 1 and parts[0] == top:
-            doc = doc_file(b"/".join(parts[1:]).decode("utf-8", "surrogateescape"))   # a name that is not UTF-8 is still judged, by its ASCII parts, as tarfile would read it
+            rel = b"/".join(parts[1:]).decode("utf-8", "surrogateescape")     # a name that is not UTF-8 is still judged, by its ASCII parts, as tarfile would read it
+            doc = doc_file(rel)
         if doc and take_doc(docs, doc_bytes, size):
             docs, doc_bytes = docs + 1, doc_bytes + size
             data = stream.read(size)
             if len(data) < size:
                 raise _Stop("archive_bad_tar")
-            for found in scan_text(data, markdown=doc == "markdown"):
-                add(found["kind"], found["count"])
+            on_doc(rel, doc, data)
             stream.skip(-size % 512)
         else:
             stream.skip(size + -size % 512)
 
 
-def scan_archive(f, deadline=None):
+def scan_archive(f, deadline=None, on_doc=None):
     """The findings in the gzip-compressed tar that the file object `f` reads, as a stream. The read stops at the first finding that ends it (a cap, a malformed gzip or tar, the time), which is then one
-    of the findings; the others are counted to the end."""
+    of the findings; the others are counted to the end. Each documentation file read is given to `on_doc(path below the top folder, "markdown" or "text", its bytes)`, in the archive's order; by default
+    it goes through the text scan. The converter of a repository (`extract_repo.py`) reads the archive with this function, so that it reads exactly what the scan read."""
     counts = {}
 
     def add(kind, n=1):
         counts[kind] = min(MAX_COUNT, counts.get(kind, 0) + n)
 
+    def scan_doc(rel, doc, data):
+        for found in scan_text(data, markdown=doc == "markdown"):
+            add(found["kind"], found["count"])
+
     try:
-        _read_tar(_Gunzip(f, time.monotonic() + MAX_SECONDS if deadline is None else deadline), add)
+        _read_tar(_Gunzip(f, time.monotonic() + MAX_SECONDS if deadline is None else deadline), add, on_doc or scan_doc)
     except _Stop as stop:
         add(stop.kind)
     return [caveat(kind, n) for kind, n in counts.items()]

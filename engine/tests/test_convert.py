@@ -1913,7 +1913,8 @@ class ToolVersionTest(unittest.TestCase):
     new one, and a conversion or scan made again would adopt it as current. Each script's history: (label, sha256), oldest first.
     When a script changes, add a line with its new hash and a label that no earlier line has (raise `approvals.SCAN_VERSION` for the
     scan tool, `kb.__version__` for the plain extractor, the number after `kb` in `convert_html.TRAF_VERSION` for the article
-    extractor's wrapper, `convert_text.VERSION` for the text extractor).
+    extractor's wrapper, `convert_text.VERSION` for the text extractor, `convert_repo.VERSION` for the repository extractor, which `FILES` records by the hash of all three
+    files it runs, so a change to `scan_tool.py` or `extract_text.py` raises it too).
     This catches a changed script and forces the history to be written, but it cannot make a person add a line and not edit the
     last one in place: that rests on this docstring and on review. (The earlier texts of 0.0.1 are not recorded, because several
     texts carried that one label, which is the fault this guards against.)"""
@@ -1927,21 +1928,28 @@ class ToolVersionTest(unittest.TestCase):
                          ("0.0.8", "f455e163624b83077aa7979cede9a4b196443fade095b0e433d19717e88b9878"),
                          ("0.0.9", "4ba3f096e6d152932b80dd5f92af99cb23932829d5f136e22a182cac513d2c4e"),
                          ("0.0.10", "d18c89293416333957ca188f4ea5b0fb1856b48f448d2e518e1f57bd259ddb34"),
-                         ("0.0.11", "1e737b79e42739d3ddf4eeae36f53c338cd857341a84c186b576f373e11c200f")],
+                         ("0.0.11", "1e737b79e42739d3ddf4eeae36f53c338cd857341a84c186b576f373e11c200f"),
+                         ("0.0.12", "6ed894240aad89620da6c4eca9ae2731ef8520753115800a02e756c08b20c405")],
         "extract_std.py": [("0.0.2", "803c21453f3eaf923f745cf51d760c4edaf4104153fadce6f693f37b6cbc35ff")],
         "extract_traf.py": [("2.3.1-kb1", "98ee329c2cb94b2b207648c655b55938eb824179283177f0593119df2bfb1774")],
         "extract_text.py": [("0.0.1", "0dbbe89f0345f17758269986642f79e4f4e4703dbf753a176d646f103cb1b1d8")],
+        "extract_repo.py": [("0.0.1", "ad19f036ad13344f53402208e70a1a3fc7129d3551b6be70b10f18bdfe2d14ee")],
     }
+    # a script that loads others is recorded by the hash of all its files together (the sha256 of their sha256s, in this order): a change to any of them is a new version of it
+    FILES = {"extract_repo.py": ("extract_repo.py", "scan_tool.py", "extract_text.py")}
 
     def current_label(self, script):
         return {"scan_tool.py": scan.TOOL_VERSION, "extract_std.py": convert_html.std_entry()["version"],
-                "extract_traf.py": convert_html.TRAF_VERSION, "extract_text.py": convert_text.VERSION}[script]
+                "extract_traf.py": convert_html.TRAF_VERSION, "extract_text.py": convert_text.VERSION, "extract_repo.py": __import__("kb.convert_repo", fromlist=["x"]).VERSION}[script]
 
     def test_the_label_of_each_script_is_the_one_its_current_text_was_recorded_with(self):
         import hashlib
         for script, history in self.HISTORY.items():
-            with open(os.path.join(convert_html.HERE, script), "rb") as f:
-                digest = hashlib.sha256(f.read()).hexdigest()
+            digests = []
+            for name in self.FILES.get(script, (script,)):
+                with open(os.path.join(convert_html.HERE, name), "rb") as f:
+                    digests.append(hashlib.sha256(f.read()).hexdigest())
+            digest = digests[0] if len(digests) == 1 else hashlib.sha256("".join(digests).encode()).hexdigest()
             label, recorded = history[-1]
             self.assertEqual(digest, recorded, f"{script} changed: add a line to HISTORY with its new hash and a new version label")
             self.assertEqual(self.current_label(script), label, f"{script}: the label it carries is not the one recorded for it")
@@ -2121,7 +2129,8 @@ class DescribeToolsTest(ConvertCase):
         with open(os.path.join(self.cfg, "config.json")) as f:
             before = f.read()
         expected = {"kb-html-std": convert_html.std_entry(), "trafilatura": convert_html.trafilatura_entry(),
-                    "pdftotext": convert_pdf.pdftotext_entry(), "kb-text": convert_text.entry(), "kb-scan": approvals.builtin_scan_entry()}
+                    "pdftotext": convert_pdf.pdftotext_entry(), "kb-text": convert_text.entry(), "kb-scan": approvals.builtin_scan_entry(),
+                    "kb-repo-docs": __import__("kb.convert_repo", fromlist=["x"]).entry()}
         for name, entry in expected.items():
             done = self.run_kb("describe-tool", name)
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -2130,22 +2139,170 @@ class DescribeToolsTest(ConvertCase):
         with open(os.path.join(self.cfg, "config.json")) as f:
             self.assertEqual(f.read(), before)  # describing changes nothing
 
-    def test_all_describes_the_five_tools_in_one_list_and_an_unknown_name_is_refused(self):
+    def test_all_describes_the_six_tools_in_one_list_and_an_unknown_name_is_refused(self):
         done = self.run_kb("describe-tool", "all")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual([e["name"] for e in json.loads(done.stdout)], ["kb-scan", "kb-html-std", "trafilatura", "pdftotext", "kb-text"])
+        self.assertEqual([e["name"] for e in json.loads(done.stdout)], ["kb-scan", "kb-html-std", "trafilatura", "pdftotext", "kb-text", "kb-repo-docs"])
         self.assertEqual(self.run_kb("describe-tool", "curl").returncode, 2)
 
     def test_the_printed_entries_pasted_into_the_config_scan_and_convert_a_page_and_a_paper(self):
         approve(json.loads(self.run_kb("describe-tool", "all").stdout))
         done = self.run_kb("tools")
         self.assertEqual(done.returncode, 0, done.stdout)
-        self.assertEqual([r["status"] for r in json.loads(done.stdout)], ["ok"] * 5)
-        for name, data, tool in (("page.html", ARTICLE.encode(), "trafilatura"), ("paper.pdf", THREE_PAGES, "pdftotext"), ("text.md", MARKDOWN_DOC, "kb-text")):
+        self.assertEqual([r["status"] for r in json.loads(done.stdout)], ["ok"] * 6)
+        for name, data, tool in (("page.html", ARTICLE.encode(), "trafilatura"), ("paper.pdf", THREE_PAGES, "pdftotext"), ("text.md", MARKDOWN_DOC, "kb-text"),
+                                 ("repo.tar.gz", __import__("engine.tests.test_scan", fromlist=["x"]).github_archive(), "kb-repo-docs")):
             book, version = self.file_original(name=name, data=data, scanned=None)
             self.assertEqual(scan.scan_version(self.store, book, version)["status"], "done", name)
             self.assertEqual(convert.convert_version(self.store, book, version)["status"], "done", name)
             self.assertEqual(self.store.read_version(book, version)["conversion_in_use"]["tool"], tool)
+
+
+
+# ---- a repository's documentation (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment E)
+
+def repo_extract(data):
+    import io
+    from kb import extract_repo
+    return extract_repo.extract(io.BytesIO(data))
+
+
+class RepoDocsTest(ConvertCase):
+    """`kb-repo-docs`: the README and the documentation files of a repository's archive as blocks, each file under a heading that names its path, read by the scan's own reader (`scan_tool.py`, loaded
+    by its pinned path) and made with `kb-text`'s rules (`extract_text.py`, likewise); an archive the scan always holds is refused."""
+
+    def setUp(self):
+        super().setUp()
+        from engine.tests.test_scan import github_archive, github_entries, gz, tar_bytes, TOP, REG, DIR, SYM
+        self.archive, self.entries, self.gz, self.tar, self.TOP, self.REG, self.DIR, self.SYM = github_archive, github_entries, gz, tar_bytes, TOP, REG, DIR, SYM
+
+    def test_the_entry_runs_the_extractor_under_I_and_S_for_repositories_and_pins_the_two_files_it_loads(self):
+        from kb import convert_repo
+        entry = convert_repo.entry()
+        self.assertEqual((entry["name"], entry["version"], entry["formats"]), ("kb-repo-docs", convert_repo.VERSION, ["repository"]))
+        self.assertEqual(entry["command"][1:3], ["-I", "-S"])
+        self.assertTrue(entry["command"][3].endswith("extract_repo.py"))
+        here = os.path.dirname(os.path.abspath(convert_repo.__file__))
+        self.assertEqual(set(entry["pinned"]) - {entry["executable"]}, {os.path.join(here, n) for n in ("extract_repo.py", "scan_tool.py", "extract_text.py")})
+        self.assertEqual(convert.INPUTS["repo.tar.gz"], "repository")
+        self.assertEqual([t[0] for t in convert.TOOLS["repository"]], ["kb-repo-docs"])
+
+    def test_it_loads_the_scan_tool_and_the_text_extractor_from_their_own_files(self):
+        from kb import extract_repo, extract_text
+        self.assertEqual(extract_repo.scan_tool.__file__, scan_tool.__file__)
+        self.assertEqual(extract_repo.extract_text.__file__, extract_text.__file__)
+        self.assertIsNot(extract_repo.scan_tool, scan_tool)                                    # loaded from the file, not imported through the engine
+        self.assertEqual(extract_repo.scan_tool.doc_file.__code__.co_code, scan_tool.doc_file.__code__.co_code)
+
+    def test_the_kinds_it_refuses_are_the_kinds_the_crawl_always_holds(self):
+        from kb import crawlsteps, extract_repo
+        self.assertEqual(set(extract_repo.REFUSE), set(crawlsteps.ALWAYS_HOLD))
+
+    def test_the_readme_and_the_documentation_become_blocks_under_their_paths_and_code_gives_nothing(self):
+        T, REG = self.TOP, self.REG
+        data = self.archive((T + "/docs/deep/page.markdown", REG, b"Deep **page**.\n"), (T + "/README.txt", REG, b"Plain readme.\n"),
+                            (T + "/src/notes.md", REG, b"# Not documentation\n"), (T + "/docs/code.py", REG, b"print(1)\n"),
+                            readme=b"# Octo\n\nA small library.\n\n## Use\n\n<script>evil()</script>Call it.\n")
+        result = repo_extract(data)
+        self.assertEqual([(b["kind"], b["level"], b["text"]) for b in result["blocks"]], [
+            ("heading", 1, "README.md"), ("heading", 2, "Octo"), ("paragraph", None, "A small library."), ("heading", 3, "Use"), ("paragraph", None, "Call it."),
+            ("heading", 1, "docs/guide.md"), ("heading", 2, "Guide"), ("paragraph", None, "Use it."),
+            ("heading", 1, "docs/deep/page.markdown"), ("paragraph", None, "Deep page."),
+            ("heading", 1, "README.txt"), ("paragraph", None, "Plain readme.")])
+        self.assertFalse(result["truncated"])
+        self.assertNotIn("title", result)                                                      # the book keeps its own title, owner/repo
+
+    def test_a_heading_deeper_than_five_stays_at_six(self):
+        result = repo_extract(self.archive(readme=b"###### Six\n\ntext\n"))
+        self.assertIn(("heading", 6, "Six"), [(b["kind"], b["level"], b["text"]) for b in result["blocks"]])
+
+    def test_an_archive_the_crawl_always_holds_is_refused(self):
+        from kb import extract_repo
+        T, REG = self.TOP, self.REG
+        for label, data in (("unsafe", self.archive((T + "/../docs/x.md", REG, b"x"))), ("bad gzip", self.archive() + b"junk"),
+                            ("special", self.archive((T + "/dev", _tarfile_type("CHRTYPE"), b"")))):
+            with self.subTest(label):
+                with self.assertRaises(extract_repo.Refused):
+                    repo_extract(data)
+
+    def test_links_and_the_text_scan_findings_do_not_refuse(self):
+        result = repo_extract(self.archive(readme=b"<iframe src=x></iframe>\n\nText.\n"))                       # the archive has a link too
+        self.assertIn("Text.", [b["text"] for b in result["blocks"]])
+
+    def test_documentation_past_the_scans_caps_is_not_converted(self):
+        from kb import extract_repo
+        T, REG = self.TOP, self.REG
+        with mock.patch.object(extract_repo.scan_tool, "DOC_MAX_FILES", 1):
+            result = repo_extract(self.archive((T + "/docs/more.md", REG, b"More.\n")))
+        self.assertEqual([b["text"] for b in result["blocks"] if b["kind"] == "heading" and b["level"] == 1], ["README.md"])
+
+    def test_the_blocks_of_the_whole_repository_are_capped(self):
+        from kb import extract_repo
+        with mock.patch.object(extract_repo, "MAX_BLOCKS", 4):
+            result = repo_extract(self.archive())
+        self.assertEqual(len(result["blocks"]), 4)
+        self.assertTrue(result["truncated"])
+
+    def test_a_name_that_is_not_utf8_gives_a_heading_with_no_surrogate(self):
+        T = self.TOP.encode()
+        from engine.tests.test_scan import hand_tar, member
+        result = repo_extract(hand_tar(member(T + b"/", kind=b"5"), member(T + b"/docs/\xff.md", b"Text.\n")))
+        self.assertEqual(result["blocks"][0], {"kind": "heading", "level": 1, "text": "docs/�.md"})
+        json.dumps(result, ensure_ascii=False).encode("utf-8")
+
+    def test_a_path_heading_is_cut_to_its_cap_and_holds_no_control_character(self):
+        from kb import extract_repo
+        from engine.tests.test_scan import hand_tar, member, extended
+        T = self.TOP.encode()
+        long = T + b"/docs/" + b"\x01" * 5000 + b"a" * 3000 + b".md"
+        result = repo_extract(hand_tar(member(T + b"/", kind=b"5"), extended(b"x", [(b"path", long)]), member(b"ignored", b"Text.\n")))
+        heading = result["blocks"][0]["text"]
+        self.assertEqual(len(heading), extract_repo.MAX_PATH)
+        self.assertTrue(heading.startswith("docs/aaa"))
+        self.assertFalse(any(ord(c) < 32 for c in heading))
+
+    def test_a_repository_with_no_documentation_gives_no_blocks(self):
+        T, DIR, REG = self.TOP, self.DIR, self.REG
+        self.assertEqual(repo_extract(self.gz(self.tar([(T + "/", DIR, b""), (T + "/main.c", REG, b"int x;\n")])))["blocks"], [])
+
+    def test_a_repository_is_converted_in_the_sandbox(self):
+        from kb import convert_repo
+        approve([convert_repo.entry()])
+        book, version = self.file_original(name="repo.tar.gz", data=self.archive(), title="octo/repo")
+        result = convert.convert_version(self.store, book, version)
+        self.assertEqual(result["status"], "done", result)
+        _ref, mine, _ = convert.load_in_use(self.store, book, version)
+        self.assertEqual([(b.kind, b.level, b.text) for b in mine.blocks][:3], [("heading", 1, "README.md"), ("heading", 2, "Octo"), ("paragraph", None, "A small library.")])
+        self.assertEqual(self.store.read_book(book)["title"], "octo/repo")
+
+    def test_a_hostile_archive_fails_the_conversion_in_the_sandbox(self):
+        from kb import convert_repo
+        approve([convert_repo.entry()])
+        book, version = self.file_original(name="repo.tar.gz", data=self.archive((self.TOP + "/../x.md", self.REG, b"x")))
+        result = convert.convert_version(self.store, book, version)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("refused", result["reason"])
+
+    def test_a_repository_is_converted_under_the_limit_of_memory_it_is_given_or_the_default(self):
+        from kb import convert_repo
+        approve([convert_repo.entry()])
+        for given, expected in ((1500, 1500), (None, convert_run.DEFAULT_PDF_RSS_MB)):
+            with self.subTest(given):
+                book, version = self.file_original(name="repo.tar.gz", data=self.archive())
+                calls, real = [], convert_run.run_to_payload
+
+                def run(*a, **k):
+                    calls.append(k.get("rss_limit_mb", "absent"))
+                    return real(*a, **k)
+
+                with mock.patch.object(convert_run, "run_to_payload", run):
+                    result = convert.convert_version(self.store, book, version, rss_limit_mb=given)
+                self.assertEqual((result["status"], calls), ("done", [expected]))
+
+
+def _tarfile_type(name):
+    import tarfile
+    return getattr(tarfile, name)
 
 
 if __name__ == "__main__":

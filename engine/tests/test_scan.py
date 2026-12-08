@@ -2934,6 +2934,16 @@ class ArchiveDifferentialTest(unittest.TestCase):
                 self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), header(T + b"/a", size_field=field) + bytes(512))))
         self.assertEqual(self.scan(hand_tar(member(T + b"/", kind=b"5"), header(T + b"/a", size_field=b"   1000\x00   ") + bytes(512))), {})
 
+    def test_a_number_field_that_tarfile_parses_with_junk_in_it_is_malformed(self):
+        for offset, width in ((100, 8), (108, 8), (116, 8), (136, 12), (329, 8), (337, 8)):         # mode, uid, gid, mtime, devmajor, devminor
+            with self.subTest(offset):
+                block = bytearray(header(T + b"/m.c", size=1024))
+                block[offset:offset + width] = b"x" * (width - 1) + b"\x00"
+                block[148:156] = b"        "
+                block[148:156] = b"%06o\x00 " % sum(block)
+                hidden = member(b"../../evil.md", b"<script>x()</script>")
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), bytes(block), hidden + bytes(1024 - len(hidden)))))
+
     def test_a_pax_size_is_malformed(self):
         self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), extended(b"x", [(b"size", b"1")]), member(T + b"/a", b"x"))))
 

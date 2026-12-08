@@ -1449,5 +1449,97 @@ class ApprovalsThatCannotBeRead(Chain):
         self.assertEqual(len(self.events(book, "reshelved")), 1)
 
 
+
+class RepositoryChain(Chain):
+    """A GitHub repository goes through fetch, scan, convert, index, judge, card, proposal and move in one run (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment E).
+    The archive is shaped like GitHub's (one top folder, a pax global header, a link); the scan and the converter are the real `kb-scan` and `kb-repo-docs`, approved as the owner would; the index is the
+    chain's fake."""
+
+    plan_text = PLAN_TEXT + "[repository]\nrepo_max_mb = 5\n"
+
+    def setUp(self):
+        super().setUp()
+        from kb import approvals, convert_repo
+        approve([approvals.builtin_scan_entry(), convert_repo.entry()])
+        for host in ("github.com", "codeload.github.com"):
+            self.dns[host] = ["93.184.216.34"]
+        tls = mock.patch.object(__import__("kb.webclient", fromlist=["x"]), "_tls_wrap", lambda sock, host: sock)
+        tls.start()
+        self.addCleanup(tls.stop)
+
+    def steps(self, without=(), **over):
+        over.setdefault("fetch", crawlfetch.make_step(capture=self.capture, capture_repository=self.capture_repository, statvfs=roomy, rss_reader=readable))
+        over.setdefault("refill", crawlrefill.make_step(fetch=self.lists, sources=self.sources, rss_reader=readable))
+        return super().steps(without, **over)
+
+    def capture_repository(self, library, ident, address, **kw):
+        from kb import capture_repo
+        result = capture_repo.capture(library, ident, address, **kw)
+        self.order.append(("capture", result["book_id"]))
+        return result
+
+    def scan(self, library, book, version):
+        if library.read_version(book, version).get("primary") != "repo.tar.gz":
+            return super().scan(library, book, version)
+        from kb import scan as scan_stage
+        self.order.append(("scan", book))
+        return scan_stage.scan_version(library, book, version)
+
+    def convert(self, library, book, version):
+        if library.read_version(book, version).get("primary") != "repo.tar.gz":
+            return super().convert(library, book, version)
+        self.order.append(("convert", book))
+        out = convert.convert_version(library, book, version)
+        self.hook("convert", book)
+        return out
+
+    def add_repo(self, archive, owner="Octo", repo="Lib", target="gene-editing"):
+        from engine.tests.test_scan import COMMIT
+        self.found_rows += 1
+        title = f"{owner}/{repo}"
+        self.targets[title] = target
+        self.srv.routes[f"/{owner}/{repo}/archive/HEAD.tar.gz"] = reply(302, headers=[("Location", f"https://codeload.github.com/{owner}/{repo}/tar.gz/{COMMIT}")], ctype="text/html")
+        self.srv.routes[f"/{owner}/{repo}/tar.gz/{COMMIT}"] = reply(200, body=archive, ctype="application/x-gzip")
+        address = f"https://github.com/{owner}/{repo}"
+        stamp = f"2026-11-16T10:00:{self.found_rows:02d}Z"
+        conn = crawlqueue.connect(self.index)
+        try:
+            conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                         (address, address, "web-search", "web:q", "verification", "github.com", 1, "queued", stamp, stamp))
+            conn.commit()
+            return conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (address,)).fetchone()[0], title
+        finally:
+            conn.close()
+
+    def test_a_repository_goes_through_the_whole_chain_in_one_run_beside_a_page(self):
+        from engine.tests.test_scan import github_archive
+        ident, title = self.add_repo(github_archive(readme=f"# Octo\n\n{PROSE * 2}\n".encode()))
+        page_ident, _ = self.add("/p4", target="additive")
+        self.assertEqual(self.go(), 0)
+        book = self.book_of(ident)
+        root = self.store.read_book(book)
+        version = root["current_version"]
+        self.assertEqual((root["auto_filed"], root["kind"], root["state"], root["title"]), (True, "repository", "active", title))
+        self.assertEqual(self.store.read_version(book, version)["primary"], "repo.tar.gz")
+        self.assertEqual([c["kind"] for c in self.store.read_version(book, version)["caveats"]], ["archive_links"])
+        self.assertEqual(self.store.read_version(book, version)["conversion_in_use"]["tool"], "kb-repo-docs")
+        (judged,) = self.events(book, "crawl_judged")
+        self.assertTrue(judged["ok"])
+        self.assertTrue(card.generations(self.store, book, version))
+        self.assertEqual(len(self.events(book, "reshelved")), 1)
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["book_id"]), ("kept", book))
+        self.assertEqual([step for step, b in self.order if b == book][:3], ["capture", "scan", "convert"])
+        self.assertEqual(self.row(page_ident)["status"], "kept")
+
+    def test_a_hostile_repository_is_held_by_the_real_scan_and_never_converted(self):
+        from engine.tests.test_scan import github_archive, TOP, REG
+        ident, _ = self.add_repo(github_archive((TOP + "/../escape.md", REG, PROSE.encode()), readme=f"# Octo\n\n{PROSE * 2}\n".encode()))
+        self.assertEqual(self.go(), 0)
+        book = self.book_of(ident)
+        (held,) = self.events(book, "crawl_held")
+        self.assertEqual(held["kinds"], ["archive_unsafe_path"])
+        self.assertEqual([step for step, b in self.order if b == book], ["capture", "scan"])
+
+
 if __name__ == "__main__":
     unittest.main()
