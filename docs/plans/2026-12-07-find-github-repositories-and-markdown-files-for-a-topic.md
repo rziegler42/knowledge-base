@@ -1,6 +1,6 @@
 # Find GitHub repositories and Markdown files for a topic
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-07
 Candidate: library-growth#find-repositories
 Specs: docs/specs/population.md
@@ -497,3 +497,13 @@ Measurements (raw data: the probe's two JSON files, untracked):
   fail the same way on `main` at `f1af348` and are on the owner's todo list.
 - **Not done:** whether LangSearch honours `includeDomains` in this form, and whether a `.md` file from `raw.githubusercontent.com`
   passes the crawl's type gate, are not measured; the share stays 0 until the owner turns it on and approves the crawl again.
+
+### The plan as a whole
+
+- E's run above, after its last code change, reran `test_discover`, `test_crawlapprove` and `test_crawlreport` as this plan's
+  whole-plan check names. Because E changed `discover.py`, which the chain test drives, the rest of D's line was rerun at `631cd2e`:
+  `test_crawlchain`, `test_crawlqueue`, `test_srcgithub`: "Ran 151 tests", FAILED (failures=1), `test_crawlchain`'s
+  `test_the_files_a_whole_run_leaves_are_in_the_forms_the_readers_expect`, which fails the same way on `main` at `f1af348`.
+  B's and C's recorded verification stand: no later increment changed `capture_repo.py`, `crawlfetch.py` or `srcgithub.py`.
+- Left to the owner: moving these commits to `main` (with the crawl stopped), turning on `github` and the Markdown share in the plan,
+  and approving the crawl again.
