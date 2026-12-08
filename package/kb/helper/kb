@@ -14,6 +14,7 @@ private copy of it through the kit runner with nothing beside it.
     kb crawl-topic add --topic <text> --reason <text> --project <name>
     kb crawl-topic renew --topic <text>
     kb crawl-topic list
+    kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]
 
 ``crawl-topic add`` and ``crawl-topic renew`` **write**: they add a topic to, or renew one in, the owner's store of agent topics
 (``crawl/agent-topics.sqlite`` in the index root), within the bound of the owner's approved crawl plan, which the engine enforces. **The
@@ -21,7 +22,12 @@ topic's text is sent out**: from the crawl's next run, the crawl gives it to the
 and sends those queries to outside search services (OpenAlex, arXiv, Wikipedia and a web search, as the owner's plan has them on). The reason
 and the project are kept in the store and shown to the owner, and sent nowhere. ``crawl-topic list`` changes nothing and sends nothing out;
 of each topic it shows only the text, the status, the state and the dates, never the project or the reason, so that one project does not read
-another's, and of a removed topic not even its text. ``crawl-topic remove`` is refused: only the owner removes a topic, by running the engine.
+another's, and of a removed topic not even its text. ``crawl-topic books`` changes nothing and sends nothing out either: for one agent topic
+it shows the books the crawl fetched for it (each book's id, outcome, state and date, and the title, kind and shelf of an active book) and
+the counts of its other rows, and nothing else of what the engine printed: no address (the address asked can hold a token), no project, no
+reason, no question and no score; a reply with any other field, a number with a fraction, a true/false value, a book id of the wrong
+form, a title, kind or shelf on a book that is not active, or a reason that holds a number with a fraction fails whole.
+``crawl-topic remove`` is refused: only the owner removes a topic, by running the engine.
 
 ``search``, ``read`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
 allowed for these two commands alone: the sub-problems or the questions an agent wrote go, through the engine, to the embedding model that
@@ -67,6 +73,16 @@ MAX_STDERR = 2000
 MAX_QUERY = 1000
 TOPIC_TEXTS = (("--topic", 300), ("--reason", 500), ("--project", 80))   # the engine's limits (`agenttopics.MAX_TOPIC`, `MAX_REASON`, `MAX_PROJECT`)
 LISTED_FIELDS = ("topic", "status", "state", "added", "expires", "removed", "renewals")   # what `crawl-topic list` shows of a topic: its text, state and dates
+# what `crawl-topic books` shows (the engine's `agenttopics.books`): no address, project, reason of the topic, question or score
+BOOKS_FIELDS = ("topic", "state", "books", "counts", "left_out")
+BOOK_FIELDS = ("book", "outcome", "reason", "state", "added", "title", "kind", "shelf")
+BOOK_COUNTS = ("queued", "fetching", "failed", "blocked", "already_held")
+BOOK_STATES = ("active", "weeded", "removed", "duplicate")
+FRACTION = re.compile(r"[0-9]\.[0-9]")      # a judge's score or threshold, which the engine never shows an agent
+TOPIC_STATES = (None, "outstanding", "loaded", "unserved")     # a topic's state as the engine's `listing` gives it
+STAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
+MAX_BOOKS = 200
+DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 MAX_SETTINGS = 4096
 MAX_LOCATOR = 2000
 MAX_DEPTH = 6
@@ -93,7 +109,8 @@ USAGE = ("usage: wb run kb search [--limit <1-%d>] [--] <query> | wb run kb read
          "<book> <locator-json> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
          "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
-         "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic list"
+         "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic list | "
+         "wb run kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_QUESTIONS))
 
 
@@ -616,9 +633,68 @@ def listed(data):
     return json.dumps({"topics": kept}, indent=1, ensure_ascii=False).encode("utf-8")
 
 
+def _whole(value):
+    return type(value) is int and value >= 0         # a true/false value is not one, nor is a number with a fraction
+
+
+def booklist(data):
+    """Of the engine's ``crawl-topic books``, exactly the fields the plan `2026-12-08-list-the-books-each-agent-topic-brought-in` lists, as
+    JSON; ``Failed`` on anything else, so that no address, project, reason of the topic, question or score can pass, whatever the engine
+    printed: a field that is not listed, a number with a fraction or a true/false value fails the whole reply."""
+    try:
+        parsed = jsonstrict.parse_object(data, MAX_OUTPUT)
+    except ValueError:
+        raise Failed("the books the engine printed cannot be read")
+    wrong = Failed("the books the engine printed are not the list of books")
+    if set(parsed) != set(BOOKS_FIELDS) or not isinstance(parsed["topic"], str) or parsed["state"] not in TOPIC_STATES:
+        raise wrong
+    counts, books, left_out = parsed["counts"], parsed["books"], parsed["left_out"]
+    if not isinstance(counts, dict) or set(counts) != set(BOOK_COUNTS) or not all(_whole(v) for v in counts.values()) or not _whole(left_out):
+        raise wrong
+    if not isinstance(books, list) or len(books) > MAX_BOOKS:
+        raise wrong
+    for book in books:
+        if (not isinstance(book, dict) or not set(book) <= set(BOOK_FIELDS) or not {"outcome", "state"} <= set(book)
+                or not all(v is None or isinstance(v, str) for v in book.values())):
+            raise wrong
+        # the content too (security review of increment B, Low 1): what the engine promises is checked here, so no title of a book
+        # that is not active, no score and no path can pass even if the engine were wrong
+        state = book["state"]
+        if book["outcome"] not in ("kept", "rejected") or state not in BOOK_STATES + ("unreadable",):
+            raise wrong
+        if state == "unreadable":
+            if set(book) != {"outcome", "state"}:
+                raise wrong
+        elif not (isinstance(book.get("book"), str) and BOOK.fullmatch(book["book"])):
+            raise wrong
+        if state != "active" and {"title", "kind", "shelf"} & set(book):
+            raise wrong
+        if isinstance(book.get("reason"), str) and FRACTION.search(unicodedata.normalize("NFKC", book["reason"])):
+            raise wrong
+        # second look at the security fixes, Low C: the date in the engine's one form, and no reason on a kept book
+        if not (book.get("added") is None or STAMP.fullmatch(book["added"])) or (book["outcome"] == "kept" and book.get("reason") is not None):
+            raise wrong
+    kept = {"topic": parsed["topic"], "state": parsed["state"], "books": [{k: b[k] for k in BOOK_FIELDS if k in b} for b in books],
+            "counts": {k: counts[k] for k in BOOK_COUNTS}, "left_out": left_out}
+    return json.dumps(kept, indent=1, ensure_ascii=False).encode("utf-8")
+
+
+def since_date(value):
+    """A UTC date, ``YYYY-MM-DD``, of a real day."""
+    import datetime
+    try:
+        if not DATE.fullmatch(value):
+            raise ValueError
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        raise Refused("--since is a date, YYYY-MM-DD, as in 2026-12-01")
+    return value
+
+
 def crawl_topic(args, cwd):
     """``add`` and ``renew`` write to the owner's store of agent topics, and the topic's text is later sent out by the crawl (see the
-    module's text); ``list`` reads and shows text, status, state and dates only; ``remove`` is the owner's and is refused. Nothing here reaches a model."""
+    module's text); ``list`` reads and shows text, status, state and dates only; ``books`` reads and shows the books of one topic, checked
+    field by field (``booklist``); ``remove`` is the owner's and is refused. Nothing here reaches a model."""
     if not args:
         raise Refused(USAGE)
     action, rest = args[0], args[1:]
@@ -630,7 +706,19 @@ def crawl_topic(args, cwd):
             if rest:
                 raise Refused("crawl-topic list takes nothing more; %s" % USAGE)
         return query_engine("crawl-topic", ["list"], cwd, shape=listed)
-    names = {"add": TOPIC_TEXTS, "renew": TOPIC_TEXTS[:1]}.get(action)
+    if action == "books":
+        values, extra = options("crawl-topic books", rest, ("--topic", "--since", "--limit"))
+        if extra:
+            raise Refused("crawl-topic books takes only its options; %s" % USAGE)
+        if "--topic" not in values:
+            raise Refused("crawl-topic books needs --topic; %s" % USAGE)
+        tail = ["books", "--topic=%s" % topic_text(values["--topic"], "--topic", TOPIC_TEXTS[0][1])]
+        if "--since" in values:
+            tail.append("--since=%s" % since_date(values["--since"]))
+        if "--limit" in values:
+            tail.append("--limit=%d" % whole_number(values["--limit"], 1, MAX_BOOKS, "--limit"))
+        return query_engine("crawl-topic", tail, cwd, shape=booklist)
+    names ={"add": TOPIC_TEXTS, "renew": TOPIC_TEXTS[:1]}.get(action)
     if names is None:
         raise Refused(USAGE)
     values, extra = options("crawl-topic " + action, rest, tuple(n for n, _ in names))

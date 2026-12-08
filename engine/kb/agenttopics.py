@@ -781,7 +781,8 @@ _FRACTION = re.compile(r"[0-9]\.[0-9]")
 
 def _shown_reason(reason):
     text = textutil.clean(_normal(reason or ""), MAX_BOOK_REASON) or None
-    return NO_SHELF_NEAR if text and _FRACTION.search(_normal(reason)) else text
+    # checked on what is shown as well, so that a hidden character between the digits cannot carry a score past it (second look, Low B)
+    return NO_SHELF_NEAR if text and (_FRACTION.search(_normal(reason)) or _FRACTION.search(text)) else text
 
 
 def _book_added(value):
@@ -834,12 +835,12 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
             raise KbError("since is a date, YYYY-MM-DD") from None
     key = key_of(topic) if isinstance(topic, str) else ""
     rows = _read_listing(index_root, t, upgrade=False)[0] if key else []
-    found = [r for r in rows if key_of(r["topic"]) == key]
+    # a removed topic is refused as an unknown one, so that no project can test a guess against the topics the owner took out, whose
+    # text `list` hides (the security review of increment B, Low 2)
+    found = [r for r in rows if key_of(r["topic"]) == key and r["status"] != "removed"]
     if not found:
         raise KbError("there is no agent topic of that name")
     listed = found[0]
-    if listed["status"] == "removed":
-        raise KbError("the topic was removed")
     from . import crawlfetch, crawlstatus
     from .store import Store
     counts = dict.fromkeys(BOOK_COUNTS, 0)

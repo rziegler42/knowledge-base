@@ -69,8 +69,8 @@ fixed share ("The bound", "Serving a request").
   topic, by running the engine directly (`python3 -m kb crawl-topic remove`).
 - **[builder]** `crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit N]` lists, read-only, the books one agent topic
   brought in (plan `2026-12-08-list-the-books-each-agent-topic-brought-in`). The topic is found by its key, so any spelling of it
-  serves, and so do rows queued under an earlier spelling; a topic not in the store, or removed, is refused, and a seed topic is not in
-  it. For each queue row of the topic whose book the crawl made for that row, newest first by the book's `added` (1 to 200, 50 by
+  serves, and so do rows queued under an earlier spelling; a topic not in the store, or removed, is refused with one message, so that no project can test a
+  guess against the topics the owner took out, and a seed topic is not in it. For each queue row of the topic whose book the crawl made for that row, newest first by the book's `added` (1 to 200, 50 by
   default; `--since` a UTC date): the book, the outcome (`kept` or `rejected`), the rejection reason, the book's state, when it was
   added, and, for an active book only, its title, kind and shelf, as `read` and `card --agent` show no book that is not active; a book
   that cannot be read shows only its outcome and `unreadable`; a book with no usable date, unreadable or not, is listed whatever `--since` says. A reason that holds a number with a fraction

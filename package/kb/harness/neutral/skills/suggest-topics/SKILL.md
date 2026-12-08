@@ -57,6 +57,17 @@ status and dates: the owner took it out, and the engine refuses it if it is adde
 engine refuses it as a repeat. An expired topic may be added again when the gap is still there. The owner's own topics are not in this
 list; the engine refuses a topic that repeats one of them, so a refusal for a repeat means the crawl already has the subject.
 
+Before you add a topic or renew one, read what the topics near your gap already brought in:
+
+    wb run kb crawl-topic books --topic '<the text of the topic, as the list shows it>' [--since <YYYY-MM-DD>] [--limit <1-200>]
+
+It lists, newest first, each book the crawl fetched for that topic, whether it kept or rejected it, and the book's state. Only an active book
+can be read, and only an active book shows its title, kind and shelf; a book in any other state (weeded, removed, duplicate, or unreadable,
+when its record could not be read) cannot be opened, so do not wait for its card. It counts what is still waiting, what failed, and what it
+found already in the library (those books are not listed; search for them), and `left_out` says how many books did not fit. It shows no
+address. For an active book, read its card with `wb run kb card` before relying on it; a book whose card is missing is not ready yet, so wait
+for a later run of the crawl. A topic whose books answer your gap needs no renewal and no new topic.
+
 ## 4. Add the topic
 
     wb run kb crawl-topic add --topic '<topic>' --reason '<reason>' --project '<project>'

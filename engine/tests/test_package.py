@@ -1292,6 +1292,109 @@ class CrawlTopicTests(HelperCase):
         self.refused("crawl-topic", words="usage")
 
 
+BOOKS_REPLY = {"topic": "Belief-state search for games with hidden information", "state": "outstanding",
+               "books": [{"book": "01M954PT45ZHB8JXMXPMBKWH7M", "outcome": "kept", "reason": None, "state": "active", "added": "2026-12-06T07:39:45Z",
+                          "title": "Belief-state search in practice", "kind": "web page", "shelf": "artificial-intelligence-in-games"},
+                         {"book": "01M954AVRQZCV2YCTN96DS3Z9Y", "outcome": "rejected", "reason": "the page is a menu or a list of links", "state": "weeded",
+                          "added": "2026-12-06T07:33:14Z"},
+                         {"outcome": "kept", "state": "unreadable"}],
+               "counts": {"queued": 24, "fetching": 0, "failed": 1, "blocked": 0, "already_held": 2}, "left_out": 3}
+
+
+class CrawlTopicBooksTests(HelperCase):
+    """The plan `2026-12-08-list-the-books-each-agent-topic-brought-in`, increment B: the helper passes `crawl-topic books` to the engine with its
+    options checked, and shows only the fields the plan lists, failing the whole reply on anything else."""
+
+    def test_books_passes_the_topic_and_its_options_as_one_argument_each(self):
+        self.control({"stdout": json.dumps(BOOKS_REPLY)})
+        code, out, err = self.run_helper("crawl-topic", "books", "--topic", "-Belief-state search", "--since", "2026-12-01", "--limit", "5")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "books", "--topic=-Belief-state search", "--since=2026-12-01", "--limit=5"])
+        self.run_helper("crawl-topic", "books", "--topic", "Belief-state search")
+        self.assertEqual(self.calls()[1]["argv"], ["crawl-topic", "books", "--topic=Belief-state search"])
+
+    def test_books_shows_the_listed_fields_between_the_markers(self):
+        self.control({"stdout": json.dumps(BOOKS_REPLY)})
+        code, out, err = self.run_helper("crawl-topic", "books", "--topic", "Belief-state search")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("<<library-data", out)
+        for shown in ("Belief-state search in practice", "artificial-intelligence-in-games", "the page is a menu or a list of links", '"unreadable"',
+                      '"already_held": 2', '"left_out": 3', '"queued": 24', "01M954PT45ZHB8JXMXPMBKWH7M"):
+            self.assertIn(shown, out)
+
+    def test_a_reply_with_anything_else_fails_whole_and_shows_none_of_it(self):
+        def changed(edit):
+            reply = json.loads(json.dumps(BOOKS_REPLY))
+            edit(reply)
+            return json.dumps(reply)
+        bad = {
+            "an address in a book": lambda r: r["books"][0].update(address="https://example.org/?token=s3cret"),
+            "a project at the top": lambda r: r.update(project="secret-project-name"),
+            "a reason of the topic": lambda r: r.update(reason="private reason"),
+            "a float count": lambda r: r["counts"].update(queued=2.5),
+            "a true/false left_out": lambda r: r.update(left_out=True),
+            "a count as text": lambda r: r["counts"].update(failed="1"),
+            "a negative count": lambda r: r["counts"].update(blocked=-1),
+            "a missing count": lambda r: r["counts"].pop("already_held"),
+            "an extra count": lambda r: r["counts"].update(secret=1),
+            "a title as a number": lambda r: r["books"][0].update(title=7),
+            "a score in a book": lambda r: r["books"][0].update(score=0.5),
+            "a book with no outcome": lambda r: r["books"][1].pop("outcome"),
+            "books not a list": lambda r: r.update(books="none"),
+            "no topic": lambda r: r.pop("topic"),
+            # the security review of increment B, Low 1: the content too, not only the fields and types
+            "a title on a weeded book": lambda r: r["books"][1].update(title="A weeded title"),
+            "a shelf on an unreadable book": lambda r: r["books"][2].update(shelf="game-theory"),
+            "a judge's score as the reason": lambda r: r["books"][1].update(reason="the best shelf is Physics at 0.412, under the threshold 0.45"),
+            "a fullwidth score as the reason": lambda r: r["books"][1].update(reason="score \uff10\uff0e\uff14"),
+            "an outcome not kept or rejected": lambda r: r["books"][0].update(outcome="anything"),
+            "a state the engine never gives": lambda r: r["books"][0].update(state="holding"),
+            "a book that is a path": lambda r: r["books"][0].update(book="../../etc/passwd"),
+            "an unreadable book with an id": lambda r: r["books"][2].update(book="01M954PT45ZHB8JXMXPMBKWH7M"),
+            "a readable book with no id": lambda r: r["books"][0].pop("book"),
+            # the second look at the security fixes, Low C
+            "a date that is an address": lambda r: r["books"][0].update(added="https://example.org/?token=s3cret"),
+            "a date with a score": lambda r: r["books"][0].update(added="0.412"),
+            "a topic state the engine never gives": lambda r: r.update(state="secret-project-name"),
+            "a reason on a kept book": lambda r: r["books"][0].update(reason="private reason"),
+        }
+        for name, edit in bad.items():
+            with self.subTest(name):
+                self.control({"stdout": changed(edit)})
+                code, out, err = self.run_helper("crawl-topic", "books", "--topic", "Belief-state search")
+                self.assertEqual(code, 1)
+                self.assertTrue(err.startswith("failed: "), err)
+                for hidden in ("s3cret", "secret-project-name", "private reason", "Belief-state search in practice"):
+                    self.assertNotIn(hidden, out + err)
+        self.control({"stdout": "not json secret-project-name"})
+        code, out, err = self.run_helper("crawl-topic", "books", "--topic", "Belief-state search")
+        self.assertEqual(code, 1)
+        self.assertNotIn("secret-project-name", out + err)
+
+    def test_a_refusal_of_the_engine_shows_its_message_and_nothing_of_what_it_printed(self):
+        # review of increment B, F5
+        self.control({"stdout": "secret-project-name", "stderr": "kb: there is no agent topic of that name\n", "code": 1})
+        code, out, err = self.run_helper("crawl-topic", "books", "--topic", "Belief-state search")
+        self.assertEqual(code, 1)
+        self.assertIn("there is no agent topic of that name", out + err)
+        self.assertNotIn("secret-project-name", out + err)
+
+    def test_the_options_are_checked_before_the_engine_is_started(self):
+        for bad in ("", " ", "x" * 301, "a\nb", "a" + chr(0x202e) + "b"):
+            with self.subTest(topic=bad[:12]):
+                self.refused("crawl-topic", "books", "--topic", bad, words="--topic")
+        for since in ("2026-13-01", "2026-12-1", "yesterday", "2026-12-01T00:00:00Z", "-2026-12-01"):
+            with self.subTest(since=since):
+                self.refused("crawl-topic", "books", "--topic", "x", "--since", since, words="--since")
+        for limit in ("0", "201", "05", "1.5", "-1", "five"):
+            with self.subTest(limit=limit):
+                self.refused("crawl-topic", "books", "--topic", "x", "--limit", limit, words="--limit")
+        self.refused("crawl-topic", "books", words="--topic")
+        self.refused("crawl-topic", "books", "--topic", "x", "--reason", "y", words="not an option")
+        self.refused("crawl-topic", "books", "--topic", "x", "extra", words="usage")
+        self.assertEqual(self.calls(), [])
+
+
 @unittest.skipUnless(CHECKOUT and os.path.isdir(CHECKOUT), "KB_WORKBENCH_CHECKOUT does not name a workbench checkout")
 class CrawlTopicThroughTheRealEngineTests(HelperCase):
     """The plan's step: through the helper, `add` stores a topic that the next day's list of the crawl holds. The helper starts the real engine of this
@@ -1972,6 +2075,14 @@ class SuggestTopicsSkillTests(unittest.TestCase):
                        "a renewal of a loaded or unserved topic makes it a request again and counts against the bound like an add",
                        "a removed topic shows no text", "the owner took it out", "never add a subject again in other words after the engine refuses it",
                        "an expired topic may be added again"):
+            self.assertIn(phrase, step3)
+
+    def test_it_says_to_read_what_a_topic_brought_in_before_adding_or_renewing(self):
+        # plan `2026-12-08-list-the-books-each-agent-topic-brought-in`, increment B
+        step3 = self.step(3)
+        for phrase in ("wb run kb crawl-topic books --topic '", "before you add a topic or renew one", "read its card with `wb run kb card` before relying on it",
+                       "a book whose card is missing is not ready yet", "no address", "already in the library",
+                       "only an active book can be read", "unreadable", "left_out"):
             self.assertIn(phrase, step3)
 
     def test_it_says_how_to_add_within_the_bound_and_what_to_do_on_a_refusal(self):

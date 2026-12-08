@@ -1281,6 +1281,10 @@ class Books(StoreCase):
         with self.assertRaises(KbError) as refused:
             self.books(now=at(120))
         self.assertNotIn("Hidden", str(refused.exception))
+        # the security review of increment B, Low 2: a removed topic is refused as an unknown one, so no project can test a guess against it
+        with self.assertRaises(KbError) as unknown:
+            self.books(topic="Nothing like it", now=at(120))
+        self.assertEqual(str(refused.exception), str(unknown.exception))
 
     def test_titles_and_reasons_are_cleaned_and_cut(self):
         self.row("kept", book=self.book(title="Line\none‮​" + "x" * 400))
@@ -1312,10 +1316,11 @@ class Books(StoreCase):
         self.row("kept", book=self.book())
         self.row("rejected", book=self.book(state="weeded"), reason="the best shelf is spam-and-phishing-detection at 0.392, under the threshold 0.45")
         self.row("rejected", book=self.book(state="weeded"), reason="some other reason at 0.5 of the way")
+        self.row("rejected", book=self.book(state="weeded"), reason="score 0\u200b.4 hidden")    # second look at the security fixes, Low B
         printed = json.dumps(self.books())
         # review of increment A, F2: the judge's score, threshold and shelf are the owner's, as for a book that is not active
         self.assertEqual(sorted(b["reason"] for b in self.books()["books"] if b["outcome"] == "rejected"),
-                         [agenttopics.NO_SHELF_NEAR, agenttopics.NO_SHELF_NEAR])
+                         [agenttopics.NO_SHELF_NEAR] * 3)
         for text in ("example.org", "s3cret", "cribbage", "a gap the project met", "questions", "closeness", "0.392", "0.45", "spam", "0.5"):
             self.assertNotIn(text, printed)
 

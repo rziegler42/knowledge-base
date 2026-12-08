@@ -174,6 +174,27 @@ The `reviewer` agent, 2 rounds of 3.
   at the cost of mislabelling a future reason that holds a version number. Left as a question: a book that `rejudge-rejected` makes
   active again while its row stays `rejected` would show a title with the fixed reason; it exposes nothing that `card` does not.
 
+### Increment B
+
+- **The `reviewer` agent, 1 round of 3:** no blocking finding. Applied: the skill said to read the card of any listed book, and now
+  says only an active book can be read and names `unreadable` and `left_out` (F1); the new paragraph moved after the renew advice it had
+  split (F2); the `crawl_topic` docstring names `books` (F4); a test that an engine refusal reaches the agent with nothing of what it
+  printed (F5; it passed at once, the behaviour being `query_engine`'s). F3, the docstrings promising more than the shape check did, was
+  closed by the security fix below.
+- **Security review, on the owner's word, the `security-reviewer` agent:** no Critical, High or Medium finding; 26 hostile replies,
+  forged marker lines, odd arguments and the largest reply tested. Applied: Low 1, `booklist` checked fields and types but not content,
+  and now refuses an outcome or state the engine never gives, a book id of the wrong form, a title, kind or shelf on a book that is not
+  active, and a reason with a fraction; Low 2, `books` told a removed topic from an unknown one, and now refuses both with one message.
+  Low 3, older (the index root can show in standard error on a fault), went to the owner's list. Low 4 is closed by Low 1. The reviewer
+  ran leftover probe scripts of an earlier review before writing its own; they read only, on an old scratch copy, and the tree was
+  unchanged.
+- **Second look at those fixes, the `security-reviewer` agent:** no material finding; the fixes hold against other spellings and
+  scripts, and the real engine's output passes. Applied: Low B, the engine's fraction check now also runs on the cleaned text, so a
+  hidden character between digits cannot carry a score past it; Low C, the helper also checks the date's form, the topic's state and
+  that a kept book has no reason. Not changed, to the owner's list: Low A, `renew` (and `add`) still answer differently for a removed
+  topic, so the guess that `books` no longer answers can still be tested there; changing them is outside this plan. It too ran stale
+  probes first, reading only.
+
 ## Deferred work
 
 - Saying in `crawl-topic add`'s reply when the topic is first searched (on the owner's list).
@@ -192,3 +213,25 @@ The `reviewer` agent, 2 rounds of 3.
   slips (a helper that replaced a `None` topic, and two limit counts) were corrected in the tests. A read-only run on the owner's library
   for the distributional reinforcement learning topic printed 3 books and `left_out` 11, against 12 kept and 2 rejected rows in its
   queue, with no address, project or fraction and no title for its weeded book; repeated with the final code and `--limit 2`: the reply's fields were exactly `topic`, `state`, `books`, `counts`, `left_out`, with 2 books and `left_out` 12.
+
+### Increment B — done
+
+- `wb run kb crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit 1-200]` checks its options before the engine starts and passes
+  only the fields of criterion 1, refusing the whole reply on any other field, type or content the engine never gives. The skill
+  `suggest-topics` tells an agent to read what a topic brought in before adding or renewing one, and to read only an active book's card.
+- **Departures:** two lines of `engine/kb/agenttopics.py` (Increment A's) changed in B, from the security review: a removed topic is
+  refused as an unknown one, and the fraction check also runs on the cleaned reason; the spec says so. The helper checks the content of
+  the reply as well as its fields, beyond criterion 5.
+- **Verification as run** (Python 3.15.0, `main`'s engine environment, at `bf37b6e` plus the change):
+  `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench engine/.venv/bin/python -m unittest engine.tests.test_package
+  engine.tests.test_agenttopics`: "Ran 341 tests", OK, none skipped (without the variable the helper tests are skipped, not run). The new
+  tests were seen failing first, except the refusal test (F5), which passed at once. A live reply of the engine for the distributional
+  reinforcement learning topic (14 books, active and weeded) passed the helper's `booklist` whole.
+- **Not done:** the package is not installed again in the workbench; until the owner does, `wb run kb crawl-topic books` does not exist
+  for project agents.
+
+### The plan as a whole
+
+B's line reran `test_agenttopics` after B changed `agenttopics.py`, as this plan's whole-plan check names; A's other test,
+`test_crawltopics`, reads nothing B changed. Left to the owner: installing the package again, moving these commits to `main` with the
+crawl stopped, and approving the crawl again.

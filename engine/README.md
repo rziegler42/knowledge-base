@@ -1657,6 +1657,16 @@ plan (the `[agents]` keys).
   refused. The package's skill `suggest-topics` tells an agent to check a gap by searching, to list the topics first, to renew rather
   than add again, and to add one topic for a gap in general words that name no project, person or anything private. The package must be
   installed again in the workbench before `wb run kb crawl-topic` exists.
+- *`books` through the helper* (`wb run kb crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit 1-200]`; plan
+  `2026-12-08-list-the-books-each-agent-topic-brought-in`, Increment B). The helper checks the topic as `renew` does, the date as a real
+  day and the limit as a whole number from 1 to 200, before it starts the engine, and passes each as one argument. Of the reply it
+  keeps exactly the topic's text and state, each book's id, outcome, reason, state, date, title, kind and shelf, the five counts and
+  `left_out`; any other field, a number with a fraction, a true/false value or a negative count fails the whole reply, and so does
+  content the engine never gives (an outcome or state it does not use, a book id of the wrong form, a title, kind or shelf on a book that
+  is not active, a reason holding a number with a fraction), so the helper itself holds the engine to what it promises. The text inside
+  a title is not checked: it is a page's, framed as data. The skill `suggest-topics` tells an
+  agent to read what a topic brought in before adding or renewing one, and to read a listed book's card first. **The package must be
+  installed again in the workbench before `wb run kb crawl-topic books` exists.**
 
 ### Books kept by their topic, and shelves made for them
 
