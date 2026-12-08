@@ -19,7 +19,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_srcopenalex import fixture as openalex_fixture
 from engine.tests.test_srcopenalex import ok
 
-from kb import KbError, __main__ as cli, agenttopics, crawlqueries, crawlqueue, crawltopics, discover, srcarxiv, srcopenalex, topiccursor
+from kb import KbError, __main__ as cli, agenttopics, crawlqueries, crawlqueue, crawltopics, discover, srcarxiv, srcgithub, srcopenalex, topiccursor
 
 NOW = "2026-11-16T10:00:00Z"
 LATER = "2026-11-17T10:00:00Z"
@@ -137,7 +137,8 @@ class PlanTest(unittest.TestCase):
             "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
             "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5, "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True,
             "web_search": False, "web_search_engine": "duckduckgo", "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30,
-            "web_search_per_day": 20})
+            "web_search_per_day": 20, "github": False, "gap_github_s": 10, "github_per_day": 20, "github_min_stars": 10, "github_size_factor": 2,
+            "github_query_words": 3})
 
     def test_a_value_given_replaces_the_default_and_the_rest_stay(self):
         got = discover.normalize_plan({"queue_low": 5, "wikipedia": False, "wander_share": 0.5, "gap_arxiv_s": 10})
@@ -153,7 +154,10 @@ class PlanTest(unittest.TestCase):
         bad = {"queued_total": (0, -1, 1.5, True, "5", 10**7), "queued_per_domain": (0, True, 10**6), "queue_low": (-1, 1.5, True, 10**7),
                "queue_high": (0, 2001, True), "queries_per_topic": (0, 11, True), "wander_share": (-0.1, 1.1, "0.5", True, float("nan")),
                "wander_depth": (-1, 11, 1.5, True), "wander_per_work": (0, 21, True), "openalex": (1, "on", None), "web_search": (0, "yes"),
-               "gap_openalex_s": (-1, 3601, "1", True, float("inf")), "gap_arxiv_s": (-0.5, 3601), "web_search_per_day": (-1, 1001, True)}
+               "gap_openalex_s": (-1, 3601, "1", True, float("inf")), "gap_arxiv_s": (-0.5, 3601), "web_search_per_day": (-1, 1001, True),
+               "github": (1, "on", None), "gap_github_s": (6.9, 0, 3601, True, "10"), "github_per_day": (-1, 1001, 2.5, True),
+               "github_min_stars": (-1, 10**6 + 1, 1.5, True), "github_size_factor": (0.5, 20.5, True, float("nan"), "2"),
+               "github_query_words": (1, 7, 3.0, True)}
         for key, values in bad.items():
             for value in values:
                 with self.subTest(key=key, value=value):
@@ -177,7 +181,8 @@ class PlanEdgeTest(unittest.TestCase):
         edges = {"queued_total": (1, 10**6), "queued_per_domain": (1, 10**5), "queue_low": (0, 10**6), "queue_high": (1, 2000),
                  "queries_per_topic": (1, 10), "wander_depth": (0, 10), "wander_per_work": (1, 20), "web_search_per_day": (0, 1000),
                  "gap_openalex_s": (0, 3600), "gap_arxiv_s": (0, 3600), "gap_wikipedia_s": (0, 3600), "gap_web_search_s": (0, 3600),
-                 "wander_share": (0, 1)}
+                 "wander_share": (0, 1), "gap_github_s": (7, 3600), "github_per_day": (0, 1000), "github_min_stars": (0, 10**6),
+                 "github_size_factor": (1, 20), "github_query_words": (2, 6)}
         for key, (low, high) in edges.items():
             with self.subTest(key=key):
                 self.assertEqual(discover.normalize_plan({key: low})[key], low)
@@ -1712,7 +1717,7 @@ class CommandTest(unittest.TestCase):
         with open(self.plan, "w", encoding="utf-8") as f:
             f.write("[sources]\nopenalex = off\narxiv = off\nwikipedia = off\n")
         got = json.loads(self.run_command(self.plan, self.topics, "--check")[1])
-        self.assertEqual([v["requests"] for v in got["sources"].values()], [0, 0, 0, 0])
+        self.assertEqual([v["requests"] for v in got["sources"].values()], [0, 0, 0, 0, 0])
 
     def test_check_reads_the_agent_topics_from_the_index_root_and_writes_nothing(self):
         import datetime
@@ -1793,7 +1798,7 @@ class CommandTest(unittest.TestCase):
 
     def test_check_gives_each_sources_gap_from_the_plan_or_the_default(self):
         got = json.loads(self.run_command(self.plan, self.topics, "--check")[1])["sources"]
-        self.assertEqual({n: v["gap_s"] for n, v in got.items()}, {"openalex": 1, "arxiv": 3, "wikipedia": 1, "web_search": 30})
+        self.assertEqual({n: v["gap_s"] for n, v in got.items()}, {"openalex": 1, "arxiv": 3, "wikipedia": 1, "github": 10, "web_search": 30})
 
     def test_check_gives_the_wander_figures_of_the_plan(self):
         cases = (("[limits]\nqueue_high = 40\n[sources]\nwander_share = 0.25\n", (True, 10, 2)),
@@ -2191,6 +2196,155 @@ class ReviewRoundOneOfC(SmallQueueTest):
 
     def test_the_old_picks_are_gone(self):
         self.assertFalse(hasattr(discover, "_picks"))
+
+
+class GitHub(Source):
+    """A fake GitHub source: `search` takes the floors as keywords, as `srcgithub.search` does, and answers with the counts of what it skipped."""
+
+    def __init__(self, rows=None, refuse=None, skip=False, skipped=None):
+        super().__init__("github", rows or rows_for("github"), refuse)
+        self.skip, self.skipped, self.kw = skip, skipped or {}, []
+
+    def search(self, query, get, limit, page=1, **kw):
+        self.kw.append(kw)
+        if self.skip:
+            raise srcgithub.QuerySkipped("GitHub could not read the query")
+        found = super().search(query, get, limit, page=page)
+        return dict(found, skipped=dict(self.skipped))
+
+
+class GitHubTest(Case):
+    PLAN = {"queue_high": 100, "wander_share": 0.0, "queue_low": 10**5, "github": True, "github_per_day": 2}
+
+    def test_github_is_asked_after_wikipedia_and_before_the_web_engine_only_when_the_plan_switches_it_on(self):
+        self.assertEqual(discover.SOURCES, ("openalex", "arxiv", "wikipedia", "github", "web_search"))
+        self.assertIn("github", discover.PAGED)
+        order = []
+
+        class Ordered(Source):
+            def search(self, query, get, limit, *more, **kw):   # arXiv's pacer, or GitHub's page, comes fourth
+                order.append(self.name)
+                return Source.search(self, query, get, limit, page=kw.get("page", 1))
+
+        sources = {name: Ordered(name, lambda q: []) for name in ("openalex", "arxiv", "wikipedia", "github", "web_search")}
+        self.fill(dict(self.PLAN, web_search=True), sources=sources, repo_max_mb=25)
+        self.assertEqual(order[:5], ["openalex", "arxiv", "wikipedia", "github", "web_search"])
+        off = GitHub()
+        self.fill({"queue_high": 20, "wander_share": 0.0}, sources=dict(self.sources(), github=off), repo_max_mb=25)
+        self.assertEqual(off.searches, [])
+
+    def test_the_floors_and_the_number_of_words_come_from_the_plan_and_the_size_bound_from_repo_max_mb(self):
+        github = GitHub()
+        self.fill(dict(self.PLAN, github_min_stars=7, github_size_factor=1.5, github_query_words=4), sources=dict(self.sources(), github=github),
+                  repo_max_mb=25)
+        self.assertTrue(github.kw)
+        self.assertEqual(github.kw[0], {"min_stars": 7, "max_size_kb": int(1.5 * 25 * 1024), "words": 4})
+
+    def test_without_an_archive_size_github_is_not_asked(self):
+        github = GitHub()
+        self.fill(self.PLAN, sources=dict(self.sources(), github=github))
+        self.assertEqual(github.searches, [])
+        self.assertIn("github: repo_max_mb is 0, so no repository can be taken",
+                      [f"{f.get('source')}: {f.get('reason')}" for f in self.log.of("discover", "skipped")])
+
+    def test_github_is_asked_at_most_its_number_a_day_and_again_the_next_day(self):
+        github = GitHub()
+        self.fill(self.PLAN, sources=dict(self.sources(), github=github), repo_max_mb=25)
+        self.assertEqual(len(github.searches), 2)
+        self.assertEqual(self.counters()[("2026-11-16", "github_queries")], 2)
+        more = GitHub()
+        self.fill(self.PLAN, sources=dict(self.sources(), github=more), repo_max_mb=25)
+        self.assertEqual(more.searches, [])
+        again = GitHub()
+        self.fill(self.PLAN, now=LATER, sources=dict(self.sources(), github=again), repo_max_mb=25)
+        self.assertEqual(len(again.searches), 2)
+
+    def test_github_requests_are_paced_by_their_own_gap(self):
+        sources = {"github": Asking("github", rows_for("github"))}
+        sources["github"].search = lambda query, get, limit, page=1, **kw: (sources["github"].got.append(get("https://api.github.com/x")),
+                                                                              {"candidates": [], "rejected": [], "skipped": {}})[1]
+        self.fill(dict(self.PLAN, openalex=False, arxiv=False, wikipedia=False, github_per_day=3, gap_github_s=8), sources=sources, repo_max_mb=25,
+                  get=lambda url, headers=None, timeout=None: (200, {}, b""))
+        self.assertEqual(len(sources["github"].got), 3)
+        self.assertEqual(self.clock.slept, [8, 8])
+
+    def test_a_query_github_cannot_read_is_skipped_and_counted_and_the_source_stays_on(self):
+        github = GitHub(skip=True)
+        got = self.fill(dict(self.PLAN, github_per_day=3), sources=dict(self.sources(), github=github), repo_max_mb=25)
+        self.assertEqual(len(github.searches), 0)
+        self.assertEqual(len(github.kw), 3)
+        self.assertNotIn("github", got["refused"])
+        self.assertEqual(self.counters()[("2026-11-16", "github_skipped_queries")], 3)
+        self.assertNotIn(("2026-11-16", "source_off:github"), self.counters())
+        self.assertTrue(self.rows())     # the other sources went on
+
+    def test_a_query_github_alone_cannot_read_moves_the_topic_on_and_is_not_asked_again(self):
+        # review of increment D, F1: with no other source answering, the cursor still moves past the query GitHub skipped
+        github = GitHub(skip=True)
+        self.fill(dict(self.PLAN, openalex=False, arxiv=False, wikipedia=False, github_per_day=6), sources={"github": github}, repo_max_mb=25)
+        asked = [q for q, _ in github.pages]
+        self.assertEqual(len(asked), 0)        # the fake records pages only when it answers
+        self.assertEqual(self.counters()[("2026-11-16", "github_skipped_queries")], 6)
+        sent = []
+
+        class Recording(GitHub):
+            def search(self, query, get, limit, page=1, **kw):
+                sent.append((query, page))
+                return super().search(query, get, limit, page, **kw)
+
+        self.counters()
+        recording = Recording(skip=True)
+        self.fill(dict(self.PLAN, openalex=False, arxiv=False, wikipedia=False, github_per_day=6), now=LATER, sources={"github": recording}, repo_max_mb=25)
+        self.assertEqual(len(sent), 6)
+        self.assertEqual(len(set(sent)), 6)     # no query is sent twice
+
+    def test_a_query_with_no_word_for_github_costs_none_of_its_daily_searches(self):
+        # review of increment D, F2: GitHub is sent no request for such a query, so it is not counted as one
+        github = GitHub()
+        with mock.patch.object(crawlqueries, "make_queries", lambda *a, **k: ["the and of", "OR not", "a to the"]):
+            self.fill(dict(self.PLAN, openalex=False, arxiv=False, wikipedia=False), sources={"github": github}, repo_max_mb=25)
+        self.assertEqual(github.kw, [])
+        self.assertNotIn(("2026-11-16", "github_queries"), self.counters())
+
+    def test_the_archive_size_takes_the_plans_bound(self):
+        # review of increment D, F3: fill takes what the plan reader takes, so the size bound always reaches the source in range
+        for bad in (-1, 201, 25.0, True, "25"):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.fill(self.PLAN, repo_max_mb=bad)
+
+    def test_a_refusal_turns_github_off_for_the_day_and_the_others_go_on(self):
+        github = GitHub(refuse="status 403")
+        got = self.fill(self.PLAN, sources=dict(self.sources(), github=github), repo_max_mb=25)
+        self.assertEqual(got["refused"], {"github": "status 403"})
+        self.assertEqual(self.counters()[("2026-11-16", "source_off:github")], 1)
+        self.assertTrue(self.rows())
+
+    def test_rows_are_queued_as_github_and_floor_rejects_are_noted_by_reason_and_never_queued(self):
+        github = GitHub(rows=lambda q: [candidate("https://github.com/owner/" + "".join(c for c in q if c.isalnum()), "github")],
+                        skipped={"fork": 2, "under the star floor": 3})
+        got = self.fill(dict(self.PLAN, openalex=False, arxiv=False, wikipedia=False), sources={"github": github}, repo_max_mb=25)
+        rows = self.rows()
+        self.assertTrue(rows and {r[1] for r in rows} == {"github"})
+        self.assertEqual(got["github_floor"], {"fork": 4, "under the star floor": 6})
+        floor = [(f.get("reason"), f.get("n")) for f in self.log.of("discover", "ok") if f.get("source") == "github" and f.get("reason")]
+        self.assertEqual(sorted(floor), [("below the floor: fork", 4), ("below the floor: under the star floor", 6)])
+
+    def test_the_real_module_is_the_default(self):
+        self.assertIs(discover._registry({"web_search_engine": "duckduckgo"})["github"], srcgithub)
+
+    def test_the_check_lists_github_its_words_and_cuts_its_requests_to_the_days_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, topics = Path(tmp, "plan.txt"), Path(tmp, "topics.txt")
+            plan.write_text("[sources]\ngithub = on\ngithub_per_day = 2\ngithub_query_words = 2\n[limits]\nqueue_high = 100\n", encoding="utf-8")
+            topics.write_text("[core weight=10]\nControl theory and its uses\nSignal processing\nCategory theory\n", encoding="utf-8")
+            got = discover.check(str(plan), str(topics), now=NOW, load_config=lambda: {})
+        shown = got["sources"]["github"]
+        self.assertTrue(shown["on"])
+        self.assertEqual(shown["requests"], 2)
+        self.assertEqual(shown["gap_s"], 10)
+        self.assertEqual(len(shown["queries"]), 2)
+        self.assertTrue(all(len(q.split()) <= 2 for q in shown["queries"]))
+        self.assertEqual(shown["min_stars"], 10)
 
 
 if __name__ == "__main__":

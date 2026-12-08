@@ -384,6 +384,20 @@ class Preview(Case):
         text, _ = self.approve()
         self.assertNotIn("openalex.key", text)  # a key for a source that is off is not used, and is not said to be
 
+    def test_it_names_github_search_its_floors_and_its_terms_only_when_it_is_on(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D
+        text, _ = self.preview()
+        self.assertIn("GitHub: off", text)
+        self.assertNotIn("api.github.com", text)
+        self.set_plan("[sources]\ngithub = on\ngithub_min_stars = 25\ngithub_per_day = 12\n[repository]\nrepo_max_mb = 25\n")
+        text, _ = self.approve()
+        self.assertIn("GitHub: on", text)
+        line = text.split("api.github.com")[1].split("\n")[0]
+        for words in ("12 searches a day", "10 seconds", "first 3 content words", "25 stars", "2 times repo_max_mb", "for you to have read",
+                      "github_per_day", "github_min_stars"):
+            self.assertIn(words, line)
+        self.assertIn("search words to the sources above", text)    # an agent topic's text goes to GitHub too, as it is a source above
+
     def test_it_says_when_langsearch_is_the_web_search_and_where_its_key_comes_from_and_names_the_engine_of_the_search_only_when_it_is_on(self):
         self.set_plan("[sources]\nweb_search = on\nweb_search_engine = langsearch\n")
         text, _ = self.approve()

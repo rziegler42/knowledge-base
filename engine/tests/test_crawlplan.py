@@ -76,6 +76,7 @@ class Defaults(Files):
             "consecutive_failures": 8, "failure_share": 0.5, "window": 20, "model_down_minutes": 30, "domain_refusals": 3,
             "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True, "web_search": False, "web_search_engine": "duckduckgo", "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5,
             "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30, "web_search_per_day": 20,
+            "github": False, "gap_github_s": 10, "github_per_day": 20, "github_min_stars": 10, "github_size_factor": 2, "github_query_words": 3,
             "phishing_domains": True, "urlhaus_recent": False, "phishing_domains_format": "domains", "refresh_hours": 12, "list_max_mb": 50, "list_min_share": 0.5, "list_max_change": 0.3,
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
@@ -665,6 +666,14 @@ class RequestKeys(Files):
         self.assertIn("31", message)
         self.refused("[limits]\nqueue_low = 50\nqueue_high = 40\n", "queue_low", "queue_high")
         self.assertEqual(self.read("[limits]\nqueue_low = 40\nqueue_high = 40\n")["queue_low"], 40)
+
+    def test_github_on_with_no_repository_archive_is_refused_and_named(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D: every row GitHub gives is a repository
+        self.refused("[sources]\ngithub = on\n", "github", "repo_max_mb")
+        self.refused("[repository]\nrepo_max_mb = 0\n[sources]\ngithub = on\n", "github", "repo_max_mb")
+        plan = self.read("[sources]\ngithub = on\ngithub_min_stars = 50\n[repository]\nrepo_max_mb = 25\n")
+        self.assertEqual((plan["github"], plan["github_min_stars"], plan["repo_max_mb"]), (True, 50, 25))
+        self.assertFalse(self.read("[sources]\ngithub = off\n")["github"])
 
     def test_a_max_live_under_the_max_outstanding_is_refused_and_named(self):
         self.refused("[agents]\nmax_live = 29\n", "max_live", "max_outstanding")

@@ -1531,6 +1531,46 @@ class RepositoryChain(Chain):
         self.assertEqual([step for step, b in self.order if b == book][:3], ["capture", "scan", "convert"])
         self.assertEqual(self.row(page_ident)["status"], "kept")
 
+    def test_a_repository_that_github_search_finds_goes_through_the_whole_chain_in_one_run(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D: the real `srcgithub`, through the refill's own
+        # policy, gives the row; fetch, the real scan, `kb-repo-docs`, judge and card take it to a kept book
+        import json
+        from engine.tests.test_scan import COMMIT, github_archive
+        self.set_plan(self.plan_text + "[sources]\ngithub = on\ngithub_per_day = 1\n")
+        owner, repo = "Octo", "Lib"
+        self.targets[f"{owner}/{repo}"] = "gene-editing"
+        self.srv.routes[f"/{owner}/{repo}/archive/HEAD.tar.gz"] = reply(302, headers=[("Location", f"https://codeload.github.com/{owner}/{repo}/tar.gz/{COMMIT}")], ctype="text/html")
+        self.srv.routes[f"/{owner}/{repo}/tar.gz/{COMMIT}"] = reply(200, body=github_archive(readme=f"# Octo\n\n{PROSE * 2}\n".encode()), ctype="application/x-gzip")
+        answer = json.dumps({"total_count": 1, "incomplete_results": False, "items": [
+            {"full_name": f"{owner}/{repo}", "fork": False, "archived": False, "stargazers_count": 50, "size": 100, "description": "A library."}]}).encode()
+        known = dict(self.lists.replies)
+
+        class Replies(dict):
+            def get(self, url, default=None):
+                if url.startswith("https://api.github.com/search/repositories?"):
+                    return 200, {"content-type": "application/json; charset=utf-8"}, answer
+                return known.get(url, default)
+
+        self.lists.replies = Replies()
+        self.assertEqual(self.go(), 0)
+        asked = [c for c in self.lists.calls if c.url.startswith("https://api.github.com/")]
+        self.assertEqual(len(asked), 1)
+        self.assertFalse(asked[0].policy.follow_redirects)
+        conn = crawlqueue.connect(self.index)
+        try:
+            ident, source = conn.execute("SELECT id, source FROM candidates WHERE address = ?", (f"https://github.com/{owner}/{repo}",)).fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(source, "github")
+        book = self.book_of(ident)
+        root = self.store.read_book(book)
+        self.assertEqual((root["kind"], root["state"], root["title"]), ("repository", "active", f"{owner}/{repo}"))
+        self.assertEqual(self.store.read_version(book, root["current_version"])["conversion_in_use"]["tool"], "kb-repo-docs")
+        (judged,) = self.events(book, "crawl_judged")
+        self.assertTrue(judged["ok"])
+        self.assertTrue(card.generations(self.store, book, root["current_version"]))
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["book_id"]), ("kept", book))
+
     def test_a_hostile_repository_is_held_by_the_real_scan_and_never_converted(self):
         from engine.tests.test_scan import github_archive, TOP, REG
         ident, _ = self.add_repo(github_archive((TOP + "/../escape.md", REG, PROSE.encode()), readme=f"# Octo\n\n{PROSE * 2}\n".encode()))

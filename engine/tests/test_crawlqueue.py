@@ -400,6 +400,10 @@ class EnqueueTest(QueueCase):
                          "duplicate")
         self.assertEqual(self.rows(), before)
 
+    def test_a_repository_found_by_github_search_is_queued_with_its_source(self):
+        self.assertEqual(self.add(candidate("https://github.com/owner/repo", source="github")), "queued")
+        self.assertEqual(self.rows()[0]["source"], "github")
+
     def test_the_other_sources_of_one_address_are_one_row(self):
         self.add(candidate(source="openalex"))
         self.assertEqual(self.add(candidate(source="wikipedia")), "duplicate")

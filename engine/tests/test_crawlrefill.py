@@ -1844,5 +1844,59 @@ class LoadedAndUnserved(Case):
         self.assertTrue(any("failed" in n for n in self.notes()), self.notes())
 
 
+class GitHubRefill(Case):
+    """GitHub's repository search in a refill (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D)."""
+
+    ANSWER = json.dumps({"total_count": 1, "incomplete_results": False, "items": [
+        {"full_name": "owner/repo", "fork": False, "archived": False, "stargazers_count": 50, "size": 100, "description": "A library."}]}).encode()
+
+    class Replies(dict):
+        def __init__(self, answer):
+            super().__init__()
+            self.answer = answer
+
+        def get(self, url, default=None):
+            return self.answer if url.startswith("https://api.github.com/search/repositories?") else super().get(url, default)
+
+    def setUp(self):
+        super().setUp()
+        self.plan.update(github=True, repo_max_mb=25, github_per_day=1)
+        self.fetch.replies = self.Replies((200, {"content-type": "application/json; charset=utf-8"}, self.ANSWER))
+
+    def github_calls(self):
+        return [c for c in self.fetch.calls if c.url.startswith("https://api.github.com/")]
+
+    def test_github_is_asked_under_a_policy_of_its_own_and_its_repository_is_queued(self):
+        self.step()
+        call, = self.github_calls()
+        policy = call.policy
+        self.assertFalse(policy.follow_redirects)
+        self.assertEqual(policy.types, ("application/json",))
+        self.assertEqual(policy.accept, "application/vnd.github+json")
+        self.assertEqual(policy.user_agent, webclient.GENERIC_USER_AGENT)
+        self.assertFalse(policy.credential_headers)
+        self.assertIsNotNone(policy.check)
+        self.assertEqual(call.headers, {})
+        rows = self.conn.execute("SELECT address, source FROM candidates WHERE source = 'github'").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("https://github.com/owner/repo", "github")])
+
+    def test_the_refill_hands_discovery_the_plans_archive_size(self):
+        seen = {}
+        real = crawlrefill.discover.fill
+
+        def spy(*a, **kw):
+            seen.update(kw)
+            return real(*a, **kw)
+        with mock.patch.object(crawlrefill.discover, "fill", side_effect=spy):
+            self.step()
+        self.assertEqual(seen["repo_max_mb"], 25)
+        self.assertIsNotNone(seen["gets"]["github"])
+
+    def test_with_github_off_nothing_is_asked_of_it(self):
+        self.plan.update(github=False)
+        self.step()
+        self.assertEqual(self.github_calls(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

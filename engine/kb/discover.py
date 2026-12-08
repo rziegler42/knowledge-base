@@ -2,7 +2,7 @@
 (`docs/specs/population.md`, "Discovery" and "The queue and the seen list").
 
 `fill` is the one function the runner calls to refill the queue. It asks the sources the plan switches on (OpenAlex, arXiv, Wikipedia and,
-only if the owner's plan switches it on, a web search engine) for candidates, by the owner's topics and by the citation links of the works already kept,
+only if the owner's plan switches them on, GitHub's repository search and a web search engine) for candidates, by the owner's topics and by the citation links of the works already kept,
 and puts what they return in the queue through `crawlqueue`: within the plan's caps, in the shares the plan gives, at the pace of each
 source. It holds no state of its own beyond what it writes in the queue's `counters` table:
 
@@ -10,6 +10,8 @@ source. It holds no state of its own beyond what it writes in the queue's `count
   refusal that says `for_day` is False (an OpenAlex 429 that shows budget left) leaves the source alone for the rest of that refill only and writes nothing here;
 - `walked:<work>`, under the day `permanent`: a kept work whose citations have been walked is not walked again;
 - `web_search_queries`, by day: the queries made to a search engine today;
+- `github_queries` and `github_skipped_queries`, by day: the requests made to GitHub's search today, and those of them it could not read (a
+  422, which skips that query and leaves the source on);
 - `topic_searches` and `seed_searches`, by day: the UTC day's topic searches that counted, and those of the seed side, for the seed's
   floor (`seed_share`).
 
@@ -29,9 +31,9 @@ import time
 from collections.abc import MutableMapping
 
 from . import (KbError, agenttopics, config, crawlqueries, crawlqueue, crawltopics, models, srcarxiv, srclangsearch, srcopenalex, srcwebsearch,
-               srcwikipedia, textutil, topiccursor)
+               srcgithub, srcwikipedia, textutil, topiccursor)
 
-SOURCES = ("openalex", "arxiv", "wikipedia", "web_search")  # the order in which a pick asks them
+SOURCES = ("openalex", "arxiv", "wikipedia", "github", "web_search")  # the order in which a pick asks them
 PAGE = 10  # works asked for in one request
 MAX_PICKS = 50  # queries made in one refill, whatever the target
 PERMANENT = "permanent"
@@ -61,6 +63,14 @@ PLAN = {
     "gap_wikipedia_s": ("sources", _SECONDS, 1, 0, 3600),
     "gap_web_search_s": ("sources", _SECONDS, 30, 0, 3600),
     "web_search_per_day": ("sources", _INT, 20, 0, 1000),
+    # GitHub's repository search (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`; the defaults are its
+    # increment A's): off unless the owner switches it on, at least 7 seconds apart (GitHub allows 10 searches a minute without a key)
+    "github": ("sources", _SWITCH, False, None, None),
+    "gap_github_s": ("sources", _SECONDS, 10, 7, 3600),
+    "github_per_day": ("sources", _INT, 20, 0, 1000),
+    "github_min_stars": ("sources", _INT, 10, 0, srcgithub.MAX_STARS),
+    "github_size_factor": ("sources", _SHARE, 2, 1, 20),     # a repository whose `size` is over this many times `repo_max_mb` is skipped
+    "github_query_words": ("sources", _INT, 3, srcgithub.MIN_WORDS, srcgithub.MAX_WORDS),
 }
 # keys a plan no longer has, each with what took its place: a plan that still names one is refused, so that an old plan is not read as
 # if it still held (`docs/specs/crawl-topics.md`; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F)
@@ -232,7 +242,8 @@ def _bump(conn, day, key):
 TOPIC_SEARCHES = "topic_searches"    # the counters of the day in the queue: the UTC day's topic searches that counted,
 SEED_SEARCHES = "seed_searches"      # and those of them that went to the seed side, for the seed's floor (`seed_share`)
 NEW_TOPIC_SEARCHES = "new_topic_searches"   # the day's searches of topics new since their last search, for `new_topic_cap`
-PAGED = ("openalex", "arxiv", "wikipedia")   # the sources that take a page, each by its documented offset; the web engines do not
+MAX_REPO_MB = 200    # the plan reader's bound on `repo_max_mb` (`crawlplan`), so that the size bound GitHub is given is always in its range
+PAGED = ("openalex", "arxiv", "wikipedia", "github")   # the sources that take a page, each by its documented offset; the web engines do not
 
 
 def cursor_key(text):
@@ -304,9 +315,16 @@ def _quota_weights(weights, length):
     return list(weights)
 
 
+def _registry(plan):
+    """The source modules the plan's choices name: the web engine is the one `web_search_engine` chooses (either gives candidates of the
+    source `web-search`)."""
+    return {"openalex": srcopenalex, "arxiv": srcarxiv, "wikipedia": srcwikipedia, "github": srcgithub,
+            "web_search": srclangsearch if plan["web_search_engine"] == "langsearch" else srcwebsearch}
+
+
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
          arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None,
-         outstanding=(), since=None, cursor=None, new_topic_cap=None):
+         outstanding=(), since=None, cursor=None, new_topic_cap=None, repo_max_mb=0):
     """Refill the queue (`docs/specs/crawl-topics.md`, "Serving a request"). A run may make two refills, in this order:
 
     - for new requests: each outstanding agent topic never searched (`outstanding`, its cursor at no search) gets one search, whatever
@@ -343,7 +361,9 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     lists: it gives a reason (`owner` or `list:<name>`) for an address that is off limits, which is then recorded as `blocked` and not
     queued. `canon_address` and `site_of` are `webaddr`'s, by default. `arxiv_pacer` is the pause of arXiv, which the runner shares with its
     `capture-arxiv`; without one a pacer of the plan's gap (never under three seconds) is made for this refill. `clock` and `sleep` keep
-    the gaps between requests to each source. Returns a dictionary of the counts."""
+    the gaps between requests to each source. `repo_max_mb` is the plan's largest repository archive: GitHub is asked only when it is
+    over 0, with the size bound `github_size_factor` times it; a query GitHub cannot read (`srcgithub.QuerySkipped`) is counted and
+    skipped, and the repositories under its floors are noted by reason (`github_floor` in the answer). Returns a dictionary of the counts."""
     plan = normalize_plan(plan)
     day = date_of(now)
     key_day = day.isoformat()
@@ -367,8 +387,9 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         cursor = topiccursor.Memory(queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     if not all(callable(getattr(cursor, m, None)) for m in ("get", "advance", "skip", "restart", "seek")):
         raise _refuse("the cursor has a get, an advance, a skip, a restart and a seek")
-    registry = {"openalex": srcopenalex, "arxiv": srcarxiv, "wikipedia": srcwikipedia,
-                "web_search": srclangsearch if plan["web_search_engine"] == "langsearch" else srcwebsearch}   # the engine that the plan chooses; either gives candidates of the source `web-search`
+    if type(repo_max_mb) is not int or not 0 <= repo_max_mb <= MAX_REPO_MB:
+        raise _refuse(f"repo_max_mb is a whole number of megabytes from 0 to {MAX_REPO_MB}")
+    registry = _registry(plan)
     if sources is not None:
         if not isinstance(sources, dict) or not set(sources) <= set(SOURCES):
             raise _refuse("sources is a dictionary of source names to the objects that ask them")
@@ -382,12 +403,12 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             log(step, outcome, **fields)
 
     result = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {}, "walked": 0,
-              "refills": [], "searches": 0}
+              "refills": [], "searches": 0, "github_floor": {}, "github_skipped_queries": 0}
     queued = crawlqueue.counts(conn)["queued"]
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pass_through = {"canon_address": canon_address, "site_of": site_of, "now": now}
     off = {name for name in SOURCES if _counter(conn, key_day, f"source_off:{name}")}
-    asking = [name for name in SOURCES if plan[name] and name in registry]
+    asking = [name for name in SOURCES if plan[name] and name in registry and (name != "github" or repo_max_mb > 0)]
     keys = [cursor_key(t[0]) for t in every]
     agent_at = {t[0]: len(topics) + i for i, t in enumerate(agent_topics)}
     out = [agent_at[t] for t in outstanding if t in agent_at]
@@ -412,7 +433,9 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     for name in SOURCES:
         if plan[name] and name in off:
             note("discover", "skipped", source=name, reason="the source is off for the day")
-    gaps = {name: _Gap(plan[f"gap_{name}_s"], clock, sleep) for name in ("openalex", "wikipedia", "web_search")}
+    if plan["github"] and repo_max_mb == 0:
+        note("discover", "skipped", source="github", reason="repo_max_mb is 0, so no repository can be taken")
+    gaps = {name: _Gap(plan[f"gap_{name}_s"], clock, sleep) for name in ("openalex", "wikipedia", "github", "web_search")}
     paced = {name: _paced((gets or {}).get(name) or get, gap) for name, gap in gaps.items()}  # a source may have a `get` of its own (OpenAlex with the owner's key); none or no entry is the shared one
     state = {"topic": 0, "pacer": arxiv_pacer}
 
@@ -482,9 +505,21 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                 note("discover", "skipped", source=name, reason="the daily number of queries is reached")
                 return None
             _bump(conn, key_day, "web_search_queries")
+        if name == "github":
+            if not srcgithub.words_of(query, plan["github_query_words"]):   # GitHub would be sent nothing: no request, no count
+                note("discover", "skipped", source=name, reason="a query with no word for GitHub")
+                state["skipped_query"] = True
+                return None
+            if _counter(conn, key_day, "github_queries") >= plan["github_per_day"]:
+                note("discover", "skipped", source=name, reason="the daily number of queries is reached")
+                return None
+            _bump(conn, key_day, "github_queries")
         result["requests"][name] = result["requests"].get(name, 0) + 1
         try:
-            if name == "arxiv":
+            if name == "github":
+                found = source.search(query, paced[name], PAGE, page, min_stars=plan["github_min_stars"],
+                                      max_size_kb=int(plan["github_size_factor"] * repo_max_mb * 1024), words=plan["github_query_words"])
+            elif name == "arxiv":
                 if state["pacer"] is None:
                     state["pacer"] = srcarxiv.Pacer(max(srcarxiv.MIN_GAP, plan["gap_arxiv_s"]), clock=clock, sleep=sleep)
                 found = source.search(query, get, PAGE, state["pacer"], **more)
@@ -493,7 +528,15 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         except srcopenalex.SourceRefused as error:
             refused(name, error)
             return None
+        except srcgithub.QuerySkipped:
+            _bump(conn, key_day, "github_skipped_queries")
+            result["github_skipped_queries"] += 1
+            note("discover", "skipped", source=name, reason="GitHub could not read the query")
+            state["skipped_query"] = True
+            return None
         note("discover", "ok", source=name, n=len(found["candidates"]) + len(found["rejected"]))
+        for why, n in (found.get("skipped") or {}).items() if name == "github" else ():
+            result["github_floor"][why] = result["github_floor"].get(why, 0) + n
         return found
 
     state["searched"], state["seed"] = _counter(conn, key_day, TOPIC_SEARCHES), _counter(conn, key_day, SEED_SEARCHES)
@@ -520,6 +563,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             cursor.skip(key, pages=pages, queries=made)
             return
         before, answered = state["topic"], False
+        state["skipped_query"] = False
         for name in live:
             if name in off or (page > 1 and name not in PAGED):
                 continue
@@ -529,6 +573,11 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             if found is not None:
                 answered = True
                 store(found, topic, weight, stop=stop)
+        if not answered and state["skipped_query"] and not result["capped"]:
+            # a query that no source answered because GitHub could not use it (a 422, or no word for it) moves the cursor on and counts
+            # for nothing, as a query with no letter or digit does, so that the same query is not sent again
+            cursor.skip(key, pages=pages, queries=made)
+            return
         if not answered or result["capped"]:
             return
         cursor.advance(key, new_rows=state["topic"] > before, pages=pages, queries=made)
@@ -598,6 +647,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                     if source_id not in left:  # a work that has rows left over (its share or the queue was full) is walked again
                         _bump(conn, PERMANENT, "walked:" + source_id[len("openalex:"):])
                         result["walked"] += 1
+    for why, n in sorted(result["github_floor"].items()):     # one line a reason for the refill, so that the cap on noisy lines leaves none out
+        note("discover", "ok", source="github", reason=f"below the floor: {why}", n=n)
     result["off"] = sorted(off)
     return result
 
@@ -678,8 +729,15 @@ def check(plan_path, topics_path, *, now=None, load_config=config.load, agent=No
         asked = [n for n, (_, _, page) in enumerate(order) if plan[name] and (page == 1 or name in PAGED)]
         if name == "web_search":
             asked = asked[:plan["web_search_per_day"]]  # a day's queries to a search engine are at most the plan's number
-        shown[name] = {"on": plan[name], "requests": len(asked), "gap_s": plan[f"gap_{name}_s"],
-                       "queries": [queries[n] for n in asked] if queries is not None else None}
+        if name == "github":
+            asked = asked[:plan["github_per_day"]]
+        sent = [queries[n] for n in asked] if queries is not None else None
+        if name == "github" and sent is not None:   # what GitHub is sent: the first content words of each query
+            sent = [" ".join(srcgithub.words_of(q, plan["github_query_words"])) for q in sent]
+        shown[name] = {"on": plan[name], "requests": len(asked), "gap_s": plan[f"gap_{name}_s"], "queries": sent}
+        if name == "github":
+            shown[name].update(min_stars=plan["github_min_stars"], size_factor=plan["github_size_factor"], query_words=plan["github_query_words"],
+                               note="the size bound is github_size_factor times repo_max_mb, which this check does not read; GitHub is asked only when it is over 0")
     out = len([t for t in dict.fromkeys(agent.get("outstanding", [])) if t in {a[0] for a in agent_topics}])
     slots = len(order) - out
     wander_part = int(rows * plan["wander_share"] * _seed_owed(plan, out, 0, slots, out) / slots) if slots else 0

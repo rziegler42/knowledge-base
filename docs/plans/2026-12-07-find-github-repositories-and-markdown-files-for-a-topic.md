@@ -327,6 +327,18 @@ Reviewers: the `reviewer` agent (round 1) and the `security-reviewer` agent (rou
   combining mark alone or a blank filler counted as a description; now it does not. Not changed, outside what an answer can reach:
   a non-`KbError` exception from the caller's own `get` passes through, as in every source.
 
+### Increment D
+
+Reviewer: the `reviewer` agent, 1 round of 3; no blocking finding. Applied, each with a failing test first:
+- F1: a query GitHub alone could not read (a 422) left the cursor in place, so the same query was sent again; the cursor now moves
+  past it, as for a query with no letter or digit.
+- F2: a query with no content word for GitHub used one of the day's searches though no request was sent; it now costs none.
+- F3: `fill` took a `repo_max_mb` beyond the plan reader's 200, which could give the source a size bound out of its range; `fill`
+  now takes the reader's bound.
+Not changed: F4, `discover-check` lists GitHub's searches with `repo_max_mb` at 0; the check does not read that key, says so, and the
+plan reader refuses the combination. No security review of D: the owner, on the recommendation that D adds no credential and its
+policy only narrows the shared one, chose to commit without one.
+
 ## Deferred work
 
 - A GitHub token for code search and a higher search rate, if the owner ever wants one.
@@ -436,3 +448,19 @@ Measurements (raw data: the probe's two JSON files, untracked):
 - **Verification as run** (`engine/.venv/bin/python -m unittest engine.tests.test_srcgithub engine.tests.test_capture_repo`, Python
   3.15.0, at `ff38df4` plus the change): the tests were seen failing first (an import error before the source; then 12 for the
   review fixes; then 1 for the description fix); after the last change, "Ran 43 tests", OK.
+
+### Increment D — done
+
+- Discovery asks GitHub after Wikipedia when `github = on` and `repo_max_mb` is over 0, under the plan keys `gap_github_s` (10, at
+  least 7), `github_per_day` (20, counted as `github_queries`), `github_min_stars` (10), `github_size_factor` (2) and
+  `github_query_words` (3); a 422 is counted (`github_skipped_queries`) and moves the cursor on; floor rejects are one log line a
+  reason. The plan reader refuses `github = on` with `repo_max_mb` at 0. The queue takes the source `github`. The refill gives GitHub
+  a policy of its own (JSON only, no redirect, the generic user agent, `application/vnd.github+json`). The preview, the status
+  (`DISCOVERY_COUNTS`, read by name) and the report ("Discovery by source") show it; the spec and the README say so.
+- **Departures:** `fill` takes `repo_max_mb` as a keyword, since the key belongs to the runner's plan and not discovery's;
+  `discover-check` shows the words GitHub would be sent and its floors, and notes that it does not read `repo_max_mb`. The chain test
+  was written after the wiring and passed at once, so it was not seen failing.
+- **Verification as run** (the increment's line, Python 3.15.0, at `9e93c04` plus the change): "Ran 1209 tests", FAILED (failures=3).
+  The three are `test_crawlreport`'s `test_the_fixture_has_every_step_and_outcome_of_the_spec` and `test_the_lines_by_step_and_outcome`
+  and `test_crawlchain`'s `test_the_files_a_whole_run_leaves_are_in_the_forms_the_readers_expect`; each fails the same way on `main` at
+  `f1af348`, before this plan's code (run there), and each is on the owner's todo list.

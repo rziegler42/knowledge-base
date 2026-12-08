@@ -2027,6 +2027,8 @@ class CountersTest(QueueBase):
             self.counter(w, "2026-11-15", key, n)
         self.counter(w, "2026-11-16", "source_off:arxiv", 1)
         self.counter(w, "2026-11-16", "web_search_queries", 7)
+        self.counter(w, "2026-11-16", "github_queries", 6)
+        self.counter(w, "2026-11-16", "github_skipped_queries", 2)
         for i in range(3):
             self.counter(w, "permanent", f"walked:W{i}", 1)
         return w
@@ -2080,7 +2082,7 @@ class CountersTest(QueueBase):
         self.fill()
         got = self.report()
         self.assertEqual(got["discovery"], {"day": "2026-11-16", "sources_off": ["arxiv"], "sources_off_total": 1, "web_search_queries": 7, "walked": 3,
-                                                    "topic_decay": {"measured": False, "noted": False}})
+                                                    "github_queries": 6, "github_skipped_queries": 2, "topic_decay": {"measured": False, "noted": False}})
         self.assertNotIn("source_off:arxiv", [o["key"] for o in got["other"]])
         self.assertNotIn("walked", repr(got["other"]))
 
@@ -2092,6 +2094,15 @@ class CountersTest(QueueBase):
         got = self.report(plan_day="2026-11-16", utc_day="2026-11-17")
         self.assertEqual((got["fetch"]["n"], got["discovery"]["sources_off"], got["discovery"]["web_search_queries"]), (2, ["wikipedia"], 4))
         self.assertEqual(got["other"], [])
+
+    def test_githubs_counts_are_read_by_name_whatever_the_bound_on_the_other_rows(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D
+        w = self.make_queue()
+        for i in range(cs.MAX_COUNTER_ROWS + 5):
+            self.counter(w, "2026-11-17", f"odd{i}", 10**6)
+        self.counter(w, "2026-11-17", "github_queries", 3)
+        got = self.report(plan_day="2026-11-17", utc_day="2026-11-17")
+        self.assertEqual((got["discovery"]["github_queries"], got["discovery"]["github_skipped_queries"]), (3, 0))
 
     def test_a_discovery_key_on_a_day_that_is_not_the_utc_day_is_an_other_counter(self):
         w = self.make_queue()

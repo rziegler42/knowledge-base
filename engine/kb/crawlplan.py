@@ -255,6 +255,8 @@ def parse_plan(text):
         raise KbError(f"the crawl plan file: queue_low ({plan['queue_low']}) is over queue_high ({plan['queue_high']}): a refill would start at every run")
     if plan["max_live"] < plan["max_outstanding"]:
         raise KbError(f"the crawl plan file: max_live ({plan['max_live']}) is under max_outstanding ({plan['max_outstanding']}): the crawl would drop outstanding topics")
+    if plan["github"] and plan["repo_max_mb"] == 0:   # every row GitHub's search gives is a repository, which a repo_max_mb of 0 never takes
+        raise KbError("the crawl plan file: github is on and repo_max_mb is 0: every repository it found would be fetched as a page; set repo_max_mb in [repository] or turn github off")
     return plan
 
 

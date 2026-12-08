@@ -134,6 +134,48 @@ def _log_reasons(lines):
     return _grouped(reasons, MAX_REASONS)
 
 
+DISCOVERY_SOURCES = ("openalex", "arxiv", "wikipedia", "github", "web_search")   # `discover.SOURCES`, as the refill's notes name them
+_FLOOR = "below the floor: "
+
+
+def _discovery(lines):
+    """Discovery's lines of the day by source: the answers and the candidates they gave, the refusals, and the queries GitHub could not read (those are
+    `skipped` lines, which a refill caps at 25, so the status's count of the day is the exact one); and GitHub's repositories below its floors, by reason.
+    A line names its source first (`<source>: <reason>`); a line of another source, or of none, is left out."""
+    sources, floor = {}, {}
+    for record in lines:
+        if record["step"] != "discover" or not isinstance(record["reason"], str):
+            continue
+        name, _, rest = record["reason"].partition(": ")
+        if name not in DISCOVERY_SOURCES:
+            continue
+        n = record["n"] if type(record["n"]) is int else 0
+        entry = sources.setdefault(name, {"answers": 0, "found": 0, "refused": 0, "unreadable": 0})
+        if record["outcome"] == "ok" and name == "github" and rest.startswith(_FLOOR):
+            why = cs.clean(rest[len(_FLOOR):], 60) or "(no reason)"
+            floor[why] = floor.get(why, 0) + n
+        elif record["outcome"] == "ok" and not rest:
+            entry["answers"] += 1
+            entry["found"] += n
+        elif record["outcome"] == "refused":
+            entry["refused"] += 1
+        elif record["outcome"] == "skipped" and rest == "GitHub could not read the query":
+            entry["unreadable"] += 1
+    return {"sources": sources, "github_floor": _grouped(floor, MAX_REASONS)}
+
+
+def _render_discovery(part):
+    if part is None:
+        return ["- Not read."]
+    if _broken(part):
+        return [_unreadable(part)]
+    out = [f"- {code(name)}: {number(e['answers'])} answers, {number(e['found'])} candidates found, {number(e['refused'])} refusals"
+           + (f", {number(e['unreadable'])} queries it could not read" if name == "github" else "")
+           for name, e in sorted(part["sources"].items())] or ["- No source was asked."]
+    out += [f"- GitHub repositories below the floor: {code(f['reason'], 60)} x {number(f['n'])}" for f in part["github_floor"]]
+    return out
+
+
 def _pauses(lines):
     return [{"ts": r["ts"], "run": cs.clean(r["run"], 100), "reason": _text(r["reason"], 300)}
             for r in lines if r["step"] == "breaker" and r["outcome"] == "tripped"]
@@ -376,6 +418,7 @@ def build(index_root, day, zone, now, store=None):
     data["idle"] = from_lines(cs.count_idle, found)
     data["breaker"] = {"pauses": from_lines(_pauses, lines), "now": cs.guarded(_breaker_now, index_root)}
     data["lists_failed"] = from_lines(_lists_failed, lines)
+    data["discovery"] = from_lines(_discovery, lines)
     log_reasons = from_lines(_log_reasons, lines)
     opened = cs.guarded(cs.open_queue, index_root)
     if isinstance(opened, dict):
@@ -484,6 +527,7 @@ def render(data):
                 f"- Judged in: {number(counts['kept'])} (judge lines that say ok)", f"- Rejected: {number(counts['rejected'])} (books or candidates with a reject line or a judge line that says rejected)",
                 f"- Failed: {number(counts['failed'])} candidates, {number(counts['fail_lines'])} fail lines"]
     runs = data["runs"]
+    out += ["", "## Discovery by source", ""] + _render_discovery(data.get("discovery"))
     out += ["", "## Runs", ""]
     if _broken(runs):
         out.append(_unreadable(runs))

@@ -40,6 +40,7 @@ SET_BY_POLICY = ("user-agent", "accept")
 DISCOVERY_TYPES = ("application/json", "application/atom+xml", "application/xml", "text/xml", "text/html")
 ACCEPT = "application/json, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.5"
 OPENALEX_HOST = "api.openalex.org"
+GITHUB_ACCEPT = "application/vnd.github+json"   # the media type GitHub's REST documentation asks for (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment A)
 LANGSEARCH_HOST = "api.langsearch.com"
 LANGSEARCH_URL = "https://api.langsearch.com/v1/web-search"
 LANGSEARCH_KEY_FILE = "langsearch.key"  # in the owner's config folder, read by the same checks (a regular file of the owner, mode 600, one printable line)
@@ -522,6 +523,13 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
 
             gets["web_search"] = ls_post
 
+    if plan["github"]:
+        # GitHub's search has a policy of its own: JSON only, no redirect (an answer that moves is not followed), the generic user agent, no credential,
+        # GitHub's media type, and the same address hook as every request
+        gh_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check,
+                                     suffixes=suffixes, accept=GITHUB_ACCEPT)
+        gets = dict(gets or {}, github=make_get(gh_policy))
+
     def is_blocked(address):
         """A reason discovery can record (`owner`, `list:<name>`), or nothing. An address the matcher cannot read (`unusable`) is not a block: the queue drops it by its own checks (too long, not an address),
         and a reason it cannot record would end the whole refill, which a source could use to keep the queue empty."""
@@ -549,7 +557,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
                                    cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
                                    pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
                                    agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors,
-                                   new_topic_cap=plan["max_outstanding"])
+                                   new_topic_cap=plan["max_outstanding"], repo_max_mb=plan["repo_max_mb"])
             if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
                 if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                     log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)

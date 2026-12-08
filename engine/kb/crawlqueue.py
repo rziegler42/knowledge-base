@@ -26,7 +26,7 @@ MAX_ADDRESS = 2048  # an address longer than this is dropped (the spec)
 MAX_TEXT = 1000  # a text field (a query, a topic, a work id) longer than this is a fault of the caller
 MAX_WEIGHT = 1_000_000  # a topic's weight (a whole number)
 MAX_DEPTH = 1000  # wandering stops at 2; this only keeps a caller's number inside SQLite's integers
-SOURCES = ("openalex", "arxiv", "wikipedia", "web-search")
+SOURCES = ("openalex", "arxiv", "wikipedia", "github", "web-search")
 STATUSES = ("queued", "fetching", "kept", "rejected", "failed", "blocked")
 
 # The spec's table, written as the spec writes it, with the comments left out. `connect` makes it and `_shape_ok` compares it.

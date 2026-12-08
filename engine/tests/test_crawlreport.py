@@ -94,6 +94,28 @@ class BuildTest(ReportBase):
         self.assertEqual({k: got["log"][k] for k in ("lines", "first", "last", "bad", "cut", "problem")},
                          {"lines": 45, "first": "2026-11-18T05:00:00Z", "last": "2026-11-18T09:00:00Z", "bad": {}, "cut": False, "problem": None})
 
+    def test_discovery_is_counted_by_source_and_githubs_floor_rejects_by_reason(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D
+        def rec(outcome, reason, n=None):
+            return {"step": "discover", "outcome": outcome, "reason": reason, "n": n}
+        lines = [rec("ok", "github", 3), rec("ok", "github", 0), rec("ok", "openalex", 10), rec("refused", "github: status 403"),
+                 rec("skipped", "github: GitHub could not read the query"), rec("ok", "github: below the floor: fork", 4),
+                 rec("ok", "github: below the floor: under the star floor", 6), rec("ok", "github: below the floor: fork", 1),
+                 rec("ok", None, 16), rec("skipped", "the queue holds enough"), rec("ok", "evil: below the floor: x", 9),
+                 {"step": "fetch", "outcome": "ok", "reason": "github", "n": 5}]
+        got = cr._discovery(lines)
+        self.assertEqual(got["sources"]["github"], {"answers": 2, "found": 3, "refused": 1, "unreadable": 1})
+        self.assertEqual(got["sources"]["openalex"], {"answers": 1, "found": 10, "refused": 0, "unreadable": 0})
+        self.assertNotIn("evil", got["sources"])
+        self.assertEqual(got["github_floor"], [{"reason": "under the star floor", "n": 6}, {"reason": "fork", "n": 5}])
+        self.full_day()
+        data = self.build()
+        self.assertIn("discovery", data)
+        text = cr.render(dict(data, discovery=got))
+        part = text.split("## Discovery by source")[1].split("\n## ")[0]
+        self.assertIn("`github`: 2 answers, 3 candidates found, 1 refusals, 1 queries it could not read", part)
+        self.assertIn("GitHub repositories below the floor: `under the star floor` x 6", part)
+
     def test_the_idle_windows_of_the_day_are_counted_from_the_log(self):
         self.full_day()
         idle = self.build()["idle"]
@@ -594,7 +616,7 @@ class RenderTest(ReportBase):
         self.full_day()
         text = self.text()
         headings = [line for line in text.splitlines() if line.startswith("#")]
-        self.assertEqual(headings, ["# Crawl report for 2026-11-18", "## The day in numbers", "## Runs", "## Idle windows", "## The log and the queue compared", "## Books filed", "## What the books' own records say", "## Books not reviewed by the owner",
+        self.assertEqual(headings, ["# Crawl report for 2026-11-18", "## The day in numbers", "## Discovery by source", "## Runs", "## Idle windows", "## The log and the queue compared", "## Books filed", "## What the books' own records say", "## Books not reviewed by the owner",
                                     "## Works rejected for their type", "## Pauses of the circuit breaker", "## Lists that could not be refreshed",
                                     "## Failures by reason", "## The log"])
         for line in ("- Fetched: 3", "- Fetches that failed: 2", "- Judged in: 1", "- Rejected: 1", "- Failed: 2 candidates, 4 fail lines", "- Started: 2",
@@ -699,7 +721,7 @@ class RenderTest(ReportBase):
         self.assertTrue(spans)
         for span in spans:
             self.assertFalse(set(span) & set("`|<>"), span)
-        own = {"# Crawl report for 2026-11-18", "## The day in numbers", "## Runs", "## Idle windows", "## The log and the queue compared", "## Books filed", "## What the books' own records say", "## Books not reviewed by the owner",
+        own = {"# Crawl report for 2026-11-18", "## The day in numbers", "## Discovery by source", "## Runs", "## Idle windows", "## The log and the queue compared", "## Books filed", "## What the books' own records say", "## Books not reviewed by the owner",
                "## Works rejected for their type", "## Pauses of the circuit breaker", "## Lists that could not be refreshed", "## Failures by reason", "## The log"}
         self.assertEqual({line for line in text.splitlines() if line.startswith("#")}, own)
         self.assertFalse([line for line in outside.splitlines() if line.strip() and set(line.strip()) <= set("-*_= ")])

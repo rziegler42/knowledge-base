@@ -1410,6 +1410,17 @@ text files under `docs/` or `doc/`, up to 200 files and 2 MB), each under a head
 one level down, and refuses an archive the crawl always holds. Code and every other file give no text; nothing is unpacked or run. The
 book keeps its title, owner/repo.
 
+**GitHub's repository search as a source of the crawl** (`kb/srcgithub.py`; plan
+`2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`; `docs/specs/population.md`, "Discovery"). Off unless the crawl plan
+says `github = on` in `[sources]`, which the plan reader refuses while `repo_max_mb` is 0. The refill asks it after Wikipedia, without a
+key, under a policy of its own (JSON only, no redirect, the generic user agent), at least `gap_github_s` seconds apart (10, never under 7)
+and at most `github_per_day` times a UTC day (20). A query is cut to its first `github_query_words` content words (3), with
+`archived:false stars:>=<github_min_stars>` (10); a repository that is a fork, archived, has no description, has fewer stars, or whose
+size is over `github_size_factor` (2) times `repo_max_mb` is counted by reason and never queued. Each repository found is queued at its
+root and fetched as an archive, as above. A 422 skips the query; any other refusal turns the source off for the day. `discover-check`
+shows the words GitHub would be sent, `crawl-status` the day's `github_queries` and `github_skipped_queries`, and `crawl-report` a
+section on discovery by source. Turning it on changes the plan, so the crawl must be approved again.
+
 **A Python with numpy for the `kb` helper.** The helper runs the engine with the `python` that `~/.config/knowledge-base/helper.json` names,
 and it runs that file by its resolved path: a link is followed to its target first. `theme-walk` runs within the helper's 60-second
 limit only with numpy (on the owner's library, with the model call stubbed so that nothing was sent, a walk of five questions took about
