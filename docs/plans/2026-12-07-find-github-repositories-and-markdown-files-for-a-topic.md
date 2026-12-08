@@ -1,6 +1,6 @@
 # Find GitHub repositories and Markdown files for a topic
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-07
 Candidate: library-growth#find-repositories
 Specs: docs/specs/population.md
@@ -74,8 +74,10 @@ on in the crawl plan.
    with source `github`.
 2. A 403 or 429, or an answer that is not what was expected, turns the source off for the day with a fixed reason; a 422 (a query
    GitHub cannot read) skips that query only and is counted. Nothing is retried.
-3. No operator, qualifier or field written by a model reaches GitHub's query: the words `AND`, `OR` and `NOT` go in lower case,
-   every other mark is dropped, the query is cut to the longest GitHub takes, and the only qualifiers are the source's own.
+3. No operator, qualifier or field written by a model reaches GitHub's query: every mark but letters and digits is dropped, the
+   words `AND`, `OR` and `NOT` (in any case) are dropped with the other stop words, the query is its first `github_query_words`
+   content words (GitHub requires every word to match, and A measured no result for the topics' full queries), and the only
+   qualifiers are the source's own.
 4. A chain test takes a repository from a GitHub search answer through queue, fetch, scan, convert, judge and card to a kept book.
 5. `crawl-status`, the report and `discover-check` show the source and its counts; the crawl approval's preview names the source
    and says its terms are the owner's to read; `github = on` with `repo_max_mb = 0` is refused.
@@ -141,10 +143,11 @@ rejects, or refuses the source.
 **Affected areas:** `engine/kb/srcgithub.py` (new); `engine/tests/test_srcgithub.py` (new).
 **Steps:**
 1. Tests first, modelled on `test_srcwikipedia`:
-   - the query cut to plain words (`[^\W_]+`, at most 12), `AND`, `OR` and `NOT` written in lower case, every other mark dropped
-     (so `user:x`, `language:y`, `-word`, quotation marks and parentheses become plain words or nothing), cut to the longest query A
-     recorded, with only the source's own qualifiers appended (`archived:false`, `stars:>=N`, and a fork qualifier only if A shows
-     forks are not left out by default);
+   - the query cut to plain words (`[^\W_]+`), every other mark dropped (so `user:x`, `language:y`, `-word`, quotation marks and
+     parentheses become plain words or nothing), a fixed list of stop words dropped in any case (it holds `and`, `or` and `not`, so
+     no operator can remain), and the first `words` content words kept (from the plan's `github_query_words`, 2 to 6, default 3),
+     with only the source's own qualifiers appended (`archived:false` and `stars:>=N`; no fork qualifier, since GitHub leaves forks
+     out unless asked, per A); a query with no content word costs no request;
    - `per_page` 1 to 100 and `page` bounded so that no request reaches past result 1,000;
    - the strict JSON reading of `srcopenalex._fetch` (no repeated key, size cap); `items` a list of at most `per_page` objects;
    - each item read only for `full_name`, `fork`, `archived`, `stargazers_count`, `size` and the presence of `description`;
@@ -181,7 +184,8 @@ after approving it.
   `test_crawlreport`, `test_crawlchain`.
 **Steps:**
 1. Tests first: the plan keys `github` (off by default), `gap_github_s` (default 10, at least 7, a margin over 10 a minute),
-   `github_per_day`, `github_min_stars` and `github_size_factor` (defaults from A), each bounded and refused when malformed;
+   `github_per_day`, `github_min_stars`, `github_size_factor` and `github_query_words` (defaults from A), each bounded and refused
+   when malformed;
    `github = on` with `repo_max_mb = 0` refused; a refill that asks GitHub at most once in the gap and stops at the day's count; a
    refusal that turns the source off for the day; a 422 that skips one query; rows with source `github` accepted by the queue;
    `discover-check` listing the source and cutting its requests to the day's count; the preview naming it and its terms; the status
@@ -273,6 +277,21 @@ until the owner sets it.
 
 **Round 3: Codex** (gpt-6.1-sol). No meaningful findings; converged. 3 rounds of 3.
 
+### Increment A
+
+**Round 1: the `reviewer` agent**, on the Result and the amendment, against the probe's raw data. Two blocking findings and six
+not blocking; all applied in the Result:
+1. The star floor and the daily count rested on numbers pooled with a query form the source will not send, with one floor
+   applied and repositories counted twice: the Result now gives the form the source sends on its own (a table per query), every
+   floor, distinct repositories, and says that the source's `stars:>=N` makes these pages no measure of its yield.
+2. The weighing against the owner's `per_domain_per_day` was missing: done, with the owner's `queue_high`, `queued_per_domain`,
+   `per_domain_per_day` and `fetches_per_day`.
+3. Three counts were wrong (words per query, words of the opening form, hosts of the words-only search): corrected.
+4. to 6. The places where the probe departed from steps 2 and 4 (its own policy and sleeps, LangSearch requests built by the
+   probe, HEADs 2 seconds apart) and the true reason HEADs failed (the client cannot complete one) are stated.
+7. Per-query counts, the unmeasured share, parentheses, tool versions and the stale "for the owner's approval" are fixed.
+8. The amendment: no finding.
+
 ## Deferred work
 
 - A GitHub token for code search and a higher search rate, if the owner ever wants one.
@@ -281,4 +300,78 @@ until the owner sets it.
 
 ## Result
 
-Empty until work starts.
+### Increment A — done
+
+**Sources read** (retrieved 2026-12-08 UTC with curl; sha256 of the page as served):
+- `https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories`
+  (`369122e71084b5a2fcb214a7dc7508e0b8fa7584fac05475ca03560cd129ea76`): forks are left out unless the query adds `fork:true` or
+  `fork:only`; `archived:false` is a qualifier; `size` is in KB ("smaller than 1000 KB").
+- `https://docs.github.com/en/search-github/getting-started-with-searching-on-github/understanding-the-search-syntax`
+  (`bc5a11316de3a3d9599f905fb905b5940ddc68dddbb776bbac5011a16162fdb2`): `NOT` is an operator; quotation marks group words.
+- `https://docs.github.com/en/rest/search/search?apiVersion=2022-11-28` (`0fea7af2…abea0`, as in Assumptions): a query is at most
+  256 characters, not counting operators or qualifiers, with at most five `AND`, `OR` or `NOT`; past that, "Validation failed" (422).
+- `https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api?apiVersion=2022-11-28`
+  (`8f669ac20b377940e2b2648db6057a996b42bda624f502827bd7e92f89ae9600`): "All API requests must include a valid User-Agent header";
+  `Accept: application/vnd.github+json`.
+- `https://docs.github.com/en/rest/repos/repos?apiVersion=2022-11-28`
+  (`5e33822683ba722ff4452f6a31b19f974c9696cde873528b1adf78a898754b40`): the repository object holds `full_name`, `fork`,
+  `archived`, `stargazers_count`, `size`, `description`. None of the pages lists reserved first path parts beyond `RESERVED`.
+
+**Requests made**, 2026-12-08 03:43–04:05 UTC (the second probe stored no end time; 04:05 is from the session), by two probe
+scripts in the session's scratch directory (not tracked), with Python 3.15.0 and curl 8.7.1, on the engine of `8909ed6` and its
+client `webclient`. Where the steps were not followed as written:
+- each probe made its own `webclient.Policy` (the generic User-Agent, no redirect) and paced itself with sleeps, rather than the
+  crawl's policy: the crawl's malicious-site list check was not attached, the client's public-address check was;
+- the LangSearch requests were built by the probe with the owner's key and the refill's address and policy fields, not through
+  `srclangsearch.search`, which sends no domain filter;
+- the 10 HEAD requests to `raw.githubusercontent.com` were 2 seconds apart, below the crawl's `min_gap_s` of 8.
+
+Measurements (raw data: the probe's two JSON files, untracked):
+- **GitHub, 20 searches, no key**, 10 seconds apart; the first probe's answers carried `x-ratelimit-limit: 10` (the second probe
+  stored no headers); all 20 answered 200.
+  - The 10 topics' first cached queries (6 to 9 words each, plus `archived:false`): **0 results for every one**. GitHub requires
+    each word to match.
+  - **3 content words of the query** (the form the source will send), for 5 of those topics; total matches and the first page of up
+    to 30 per query:
+
+    | Topic (shortened) | Query | Total | Page | 10+ stars | No description | Over 50 MB |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | 3D printing | additive manufacturing technologies | 53 | 30 | 0 | 0 | 1 |
+    | Calculus and real analysis | Advanced calculus real | 12 | 12 | 1 | 0 | 1 |
+    | Cribbage | mathematical analysis cribbage | 0 | 0 | 0 | 0 | 0 |
+    | Digital communications | Principles digital communications | 20 | 20 | 3 | 2 | 2 |
+    | FPGA | FPGA architecture design | 574 | 30 | 17 | 1 | 7 |
+
+    In all, 92 returned and 21 have 10 or more stars. With every floor applied (10 stars, a description, `size` at most 50 MB),
+    17 distinct repositories pass, most of them from the FPGA query: about 3 to 4 a query on an unfiltered first page. The
+    source will add `stars:>=N` to the query, so a broad query's page will hold up to 30 above the floor; these first pages do not
+    measure that yield.
+  - For comparison, the topic's opening words (2 to 4 content words; a form the source will not send) found more: 120 returned,
+    57 with 10 or more stars, mostly from "3D printing" (27 at 100 or more). Over both forms: 212 returned, 0 forks, 0 archived
+    (every query carried `archived:false`, so this is not a measurement), 7 without a description, 50 with `size` over 25 MB.
+    Three repositories appeared in two searches.
+- **codeload: no request.** The first probe chose candidates only from the full-query searches, which returned none.
+- **LangSearch, 30 queries**, 30 seconds apart, 10 results each:
+  - `includeDomains: raw.githubusercontent.com` alone: 14 of 100 addresses end in `.md`, `.markdown` or `.txt`;
+  - the words `markdown README` alone: 1 of 100 (a GitHub `blob` page, which serves HTML); the results came from 89 hosts;
+  - both: **38 of 100**, all 100 on `raw.githubusercontent.com` (READMEs and docs pages of repositories).
+- **raw.githubusercontent.com, 10 HEAD requests** (the first 10 text addresses of the two searches with `includeDomains`; none from
+  the words-only search): the servers answered, but the client cannot complete a HEAD, since it waits for the body its
+  `Content-Length` names. 9 ended with "the response ended early", and one 404 was read as `text/plain; charset=utf-8`. The content
+  type of a found file and the size of an archive are therefore not measured.
+- Not recorded: whether parentheses are operators (C drops every mark, so it does not matter).
+
+**Proposed defaults:**
+- `github_query_words` 3, a new key, since the full queries find nothing; amended into C and D and approved again by the owner on
+  2026-12-08. Only 3 was measured; the range 2 to 6 is a choice.
+- `github_min_stars` 10: in the form the source will send, 21 of 92 (23 percent) reach it; most of the rest are personal or
+  course repositories. This is a judgement on quality, not a measured best.
+- `github_size_factor` 2, **not measured**: a repository is skipped when its `size` exceeds twice `repo_max_mb`, since `size`
+  counts the history and the archive does not; anything between passes to the fetch's own cap.
+- `github_per_day` 20, a ceiling rather than a target. In the owner's plan a refill stops at `queue_high` 30 rows in all, and
+  github.com may give `per_domain_per_day` 150 fetches and hold `queued_per_domain` 400 rows, so the site's limits are not what
+  binds; the small queue and `fetches_per_day` 200 are. At about 3 to 4 passing repositories a query without the qualifier, and
+  more with it, 20 searches can offer up to about 80 to 600 a day; most refills will stop the source well before the ceiling.
+- `web_search_markdown_words` `markdown README` and `web_search_markdown_domains` `raw.githubusercontent.com`: the form that gave
+  38 of 100. A recommended `web_search_markdown_share` of 0.2 is **not measured**: it is a guess at one search in five, and the
+  default stays 0.
