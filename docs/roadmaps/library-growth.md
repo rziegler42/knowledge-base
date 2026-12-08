@@ -77,6 +77,19 @@ in `population.md` as designed and built later.
   from code. Out, running anything a source holds, and new search methods.
 - Trigger: the owner asks for a plan. The owner put it after `agent-topics`.
 
+### find-repositories: Discovery looks for GitHub repositories and Markdown files for a topic
+
+- ID: find-repositories
+- Outcome: the crawl finds GitHub repositories and Markdown files for its topics, so the kinds that `more-source-kinds` takes
+  reach the queue. A new discovery source sends a topic's queries to GitHub's repository search and queues the repositories
+  above a floor; the web-search source also runs queries aimed at Markdown files. Both stay within the caps and pacing of
+  discovery, and a found repository or file is taken, scanned and judged as any other candidate.
+- Dependencies: more-source-kinds (the taking of text, Markdown and repositories, done).
+- Boundary: in, the GitHub repository search as a source, its floor (description, stars, not archived, not a fork), web-search
+  queries aimed at Markdown, and their counts in the report. Out, following links from fetched pages, GitHub code search or any
+  source that needs a key, hosts other than GitHub, and repositories at a branch, tag or commit.
+- Trigger: the owner asks for a plan.
+
 ## Deferred work
 
 None yet.

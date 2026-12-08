@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment E — Steps; Completion criterion 7",
+      "problem": "The required Markdown-discovery half only adds LangSearch `includeDomains`; it keeps the topic query unchanged. Restricting a search to (for example) `raw.githubusercontent.com` can return arbitrary raw files, so it does not ensure the roadmap candidate’s required web-search queries are aimed at Markdown files. Increment A measures added `markdown`/`README` words, but never carries that query form into the implementation.",
+      "severity": "major",
+      "suggestion": "Specify and test the Markdown-targeting query transformation or filter (and its plan key/default), then count its queries and queued results in the report."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment D — Affected areas and Steps; docs/specs/population.md, “Pacing, the type gate and the shared client”",
+      "problem": "The plan requires `github = on` with `repo_max_mb = 0` to be refused, but the cited spec currently says a repository-root address with `repo_max_mb` at 0 is fetched as a page. Increment D lists several spec sections to update but omits this contradictory repository type-gate rule.",
+      "severity": "major",
+      "suggestion": "Explicitly include the repository type-gate paragraph in Increment D’s spec edits and replace its zero-limit behavior with the planned configuration refusal."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The mandatory Markdown-query behavior and one conflicting cited-spec rule still need explicit resolution.",
+  "verdict": "changes_needed"
+}

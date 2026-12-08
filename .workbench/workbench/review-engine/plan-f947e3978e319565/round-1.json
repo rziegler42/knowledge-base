@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Goal; Increment E — Outcome and Steps",
+      "problem": "The plan makes the Markdown-file discovery work optional: after measurement, the owner may choose to record it as not built. The roadmap candidate's required outcome says the web-search source also runs queries aimed at Markdown files, with those queries and their report counts explicitly in scope. Thus the plan can complete without achieving its named candidate.",
+      "severity": "major",
+      "suggestion": "Make the Markdown discovery implementation a required increment, using Increment A only to set its safe/default parameters; or change the roadmap candidate through the required direction-change process before approving this plan."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan otherwise aligns with the named population spec, but its optional Markdown half materially drifts from the roadmap candidate.",
+  "verdict": "changes_needed"
+}
