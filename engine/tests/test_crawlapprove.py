@@ -384,6 +384,21 @@ class Preview(Case):
         text, _ = self.approve()
         self.assertNotIn("openalex.key", text)  # a key for a source that is off is not used, and is not said to be
 
+    def test_it_shows_the_markdown_searches_share_words_and_domains_only_when_they_are_made(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E
+        self.set_plan("[sources]\nweb_search = on\nweb_search_engine = langsearch\n")
+        text, _ = self.approve()
+        self.assertNotIn("Markdown searches", text)
+        self.set_plan("[sources]\nweb_search = on\nweb_search_engine = langsearch\nweb_search_markdown_share = 0.2\nweb_search_markdown_words = markdown docs\n")
+        text, _ = self.approve()
+        line = text.split("Markdown searches")[1].split("\n")[0]
+        for words in ("0.2", "markdown docs", "raw.githubusercontent.com", ".md, .markdown or .txt", "web_search_per_day", "web_search_markdown_share"):
+            self.assertIn(words, line)
+        self.set_plan("[sources]\nweb_search = on\nweb_search_markdown_share = 0.2\n")
+        text, _ = self.approve()
+        self.assertIn("web_search_markdown_share is used only with LangSearch", text)
+        self.assertNotIn("Markdown searches:", text)
+
     def test_it_names_github_search_its_floors_and_its_terms_only_when_it_is_on(self):
         # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D
         text, _ = self.preview()

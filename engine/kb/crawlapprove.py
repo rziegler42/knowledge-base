@@ -256,6 +256,13 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         lines.append("  Web search uses LangSearch (api.langsearch.com) with your key from the file langsearch.key in your config folder; your query words go to it, and its terms are for you to have read.")
     elif plan["web_search"]:
         lines.append("  Web search uses DuckDuckGo's HTML results, best effort: its terms are unresolved and are for you to have read.")
+    if plan["web_search"] and plan["web_search_markdown_share"] > 0:
+        if plan["web_search_engine"] == "langsearch":
+            lines.append(f"  Markdown searches: {plan['web_search_markdown_share']} of the day's web searches add the words {' '.join(plan['web_search_markdown_words'])} "
+                         f"and ask LangSearch only for results on {', '.join(plan['web_search_markdown_domains'])}; only addresses whose path ends in .md, .markdown or .txt are kept. "
+                         "They count against web_search_per_day like any search. (The keys, in [sources]: web_search_markdown_share, web_search_markdown_words, web_search_markdown_domains.)")
+        else:
+            lines.append("  web_search_markdown_share is used only with LangSearch, so no Markdown search is made.")
     lines += [
         f"Public lists: phishing_domains: {_switch(plan['phishing_domains'])}; urlhaus_recent: {_switch(plan['urlhaus_recent'])}; refreshed at most every {plan['refresh_hours']} hours; "
         f"pinned sites never blocked by a public list: {', '.join(plan['pinned_hosts'])}.",

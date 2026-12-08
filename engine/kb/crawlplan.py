@@ -171,6 +171,12 @@ def _value(key, raw, number):
         if len(set(names)) != len(names):
             raise _refuse(number, "a kind is named twice")
         return names
+    if kind in ("words", "domains"):     # discovery's lists for the Markdown searches, read by discovery's own parser so the two readers agree
+        try:
+            return discover.parse_list(kind, raw)
+        except KbError:
+            raise _refuse(number, "the value is 1 to 3 plain words of letters and digits" if kind == "words" else
+                          "the value is 1 to 10 host names in lower case, apart by commas") from None
     if kind == "path":
         return os.path.expanduser(raw)
     if kind == "hosts":

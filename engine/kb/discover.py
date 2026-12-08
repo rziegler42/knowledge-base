@@ -39,6 +39,7 @@ MAX_PICKS = 50  # queries made in one refill, whatever the target
 PERMANENT = "permanent"
 _ASKABLE = re.compile(r"[^\W_]")   # what the sources take as a query: at least one letter or digit
 _INT, _SHARE, _SECONDS, _SWITCH, _CHOICE = "int", "share", "seconds", "switch", "choice"
+_WORDLIST, _DOMAINS = "words", "domains"     # a list of plain words (apart by spaces in the file) and a list of host names (apart by commas)
 # key: (section of the plan file, kind, default, lowest, highest)
 PLAN = {
     "queued_total": ("limits", _INT, 20000, 1, 10**6),
@@ -71,6 +72,11 @@ PLAN = {
     "github_min_stars": ("sources", _INT, 10, 0, srcgithub.MAX_STARS),
     "github_size_factor": ("sources", _SHARE, 2, 1, 20),     # a repository whose `size` is over this many times `repo_max_mb` is skipped
     "github_query_words": ("sources", _INT, 3, srcgithub.MIN_WORDS, srcgithub.MAX_WORDS),
+    # web searches aimed at Markdown and text files, with LangSearch only (the same plan, increment E; the words and domains are its
+    # increment A's, which found 38 text files in 100 results with both): off by default
+    "web_search_markdown_share": ("sources", _SHARE, 0, 0, 1),
+    "web_search_markdown_words": ("sources", _WORDLIST, ["markdown", "README"], None, None),
+    "web_search_markdown_domains": ("sources", _DOMAINS, ["raw.githubusercontent.com"], None, None),
 }
 # keys a plan no longer has, each with what took its place: a plan that still names one is refused, so that an old plan is not read as
 # if it still held (`docs/specs/crawl-topics.md`; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment F)
@@ -107,7 +113,7 @@ def normalize_plan(plan):
     range, is a refusal."""
     if not isinstance(plan, dict):
         raise _refuse("the plan is a dictionary")
-    made = {key: spec[2] for key, spec in PLAN.items()}
+    made = {key: list(spec[2]) if isinstance(spec[2], list) else spec[2] for key, spec in PLAN.items()}   # a default list is never shared
     for key, value in plan.items():
         if retired(key):
             raise _refuse(retired(key))
@@ -121,6 +127,12 @@ def normalize_plan(plan):
             good = isinstance(value, str) and value in low
         elif kind == _INT:
             good = type(value) is int and low <= value <= high
+        elif kind in (_WORDLIST, _DOMAINS):
+            try:
+                value = (srclangsearch.check_words if kind == _WORDLIST else srclangsearch.check_domains)(value)
+                good = True
+            except KbError:
+                good = False
         else:
             good = _number(value) and low <= value <= high
         if not good:
@@ -166,8 +178,22 @@ def read_plan(path):
     return made
 
 
+def parse_list(kind, value):
+    """The words (apart by white space) or the domains (apart by commas) that a line of the plan file gives, checked as the plan takes them,
+    or a `KbError` that never quotes the line. Both readers of the plan file use it."""
+    if kind == _WORDLIST:
+        return srclangsearch.check_words(value.split())
+    return srclangsearch.check_domains([part.strip() for part in value.split(",")])
+
+
 def _value(spec, key, value, number):
     _, kind, _, low, _ = spec
+    if kind in (_WORDLIST, _DOMAINS):
+        try:
+            return parse_list(kind, value)
+        except KbError:
+            raise _refuse(f"line {number}: " + ("the value is 1 to 3 plain words of letters and digits" if kind == _WORDLIST else
+                                                "the value is 1 to 10 host names in lower case, apart by commas")) from None
     if kind == _CHOICE:
         if value in low:
             return value
@@ -242,7 +268,8 @@ def _bump(conn, day, key):
 TOPIC_SEARCHES = "topic_searches"    # the counters of the day in the queue: the UTC day's topic searches that counted,
 SEED_SEARCHES = "seed_searches"      # and those of them that went to the seed side, for the seed's floor (`seed_share`)
 NEW_TOPIC_SEARCHES = "new_topic_searches"   # the day's searches of topics new since their last search, for `new_topic_cap`
-MAX_REPO_MB = 200    # the plan reader's bound on `repo_max_mb` (`crawlplan`), so that the size bound GitHub is given is always in its range
+MARKDOWN_SEARCHES = "web_search_markdown"   # the counter of the day: the web searches that were Markdown searches
+MAX_REPO_MB = 200   # the plan reader's bound on `repo_max_mb` (`crawlplan`), so that the size bound GitHub is given is always in its range
 PAGED = ("openalex", "arxiv", "wikipedia", "github")   # the sources that take a page, each by its documented offset; the web engines do not
 
 
@@ -403,7 +430,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             log(step, outcome, **fields)
 
     result = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {}, "walked": 0,
-              "refills": [], "searches": 0, "github_floor": {}, "github_skipped_queries": 0}
+              "refills": [], "searches": 0, "github_floor": {}, "github_skipped_queries": 0,
+              "markdown": {"searches": 0, "queued": 0, "dropped": 0}}
     queued = crawlqueue.counts(conn)["queued"]
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pass_through = {"canon_address": canon_address, "site_of": site_of, "now": now}
@@ -501,9 +529,18 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         more = {"page": page} if page > 1 else {}   # the first page is asked as before
         source = registry[name]
         if name == "web_search":
-            if _counter(conn, key_day, "web_search_queries") >= plan["web_search_per_day"]:
+            asked = _counter(conn, key_day, "web_search_queries")
+            if asked >= plan["web_search_per_day"]:
                 note("discover", "skipped", source=name, reason="the daily number of queries is reached")
                 return None
+            # a Markdown search (LangSearch only) while the day's Markdown searches, with this one, stay within the share of its
+            # searches with this one: so, below a share of 1, an ordinary search comes first, and the share holds over the day whatever the refills
+            if (plan["web_search_engine"] == "langsearch" and plan["web_search_markdown_share"] > 0
+                    and _counter(conn, key_day, MARKDOWN_SEARCHES) + 1 <= plan["web_search_markdown_share"] * (asked + 1) + 1e-9):
+                more = {"extra_words": plan["web_search_markdown_words"], "domains": plan["web_search_markdown_domains"],
+                        "suffixes": srclangsearch.TEXT_SUFFIXES}
+                _bump(conn, key_day, MARKDOWN_SEARCHES)
+                result["markdown"]["searches"] += 1
             _bump(conn, key_day, "web_search_queries")
         if name == "github":
             if not srcgithub.words_of(query, plan["github_query_words"]):   # GitHub would be sent nothing: no request, no count
@@ -537,6 +574,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         note("discover", "ok", source=name, n=len(found["candidates"]) + len(found["rejected"]))
         for why, n in (found.get("skipped") or {}).items() if name == "github" else ():
             result["github_floor"][why] = result["github_floor"].get(why, 0) + n
+        if name == "web_search" and "suffixes" in more:
+            state["markdown_ask"] = True          # its rows the queue takes are counted by `search`, after `store`
+            dropped = found.get("dropped")
+            result["markdown"]["dropped"] += dropped if type(dropped) is int and dropped >= 0 else 0
         return found
 
     state["searched"], state["seed"] = _counter(conn, key_day, TOPIC_SEARCHES), _counter(conn, key_day, SEED_SEARCHES)
@@ -569,10 +610,13 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                 continue
             if result["capped"] or stop():
                 break
+            state["markdown_ask"], added = False, result["added"]
             found = ask(name, query, page)
             if found is not None:
                 answered = True
                 store(found, topic, weight, stop=stop)
+                if state["markdown_ask"]:         # the rows a Markdown search put in the queue, not those it found
+                    result["markdown"]["queued"] += result["added"] - added
         if not answered and state["skipped_query"] and not result["capped"]:
             # a query that no source answered because GitHub could not use it (a 422, or no word for it) moves the cursor on and counts
             # for nothing, as a query with no letter or digit does, so that the same query is not sent again
@@ -649,6 +693,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                         result["walked"] += 1
     for why, n in sorted(result["github_floor"].items()):     # one line a reason for the refill, so that the cap on noisy lines leaves none out
         note("discover", "ok", source="github", reason=f"below the floor: {why}", n=n)
+    if result["markdown"]["searches"]:                         # the refill's Markdown searches, in three lines
+        note("discover", "ok", source="web_search", reason="markdown searches", n=result["markdown"]["searches"])
+        note("discover", "ok", source="web_search", reason="markdown search queued", n=result["markdown"]["queued"])
+        note("discover", "ok", source="web_search", reason="markdown search dropped, not a text file", n=result["markdown"]["dropped"])
     result["off"] = sorted(off)
     return result
 
@@ -735,6 +783,9 @@ def check(plan_path, topics_path, *, now=None, load_config=config.load, agent=No
         if name == "github" and sent is not None:   # what GitHub is sent: the first content words of each query
             sent = [" ".join(srcgithub.words_of(q, plan["github_query_words"])) for q in sent]
         shown[name] = {"on": plan[name], "requests": len(asked), "gap_s": plan[f"gap_{name}_s"], "queries": sent}
+        if name == "web_search":
+            shown[name]["markdown"] = ({"share": plan["web_search_markdown_share"], "words": plan["web_search_markdown_words"],
+                                        "domains": plan["web_search_markdown_domains"]} if plan["web_search_engine"] == "langsearch" else None)
         if name == "github":
             shown[name].update(min_stars=plan["github_min_stars"], size_factor=plan["github_size_factor"], query_words=plan["github_query_words"],
                                note="the size bound is github_size_factor times repo_max_mb, which this check does not read; GitHub is asked only when it is over 0")

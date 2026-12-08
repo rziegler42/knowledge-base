@@ -116,6 +116,20 @@ class BuildTest(ReportBase):
         self.assertIn("`github`: 2 answers, 3 candidates found, 1 refusals, 1 queries it could not read", part)
         self.assertIn("GitHub repositories below the floor: `under the star floor` x 6", part)
 
+    def test_the_markdown_searches_are_counted_with_what_they_found_and_dropped(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E
+        def rec(reason, n):
+            return {"step": "discover", "outcome": "ok", "reason": reason, "n": n}
+        lines = [rec("web_search", 5), rec("web_search: markdown searches", 2), rec("web_search: markdown search queued", 6),
+                 rec("web_search: markdown search dropped, not a text file", 4), rec("web_search: markdown searches", 1),
+                 rec("web_search: markdown search queued", 1), rec("web_search: markdown search dropped, not a text file", 0)]
+        got = cr._discovery(lines)
+        self.assertEqual(got["sources"]["web_search"], {"answers": 1, "found": 5, "refused": 0, "unreadable": 0})
+        self.assertEqual(got["markdown"], {"searches": 3, "queued": 7, "dropped": 4})
+        self.full_day()
+        text = cr.render(dict(self.build(), discovery=got))
+        self.assertIn("- Markdown searches: 3, which queued 7 addresses ending in .md, .markdown or .txt and dropped 4 that did not", text)
+
     def test_the_idle_windows_of_the_day_are_counted_from_the_log(self):
         self.full_day()
         idle = self.build()["idle"]

@@ -1421,6 +1421,12 @@ root and fetched as an archive, as above. A 422 skips the query; any other refus
 shows the words GitHub would be sent, `crawl-status` the day's `github_queries` and `github_skipped_queries`, and `crawl-report` a
 section on discovery by source. Turning it on changes the plan, so the crawl must be approved again.
 
+**Markdown searches** (`kb/srclangsearch.py`, the same plan, Increment E). With `web_search_engine = langsearch`, the share
+`web_search_markdown_share` of the day's web searches (0 by default, none) add `web_search_markdown_words` (`markdown README`) to the
+query, ask LangSearch only for results on `web_search_markdown_domains` (`raw.githubusercontent.com`, through `includeDomains`), and
+keep only addresses whose path ends in `.md`, `.markdown` or `.txt`. They count against `web_search_per_day`; the counter of the day is
+`web_search_markdown`, shown by `crawl-status`, and `crawl-report` says how many were made, the rows they queued and the addresses they dropped. With DuckDuckGo the share is not used.
+
 **A Python with numpy for the `kb` helper.** The helper runs the engine with the `python` that `~/.config/knowledge-base/helper.json` names,
 and it runs that file by its resolved path: a link is followed to its target first. `theme-walk` runs within the helper's 60-second
 limit only with numpy (on the owner's library, with the model call stubbed so that nothing was sent, a walk of five questions took about

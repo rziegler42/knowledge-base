@@ -339,6 +339,20 @@ Not changed: F4, `discover-check` lists GitHub's searches with `repo_max_mb` at 
 plan reader refuses the combination. No security review of D: the owner, on the recommendation that D adds no credential and its
 policy only narrows the shared one, chose to commit without one.
 
+### Increment E
+
+Reviewer: the `reviewer` agent, 2 rounds of 3. Round 1, one blocking finding; round 2, the code findings resolved and the Result
+still to write. Applied:
+- F1 (blocking): the report counted the addresses a Markdown search returned, not those the queue took; every Markdown result is on
+  one site, so the site cap leaves most out. Discovery now counts the rows `store` added after a Markdown search (test with
+  `queued_per_domain` 2 first, seen failing).
+- F2: the spec and the LangSearch module said the request holds only words and a count; they now name `includeDomains`.
+- F4: "an ordinary search comes first" holds only below a share of 1; the comment and the spec say so.
+- F5: `web_search_markdown` could be hidden in `crawl-status` when the plan's day and the UTC day differ; it is read by name now.
+- Round 2: a stale docstring and comment in `crawlstatus`; the report said "text files" for a suffix match, and now names the suffixes.
+- F3, F6: the departures and the Result, below.
+No security finding in either round. A security review of E was suggested to the owner and not asked for, so none ran.
+
 ## Deferred work
 
 - A GitHub token for code search and a higher search rate, if the owner ever wants one.
@@ -464,3 +478,22 @@ Measurements (raw data: the probe's two JSON files, untracked):
   The three are `test_crawlreport`'s `test_the_fixture_has_every_step_and_outcome_of_the_spec` and `test_the_lines_by_step_and_outcome`
   and `test_crawlchain`'s `test_the_files_a_whole_run_leaves_are_in_the_forms_the_readers_expect`; each fails the same way on `main` at
   `f1af348`, before this plan's code (run there), and each is on the owner's todo list.
+
+### Increment E — done
+
+- With `web_search_engine = langsearch`, the share `web_search_markdown_share` (0 by default, none) of the day's web searches are
+  Markdown searches: they add `web_search_markdown_words` (`markdown README`; 1 to 3 plain ASCII words), send `includeDomains` with
+  `web_search_markdown_domains` (`raw.githubusercontent.com`; 1 to 10 canonical host names), keep only addresses whose path ends in
+  `.md`, `.markdown` or `.txt`, and count against `web_search_per_day` (counter `web_search_markdown`). With DuckDuckGo the share is
+  not used. The preview, `discover-check`, the status and the report ("Discovery by source": searches, rows queued, addresses
+  dropped) show it; the spec and the README say so, with A's numbers (38 of 100 with both) and 0.2 named as a guess, not measured.
+- **Departures:** the plan reader `engine/kb/crawlplan.py` (and its tests) reads the two new list kinds through `discover.parse_list`,
+  since it copies discovery's keys; `engine/kb/crawlstatus.py` (and its tests) shows the new counter (review F5). Neither is in E's
+  Affected areas. The preview test was written in the same step as its code and was not seen failing. The checks were run wider
+  than the increment's line, adding `test_crawlplan`, `test_crawlstatus` and `test_crawlrefill` for the modules this change reaches.
+- **Verification as run** (Python 3.15.0, at `561f19c` plus the change): `test_srclangsearch`, `test_discover`, `test_crawlapprove`,
+  `test_crawlreport`, `test_crawlplan`, `test_crawlstatus`, `test_crawlrefill`: "Ran 1105 tests", FAILED (failures=2), both
+  `test_crawlreport`'s `test_the_fixture_has_every_step_and_outcome_of_the_spec` and `test_the_lines_by_step_and_outcome`, which
+  fail the same way on `main` at `f1af348` and are on the owner's todo list.
+- **Not done:** whether LangSearch honours `includeDomains` in this form, and whether a `.md` file from `raw.githubusercontent.com`
+  passes the crawl's type gate, are not measured; the share stays 0 until the owner turns it on and approves the crawl again.

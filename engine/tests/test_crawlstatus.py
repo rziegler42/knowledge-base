@@ -2082,7 +2082,7 @@ class CountersTest(QueueBase):
         self.fill()
         got = self.report()
         self.assertEqual(got["discovery"], {"day": "2026-11-16", "sources_off": ["arxiv"], "sources_off_total": 1, "web_search_queries": 7, "walked": 3,
-                                                    "github_queries": 6, "github_skipped_queries": 2, "topic_decay": {"measured": False, "noted": False}})
+                                                    "github_queries": 6, "github_skipped_queries": 2, "web_search_markdown": 0, "topic_decay": {"measured": False, "noted": False}})
         self.assertNotIn("source_off:arxiv", [o["key"] for o in got["other"]])
         self.assertNotIn("walked", repr(got["other"]))
 
@@ -2101,8 +2101,10 @@ class CountersTest(QueueBase):
         for i in range(cs.MAX_COUNTER_ROWS + 5):
             self.counter(w, "2026-11-17", f"odd{i}", 10**6)
         self.counter(w, "2026-11-17", "github_queries", 3)
+        self.counter(w, "2026-11-17", "web_search_markdown", 2)
         got = self.report(plan_day="2026-11-17", utc_day="2026-11-17")
         self.assertEqual((got["discovery"]["github_queries"], got["discovery"]["github_skipped_queries"]), (3, 0))
+        self.assertEqual(got["discovery"]["web_search_markdown"], 2)     # review of increment E, F5: by the UTC day, by name
 
     def test_a_discovery_key_on_a_day_that_is_not_the_utc_day_is_an_other_counter(self):
         w = self.make_queue()

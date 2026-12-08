@@ -6,7 +6,7 @@ owner's terms to read: the licence is for "the purposes specified in these Terms
 it makes JSON) to the one address of the search and holds everything that makes the request what it is, so **this module never sees a credential and has no address to send to**. What it does:
 
 - Only plain words go into the search: the query is cut into its letters and digits (at most 12 words), so that an operator, a bang, a field or a quotation cannot reach the engine. The request
-  holds the words and a count and nothing else: no page text, no date or domain filter, no other field.
+  holds the words and a count and nothing else: no page text, no date filter, no other field; only a Markdown search (see `search`) also carries `includeDomains`, from the owner's plan.
 - Only the **address** of each result is taken (`data.webPages.value[].url`). The name, the snippet and the text of a result are server text and are never read, kept or logged; the page itself is
   fetched, scanned and judged by the crawl as any candidate is. An address is taken only if it is a plain public web address (`srcopenalex._web`'s check), and an address of LangSearch itself is left out.
 - The answer is data. It must be JSON that the strict reader takes (no repeated key, no `NaN`), an object whose `code` is the whole number 200 and whose `data.webPages.value` is a list of at most 50
@@ -20,7 +20,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
-from . import KbError, srcopenalex, textutil
+from . import KbError, srcopenalex, textutil, webaddr
 
 SOURCE = "web-search"  # the name `crawlqueue` gives this source: the one name for any web search engine
 MAX_BODY = 1_000_000
@@ -29,6 +29,33 @@ MAX_LIMIT = 30
 MAX_RESULTS = 50  # the most that the service gives in one answer (`count` is 1 to 50)
 _OWN = ("langsearch.com",)
 _WORDS = re.compile(r"[^\W_]+")
+# a search aimed at Markdown and text files (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E)
+MAX_EXTRA_WORDS = 3
+MAX_DOMAINS = 10
+TEXT_SUFFIXES = (".md", ".markdown", ".txt")
+_PLAIN_WORD = re.compile(r"[A-Za-z0-9]{1,40}")
+_IP = re.compile(r"[0-9.]+|.*:.*")
+
+
+def check_words(words):
+    """The words a Markdown search adds, as a list: 1 to 3 plain words of ASCII letters and digits (so no operator, mark or field can be one), or a `KbError`."""
+    if not isinstance(words, (list, tuple)) or not 1 <= len(words) <= MAX_EXTRA_WORDS or not all(isinstance(w, str) and _PLAIN_WORD.fullmatch(w) for w in words):
+        raise _refuse(f"the words of a Markdown search are 1 to {MAX_EXTRA_WORDS} plain words of letters and digits")
+    return list(words)
+
+
+def check_domains(domains):
+    """The domains a Markdown search is narrowed to, as a list: 1 to 10 host names in their canonical form (lower case, no port, path or address), or a `KbError`."""
+    if not isinstance(domains, (list, tuple)) or not 1 <= len(domains) <= MAX_DOMAINS:
+        raise _refuse(f"the domains of a Markdown search are 1 to {MAX_DOMAINS} host names")
+    for name in domains:
+        try:
+            good = isinstance(name, str) and webaddr.canon_host(name) == name and "." in name and not _IP.fullmatch(name)
+        except KbError:
+            good = False
+        if not good:
+            raise _refuse("a domain of a Markdown search is a host name in lower case, with no port, path or address")
+    return list(domains)
 
 
 class SourceRefused(srcopenalex.SourceRefused):
@@ -120,30 +147,48 @@ def _answer(reply):
     return results
 
 
-def search(query, post, limit):
+def search(query, post, limit, *, extra_words=(), domains=(), suffixes=()):
     """Candidate pages for a search of the web: the first `limit` (1 to 30) addresses that the answer lists, in its order, each once. Returns `{"candidates": [...], "rejected": []}`, each candidate a
-    row for `crawlqueue.enqueue` with `source` `web-search`. A refusal of the source is a `SourceRefused`; a wrong argument is a `KbError` and costs no request."""
+    row for `crawlqueue.enqueue` with `source` `web-search`. A refusal of the source is a `SourceRefused`; a wrong argument is a `KbError` and costs no request.
+
+    A **Markdown search** gives `extra_words` (`check_words`), added after the query's own words, which are cut first so that the whole stays within 12; `domains` (`check_domains`), sent as
+    `includeDomains`, which narrows what the engine lists and not what the crawl may fetch; and `suffixes`, the endings (case ignored) that an address's path must have to be kept. The answer then
+    also says how many addresses were `dropped` for their path."""
     text = _text(query)
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise _refuse(f"limit must be a whole number from 1 to {MAX_LIMIT}")
     if not callable(post):
         raise _refuse("post is a function of the request")
-    words = _WORDS.findall(text)[:MAX_WORDS]
+    extra = check_words(extra_words) if extra_words else []
+    narrow = check_domains(domains) if domains else []
+    if not isinstance(suffixes, (list, tuple)) or not all(isinstance(x, str) and x.startswith(".") for x in suffixes):
+        raise _refuse("the suffixes are endings of a path, each starting with a dot")
+    ends = tuple(x.lower() for x in suffixes)
+    words = _WORDS.findall(text)[:MAX_WORDS - len(extra)]
     if not words:
         raise _refuse("a query needs at least one letter or digit")
+    request = {"query": " ".join(words + extra), "count": limit}
+    if narrow:
+        request["includeDomains"] = narrow
     try:
-        reply = post({"query": " ".join(words), "count": limit})
+        reply = post(request)
     except srcopenalex.SourceRefused as refused:  # one that the caller's function raises, with its fixed reason, named for this source
         raise SourceRefused(refused.reason, refused.partial) from None
     except KbError:
         raise SourceRefused("the request was refused or failed") from None
-    candidates, seen = [], set()
+    candidates, seen, dropped = [], set(), 0
     for entry in _answer(reply):
         address = srcopenalex._web(entry["url"])
         if address is None or address in seen or _own(urlsplit(address).hostname):
             continue
         seen.add(address)
+        if ends and not urlsplit(address).path.lower().endswith(ends):
+            dropped += 1
+            continue
         candidates.append({"address": address, "source": SOURCE, "found_from": text, "depth": 0})
         if len(candidates) == limit:
             break
-    return {"candidates": candidates, "rejected": []}
+    found = {"candidates": candidates, "rejected": []}
+    if ends:
+        found["dropped"] = dropped
+    return found

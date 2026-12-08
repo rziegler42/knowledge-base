@@ -66,7 +66,7 @@ MAX_URLHAUS_BYTES = 64 * 1024 * 1024  # the most of URLhaus's state file that is
 REASON_ROWS = 10                  # the most recent rows of each status that are shown, and the commonest reasons
 HOLD_FILES = 5                    # the most log files looked through for holds
 HOLD_LIMIT = 10                   # and the most holds shown
-DISCOVERY_COUNTS = ("web_search_queries", "github_queries", "github_skipped_queries")   # discovery's requests of the UTC day, read by name
+DISCOVERY_COUNTS = ("web_search_queries", "github_queries", "github_skipped_queries", "web_search_markdown")   # discovery's requests of the UTC day, read by name
 DECAY_COUNTERS = ("topic_decay_measured", "topic_decay_noted")   # discovery's counters of the UTC day for the decay (`crawlrefill.MEASURED`, `NOTED`)
 # What the plan says when there is no approved plan to say it: the spec's defaults (the ceilings have none: they are shown as not known).
 DEFAULT_VALUES = {"bulk_floor_gb": 50, "index_floor_gb": 10, "phishing_domains": True, "urlhaus_recent": False}
@@ -955,12 +955,12 @@ def counters_report(conn, plan_day, utc_day, values):
     with no ceilings). The runner's keys are `fetch`, `fetch:<registrable domain>`, `card` and `refusal:<registrable domain>`; `fetch` is shown
     against `fetches_per_day`, each domain against `per_domain_per_day`, `card` against `cards_per_day`, and the refusals as counts with the plan's
     `domain_refusals` beside them (the runner decides when a site is stopped). Every other row of the day is listed as it is (up to 50). Discovery's
-    rows, `source_off:<name>`, `web_search_queries`, `github_queries` and `github_skipped_queries`, are by the **UTC** day `utc_day` and are shown as discovery's, and its `walked:` rows (day
+    rows, `source_off:<name>`, `web_search_queries`, `web_search_markdown`, `github_queries` and `github_skipped_queries`, are by the **UTC** day `utc_day` and are shown as discovery's, and its `walked:` rows (day
     `permanent`) are only counted. A row whose count is not a whole number of 0 or more is skipped and counted in `bad_rows`. `fetch`, `card` and
     discovery's counts of requests (`DISCOVERY_COUNTS`) are read by name; of the other rows at most 5,000 (the biggest counts) are read and `truncated` says if there were more, and
     at most 50 domains, 50 other counters and 50 sources are listed, each with its total."""
     plan_day, utc_day = _day_text(plan_day), _day_text(utc_day)
-    # The three counters that a ceiling or a day's search count is judged by are read by name, so that the bound on the rows can never drop one of
+    # The counters that a ceiling or a day's search count is judged by (`fetch`, `card` and discovery's) are read by name, so that the bound on the rows can never drop one of
     # them and show 0 where there is a count; the bound is on the rest.
     by_name = ("fetch", "card") + DISCOVERY_COUNTS
     marks = ", ".join("?" * len(by_name))

@@ -136,6 +136,8 @@ def _log_reasons(lines):
 
 DISCOVERY_SOURCES = ("openalex", "arxiv", "wikipedia", "github", "web_search")   # `discover.SOURCES`, as the refill's notes name them
 _FLOOR = "below the floor: "
+# the lines a refill writes for its Markdown searches (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E)
+_MARKDOWN = {"markdown searches": "searches", "markdown search queued": "queued", "markdown search dropped, not a text file": "dropped"}
 
 
 def _discovery(lines):
@@ -143,6 +145,7 @@ def _discovery(lines):
     `skipped` lines, which a refill caps at 25, so the status's count of the day is the exact one); and GitHub's repositories below its floors, by reason.
     A line names its source first (`<source>: <reason>`); a line of another source, or of none, is left out."""
     sources, floor = {}, {}
+    markdown = dict.fromkeys(("searches", "queued", "dropped"), 0)
     for record in lines:
         if record["step"] != "discover" or not isinstance(record["reason"], str):
             continue
@@ -151,7 +154,9 @@ def _discovery(lines):
             continue
         n = record["n"] if type(record["n"]) is int else 0
         entry = sources.setdefault(name, {"answers": 0, "found": 0, "refused": 0, "unreadable": 0})
-        if record["outcome"] == "ok" and name == "github" and rest.startswith(_FLOOR):
+        if record["outcome"] == "ok" and name == "web_search" and rest in _MARKDOWN:
+            markdown[_MARKDOWN[rest]] += n
+        elif record["outcome"] == "ok" and name == "github" and rest.startswith(_FLOOR):
             why = cs.clean(rest[len(_FLOOR):], 60) or "(no reason)"
             floor[why] = floor.get(why, 0) + n
         elif record["outcome"] == "ok" and not rest:
@@ -161,7 +166,7 @@ def _discovery(lines):
             entry["refused"] += 1
         elif record["outcome"] == "skipped" and rest == "GitHub could not read the query":
             entry["unreadable"] += 1
-    return {"sources": sources, "github_floor": _grouped(floor, MAX_REASONS)}
+    return {"sources": sources, "github_floor": _grouped(floor, MAX_REASONS), "markdown": markdown}
 
 
 def _render_discovery(part):
@@ -173,6 +178,9 @@ def _render_discovery(part):
            + (f", {number(e['unreadable'])} queries it could not read" if name == "github" else "")
            for name, e in sorted(part["sources"].items())] or ["- No source was asked."]
     out += [f"- GitHub repositories below the floor: {code(f['reason'], 60)} x {number(f['n'])}" for f in part["github_floor"]]
+    md = part.get("markdown") or {}
+    if md.get("searches"):
+        out.append(f"- Markdown searches: {number(md['searches'])}, which queued {number(md['queued'])} addresses ending in .md, .markdown or .txt and dropped {number(md['dropped'])} that did not")
     return out
 
 

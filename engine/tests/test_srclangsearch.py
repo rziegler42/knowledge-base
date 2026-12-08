@@ -290,10 +290,55 @@ class ContractTest(unittest.TestCase):
     def test_the_module_names_the_queue_source_and_takes_no_key_and_no_address(self):
         self.assertEqual(srclangsearch.SOURCE, "web-search")
         import inspect
-        self.assertEqual(list(inspect.signature(srclangsearch.search).parameters), ["query", "post", "limit"])
+        # a Markdown search's words, domains and suffixes are keywords, none of them a key or an address (increment E of the GitHub and Markdown plan)
+        self.assertEqual(list(inspect.signature(srclangsearch.search).parameters), ["query", "post", "limit", "extra_words", "domains", "suffixes"])
         source = inspect.getsource(srclangsearch)
         for word in ("Authorization", "api_key", "Bearer", "langsearch.key", "os.environ", "open(", "socket", "urllib.request", "http.client"):
             self.assertNotIn(word, source, word)
+
+
+class MarkdownSearch(unittest.TestCase):
+    """A search aimed at Markdown and text files (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E)."""
+
+    RAW = "https://raw.githubusercontent.com/owner/repo/HEAD/"
+
+    def md(self, reply, text="control theory", limit=10, words=("markdown", "README"), domains=("raw.githubusercontent.com",)):
+        post = Post(reply)
+        return srclangsearch.search(text, post, limit, extra_words=words, domains=domains, suffixes=srclangsearch.TEXT_SUFFIXES), post
+
+    def test_the_words_are_added_the_domains_carried_and_nothing_else(self):
+        _found, post = self.md(ok(answer()))
+        self.assertEqual(post.calls, [{"query": "control theory markdown README", "count": 10, "includeDomains": ["raw.githubusercontent.com"]}])
+
+    def test_the_topics_words_are_cut_first_so_the_query_stays_within_twelve_words(self):
+        text = " ".join(f"w{i}" for i in range(15))
+        _found, post = self.md(ok(answer()), text=text, words=("markdown", "README", "docs"))
+        words = post.calls[0]["query"].split()
+        self.assertEqual(len(words), srclangsearch.MAX_WORDS)
+        self.assertEqual(words[-3:], ["markdown", "README", "docs"])
+        self.assertEqual(words[:9], [f"w{i}" for i in range(9)])
+
+    def test_only_addresses_of_text_files_are_kept_and_the_rest_are_counted_as_dropped(self):
+        found, _ = self.md(ok(answer(self.RAW + "README.md", self.RAW + "docs/Guide.MARKDOWN", self.RAW + "notes.txt", self.RAW + "page.html",
+                                     self.RAW + "README", self.RAW + "x.md?raw=1", "https://raw.githubusercontent.com/a/b/HEAD/c.md.html")))
+        self.assertEqual(addresses(found), [self.RAW + "README.md", self.RAW + "docs/Guide.MARKDOWN", self.RAW + "notes.txt", self.RAW + "x.md?raw=1"])
+        self.assertEqual(found["dropped"], 3)
+
+    def test_an_ordinary_search_is_unchanged(self):
+        found, post = search(ok(answer("https://example.org/a.html")))
+        self.assertEqual(post.calls, [{"query": "control theory", "count": 10}])
+        self.assertEqual(addresses(found), ["https://example.org/a.html"])
+        self.assertNotIn("dropped", found)
+
+    def test_wrong_words_domains_or_suffixes_cost_no_request(self):
+        post = Post(ok(answer()))
+        bad = ({"extra_words": ("a", "b", "c", "d")}, {"extra_words": ("mark down",)}, {"extra_words": ("site:x",)}, {"extra_words": "markdown"},
+               {"extra_words": ("",)}, {"domains": ["d{}.example".format(i) for i in range(11)]}, {"domains": ("Raw.GitHubusercontent.com",)},
+               {"domains": ("raw.githubusercontent.com/x",)}, {"domains": ("localhost",)}, {"domains": (5,)}, {"suffixes": (".md", 5)})
+        for kw in bad:
+            with self.subTest(kw), self.assertRaises(KbError):
+                srclangsearch.search("control theory", post, 10, **kw)
+        self.assertEqual(post.calls, [])
 
 
 if __name__ == "__main__":

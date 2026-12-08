@@ -77,6 +77,7 @@ class Defaults(Files):
             "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True, "web_search": False, "web_search_engine": "duckduckgo", "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5,
             "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30, "web_search_per_day": 20,
             "github": False, "gap_github_s": 10, "github_per_day": 20, "github_min_stars": 10, "github_size_factor": 2, "github_query_words": 3,
+            "web_search_markdown_share": 0, "web_search_markdown_words": ["markdown", "README"], "web_search_markdown_domains": ["raw.githubusercontent.com"],
             "phishing_domains": True, "urlhaus_recent": False, "phishing_domains_format": "domains", "refresh_hours": 12, "list_max_mb": 50, "list_min_share": 0.5, "list_max_change": 0.3,
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
@@ -666,6 +667,18 @@ class RequestKeys(Files):
         self.assertIn("31", message)
         self.refused("[limits]\nqueue_low = 50\nqueue_high = 40\n", "queue_low", "queue_high")
         self.assertEqual(self.read("[limits]\nqueue_low = 40\nqueue_high = 40\n")["queue_low"], 40)
+
+    def test_the_markdown_searches_words_and_domains_are_read_as_discovery_reads_them(self):
+        # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E
+        text = "[sources]\nweb_search_markdown_share = 0.2\nweb_search_markdown_words = markdown docs\nweb_search_markdown_domains = raw.githubusercontent.com, docs.example.org\n"
+        plan = self.read(text)
+        self.assertEqual((plan["web_search_markdown_share"], plan["web_search_markdown_words"], plan["web_search_markdown_domains"]),
+                         (0.2, ["markdown", "docs"], ["raw.githubusercontent.com", "docs.example.org"]))
+        self.assertEqual(discover.read_plan(self.write(text, "md.txt"))["web_search_markdown_words"], plan["web_search_markdown_words"])
+        for bad in ("web_search_markdown_words = a b c d", "web_search_markdown_words = site:x", "web_search_markdown_domains = Raw.example.org",
+                    "web_search_markdown_domains = x.org/p", "web_search_markdown_share = 1.5"):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.read("[sources]\n" + bad + "\n")
 
     def test_github_on_with_no_repository_archive_is_refused_and_named(self):
         # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D: every row GitHub gives is a repository

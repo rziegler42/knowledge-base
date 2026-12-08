@@ -19,7 +19,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_srcopenalex import fixture as openalex_fixture
 from engine.tests.test_srcopenalex import ok
 
-from kb import KbError, __main__ as cli, agenttopics, crawlqueries, crawlqueue, crawltopics, discover, srcarxiv, srcgithub, srcopenalex, topiccursor
+from kb import KbError, __main__ as cli, agenttopics, crawlqueries, crawlqueue, crawltopics, discover, srcarxiv, srcgithub, srclangsearch, srcopenalex, topiccursor
 
 NOW = "2026-11-16T10:00:00Z"
 LATER = "2026-11-17T10:00:00Z"
@@ -138,7 +138,8 @@ class PlanTest(unittest.TestCase):
             "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5, "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True,
             "web_search": False, "web_search_engine": "duckduckgo", "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30,
             "web_search_per_day": 20, "github": False, "gap_github_s": 10, "github_per_day": 20, "github_min_stars": 10, "github_size_factor": 2,
-            "github_query_words": 3})
+            "github_query_words": 3, "web_search_markdown_share": 0, "web_search_markdown_words": ["markdown", "README"],
+            "web_search_markdown_domains": ["raw.githubusercontent.com"]})
 
     def test_a_value_given_replaces_the_default_and_the_rest_stay(self):
         got = discover.normalize_plan({"queue_low": 5, "wikipedia": False, "wander_share": 0.5, "gap_arxiv_s": 10})
@@ -2345,6 +2346,100 @@ class GitHubTest(Case):
         self.assertEqual(len(shown["queries"]), 2)
         self.assertTrue(all(len(q.split()) <= 2 for q in shown["queries"]))
         self.assertEqual(shown["min_stars"], 10)
+
+
+class Web(Source):
+    """A fake web engine that takes a Markdown search's keywords, as `srclangsearch.search` does, and says how many it dropped."""
+
+    def __init__(self, dropped=1):
+        super().__init__("web_search", rows_for("web"))
+        self.kw, self.dropped = [], dropped
+
+    def search(self, query, get, limit, **kw):
+        self.kw.append(kw)
+        found = super().search(query, get, limit)
+        return dict(found, dropped=self.dropped) if kw.get("suffixes") else found
+
+
+class MarkdownTest(Case):
+    """Web searches aimed at Markdown and text files (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E)."""
+    PLAN = {"queue_high": 100, "wander_share": 0.0, "queue_low": 10**5, "openalex": False, "arxiv": False, "wikipedia": False, "web_search": True,
+            "web_search_engine": "langsearch", "web_search_per_day": 5}
+
+    def test_the_keys_have_their_defaults_and_bounds(self):
+        plan = discover.normalize_plan({})
+        self.assertEqual((plan["web_search_markdown_share"], plan["web_search_markdown_words"], plan["web_search_markdown_domains"]),
+                         (0, ["markdown", "README"], ["raw.githubusercontent.com"]))
+        plan["web_search_markdown_words"].append("x")
+        self.assertEqual(discover.normalize_plan({})["web_search_markdown_words"], ["markdown", "README"])   # a default is never shared
+        for key, bad in (("web_search_markdown_share", (-0.1, 1.1, True, "0.2")), ("web_search_markdown_words", ([], ["a", "b", "c", "d"], ["site:x"], "markdown", [5])),
+                         ("web_search_markdown_domains", ([], ["d{}.example".format(i) for i in range(11)], ["Raw.example.org"], ["1.2.3.4"], "raw.githubusercontent.com"))):
+            for value in bad:
+                with self.subTest(key=key, value=value), self.assertRaises(KbError):
+                    discover.normalize_plan({key: value})
+
+    def test_the_plan_file_gives_the_words_apart_by_spaces_and_the_domains_by_commas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "plan.txt")
+            path.write_text("[sources]\nweb_search_markdown_share = 0.25\nweb_search_markdown_words = markdown docs\n"
+                            "web_search_markdown_domains = raw.githubusercontent.com, docs.example.org\n", encoding="utf-8")
+            got = discover.read_plan(str(path))
+            self.assertEqual(got, {"web_search_markdown_share": 0.25, "web_search_markdown_words": ["markdown", "docs"],
+                                   "web_search_markdown_domains": ["raw.githubusercontent.com", "docs.example.org"]})
+            for text in ("web_search_markdown_words = a b c d", "web_search_markdown_words = site:x", "web_search_markdown_domains = x.org/path",
+                         "web_search_markdown_domains = A.org", "web_search_markdown_words ="):
+                path.write_text("[sources]\n" + text + "\n", encoding="utf-8")
+                with self.subTest(text), self.assertRaises(KbError):
+                    discover.read_plan(str(path))
+
+    def test_by_default_no_search_is_a_markdown_search(self):
+        web = Web()
+        self.fill(self.PLAN, sources={"web_search": web})
+        self.assertTrue(web.kw)
+        self.assertEqual([k for k in web.kw if k], [])
+
+    def test_the_share_of_searches_are_markdown_searches_and_count_against_the_days_number(self):
+        web = Web(dropped=2)
+        got = self.fill(dict(self.PLAN, web_search_markdown_share=0.4), sources={"web_search": web})
+        self.assertEqual(len(web.kw), 5)
+        marked = [k for k in web.kw if k]
+        self.assertEqual(len(marked), 2)
+        self.assertEqual([bool(k) for k in web.kw], [False, False, True, False, True])     # the n-th is one once n is within 0.4 of the searches
+        self.assertEqual(marked[0], {"extra_words": ["markdown", "README"], "domains": ["raw.githubusercontent.com"], "suffixes": srclangsearch.TEXT_SUFFIXES})
+        self.assertEqual(self.counters()[("2026-11-16", "web_search_queries")], 5)
+        self.assertEqual(self.counters()[("2026-11-16", "web_search_markdown")], 2)
+        self.assertEqual(got["markdown"], {"searches": 2, "queued": 6, "dropped": 4})
+        lines = [(f.get("reason"), f.get("n")) for f in self.log.of("discover", "ok") if f.get("source") == "web_search" and f.get("reason")]
+        self.assertEqual(lines, [("markdown searches", 2), ("markdown search queued", 6), ("markdown search dropped, not a text file", 4)])
+
+    def test_only_the_rows_the_queue_took_count_as_queued(self):
+        # review of increment E, F1: every Markdown result is on one site, so the site's cap leaves most of them out
+        web = Web(dropped=0)
+        got = self.fill(dict(self.PLAN, web_search_markdown_share=1, queued_per_domain=2), sources={"web_search": web})
+        self.assertEqual(got["markdown"]["searches"], 5)
+        self.assertEqual(got["markdown"]["queued"], 2)
+
+    def test_the_share_is_kept_across_refills_of_the_day(self):
+        for _ in range(5):
+            web = Web()
+            self.fill(dict(self.PLAN, web_search_markdown_share=0.4, web_search_per_day=10, queue_high=3), sources={"web_search": web})
+            self.drain()
+        counts = self.counters()
+        self.assertEqual(counts[("2026-11-16", "web_search_markdown")], int(0.4 * counts[("2026-11-16", "web_search_queries")]))
+
+    def test_with_duckduckgo_no_search_is_a_markdown_search(self):
+        web = Web()
+        self.fill(dict(self.PLAN, web_search_engine="duckduckgo", web_search_markdown_share=1), sources={"web_search": web})
+        self.assertTrue(web.kw)
+        self.assertEqual([k for k in web.kw if k], [])
+
+    def test_the_check_shows_the_share_the_words_and_the_domains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, topics = Path(tmp, "plan.txt"), Path(tmp, "topics.txt")
+            plan.write_text("[sources]\nweb_search = on\nweb_search_engine = langsearch\nweb_search_markdown_share = 0.5\n", encoding="utf-8")
+            topics.write_text("[core weight=10]\nControl theory\n", encoding="utf-8")
+            shown = discover.check(str(plan), str(topics), now=NOW, load_config=lambda: {})["sources"]["web_search"]
+        self.assertEqual(shown["markdown"], {"share": 0.5, "words": ["markdown", "README"], "domains": ["raw.githubusercontent.com"]})
 
 
 if __name__ == "__main__":
