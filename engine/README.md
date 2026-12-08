@@ -211,7 +211,12 @@ The scan (`kb/scan.py`, `kb/scan_tool.py`) is the first tool. It runs under `pyt
 at start-up. It looks at the stored original and not at what it says: in a PDF for encryption, scripts, embedded files, launch
 actions and XFA forms (also inside compressed streams, and for names written with `#xx` escapes), in a page for script elements,
 event-handler attributes, `javascript:`, `vbscript:` and `data:text/html` addresses, a meta refresh, frames and objects, and text
-hidden by the `hidden` attribute or an inline style. It records counts and fixed sentences as caveats on the version, never text
+hidden by the `hidden` attribute or an inline style. A repository's archive (`repo.tar.gz`, the format `repository`, from 0.0.11) is read as a
+stream with its own gzip and tar readers and never unpacked: an absolute or `..` path, a member outside the one top folder, a special member, too
+many members (20,000) or unpacked bytes (500 MB), a ratio over 100 to 1 past the first 10 MB, a header over 64 KB, a gzip stream or a tar that is
+not whole and alone, and running out of time are each an `archive_` kind, which the crawl holds whatever its plan lists; links are counted and never
+followed; the README in the top folder and the text files under `docs/` or `doc/` (up to 200 files and 2 MB) go through the text scan. It runs
+under the memory limit of a PDF. It records counts and fixed sentences as caveats on the version, never text
 from the file. They never stop a book being filed. A count is written up to 1,000,000: a file with more matches gives 1,000,000, which
 means "at least that many", and the reader of the scan's output takes no larger number. A scan that cannot run marks the stage failed with the reason.
 
@@ -350,7 +355,7 @@ the scan as well (and so all three), and prints what it put back, version by ver
 the conversion again, and each tool is run again only if its **version** is not the one that made the output already filed; the
 output of another version is not adopted, it is kept beside the new one as the next generation (`derived/<tool>/2`), and a tool
 whose version did not change is not run again. So a tool whose script changes must carry a new version: the plain extractor carries
-the engine's version (`kb.__version__`, now 0.0.2), the scan tool a label of its own (`approvals.SCAN_VERSION`, now 0.0.9, so that
+the engine's version (`kb.__version__`, now 0.0.2), the scan tool a label of its own (`approvals.SCAN_VERSION`, now 0.0.11, so that
 changing the scan does not re-label and re-convert the extractor), the article extractor's wrapper the number after `kb` in its
 version, and a test fails when a script's text changes without a new label. A version that has not been fetched, and a book that is
 not active, are left alone; a book named that is not there is a refusal before anything is changed; a version whose state cannot

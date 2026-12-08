@@ -2607,5 +2607,349 @@ class CommandLineTest(ScanCase):
         self.assertIn("changed since it was approved", json.loads(done.stdout)[0]["status"])
 
 
+
+# ---- a repository's archive (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment D)
+
+import gzip as _gzip
+import io as _io
+import tarfile as _tarfile
+
+TOP = "octo-repo-0123456789abcdef0123456789abcdef01234567"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+REG, DIR, SYM, LNK = _tarfile.REGTYPE, _tarfile.DIRTYPE, _tarfile.SYMTYPE, _tarfile.LNKTYPE
+
+
+def tar_bytes(entries, pax_global=None, fmt=_tarfile.PAX_FORMAT):
+    """A tar of `entries` ((name, type, data or link target), names as written), with a pax global header holding the commit as GitHub's archives have."""
+    buf = _io.BytesIO()
+    glob = {"comment": COMMIT} if pax_global is None else pax_global
+    with _tarfile.open(fileobj=buf, mode="w", format=fmt, pax_headers=glob if fmt == _tarfile.PAX_FORMAT else None) as t:
+        for name, kind, payload in entries:
+            info = _tarfile.TarInfo(name)
+            info.type = kind
+            if kind == REG:
+                info.size = len(payload)
+                t.addfile(info, _io.BytesIO(payload))
+            else:
+                if kind in (SYM, LNK):
+                    info.linkname = payload.decode()
+                t.addfile(info)
+    return buf.getvalue()
+
+
+def gz(raw):
+    return _gzip.compress(raw, mtime=0)
+
+
+def github_entries(*extra, readme=b"# Octo\n\nA small library.\n"):
+    return [(TOP + "/", DIR, b""), (TOP + "/README.md", REG, readme), (TOP + "/docs/", DIR, b""), (TOP + "/docs/guide.md", REG, b"# Guide\n\nUse it.\n"),
+            (TOP + "/src/", DIR, b""), (TOP + "/src/main.py", REG, b"print('hello')\n"), (TOP + "/latest", SYM, b"src/main.py"), *extra]
+
+
+def github_archive(*extra, **kw):
+    return gz(tar_bytes(github_entries(*extra, **kw)))
+
+
+def with_header_field(raw, index, offset, width, value):
+    """`raw` with the field at `offset` of the `index`th 512-byte block set to `value` (octal, as tar writes it) and the block's checksum made right again."""
+    data = bytearray(raw)
+    start = index * 512
+    data[start + offset:start + offset + width] = (b"%0*o\x00" % (width - 1, value))
+    data[start + 148:start + 156] = b"        "
+    data[start + 148:start + 156] = b"%06o\x00 " % sum(data[start:start + 512])
+    return bytes(data)
+
+
+def block_of(raw, name):
+    """The number of the header block that names `name`."""
+    for i in range(0, len(raw), 512):
+        if raw[i:i + 100].split(b"\x00", 1)[0] == name.encode():
+            return i // 512
+    raise AssertionError(name)
+
+
+class ArchiveScanTest(unittest.TestCase):
+    """The scan of `repo.tar.gz`, in process: read as a stream through the scan's own gzip reader and tar reader, never unpacked; each structural finding is a kind."""
+
+    def scan(self, data, **kw):
+        return kinds(scan_tool.scan_archive(_io.BytesIO(data), **kw))
+
+    def test_an_archive_shaped_like_githubs_passes_with_its_link_counted(self):
+        self.assertEqual(self.scan(github_archive()), {"archive_links": 1})
+
+    def test_a_long_path_written_in_a_pax_header_or_split_into_the_ustar_prefix_is_read_as_one_path(self):
+        deep = TOP + "/docs/" + "/".join(["section"] * 20) + "/page.md"                                            # over 100 characters: a pax header in PAX, the prefix field in USTAR
+        for fmt in (_tarfile.PAX_FORMAT, _tarfile.USTAR_FORMAT):
+            with self.subTest(fmt):
+                raw = tar_bytes([(TOP + "/", DIR, b""), (deep, REG, b"<script>x()</script>\n")], fmt=fmt)
+                self.assertEqual(self.scan(gz(raw)), {"script_elements": 1})                                         # read as a documentation file under the top folder
+
+    def test_an_absolute_or_parent_path_is_unsafe(self):
+        for name in ("/etc/passwd", TOP + "/../escape", TOP + "/docs/../../escape", ".."):
+            with self.subTest(name):
+                self.assertEqual(self.scan(github_archive((name, REG, b"x"))), {"archive_unsafe_path": 1, "archive_links": 1})
+
+    def test_a_member_outside_the_one_top_folder_is_found(self):
+        self.assertEqual(self.scan(github_archive(("other/file.txt", REG, b"x"))), {"archive_outside_top": 1, "archive_links": 1})
+        self.assertEqual(self.scan(gz(tar_bytes([("README.md", REG, b"x")]))), {"archive_outside_top": 1})          # a file at the top is not a folder
+        self.assertEqual(self.scan(gz(tar_bytes([(TOP + "/", DIR, b""), ("./" + TOP + "/a.txt", REG, b"x")]))), {})  # a `.` part changes nothing
+
+    def test_a_device_a_fifo_or_an_unknown_type_is_a_special_member(self):
+        for kind in (_tarfile.CHRTYPE, _tarfile.BLKTYPE, _tarfile.FIFOTYPE, b"S", b"Z"):
+            with self.subTest(kind):
+                self.assertEqual(self.scan(github_archive((TOP + "/dev", kind, b""))), {"archive_special_member": 1, "archive_links": 1})
+
+    def test_links_of_both_kinds_are_counted_never_followed_whatever_they_point_at(self):
+        found = self.scan(github_archive((TOP + "/up", SYM, b"../../../etc/passwd"), (TOP + "/abs", SYM, b"/etc/passwd"), (TOP + "/hard", LNK, (TOP + "/README.md").encode())))
+        self.assertEqual(found, {"archive_links": 4})
+        found = self.scan(github_archive((TOP + "/docs/linked.md", SYM, b"../../outside.md")))                    # a link with a documentation file's name is not read
+        self.assertEqual(found, {"archive_links": 2})
+
+    def test_too_many_members(self):
+        with mock.patch.object(scan_tool, "ARCHIVE_MAX_MEMBERS", 5):
+            found = self.scan(github_archive())
+        self.assertEqual(found.get("archive_too_many_members"), 1)
+        self.assertEqual(self.scan(github_archive()), {"archive_links": 1})
+
+    def test_too_many_unpacked_bytes_counted_as_they_are_read(self):
+        data = github_archive((TOP + "/blob.bin", REG, random.Random(1).randbytes(200_000)))
+        with mock.patch.object(scan_tool, "ARCHIVE_MAX_BYTES", 100_000):
+            self.assertIn("archive_too_large", self.scan(data))
+
+    def test_a_ratio_over_the_cap_past_the_first_ten_megabytes_is_found_and_one_under_them_passes(self):
+        bomb = github_archive((TOP + "/zeros.bin", REG, bytes(30_000_000)))
+        self.assertIn("archive_ratio", self.scan(bomb))
+        raw = tar_bytes(github_entries((TOP + "/zeros.bin", REG, bytes(5_000_000))))
+        many = gz(raw)
+        self.assertGreater(len(raw) / len(many), scan_tool.ARCHIVE_MAX_RATIO)                                         # over the ratio, but under ten megabytes
+        self.assertLess(len(raw), scan_tool.ARCHIVE_RATIO_FLOOR)
+        self.assertEqual(self.scan(many), {"archive_links": 1})
+
+    def test_a_header_over_its_cap_is_found_before_it_is_read(self):
+        long = TOP + "/docs/" + "d" * 70_000 + ".md"
+        self.assertIn("archive_header_too_large", self.scan(gz(tar_bytes([(TOP + "/", DIR, b""), (long, REG, b"x")]))))
+        self.assertIn("archive_header_too_large", self.scan(gz(tar_bytes([(TOP + "/", DIR, b""), (long, REG, b"x")], fmt=_tarfile.GNU_FORMAT))))
+        self.assertIn("archive_header_too_large", self.scan(gz(tar_bytes([(TOP + "/", DIR, b"")], pax_global={"comment": "c" * 70_000}))))
+
+    def test_a_gzip_stream_that_is_cut_trailed_of_two_members_or_not_gzip_is_found(self):
+        good = github_archive()
+        for label, data in (("cut", good[:-12]), ("trailed", good + b"junk"), ("zero trailed", good + bytes(8)), ("two members", good + gz(b"more")),
+                            ("an empty second member", good + gz(b"")), ("not gzip", tar_bytes(github_entries())), ("empty", b""), ("corrupt", good[:40] + bytes(40) + good[80:])):
+            with self.subTest(label):
+                self.assertIn("archive_bad_gzip", self.scan(data))
+
+    def test_a_tar_that_is_cut_corrupt_or_carries_bytes_after_its_end_is_found(self):
+        raw = tar_bytes(github_entries())
+        readme = block_of(raw, TOP + "/README.md")
+        garbage = raw[:(readme + 2) * 512] + b"\x01" * 512 + raw[(readme + 2) * 512:]                               # a bad header after the README, with members behind it that another reader might still see
+        end = raw.rstrip(b"\x00")
+        trailing = raw[:len(end) + 1024 + (-len(end)) % 512] + b"hidden" + bytes(506)
+        directory = with_header_field(raw, block_of(raw, TOP + "/docs/"), 124, 12, 512)                         # a directory that says it has data
+        for label, data in (("garbage", garbage), ("trailing", trailing), ("cut", raw[:(readme + 1) * 512 + 100]),
+                            ("a directory with a size", directory), ("no end", end + bytes((-len(end)) % 512))):
+            with self.subTest(label):
+                self.assertIn("archive_bad_tar", self.scan(gz(data)))
+
+    def test_a_global_header_that_sets_a_path_or_a_size_is_found(self):
+        for key in ("path", "size", "linkpath"):
+            with self.subTest(key):
+                self.assertIn("archive_bad_tar", self.scan(gz(tar_bytes(github_entries(), pax_global={"comment": COMMIT, key: "1"}))))
+
+    def test_running_past_the_time_limit_is_found(self):
+        self.assertIn("archive_unfinished", self.scan(github_archive(), deadline=time.monotonic() - 1))
+
+    def test_the_documentation_files_go_through_the_text_scan_and_nothing_else_does(self):
+        script = b"<script>x()</script>\n"
+        found = self.scan(github_archive((TOP + "/docs/deep/more.markdown", REG, b'<meta http-equiv="refresh" content="0">\n'),
+                                         (TOP + "/src/notes.md", REG, script), (TOP + "/docs/code.py", REG, script),
+                                         (TOP + "/README.txt", REG, script), (TOP + "/doc/bad.txt", REG, b"a\x00b\n"), readme=script))
+        self.assertEqual(found, {"script_elements": 1, "meta_refresh": 1, "malformed": 1, "archive_links": 1})   # the README.md and docs/deep; README.txt is plain text, as a .txt book is
+
+    def test_documentation_past_its_caps_is_not_read(self):
+        script = b"<script>x()</script>\n"
+        with mock.patch.object(scan_tool, "DOC_MAX_FILES", 2):
+            self.assertEqual(self.scan(github_archive((TOP + "/docs/third.md", REG, script))), {"archive_links": 1})
+        with mock.patch.object(scan_tool, "DOC_MAX_BYTES", 100):
+            found = self.scan(github_archive((TOP + "/docs/big.md", REG, script * 10), (TOP + "/docs/small.md", REG, script)))
+        self.assertEqual(found, {"script_elements": 1, "archive_links": 1})                                      # the big one is skipped whole, and a later small one still fits
+
+    def test_the_documentation_rule(self):
+        for rel, kind in (("README", "text"), ("readme.MD", "markdown"), ("ReadMe.markdown", "markdown"), ("README.rst", "text"), ("README.txt", "text"),
+                          ("docs/a.md", "markdown"), ("doc/x/y.rst", "text"), ("Docs/A.TXT", "text"), ("docs/a.py", None), ("docs/README", None),
+                          ("src/README.md", None), ("README.py", None), ("docs", None), ("docs/.md", None), ("notdocs/a.md", None), ("", None)):
+            with self.subTest(rel):
+                self.assertEqual(scan_tool.doc_file(rel), kind)
+        self.assertEqual([scan_tool.take_doc(n, total, size) for n, total, size in ((0, 0, 2_000_000), (0, 1, 2_000_000), (199, 0, 1), (200, 0, 1))],
+                         [True, False, True, False])
+
+    def test_memory_stays_small_while_a_large_archive_is_read(self):
+        import tracemalloc
+        data = github_archive((TOP + "/big.bin", REG, bytes(120_000_000)))
+        tracemalloc.start()
+        try:
+            with mock.patch.object(scan_tool, "ARCHIVE_MAX_RATIO", 10 ** 9):
+                found = self.scan(data)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(found, {"archive_links": 1})
+        self.assertLess(peak, 16_000_000)
+
+
+class ArchiveStageTest(ScanCase):
+    """A repository book's scan through the sandbox, with the format `repository` and the memory limit of a PDF."""
+
+    def test_a_repository_is_scanned_in_the_sandbox_and_leaves_only_its_scan_output(self):
+        self.approve_scan()
+        book, version, result = self.scan_bytes("repo.tar.gz", github_archive())
+        self.assertEqual(kinds(result["caveats"]), {"archive_links": 1})
+        payload = self.store.payload_dir(book, version, f"derived/{scan.TOOL_NAME}/1")
+        self.assertEqual(sorted(n for n in os.listdir(payload) if not n.startswith(".")), ["payload.json", "scan.json"])
+        with open(os.path.join(payload, "scan.json")) as f:
+            self.assertEqual(json.load(f)["kind"], "repository")
+
+    def test_a_hostile_archive_is_found_in_the_sandbox(self):
+        self.approve_scan()
+        result = self.scan_bytes("repo.tar.gz", github_archive((TOP + "/../escape", REG, b"x")))[2]
+        self.assertEqual(kinds(result["caveats"]), {"archive_unsafe_path": 1, "archive_links": 1})
+
+    def test_a_scan_output_of_another_kind_than_the_format_is_refused(self):
+        approve([self.fake("bad_scan", json.dumps({"format": 1, "kind": "html", "bytes": 1, "caveats": []}), formats=("repository",))])
+        result = self.scan_bytes("repo.tar.gz", github_archive())[2]
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("not in the expected form", result["reason"])
+
+    def test_only_the_name_repo_tar_gz_is_a_repository(self):
+        self.assertEqual([scan._format_of(n) for n in ("repo.tar.gz", "other.tar.gz", "repo.tgz")], ["repository", None, None])
+
+    def test_the_scan_is_approved_for_repositories_and_refuses_one_when_its_entry_leaves_them_out(self):
+        self.assertIn("repository", approvals.builtin_scan_entry()["formats"])
+        self.approve_scan(formats=["pdf", "html", "text"])
+        result = self.scan_bytes("repo.tar.gz", github_archive())[2]
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("is not approved for repository files", result["reason"])
+
+    def spy(self):
+        calls, real = [], convert_run.run_to_payload
+
+        def run(*a, **k):
+            calls.append(k.get("rss_limit_mb", "absent"))
+            return real(*a, **k)
+
+        return calls, mock.patch.object(convert_run, "run_to_payload", run)
+
+    def test_a_repository_is_scanned_under_the_limit_it_is_given_or_the_default_of_a_pdf(self):
+        self.approve_scan()
+        for given, expected in ((1500, 1500), (None, convert_run.DEFAULT_PDF_RSS_MB)):
+            with self.subTest(given):
+                book, version = self.file_original("repo.tar.gz", github_archive())
+                calls, patched = self.spy()
+                with patched:
+                    result = scan.scan_version(self.store, book, version, rss_limit_mb=given)
+                self.assertEqual((result["status"], calls), ("done", [expected]))
+
+
+
+def header(name, kind=b"0", size=0, magic=b"ustar\x0000", prefix=b"", size_field=None):
+    """One tar header block, written by hand so that a test can set what no writer would."""
+    block = bytearray(512)
+    block[0:len(name)] = name
+    block[100:108] = b"0000644\x00"
+    block[108:116] = b"0000000\x00"
+    block[116:124] = b"0000000\x00"
+    block[124:136] = size_field if size_field is not None else b"%011o\x00" % size
+    block[136:148] = b"00000000000\x00"
+    block[156:157] = kind
+    block[257:257 + len(magic)] = magic
+    block[345:345 + len(prefix)] = prefix
+    block[148:156] = b"        "
+    block[148:156] = b"%06o\x00 " % sum(block)
+    return bytes(block)
+
+
+def pax_record(key, value):
+    body = b" " + key + b"=" + value + b"\n"
+    n = len(body) + 1
+    while len(str(n).encode() + body) != n:
+        n += 1
+    return str(n).encode() + body
+
+
+def extended(kind, records):
+    data = b"".join(pax_record(k, v) for k, v in records) if kind in (b"x", b"g") else records
+    return header(b"././@x", kind, len(data)) + data + bytes(-len(data) % 512)
+
+
+def hand_tar(*parts):
+    return gz(b"".join(parts) + bytes(1024))
+
+
+def member(name, data=b"", kind=b"0", **kw):
+    return header(name, kind, len(data), **kw) + data + bytes(-len(data) % 512)
+
+
+T = TOP.encode()
+
+
+class ArchiveDifferentialTest(unittest.TestCase):
+    """Archives that another reader (Python's tarfile, GNU tar) would read otherwise than the scan are malformed (the reviews of Increment D)."""
+
+    def scan(self, data):
+        return kinds(scan_tool.scan_archive(_io.BytesIO(data)))
+
+    def test_hand_made_headers_of_a_clean_archive_pass(self):
+        self.assertEqual(self.scan(hand_tar(member(T + b"/", kind=b"5"), extended(b"x", [(b"path", T + b"/docs/a.md")]), member(b"ignored", b"# A\n"))), {})
+
+    def test_two_extended_headers_that_set_the_same_key_for_one_member_are_malformed(self):
+        for first, second in ((extended(b"x", [(b"path", b"../../evil.md")]), extended(b"x", [(b"path", T + b"/ok.c")])),
+                              (extended(b"L", b"../../evil.md\x00"), extended(b"L", T + b"/ok.c\x00")),
+                              (extended(b"K", b"a\x00"), extended(b"x", [(b"linkpath", b"b")]))):
+            with self.subTest(first[:1]):
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), first, second, member(T + b"/ok.c", b"x"))))
+
+    def test_a_long_link_name_then_a_long_name_for_one_member_as_gnu_tar_writes_them_passes(self):
+        self.assertEqual(self.scan(hand_tar(member(T + b"/", kind=b"5"), extended(b"K", T + b"/target\x00"), extended(b"L", T + b"/link\x00"),
+                                            member(T + b"/link", kind=b"2"))), {"archive_links": 1})
+
+    def test_a_name_ending_in_a_slash_on_anything_but_a_directory_is_malformed(self):
+        for kind in (b"\x00", b"0"):
+            with self.subTest(kind):
+                hidden = member(b"../../evil.md", b"<script>x()</script>")
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), header(T + b"/x/", kind, len(hidden)), hidden)))
+
+    def test_an_untyped_member_whose_own_name_ends_in_a_slash_is_malformed_even_when_a_long_name_replaces_it(self):
+        hidden = member(b"../../evil.md", b"<script>x()</script>")
+        for label, long_name in (("pax", extended(b"x", [(b"path", T + b"/a.bin")])), ("gnu", extended(b"L", T + b"/a.bin\x00"))):
+            with self.subTest(label):
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), long_name, header(T + b"/x/", b"\x00", len(hidden)), hidden)))
+
+    def test_a_prefix_without_the_ustar_magic_is_malformed(self):
+        for magic in (b"", b"ustar  \x00"):
+            with self.subTest(magic):
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), member(T + b"/docs/a.md", b"x", magic=magic, prefix=b"../.."))))
+
+    def test_a_number_field_with_anything_but_padding_around_its_digits_is_malformed(self):
+        for field in (b"\x000000001000", b"00000001000\x01", b"0000 0001000"):
+            with self.subTest(field):
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), header(T + b"/a", size_field=field) + bytes(512))))
+        self.assertEqual(self.scan(hand_tar(member(T + b"/", kind=b"5"), header(T + b"/a", size_field=b"   1000\x00   ") + bytes(512))), {})
+
+    def test_a_pax_size_is_malformed(self):
+        self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), extended(b"x", [(b"size", b"1")]), member(T + b"/a", b"x"))))
+
+    def test_anything_but_zeros_in_the_padding_of_an_extended_header_is_malformed(self):
+        def padded(kind, data, hidden):                                       # `data` as the header's size, with `hidden` in the padding, which tarfile reads and the size leaves out
+            return header(b"././@x", kind, len(data)) + data + hidden + bytes(-(len(data) + len(hidden)) % 512)
+        for label, extra in (("a pax path", padded(b"x", pax_record(b"path", T + b"/a.c"), pax_record(b"path", b"../../evil.md"))),
+                             ("a pax size", padded(b"x", pax_record(b"path", T + b"/a.c"), pax_record(b"size", b"0"))),
+                             ("a global path", padded(b"g", pax_record(b"comment", COMMIT.encode()), pax_record(b"path", b"../../evil.md"))),
+                             ("a long name", padded(b"L", T + b"/a", b"/../../../evil.md\x00"))):
+            with self.subTest(label):
+                self.assertIn("archive_bad_tar", self.scan(hand_tar(member(T + b"/", kind=b"5"), extra, member(T + b"/a.c", b"x"))))
+
+    def test_documentation_with_a_name_that_is_not_utf8_is_still_scanned(self):
+        self.assertEqual(self.scan(hand_tar(member(T + b"/", kind=b"5"), member(T + b"/docs/\xff.md", b"<script>x()</script>"))), {"script_elements": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

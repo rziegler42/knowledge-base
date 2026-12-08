@@ -22,15 +22,18 @@ from . import KbError, convert as convert_stage, crawlbooks, crawlguard, crawlju
 from . import store as library_store
 
 NEVER_HOLD = frozenset({"script_elements", "event_handlers", "pattern_in_binary_data"})
+# the structural findings of a repository's archive hold whatever the plan lists, as a scan that cannot run does: an owner's plan that names its own kinds would not name these (links alone do not hold)
+ALWAYS_HOLD = frozenset({"archive_unsafe_path", "archive_outside_top", "archive_special_member", "archive_too_many_members", "archive_too_large", "archive_ratio",
+                         "archive_header_too_large", "archive_bad_gzip", "archive_bad_tar", "archive_unfinished"})
 STOPPED = "the stop file is present"
 SPENT = "the time budget of the run is spent"
 FINISHED = "all the books are scanned"
 
 
 def _hold_kinds(plan, caveats, released=()):
-    """The kinds among `caveats` that the plan holds a book for, sorted (the three that never hold are never among them), less the kinds the owner `released` the book from (`crawlbooks.released_kinds`): the one place the
-    kinds that hold are worked out, for the scan step and the convert step alike."""
-    wanted = {k for k in (plan.get("hold_kinds") or []) if isinstance(k, str)} - NEVER_HOLD - set(released)
+    """The kinds among `caveats` that the plan holds a book for, sorted (the three that never hold are never among them), less the kinds the owner `released` the book from (`crawlbooks.released_kinds`), and
+    `ALWAYS_HOLD` whatever the plan and the releases say: the one place the kinds that hold are worked out, for the scan step and the convert step alike."""
+    wanted = ({k for k in (plan.get("hold_kinds") or []) if isinstance(k, str)} - NEVER_HOLD - set(released)) | ALWAYS_HOLD
     return sorted({c["kind"] for c in caveats if isinstance(c, dict) and c.get("kind") in wanted})
 
 
@@ -116,7 +119,7 @@ def scan_and_hold(ctx, library, book_id, scan, statvfs):
 
 
 def _limited(function, plan):
-    """The real scan or convert function, called with the plan's `tool_rss_mb` as a limit of memory for the tool (which `scan` and `convert` use for a PDF only). A plan with no usable value gives the function as it is."""
+    """The real scan or convert function, called with the plan's `tool_rss_mb` as a limit of memory for the tool (which `scan` uses for a PDF and a repository's archive, and `convert` for a PDF and a text). A plan with no usable value gives the function as it is."""
     megabytes = plan.get("tool_rss_mb")
     if type(megabytes) is not int or megabytes < 1:
         return function

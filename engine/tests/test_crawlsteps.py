@@ -156,6 +156,25 @@ class Holds(Case):
         self.run_step(lambda store, b, v: fakes[b](store, b, v))
         self.assertEqual((self.held(ok), self.held(bad)), (None, ["scan_failed"]))
 
+    def test_the_structural_kinds_of_an_archive_hold_whatever_the_plan_lists_and_links_alone_do_not(self):
+        structural = sorted(k for k in scan_tool.KINDS if k.startswith("archive_") and k != "archive_links")
+        self.assertEqual(sorted(crawlsteps.ALWAYS_HOLD), structural)
+        self.assertEqual(len(structural), 10)
+        for hold_kinds in ([], ["hidden_text"], list(crawlplan.DEFAULT_HOLD)):
+            for kind in structural:
+                with self.subTest(hold_kinds=hold_kinds, kind=kind):
+                    self.plan["hold_kinds"] = hold_kinds
+                    book = self.filed()
+                    self.run_step(FakeScan([kind, "archive_links"]))
+                    self.assertEqual(self.held(book), [kind])
+        self.plan["hold_kinds"] = list(crawlplan.DEFAULT_HOLD)
+        linked = self.filed()
+        self.run_step(FakeScan(["archive_links"]))
+        self.assertIsNone(self.held(linked))
+
+    def test_a_release_never_takes_away_a_kind_that_always_holds(self):
+        self.assertEqual(crawlsteps._hold_kinds({"hold_kinds": []}, [{"kind": "archive_unsafe_path"}], released=["archive_unsafe_path"]), ["archive_unsafe_path"])
+
 
 class HeldBooksLeaveTheEngine(Case):
     def model_cfg(self):

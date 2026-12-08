@@ -564,6 +564,50 @@ fixed reasons matched exactly in `classify`, never open the archive, look the ke
   (the unit was taken when the row was reserved).
 
 Left for the owner: the `security-reviewer` still cannot probe; Increment D's archive scan most needs it.
+**Added after the commit:** once the owner had mended the workbench's gate, the `security-reviewer` probed Increment C on a copy
+(round 1 of a tested review): no Critical, High or Medium finding; the Lows (names GitHub may not allow, `root` on raw input, a
+duplicate across case and a trailing slash, peak memory of twice `repo_max_mb`) are on the owner's todo list.
+
+### Increment D
+
+Reviewers: the `reviewer` agent (rounds 1 and 2) and the `security-reviewer` agent (rounds 1 to 3), on the session's model. 3 review
+rounds of 3. The `security-reviewer` could now probe (in the scratch directory the workbench's gate fixes), so its findings were
+tested against Python 3.15.0's `tarfile` as a second reader; GNU tar and bsdtar were not run. Each finding applied was first
+reproduced by a failing test. Before writing, the advisor's points (read to the end of the gzip stream, cap a header before it is
+read, measure the ratio on a real shape, bound memory per read) were built in.
+
+- **Round 1, `reviewer`:** no blocking finding.
+  - Applied, F1 and F2 (the same as the security reviewer's H3 and H1): a prefix under a magic other than ustar's, and two
+    extended headers that set one key for one member, are read differently by `tarfile`; both are now `archive_bad_tar`.
+  - Applied, F8: `scan.py`'s docstring on the memory limit named PDFs only.
+  - Recorded in the Result, F4 and F5: the scan has its own tar reader, not `tarfile` (Scope's line on the pax global header assumed
+    it), and the ratio cap applies past a 10 MB floor.
+  - Recorded for Increment E, F3: the converter must read the archive with the same reader, order, caps and choice of Markdown as
+    the scan, never `tarfile`, and must not take a link or a member the scan skipped.
+  - Not acted on, F7: comparing the pinned commit with the archive's pax comment is not one of D's steps; it stays on the owner's
+    todo list.
+- **Round 1, `security-reviewer`:** three High and two Medium differentials, each tested against `tarfile`, all applied:
+  - H1, stacked extended headers resolved the other way from `tarfile`: a second value for one key is `archive_bad_tar`, and so is
+    any pax `size` (which GitHub never writes; a Low of the same review).
+  - H2, an untyped member with a trailing slash and a size hid members from the scan: a name ending in a slash on anything but a
+    directory is `archive_bad_tar`.
+  - H3, a prefix under v7 or GNU magic: see F1 above.
+  - M1, documentation with a name that is not UTF-8 was never scanned: names are decoded with `surrogateescape`, as `tarfile` does.
+  - M2, a NUL before a number's digits (GNU tar skips it, read only): a number field is spaces, octal digits, then NULs or spaces.
+  - Applied, a Low: `_read_result` now requires the output's kind to equal the file's format.
+  - Not acted on, the other Lows: a lone zero block at the end (every reader sees the same members), and documentation past the
+    caps left unscanned (safe while Increment E uses the same rule; recorded for E).
+- **Round 2, `security-reviewer`, on the fixes:** every round-1 differential closed under test; one bypass of them. Applied, F1:
+  the padding after an extended header was skipped unread, and `tarfile` reads it, so a path or size record hidden there counted
+  for `tarfile` alone; the padding must now be zeros.
+- **Round 2, `reviewer`:** one blocking finding. F1, an untyped member whose own name field ends in a slash, renamed by a long name:
+  not a bypass in Python 3.15.0, whose `tarfile` reads it as a directory only where no long name precedes it (`dircheck=False`
+  after one; read in its source, and tested by the security reviewer), but older versions do. Applied anyway, since git never
+  writes an untyped member: such a field is `archive_bad_tar` whatever replaces it. Applied, F2: the comment that misstated
+  `tarfile`'s rule. F3 (the padding check, its spec line and the hash) was already done when it read the files.
+- **Round 3, `security-reviewer`, on the last two fixes:** no Critical, High or Medium finding. Both fixes held against every attempt to get around them, and archives `tarfile` writes in PAX, GNU (a type `0` header whose own name field ends in a slash, under a long name, included) and USTAR form still pass. A mutation fuzz of about 1.44 million archives (one to three bytes changed, checksums made right again) found no member that the default `tarfile` lists and the scan did not see. One Low, deferred at the round cap to the owner's todo list and to Increment E: the scan does not check the mode, uid, gid, mtime and device fields, which `tarfile` parses, so a header with junk there passes the scan; the default `tarfile` then stops listing (safe), but one opened with `ignore_zeros=True` reads on and can find a member hidden in another's data. Closed by checking those six fields with `_octal`, or by E never reading with `ignore_zeros` (E must use this reader in any case).
+
+Left for the owner: Increment E must read the archive with this reader (a copy held equal by a test), never with `tarfile`.
 
 ## Deferred work
 
@@ -637,7 +681,7 @@ is untracked and not committed.
 
 **Not done:** nothing of the increment's steps. The `security-reviewer` could not probe.
 
-### Increment C — done, not yet committed
+### Increment C — done, committed as 1890ae2
 
 **What was built:**
 - `capture_repo` takes a candidate whose address is exactly a GitHub repository's root (https, `github.com`, GitHub's characters
@@ -666,3 +710,43 @@ is untracked and not committed.
 
 **Not done:** nothing of the increment's steps. Until Increment D a repository book's scan is skipped and the book is held as
 `scan_unavailable`, which is why `repo_max_mb` stays 0 until the plan is done.
+
+### Increment D — done, not yet committed
+
+**What was built:**
+- `scan_tool.scan_archive` reads `repo.tar.gz` as a stream and never unpacks it, through its own gzip reader (`zlib`, one member and
+  nothing after it) and its own tar reader. The tar reader takes ustar with its prefix, pax extended and global headers and GNU long
+  names, and refuses whatever another reader could read otherwise. Each structural finding is an `archive_` kind: an unsafe path,
+  a member outside the top folder, a special member, too many members, too many bytes, the ratio, a header over its cap, a bad
+  gzip, a bad tar, and the time running out. Links are counted (`archive_links`) and never followed. The README in the top folder
+  and the text files under `docs/` or `doc/` (`doc_file`, `take_doc`) go through the text scan.
+- `crawlsteps.ALWAYS_HOLD` holds those ten structural kinds whatever the plan's `hold_kinds` or a release say; links alone do not.
+- `scan.py`: `repo.tar.gz` is the format `repository`, scanned under the memory limit of a PDF; a scan output must be of the kind of
+  the file's format. `approvals`: the format `repository`, `SCAN_VERSION` 0.0.11, with its history line.
+- Docs: `population.md` (the archive's scan), `book.md` (the archive rule: a reader that unpacks nothing may skip a link, and reads
+  no archive inside the archive), `engine/README.md` (the scan paragraph, and the scanner's version, which still said 0.0.9; the
+  README is not among D's affected areas, so this is a small widening of the docs).
+- My calls, within the plan:
+  - **Its own tar reader, not `tarfile`.** The Scope's line that `tarfile` takes in the pax global header assumed `tarfile` would
+    read the tar layer. Its own reader can refuse a header over 64 KB before reading it, and refuse the headers on which readers
+    differ, which the reviews then showed matter.
+  - **The ratio applies past 10 MB.** The plan says "at most 100 to 1 over the whole stream, checked as it is read". Measured on
+    2026-12-07 (Python 3.15.0, `gzip` level 9): this engine's source tree 4.5 to 1, the docs 3.3, 5,000 empty files 108, a 50-byte
+    file alone 65. So the cap applies once 10 MB are unpacked, bounded by the 500 MB cap.
+  - **The documentation rule:** README in any case, with no extension or a text one; `docs/` and `doc/` in any case, at any depth;
+    the archive's order; a file that does not fit the caps is skipped whole and a later one that fits is read.
+  - **Strictness that real archives never meet:** a pax `size`, an untyped member, a prefix under another magic, anything but zeros
+    after the end or in a header's padding.
+  - **0.0.11's history line was rewritten in place** as the script changed under review, since 0.0.11 was never committed or
+    approved.
+
+**Verification as run** (`engine/.venv/bin/python -m unittest`, Python 3.15.0, at 1890ae2 plus the uncommitted change):
+- The new tests were seen failing first: 58 errors and 5 failures before the code; 11 for round 1's fixes; 4 for round 2's padding
+  check and 2 for the untyped member.
+- The plan's verification, test_scan, test_crawlsteps and test_convert, after the last code change: "Ran 593 tests ... OK", none skipped (so `ToolVersionTest` ran, with the hash of the final script).
+- A real archive: `git archive --format=tar.gz` (git 2.54.0) of a throwaway repository with a link, a path over 100 characters
+  and a deep `docs/` folder, scanned after each change: only `archive_links: 1`.
+- Not run: the rest of the engine's tests; GNU tar and bsdtar as second readers; a real GitHub archive (no request was made).
+
+**Not done:** nothing of the increment's steps. Repository books are still not converted (Increment E), so `repo_max_mb` stays 0
+until the plan is done.

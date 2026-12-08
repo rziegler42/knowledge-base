@@ -199,7 +199,10 @@ they have their own specs.
   macOS `sandbox-exec` (`engine/kb/convert_run.py`); it also lets a tool see whether a path exists, though not read it.
 - **[proposed]** An archive is unpacked within limits: a maximum total size, a maximum nesting depth, a maximum decompression
   ratio, and no entry that resolves outside the output folder (no path traversal, no absolute paths, no links). An archive that
-  exceeds a limit fails the conversion stage with the reason, and nothing is written outside the output folder.
+  exceeds a limit fails the conversion stage with the reason, and nothing is written outside the output folder. A reader that
+  unpacks nothing may skip a link member, never following it or writing it, and reads no archive inside the archive (a nesting
+  depth of one); the scan of a repository's archive is such a reader (plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`,
+  Increment D), and holds the book for a path outside the archive's one top folder and for an archive over its caps.
 - **[proposed]** Several conversions of a version may exist, grouped by tool, and one is marked as the one to use. A second tool runs
   when the first gives a flat result.
 - **[proposed]** A locator names the conversion it was made against, as the tool, its version and the generation, because the same

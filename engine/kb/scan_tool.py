@@ -2,7 +2,7 @@
 
     python -I scan_tool.py INPUT_DIR OUTPUT_DIR
 
-It reads `paper.pdf`, `page.html`, `text.txt` or `text.md` from INPUT_DIR and writes `scan.json` to OUTPUT_DIR, using only the standard library
+It reads `paper.pdf`, `page.html`, `text.txt`, `text.md` or `repo.tar.gz` from INPUT_DIR and writes `scan.json` to OUTPUT_DIR, using only the standard library
 (it runs with `-I` and cannot import the engine). It looks for what a file might do or hide, not what it says:
 
   PDF   encryption, scripts (/JS, /JavaScript), embedded files, launch actions, forms that carry scripts (/XFA),
@@ -10,6 +10,10 @@ It reads `paper.pdf`, `page.html`, `text.txt` or `text.md` from INPUT_DIR and wr
   HTML  script elements, event-handler attributes, javascript: addresses, a meta refresh, frames and embedded objects,
         and text that is hidden from a reader (the `hidden` attribute, or a style that hides it)
   text  a NUL byte or many control bytes (`malformed`); in Markdown, the HTML kinds found by pattern anywhere in the file, code included
+  repository  a gzip-compressed tar read as a stream and never unpacked: an absolute or `..` path, a member outside the one top folder, a device,
+        a FIFO or another special member, too many members or unpacked bytes, too high a ratio, too large a header, a gzip stream or a tar that
+        is not whole and alone, and the time (each an `archive_` kind); links are counted and never followed; the documentation files go
+        through the text scan
 
 Findings are counts and fixed sentences. Nothing taken from the file is copied into them, so a hostile file cannot put
 text of its own into a caveat. The file is untrusted: every loop here is bounded."""
@@ -52,6 +56,17 @@ KINDS = {
     "meta_refresh": "The page redirects by a meta refresh.",
     "embedded_content": "The page embeds frames or objects.",
     "hidden_text": "The page contains text that is hidden from a reader.",
+    "archive_unsafe_path": "The archive has a member with an absolute path or a .. part.",
+    "archive_outside_top": "The archive has a member outside its one top folder.",
+    "archive_special_member": "The archive has a device, a FIFO or another special member.",
+    "archive_too_many_members": "The archive has more members than the scan reads.",
+    "archive_too_large": "The archive unpacks to more bytes than the scan reads.",
+    "archive_ratio": "The archive unpacks to far more than its compressed size.",
+    "archive_header_too_large": "The archive has a header larger than the scan reads.",
+    "archive_bad_gzip": "The archive is not one whole gzip stream: it is cut short, has bytes after its end, or holds more than one.",
+    "archive_bad_tar": "The archive is not a well-formed tar: a header is damaged or cut short, or bytes follow its end.",
+    "archive_unfinished": "The archive was not read to its end within the time of the scan.",
+    "archive_links": "The archive has links, which were skipped and never followed.",
 }
 
 
@@ -983,7 +998,257 @@ def scan_text(data, markdown=False):
     return caveats
 
 
-INPUTS = (("paper.pdf", "pdf", scan_pdf), ("page.html", "html", scan_html), ("text.txt", "text", scan_text), ("text.md", "text", lambda data: scan_text(data, markdown=True)))
+# ---- a repository's archive (`repo.tar.gz`, GitHub's archive of a repository at a commit; the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment D)
+# Read as a stream, never unpacked: through the scan's own gzip reader (zlib, which sees where each gzip member ends; Python's gzip readers join members without saying so) and its own tar reader. The
+# tar reader takes the headers GitHub's archives use (ustar with its prefix, pax extended and global headers, GNU long names) and calls anything else malformed or special, so that no other reader can
+# find a member this one did not see. Only the documentation files are read, into memory and within their caps, and they go through the text scan. Every structural finding is an `archive_` kind.
+
+ARCHIVE_MAX_MEMBERS = 20_000
+ARCHIVE_MAX_BYTES = 500_000_000    # bytes of tar unpacked, counted as they are read (not as a header declares them)
+ARCHIVE_MAX_HEADER = 65_536        # the largest pax or GNU long-name header, refused before it is read
+ARCHIVE_MAX_RATIO = 100            # bytes unpacked to compressed bytes read, over the whole stream, checked as it is read ...
+ARCHIVE_RATIO_FLOOR = 10_000_000   # ... once this much is unpacked: a tar of many small or empty files passes 100 to 1 on its own (5,000 empty files: 108 to 1, in 2.5 MB), real source trees 3 to 5
+_IN_CHUNK = 65_536                 # compressed bytes read from the file at a time
+_OUT_CHUNK = 1_048_576             # the most one call of zlib gives back, so that memory does not grow with the archive
+
+# the documentation of a repository: the converter of a repository (Increment E) carries the same rule, and a test holds the two equal
+DOC_MAX_FILES = 200
+DOC_MAX_BYTES = 2_000_000
+DOC_EXTENSIONS = (".md", ".markdown", ".txt", ".rst")
+DOC_FOLDERS = ("docs", "doc")
+
+
+def doc_file(rel):
+    """Whether `rel`, a path below the archive's top folder with no empty or `.` part, is documentation: `"markdown"`, `"text"` or `None`. That is a README directly in the top folder (in any case, with no
+    extension or a text one), and a text file at any depth under `docs/` or `doc/` (in any case). Markdown is `.md` and `.markdown`; the rest is plain text."""
+    parts = rel.split("/")
+    stem, dot, ext = parts[-1].rpartition(".")
+    ext = (dot + ext).lower() if dot else ""
+    if len(parts) == 1:
+        if parts[0].lower() == "readme":
+            return "text"
+        found = stem.lower() == "readme" and ext in DOC_EXTENSIONS
+    else:
+        found = parts[0].lower() in DOC_FOLDERS and stem != "" and ext in DOC_EXTENSIONS
+    if not found:
+        return None
+    return "markdown" if ext in (".md", ".markdown") else "text"
+
+
+def take_doc(taken, taken_bytes, size):
+    """Whether a documentation file of `size` bytes is read, after `taken` files of `taken_bytes`, in the archive's order: a file that does not fit is skipped whole, and a later one that fits is read."""
+    return taken < DOC_MAX_FILES and taken_bytes + size <= DOC_MAX_BYTES
+
+
+class _Stop(Exception):
+    """The archive cannot be read on: `kind` says why."""
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+
+
+class _Gunzip:
+    """The tar inside one gzip stream, given out as it is unpacked, with the caps on bytes, ratio and time. The whole file must be one gzip member and nothing after it."""
+
+    def __init__(self, f, deadline):
+        self.f, self.deadline = f, deadline
+        self.z = zlib.decompressobj(31)
+        self.buf = bytearray()
+        self.taken = 0      # compressed bytes read from the file
+        self.made = 0       # bytes unpacked
+        self.done = False
+
+    def _fill(self):
+        if time.monotonic() > self.deadline:
+            raise _Stop("archive_unfinished")
+        if self.z.eof:
+            if self.z.unused_data or self.f.read(1):                 # a second member, or anything else after the first
+                raise _Stop("archive_bad_gzip")
+            self.done = True
+            return
+        data = self.z.unconsumed_tail
+        if not data:
+            data = self.f.read(_IN_CHUNK)
+            if not data:                                             # the file ends before the gzip stream does
+                raise _Stop("archive_bad_gzip")
+            self.taken += len(data)
+        try:
+            piece = self.z.decompress(data, _OUT_CHUNK)
+        except zlib.error:
+            raise _Stop("archive_bad_gzip") from None
+        self.made += len(piece)
+        if self.made > ARCHIVE_MAX_BYTES:
+            raise _Stop("archive_too_large")
+        if self.made > ARCHIVE_RATIO_FLOOR and self.made > ARCHIVE_MAX_RATIO * self.taken:
+            raise _Stop("archive_ratio")
+        self.buf += piece
+
+    def read(self, n):
+        """`n` bytes, or fewer only where the stream ends."""
+        while len(self.buf) < n and not self.done:
+            self._fill()
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+    def skip(self, n):
+        while n > 0:
+            got = len(self.read(min(n, _OUT_CHUNK)))
+            if not got:
+                raise _Stop("archive_bad_tar")                       # the stream ends inside a member's data
+            n -= got
+
+
+_ZERO_BLOCK = bytes(512)
+_PAX_LENGTH = re.compile(rb"([1-9][0-9]{0,7}) ")
+_PLACING_KEYS = {b"path", b"linkpath", b"size"}  # the pax keys that say where a member is or how long
+
+
+_OCTAL = re.compile(rb" *([0-7]*)[\x00 ]*")
+
+
+def _octal(field):
+    """A number field of a tar header: octal digits, with only spaces before them and only NULs or spaces after. Anything else is malformed: a base-256 number (which GitHub never writes), and a NUL
+    before the digits, which GNU tar skips and Python's tarfile does not, so that the two would place the next member differently."""
+    m = _OCTAL.fullmatch(field)
+    if not m:
+        raise _Stop("archive_bad_tar")
+    return int(m.group(1), 8) if m.group(1) else 0
+
+
+def _checked(block):
+    """`block` when its checksum is right (summed as unsigned or as signed bytes, as readers accept), else malformed."""
+    stored = _octal(block[148:156])
+    unsigned = sum(block) - sum(block[148:156]) + 8 * 32
+    signed = unsigned - 256 * sum(1 for i, c in enumerate(block) if c > 127 and not 148 <= i < 156)
+    if stored not in (unsigned, signed):
+        raise _Stop("archive_bad_tar")
+    return block
+
+
+def _pax(data):
+    """The records of a pax header, `length key=value\\n` each, exactly; anything else is malformed."""
+    records, i = {}, 0
+    while i < len(data):
+        m = _PAX_LENGTH.match(data, i)
+        end = i + int(m.group(1)) if m else 0
+        if not m or end > len(data) or end <= m.end() or data[end - 1] != 0x0A:
+            raise _Stop("archive_bad_tar")
+        key, eq, value = data[m.end():end - 1].partition(b"=")
+        if not eq:
+            raise _Stop("archive_bad_tar")
+        records[key] = value
+        i = end
+    return records
+
+
+def _read_tar(stream, add):
+    top, members, docs, doc_bytes, pending = None, 0, 0, 0, {}
+    while True:
+        block = stream.read(512)
+        if len(block) < 512:                                         # the stream ends inside a header, or with no end of archive
+            raise _Stop("archive_bad_tar")
+        if block == _ZERO_BLOCK:                                     # the end of the archive: nothing but zeros may follow it
+            if pending:
+                raise _Stop("archive_bad_tar")
+            while True:
+                rest = stream.read(_OUT_CHUNK)
+                if not rest:
+                    return
+                if rest.count(0) != len(rest):
+                    raise _Stop("archive_bad_tar")
+        _checked(block)
+        kind, size = block[156:157], _octal(block[124:136])
+        if kind in (b"x", b"g", b"L", b"K"):                         # a header for what follows: read whole, so capped before it is read
+            if size > ARCHIVE_MAX_HEADER:
+                raise _Stop("archive_header_too_large")
+            data = stream.read(size)
+            padding = stream.read(-size % 512)
+            if len(data) < size or padding.count(0) != len(padding) or len(padding) != -size % 512:   # tarfile reads the whole block, so a record or a name in the padding would count for it
+                raise _Stop("archive_bad_tar")
+            if kind == b"g":                                          # GitHub's holds the commit; one that placed or sized the members would be read differently by other readers
+                if any(key in _PLACING_KEYS or key.startswith(b"GNU.sparse") for key in _pax(data)):
+                    raise _Stop("archive_bad_tar")
+            elif kind == b"x":
+                for key, value in _pax(data).items():
+                    if key == b"size" or (key in _PLACING_KEYS and key in pending):     # a size that differs from the header's (which GitHub never writes), or a second value for one member: readers differ on which wins
+                        raise _Stop("archive_bad_tar")
+                    if key in _PLACING_KEYS:
+                        pending[key] = value
+                    elif key.startswith(b"GNU.sparse"):
+                        pending[b"sparse"] = True
+            else:
+                key = b"path" if kind == b"L" else b"linkpath"
+                if key in pending:
+                    raise _Stop("archive_bad_tar")
+                pending[key] = data.split(b"\x00", 1)[0]
+            continue
+        members += 1
+        if members > ARCHIVE_MAX_MEMBERS:
+            raise _Stop("archive_too_many_members")
+        path = block[:100].split(b"\x00", 1)[0]
+        if block[257:263] == b"ustar\x00":
+            prefix = block[345:500].split(b"\x00", 1)[0]
+            if prefix:
+                path = prefix + b"/" + path
+        elif any(block[345:500]):                                    # Python's tarfile joins a prefix under any magic, GNU tar under ustar's only
+            raise _Stop("archive_bad_tar")
+        path = pending.get(b"path", path)
+        sparse = b"sparse" in pending
+        pending = {}
+        regular = kind in (b"0", b"\x00", b"7")
+        # only a file has data, and only a directory a name that ends in a slash. Python's tarfile reads an untyped member whose own name field ends in one as a directory, with no data (3.15 only where no
+        # long name replaces that name, older versions always), so such a field is refused whatever replaces it; GNU writers may cut a long name to a field that ends in a slash, but under the type `0`
+        if (size and not regular) or (path.endswith(b"/") and kind != b"5") or (kind == b"\x00" and block[:100].split(b"\x00", 1)[0].endswith(b"/")):
+            raise _Stop("archive_bad_tar")
+        parts = [p for p in path.split(b"/") if p not in (b"", b".")]
+        unsafe = not parts or path.startswith(b"/") or b".." in parts or b"\x00" in path
+        if unsafe:
+            add("archive_unsafe_path")
+        else:
+            if top is None:
+                top = parts[0]
+            if parts[0] != top or (len(parts) == 1 and kind != b"5"):
+                add("archive_outside_top")
+        if kind in (b"1", b"2"):
+            add("archive_links")
+        elif (not regular and kind != b"5") or sparse:
+            add("archive_special_member")
+        if not regular:
+            continue
+        doc = None
+        if not unsafe and not sparse and len(parts) > 1 and parts[0] == top:
+            doc = doc_file(b"/".join(parts[1:]).decode("utf-8", "surrogateescape"))   # a name that is not UTF-8 is still judged, by its ASCII parts, as tarfile would read it
+        if doc and take_doc(docs, doc_bytes, size):
+            docs, doc_bytes = docs + 1, doc_bytes + size
+            data = stream.read(size)
+            if len(data) < size:
+                raise _Stop("archive_bad_tar")
+            for found in scan_text(data, markdown=doc == "markdown"):
+                add(found["kind"], found["count"])
+            stream.skip(-size % 512)
+        else:
+            stream.skip(size + -size % 512)
+
+
+def scan_archive(f, deadline=None):
+    """The findings in the gzip-compressed tar that the file object `f` reads, as a stream. The read stops at the first finding that ends it (a cap, a malformed gzip or tar, the time), which is then one
+    of the findings; the others are counted to the end."""
+    counts = {}
+
+    def add(kind, n=1):
+        counts[kind] = min(MAX_COUNT, counts.get(kind, 0) + n)
+
+    try:
+        _read_tar(_Gunzip(f, time.monotonic() + MAX_SECONDS if deadline is None else deadline), add)
+    except _Stop as stop:
+        add(stop.kind)
+    return [caveat(kind, n) for kind, n in counts.items()]
+
+
+INPUTS = (("paper.pdf", "pdf", scan_pdf), ("page.html", "html", scan_html), ("text.txt", "text", scan_text), ("text.md", "text", lambda data: scan_text(data, markdown=True)),
+          ("repo.tar.gz", "repository", None))
 
 
 def main(argv):
@@ -993,11 +1258,16 @@ def main(argv):
         if name in names:
             break
     else:
-        sys.stderr.write("no paper.pdf, page.html, text.txt or text.md in the input\n")
+        sys.stderr.write("no paper.pdf, page.html, text.txt, text.md or repo.tar.gz in the input\n")
         return 2
     with open(os.path.join(inp, name), "rb") as f:
-        data = f.read()
-    result = {"format": 1, "kind": kind, "bytes": len(data), "caveats": scanner(data)}
+        if scanner is None:                                           # an archive is read as a stream, never whole
+            caveats = scan_archive(f)
+            size = f.seek(0, os.SEEK_END)
+        else:
+            data = f.read()
+            caveats, size = scanner(data), len(data)
+    result = {"format": 1, "kind": kind, "bytes": size, "caveats": caveats}
     with open(os.path.join(out, "scan.json"), "w") as f:
         json.dump(result, f, sort_keys=True)
     return 0
