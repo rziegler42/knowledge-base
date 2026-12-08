@@ -23,6 +23,9 @@ only writer; the reviewer reads.
    - the findings rejected, each with its reason;
    - what is left for the owner.
    Keep no raw reviewer output and no secrets in it.
+7. For a round of the review engine, record what you did with each finding with
+   `wb run --provides peer-review review-engine decide '<plan>#<label>' <finding> applied|rejected --reason '<why>'`, once per finding, the reason in your own words. Keep the names of the engine's owner-run actions out of the
+   reason: while the owner has relaxed one of them, the command gate refuses this form when the reason holds its name.
 
 Rules:
 
@@ -31,6 +34,8 @@ Rules:
 - Before you reject a security finding as a risk the owner already accepted, read the plan's `## Result` for
   the recommendation and the owner's decision, and cite that record in your reason. With no such record, judge
   the finding on its evidence.
-- Whether the work may proceed is the owner's decision. Report the record and your recommendation, and wait.
+- Whether the work may proceed is the owner's decision. Report the record and your recommendation, and wait, unless
+  the owner's level of `increment-verdict` lets `run-increment` go on, and then only as it says.
+- Any security finding stops the run at every level, even one you would reject: report it and wait.
 - Change a plan only in its status, its review record and its result. Anything else needs the owner's new
   approval.

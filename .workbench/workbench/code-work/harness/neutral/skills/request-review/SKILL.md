@@ -20,6 +20,9 @@ recommendation. It does not approve anything.
    for any concrete security risk it can name, for what it could not check, and for one recommendation.
 5. Count the exchanges against the reviewer-exchange cap that `wb settings` prints. At the cap, stop and
    report what remains open.
+6. For an increment that `run-increment` carries on at `delegated`, the review engine of the module that provides
+   `peer-review` is the second reviewer. It reads the reviewed list itself, one round per call, on the profile the owner
+   names, and its rounds count against its own bound. Judge its findings with `evaluate-findings` as you judge the agent's.
 
 Rules:
 
@@ -32,3 +35,5 @@ Rules:
   evaluate them.
 - Evaluate the reply with `evaluate-findings` before acting on any part of it.
 - A reply with no recommendation, or none you can read, is no reply. Count it and report it.
+- Any security finding, from either reviewer, stops a run that goes on without the owner, even one you would reject:
+  report it and wait.

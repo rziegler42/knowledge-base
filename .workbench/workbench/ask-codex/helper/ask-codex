@@ -226,6 +226,10 @@ def working_root(base, value):
         raise Refused("--root is not a directory the program can enter")
     if any(part in (".git", ".workbench") for part in os.path.relpath(path, base).split(os.sep)):
         raise Refused("--root may not be inside .git or .workbench")
+    for guarded in (".git", ".workbench"):  # by the directory the path is, whatever its letter case on this disk
+        entry = os.path.join(base, guarded)
+        if os.path.lexists(entry) and is_inside(path, entry):
+            raise Refused("--root may not be inside .git or .workbench")
     return path
 
 
@@ -282,6 +286,7 @@ def run_program(argv, cwd, env, stdin, timeout):
     out, err = bytearray(), bytearray()
     over = timed_out = False
     pending = memoryview(stdin)
+    killed = False  # set as soon as the normal path has sent its kill
     try:
         os.set_blocking(process.stdin.fileno(), False)
         with selectors.DefaultSelector() as pipes:
@@ -321,6 +326,7 @@ def run_program(argv, cwd, env, stdin, timeout):
             except subprocess.TimeoutExpired:
                 timed_out = True
         kill(process)  # also what a program that has exited left running in its group
+        killed = True
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -328,7 +334,7 @@ def run_program(argv, cwd, env, stdin, timeout):
             process.wait()
         return process.returncode, bytes(out[:MAX_OUTPUT]), bytes(err[:MAX_OUTPUT]), over, timed_out
     finally:
-        if process.poll() is None:  # an interrupt: the program is in its own session, so it would run on
+        if not killed:  # an interrupt: the program is in its own session, so it and a child of it would run on
             kill(process)
             process.wait()
         for pipe in (process.stdin, process.stdout, process.stderr):
@@ -466,8 +472,9 @@ def ask(args, stdin, cwd, out):
     temp = os.environ.get("TMPDIR") or tempfile.gettempdir()
     if is_inside(temp, base):
         raise Refused("the temporary directory is inside the project; set TMPDIR outside it")
-    scratch = tempfile.mkdtemp(prefix="ask-codex-", dir=temp)
+    scratch = None
     try:
+        scratch = tempfile.mkdtemp(prefix="ask-codex-", dir=temp)
         if is_inside(scratch, base):
             raise Refused("the temporary directory is inside the project; set TMPDIR outside it")
         reply_path = os.path.join(scratch, "reply.txt")
@@ -492,7 +499,8 @@ def ask(args, stdin, cwd, out):
             return emit(out, failure("vendor_unreachable", message=MESSAGES["not_started"]))
         return emit(out, outcome(*finished, reply_path, options.get("--model"), schema))
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def main(argv, stdin, out, err, cwd):
@@ -511,6 +519,19 @@ def main(argv, stdin, out, err, cwd):
         return 1
 
 
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def stop(signum, _frame):
+    """The handler of a stop signal: it ignores the others, so that nothing interrupts the cleanup, and ends the helper with 128 plus
+    the number; the `finally` of `run_program` then kills the program's group and the `finally` of `ask` removes the scratch directory."""
+    for number in STOP_SIGNALS:
+        signal.signal(number, signal.SIG_IGN)
+    sys.exit(128 + signum)
+
+
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the program is stopped and the scratch removed
+    for number in STOP_SIGNALS:
+        if signal.getsignal(number) != signal.SIG_IGN:  # a signal that the caller ignores on purpose stays ignored
+            signal.signal(number, stop)
     sys.exit(main(sys.argv[1:], sys.stdin.buffer, sys.stdout, sys.stderr, os.getcwd()))

@@ -42,6 +42,7 @@
   },
   "checkpoints": [
     "approve-plan",
+    "increment-verdict",
     "push-shared-branch",
     "submit-remote-job",
     "fetch-remote-output",

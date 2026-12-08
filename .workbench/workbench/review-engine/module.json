@@ -2,7 +2,7 @@
   "name": "review-engine",
   "version": "0.1.0",
   "type": "module",
-  "description": "Asks a second model to review a plan, spec, roadmap or decision, a bounded number of times, and keeps what came back in a sealed state.",
+  "description": "Asks a second model to review a plan, spec, roadmap or decision, or one increment of a plan, a bounded number of times, and keeps what came back in a sealed state.",
   "provides": [
     "peer-review"
   ],
@@ -24,6 +24,7 @@
         "review-spec",
         "review-roadmap",
         "review-adr",
+        "review-increment",
         "decide",
         "amend",
         "extend",

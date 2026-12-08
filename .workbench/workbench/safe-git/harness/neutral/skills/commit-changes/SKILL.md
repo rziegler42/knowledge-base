@@ -12,17 +12,22 @@ increment ends in one. A request to commit is never a request to push.
 2. Decide the exact paths the commit holds, one file at a time. A directory is not accepted, and a path
    you did not change for this work does not belong in the commit. Read the change to each path before
    you name it.
-3. Find the full 40-digit hash of the current commit. On a branch with no commit yet, the expected
-   commit is `none`. A short hash is refused.
+3. Find the full 40-digit hash of the current commit with `git rev-parse HEAD`, run alone. On a branch with
+   no commit yet, the expected commit is `none`. A short hash is refused.
 4. Write the subject: one line in the imperative mood, under about 72 characters, naming only changes
    that are in the commit. Give the reason in a body when it is not obvious. Describe the change only.
    Add no attribution of any tool or person, unless the project's `.workbench/safe-git.json` allows it.
 5. Add `--trailer 'Plan: <plan stem>#<label>'` when the commit completes a plan increment, or any other
    trailer the project's process asks for.
 6. Run `wb run safe-git describe commit --expected-head <hash> --subject '<subject>' -- <path>...`, with
-   the same `--body` and `--trailer` you will give the commit. Run it alone, as one command. It changes
-   nothing and prints a JSON object. Read `facts.state_digest` from it. If `ok` is false or `state_digest` is
-   missing or null, stop and report; do not commit.
+   the same `--body` and `--trailer` you will give the commit. Run it alone, as one command, with no pipe, redirect
+   or `cd`: its output can be large, and a command that also passes it on is refused. It changes nothing and prints
+   a JSON object. Read `facts.state_digest` from it. When the output is shown in full, read the digest there. When
+   the harness saved the output to a file instead, read the digest from that file with one plain
+   `grep -o '"state_digest":"[0-9a-f]*"' <file>`, with single-quoted arguments and nothing else: the output is one
+   long line, which a file-reading tool may cut short. A digest is printed only when `ok` is true, so a grep that
+   finds none is the case below. If `ok` is false or `state_digest` is missing or null, stop and report; do not
+   commit.
 7. Run `wb run safe-git commit --expected-head <hash> --subject '<subject>' --state-digest <digest> -- <path>...`,
    with the same `--body` and `--trailer`. Give the digest exactly as `describe` printed it. Never write a
    digest that `describe` did not print. Run it alone, as one command. It prints one line naming the new

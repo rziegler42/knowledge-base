@@ -27,6 +27,10 @@ a reason to skip a step.
    - whether a guard meant to prevent mistakes can be walked around.
 4. Check that each permission is no broader than the behaviour needs.
 
+Where the `security-reviewer` agent is installed, it runs the experiments. Give it the change, the paths to review and
+what to try, and no directory to write in: it has its own scratch directory, keyed by user and agent and the same in
+every session and worktree, and it can write nowhere else. A copy of reviewed code it leaves there stays until removed.
+
 Do not call a boundary sound on reading alone when a test is practical. Use previews, dry runs, fake programs and
 copies. Never ask for or use a real secret, attack a system outside the project, or install a scanner. Destroy only
 throwaway data you made for the test.

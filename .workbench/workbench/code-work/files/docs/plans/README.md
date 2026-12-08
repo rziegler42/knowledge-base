@@ -89,11 +89,13 @@ when no work is added; record out-of-scope work as deferred, or propose it to th
 
 ## Checkpoints and caps
 
-A checkpoint is a point where the work stops for the owner: approving a plan, pushing to a shared
-branch, submitting a remote job, fetching its output, changing a spec's or roadmap's direction,
-accepting a decision, and acknowledging changes made by someone else (two tiers). Every checkpoint
-stops by default. `wb settings` prints the level of each, and a level the owner has set to something
-other than `block` lets the agent go on in the way that level says.
+A checkpoint is a point where the work stops for the owner: approving a plan, the verdict on an
+increment's review (`increment-verdict`), pushing to a shared branch, submitting a remote job, fetching
+its output, changing a spec's or roadmap's direction, accepting a decision, and acknowledging changes
+made by someone else (two tiers). Every checkpoint stops by default. `wb settings` prints the level of
+each, and a level the owner has set to something other than `block` lets the agent go on in the way
+that level says. Only the owner's personal settings relax `increment-verdict`, and never for a plan
+that is not delegable.
 
 Changing a roadmap's direction is any change to a roadmap other than correcting a typo, such as adding a candidate, and
 it always stops, whatever level is set. The agent shows the owner the candidate it would add and writes it on the owner's word; the owner's request to add a candidate is that word.
