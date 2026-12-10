@@ -1,6 +1,6 @@
 # Run the steps of the unattended crawl: lists, refill, fetch, scan, convert, judge, card, proposal and move
 
-Status: In Progress
+Status: Completed
 Created: 2026-11-16
 Candidate: none (no roadmap holds a candidate for it: the crawl is specified in `docs/specs/population.md`, which the owner approved as the design to build; adding a candidate is the owner's own change of direction)
 Specs: docs/specs/population.md, docs/specs/pipeline.md, docs/specs/shelf.md

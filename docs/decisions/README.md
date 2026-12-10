@@ -38,6 +38,7 @@ A status line that says who accepted a record names that person by their git ide
 | `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` | Accepted; its "same judge" sentence superseded, for the books of an agent topic, by `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` |
 | `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` | Accepted; its point 4 ("No duplicates") superseded by `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf` |
 | `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf` | Accepted |
+| `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic` | Proposed |
 
 ## Contents
 

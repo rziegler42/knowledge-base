@@ -1,6 +1,6 @@
 # Show the state and the report of the unattended crawl: `crawl-status` and `crawl-report`
 
-Status: In Progress
+Status: Completed
 Created: 2026-11-16
 Candidate: none (the crawl is specified in `docs/specs/population.md`, which the owner approved as the design to build; the two commands are its "Status and the report" section and its acceptance criterion 19, and are too small to need roadmap direction)
 Specs: docs/specs/population.md

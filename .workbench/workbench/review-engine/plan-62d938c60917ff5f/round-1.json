@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints; Scope",
+      "problem": "The plan says its floor “does not change” the accepted 2026-12-06 decision, but it does: that decision says an agent-topic book passes when its shelf reaches the threshold. This plan rejects such a shelf-kept book when its topic closeness is below the new floor.",
+      "severity": "major",
+      "suggestion": "Create a new proposed decision that explicitly supersedes the relevant part of the 2026-12-06 decision, then cite it from the plan and update the specs accordingly."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Goal; Increment A, steps 1 and 4",
+      "problem": "The stated outcome that every other book is judged as before conflicts with the specified failure behavior. With the floor enabled, a shelf-kept agent-topic book requires a second embedding call; if that call fails, the plan explicitly makes the outcome `model_failed` rather than keeping the book by its shelf.",
+      "severity": "major",
+      "suggestion": "Choose and document the intended failure policy: preserve the shelf verdict when the floor measurement cannot be made, or revise the goal and acceptance criteria to state that a floor-enabled run can defer shelf-kept agent-topic books on topic-embedding failure."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment A — Design of the loader",
+      "problem": "The loader design does not specify the required `cut` value when `topic_keep_closeness` is empty but `topic_floor_closeness` is set. It says `Keeper` still rejects a missing `cut`, yet also says that this configuration constructs a keeper.",
+      "severity": "minor",
+      "suggestion": "Specify the constructor value and invariant explicitly, for example use the floor as the internal cut when `keeps=False`, while guarding all keep-by-topic comparisons with `keeps`."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two material semantic conflicts that need resolution before implementation.",
+  "verdict": "changes_needed"
+}

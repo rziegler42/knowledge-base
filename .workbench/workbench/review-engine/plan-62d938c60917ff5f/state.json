@@ -1,0 +1,170 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-10T23:54:17Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The earlier decision lets a shelf alone pass a book, so the floor needs its own decision; one was drafted as Proposed and the plan now waits for its acceptance."
+    },
+    {
+      "at": "2026-12-10T23:54:18Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Chose to defer a shelf-kept book when the floor measure fails, never keep it unmeasured; goal and steps now say so."
+    },
+    {
+      "at": "2026-12-10T23:54:18Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "The plan now sets cut equal to the floor when only the floor is set, with keep comparisons guarded by the keeps flag."
+    },
+    {
+      "at": "2026-12-10T23:56:24Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Checked the shown-reason mapping in the agent topic module: a fraction in a reason is shown as no shelf close enough, which would be false for a floor weeding. Plan now adds that module, its test and the spec contract."
+    },
+    {
+      "at": "2026-12-10T23:57:02Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "Step 4 now measures a shelf-kept book only when the floor is set and keeps the present condition for a book the shelf test rejects."
+    }
+  ],
+  "format": 1,
+  "generation": 11,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-10-set-a-floor-on-closeness-to-the-topic-for-agent-topic-books.md",
+  "rounds": [
+    {
+      "at": "2026-12-10T23:53:34Z",
+      "bridge": "ask-codex",
+      "document_sha256": "e3eaf7e1cd26c2fd28c0c0070cb2a51201ddc3d5e32f69f0db478e96dd977853",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "a7de6f5b11c7328935009c6c38caa0925e1d3b41da767ffc20d4c7a64300571d",
+      "usage": {
+        "input_tokens": 621677,
+        "output_tokens": 3584,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-10T23:56:05Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5a80abf7a43b85a77cfcdf1aeaa3e8feb8d468c8fe8891956ce13d6938b33b8d",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "c9e2381cbbb40724041a919e6e8f9e761a48fc64e00140bc5cabf08523ea729e",
+      "usage": {
+        "input_tokens": 568946,
+        "output_tokens": 3783,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-10T23:56:54Z",
+      "bridge": "ask-codex",
+      "document_sha256": "34a90e5e8394af7ca7f3cccd1ebd0fad0632e5e7882119b70093338700431ed0",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "43099aa4bc0404ea669bcb8da9446a8e8ae884d160741838df453ed1cb766655",
+      "usage": {
+        "input_tokens": 167878,
+        "output_tokens": 531,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-10T23:57:40Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c013d9d05d81576b43a09a41125f97e836bf4ca189ce2419dd2b51b82d890645",
+      "file": "round-4.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "bc658855fb95bde46ace39bd1cc70514b986983200fa2ef97836d874bdeb9996",
+      "usage": {
+        "input_tokens": 174573,
+        "output_tokens": 501,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "7f06fccbc7da4dc5586874fed4cf91794c734fe9a894223264e11b7a69c00e70",
+  "window": {
+    "bound": 4,
+    "first": 1
+  }
+}

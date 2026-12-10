@@ -1,6 +1,6 @@
 # Find candidates for the unattended crawl: the queue, the topics and the sources
 
-Status: In Progress
+Status: Completed
 Created: 2026-11-16
 Candidate: none (no roadmap holds a candidate for it: the crawl is specified in `docs/specs/population.md`, which the owner approved as the design to build; adding a roadmap candidate is the owner's change of direction and is not asked for here)
 Specs: docs/specs/population.md, docs/specs/shelf.md

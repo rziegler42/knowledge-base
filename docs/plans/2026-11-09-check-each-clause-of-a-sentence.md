@@ -1,6 +1,6 @@
 # Check each clause of a grounded sentence
 
-Status: In Progress
+Status: Superseded
 Created: 2026-11-09
 Candidate: cards#card-clause-check
 Specs: docs/specs/card.md
