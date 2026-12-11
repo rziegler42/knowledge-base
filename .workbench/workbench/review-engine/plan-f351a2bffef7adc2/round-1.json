@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment B — Scope/Non-goals and affected areas",
+      "problem": "The plan says themes and walks show no address, but theme vectors persist a citation derived from `catalog.citation_of`, and theme search/walk return that persisted citation to agents. Existing theme-vector rows containing a query or fragment will remain valid and continue exposing it after the catalog-format bump; they are neither changed nor invalidated by this plan.",
+      "severity": "major",
+      "suggestion": "Include the theme-vector citation path in Increment B: update or version/invalidate its derived format, add tests for theme-search and theme-walk citations, and require rebuilding theme vectors before agents can receive them. Record the corresponding owner rebuild command and risk alongside the catalog rebuild."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has a material gap: persisted theme citations bypass its address-redaction migration.",
+  "verdict": "changes_needed"
+}
