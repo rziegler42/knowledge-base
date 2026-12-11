@@ -1,0 +1,134 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T16:03:14Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The search paragraph of the engine README now states the cap of two blocks per book, the dropped repeats, the copies and how to reach more of a book."
+    }
+  ],
+  "format": 1,
+  "generation": 3,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-tune-the-keyword-search-after-its-first-real-use.md#B",
+  "rounds": [
+    {
+      "at": "2026-12-11T16:03:04Z",
+      "bridge": "ask-codex",
+      "document_sha256": "9f3c56f3642d6955162630abefa254540e7c06b402c95e2eba491c6e23bd58e9",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "head": "54712597baa722fdfaa4872aa179ff6249ef8b92",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "89acd0784ca82625957d97883567cf0cd2a2e1e883506353f37527a7b77453e7"
+        ],
+        [
+          "engine/kb/search.py",
+          "27e3a2bbbc7b48e1e9b0942f61754a3350349f6025fb8400b89a8002b1dac40a"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "a6e088744623f2fd503d5722fb3aec903f3b595b7aa2ac8be6a594e5dd46c3f4"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "ae98e102003d36822e6002b2858772c64804b7a4737b561006749696fb1a9b2d"
+        ],
+        [
+          "engine/tests/test_trial.py",
+          "abc5b7e889e18fec800338a19eded7ce1349600638710015aad2c37a2ff9f90a"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "ae5a40fb4d642d76d74e330b78977f1eb0214e0aca149403bb56475c42852ce9"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "65ec71701cf7d5da9e54a08b051779d56118e04d7b9924943b02b4df6c8c8418",
+      "usage": {
+        "input_tokens": 353339,
+        "output_tokens": 3342,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T16:05:28Z",
+      "bridge": "ask-codex",
+      "document_sha256": "9f3c56f3642d6955162630abefa254540e7c06b402c95e2eba491c6e23bd58e9",
+      "file": "round-2.json",
+      "findings": [],
+      "head": "54712597baa722fdfaa4872aa179ff6249ef8b92",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "89acd0784ca82625957d97883567cf0cd2a2e1e883506353f37527a7b77453e7"
+        ],
+        [
+          "engine/README.md",
+          "efe60f8352c00268aea752959f9467a2c8c756c59fad722095c6ee5e6ca39415"
+        ],
+        [
+          "engine/kb/search.py",
+          "27e3a2bbbc7b48e1e9b0942f61754a3350349f6025fb8400b89a8002b1dac40a"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "a6e088744623f2fd503d5722fb3aec903f3b595b7aa2ac8be6a594e5dd46c3f4"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "ae98e102003d36822e6002b2858772c64804b7a4737b561006749696fb1a9b2d"
+        ],
+        [
+          "engine/tests/test_trial.py",
+          "abc5b7e889e18fec800338a19eded7ce1349600638710015aad2c37a2ff9f90a"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "ae5a40fb4d642d76d74e330b78977f1eb0214e0aca149403bb56475c42852ce9"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "4c49c74fa4a42bbe618ee1a10b26e86c979f6f7531c42d397696b2a6dc0327e9",
+      "usage": {
+        "input_tokens": 361585,
+        "output_tokens": 4300,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "c2ea54a3393a6d24b4f4adeaa9e8e24735bee3a9ce5e917833cbedea265f1708",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

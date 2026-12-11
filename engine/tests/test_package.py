@@ -2151,6 +2151,12 @@ class FindPassageSkillTests(unittest.TestCase):
         self.assertIn(f"a short block of {words} words or fewer with no sentence end", self.lower)
         self.assertIn("comes after the passages that match", self.lower)
 
+    def test_it_says_that_at_most_the_cap_of_passages_of_one_book_are_results_and_a_repeat_is_left_out(self):
+        cap = {2: "two"}[self.engine_constant("MAX_BLOCKS_PER_BOOK")]  # a new cap needs its word here and in the skill
+        self.assertIn(f"at most {cap} passages of one book are results", self.lower)
+        self.assertIn("a passage that repeats another of its book", self.lower)
+        self.assertIn("read-start", self.lower)
+
     def test_it_says_that_a_locator_holds_text_of_the_book_and_that_the_helper_writes_four_characters_of_it_as_codes_which_the_agent_copies_and_never_decodes(self):
         """From the first live test (2026-11-20): the harness turns a typed backslash-u escape into its character, so the agent cannot be asked to write one. The helper writes
         an apostrophe, a double quote, a backslash and a percent sign of a locator as %27, %22, %5C and %25 (`CODES` of the helper), and `read` takes them back."""

@@ -392,7 +392,10 @@ characters wherever that falls, so a query for a run that crosses the cut does n
 `search` (`kb/search.py`) treats a query as text, never as syntax: it takes the words (letters and digits in any script, at most
 20 of 100 characters each), puts each in quotes and passes the result as a bound parameter, so `OR`, `NEAR`, `col:word`, a quote
 or SQL in a query is only a word to look for. Case, accents and compatibility forms do not matter. Results are ranked best first
-with a fixed tie order, at most 50. The index is opened read-only and a search is stopped after 10 seconds. Each result is one
+with a fixed tie order, at most 50, and a short block with no sentence end (a heading, a caption) ranks after every passage that matches. At most two blocks
+of one book are results (`MAX_BLOCKS_PER_BOOK`; the blocks of the books that are copies of it are left out, and the copies are listed in `copies`), and a block
+whose text, in lower case with the white space folded, is that of a better block of the same book is left out, so that a running title on every page is one
+result; more of a book is reached with `read-start` or a search with other words. The index is opened read-only and a search is stopped after 10 seconds. Each result is one
 block, with the book id, title, version, the locator to find it again, an excerpt that begins with the untrusted marker (and
 `untrusted: true`), the date the book was added, whether this is the book's current
 version, the scan caveats of the version, how complete its conversion was (`structure` full, partial or flat, and `partial`, `compared`

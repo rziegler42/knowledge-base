@@ -224,13 +224,16 @@ class RulesTest(unittest.TestCase):
 
 class LimitTest(TrialCase):
     def test_the_full_text_limit_is_reported_when_it_is_reached(self):
-        crowded = self.add("Crowded", "x", make_model(summary="crowded"), blocks=[block(f"common word number {i}") for i in range(60)])
+        # the search gives at most two blocks of one book, so the limit of fifty blocks is reached by twenty-five books of two blocks each
+        crowd = [self.add(f"Crowded {n}", "x", make_model(summary="crowded"), blocks=[block(f"common word number {n} first"), block(f"common word number {n} second")])
+                 for n in range(30)]
         quiet = self.add("Quiet", "quiet uncommon", make_model(summary="quiet"))
         self.build()
-        self.run_trial([{"id": "q1", "text": "t", "queries": ["common", "uncommon"], "right": [crowded, quiet]}])
+        self.run_trial([{"id": "q1", "text": "t", "queries": ["common", "uncommon"], "right": [crowd[0], quiet]}])
         queries = self.load_report()["questions"][0]["queries"]
         self.assertEqual([q["text_limit_reached"] for q in queries], [True, False])
-        self.assertEqual(queries[0]["books"]["text"], [crowded])  # fifty blocks of one book are one book
+        self.assertEqual(len(queries[0]["books"]["text"]), trial.FULL_TEXT_LIMIT // 2)  # fifty blocks of two to a book are twenty-five books
+        self.assertTrue(set(queries[0]["books"]["text"]) <= set(crowd))
 
 
 class FieldWordsTest(TrialCase):

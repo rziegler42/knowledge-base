@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/README.md:392",
+      "problem": "Increment B step 3 requires updating this document, but it still describes results only as globally ranked blocks (up to 50) and omits the new per-leading-book cap and repeated-text suppression. The implementation, spec, and skill now state those constraints, leaving the engine documentation out of step.",
+      "severity": "major",
+      "suggestion": "Update the search description to say that at most two blocks from a leading book are returned and repeated folded text within that book is omitted; mention how to reach more of a book if appropriate."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The implementation and named documentation/tests align with Increment B, but the required engine README update is missing.",
+  "verdict": "changes_needed"
+}

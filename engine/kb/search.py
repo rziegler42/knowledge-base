@@ -37,6 +37,8 @@ _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 HEADING_WORDS = 12     # a block of this many words or fewer with no sentence end is a heading, a name, a caption or a label, not a passage: it ranks below every passage that matches
 FIRST_WINDOW = 100     # the rows the first look takes; when they make fewer works than the limit, the next look takes four times as many
 MAX_WINDOW = 100_000
+MAX_BLOCKS_PER_BOOK = 2  # the most blocks of one leading book that are results: the owner's choice, so that one book does not fill the page
+FOLD_CHARS = 2000        # how much of a block is compared with the blocks of its book to find a repeat
 HEADING_CHARS = 120    # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
 SENTENCE_MARKS = ".!;\u2026\u3002\uff01\uff1b"  # the last character that makes a block a sentence: the full stop, the exclamation and semicolon, the ellipsis and the CJK and fullwidth forms. Not "?" and ":" (nor their fullwidth forms): a short block that ends in one is a question put as a heading or the lead-in of a list
 _CLOSERS = "\"')]}\u201d\u2019\u00bb\u203a\u300d\u300f\uff09\uff3d\uff5d\uff60\uff63\u3011\u3015\u3017\u3019\u301b\u3009\u300b"  # quotation marks and brackets that may close a sentence: they are looked through
@@ -225,8 +227,27 @@ def _group(rows):
     return [row for row in rows if lead_of[row[1]] == row[1]], copies
 
 
+def _cap(conn, rows):
+    """The rows of `_group` with at most `MAX_BLOCKS_PER_BOOK` of any one book, the best ones in the order of the rows, and with a row left out when its text,
+    with the case and the white space folded (the first `FOLD_CHARS` characters of it), is that of a row of the same book that is kept: a running title
+    on every page of a paper is one result. The text of a row is read only while its book has a place left, so that the reading is bounded by the
+    places and by the repeats that are dropped."""
+    seen, kept = {}, []
+    for row in rows:
+        mine = seen.setdefault(row[1], [])
+        if len(mine) >= MAX_BLOCKS_PER_BOOK:
+            continue
+        text = conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (FOLD_CHARS, row[0])).fetchone()[0]
+        folded = " ".join(text.split()).casefold()
+        if folded in mine:
+            continue
+        mine.append(folded)
+        kept.append(row)
+    return kept
+
+
 def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None):
-    """Ranked results for a query, at most `limit` (1 to 50) blocks. The blocks of the books that are copies of a work (`_group`) are left out, and those books
+    """Ranked results for a query, at most `limit` (1 to 50) blocks, at most `MAX_BLOCKS_PER_BOOK` of any one book and none that repeats another of its book (`_cap`). The blocks of the books that are copies of a work (`_group`) are left out, and those books
     are listed in `copies` of the results of the leading book. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
     after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
     the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit)."""
@@ -242,6 +263,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             window = FIRST_WINDOW
             rows, fallback = _fetch(conn, words, expression, where, values, partial, window)
             kept, copies = _group(rows)
+            kept = _cap(conn, kept)
             while len(kept) < limit and len(rows) >= window and window < MAX_WINDOW:  # more rows to look at: four times as many
                 window *= 4
                 try:
@@ -255,6 +277,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                     break
                 rows = more
                 kept, copies = _group(more)
+                kept = _cap(conn, kept)
             leads = kept[:limit]
             texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0] for row in leads}
             held = None

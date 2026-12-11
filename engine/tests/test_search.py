@@ -366,9 +366,8 @@ class ResultFieldsAndFiltersTest(SearchCase):
         self.assertEqual([r["book_id"] for r in self.search("quokka", shelf="elsewhere")], [books["paper"][0]])
 
 
-class WorkGroupingTest(SearchCase):
-    """A work is one result: copies are grouped by content hash, by a recorded same-work link and by the same title on the same host, and a block that
-    is only a heading ranks below a passage (plan 2026-12-11-improve-the-keyword-search-results, increment C)."""
+class GroupingCase(SearchCase):
+    """Books with chosen content hashes, links and titles, for the tests of grouping and of the cap."""
 
     TITLE = "Cribbage Guide, Help, FAQs and Active Friends"
     TEXT = page(p("The quokka is a small marsupial and the quokka smiles at every visitor to the island."))
@@ -390,6 +389,11 @@ class WorkGroupingTest(SearchCase):
     def found(self, query="quokka", **kw):
         process.process(self.store)
         return self.search(query, **kw)
+
+
+class WorkGroupingTest(GroupingCase):
+    """A work is one result: copies are grouped by content hash, by a recorded same-work link and by the same title on the same host, and a block that
+    is only a heading ranks below a passage (plan 2026-12-11-improve-the-keyword-search-results, increment C)."""
 
     def test_books_with_the_same_content_hash_are_one_result_and_the_copy_says_how_it_joined(self):
         one = self.book("First copy", sha="a")
@@ -449,7 +453,7 @@ class WorkGroupingTest(SearchCase):
         two = self.book("Many blocks in a copy", sha="a", text=many)
         got = self.found()
         self.assertEqual({r["book_id"] for r in got}, {one, two} - {c["book_id"] for c in got[0]["copies"]})
-        self.assertEqual(len(got), 3)  # the three blocks of the leading book, none of the copy
+        self.assertEqual(len(got), search.MAX_BLOCKS_PER_BOOK)  # the best two of the three blocks of the leading book, none of the copy
         self.assertTrue(all(len(r["copies"]) == 1 for r in got))
 
     def test_the_search_still_returns_the_limit_of_distinct_works_when_duplicates_come_first(self):
@@ -497,6 +501,76 @@ class WorkGroupingTest(SearchCase):
         got = self.search("quokka")
         self.assertEqual([r["book_id"] for r in got], [passage[0], heading[0]])
         self.assertLess(got[1]["rank"], got[0]["rank"])  # the heading matches better by the index's own measure and still comes last
+
+
+class CapPerBookTest(GroupingCase):
+    """At most `search.MAX_BLOCKS_PER_BOOK` blocks of one leading book are results, and a block that repeats a better block of the same book is
+    left out (plan 2026-12-11-tune-the-keyword-search-after-its-first-real-use, increment B). It uses the library of the grouping tests."""
+
+    def many(self, n, word="quokka"):
+        """n passages of one book that differ in length, so that they rank in a known order (the shorter the better)."""
+        return page(*[p(f"{word} " + "filler " * (4 * k + 1) + "ends here.") for k in range(n)])
+
+    def test_the_cap_is_two(self):
+        self.assertEqual(search.MAX_BLOCKS_PER_BOOK, 2)
+
+    def test_a_book_with_five_matching_passages_gives_the_best_two(self):
+        self.book("Five passages", text=self.many(5))
+        process.process(self.store)
+        with mock.patch.object(search, "MAX_BLOCKS_PER_BOOK", 5):
+            everything = self.search("quokka")
+        got = self.search("quokka")
+        self.assertEqual(len(everything), 5)
+        self.assertEqual([r["locator"] for r in got], [r["locator"] for r in everything[:2]])
+
+    def test_the_same_running_title_on_five_pages_is_one_result(self):
+        self.book("A paper", text=page(*[p("quokka running title of the paper.") for _ in range(5)]))
+        self.assertEqual(len(self.found()), 1)
+
+    def test_blocks_that_differ_only_in_case_or_white_space_are_one(self):
+        self.book("A paper", text=page(p("Quokka  running   title."), p("quokka running title."), p("QUOKKA running\ttitle.")))
+        self.assertEqual(len(self.found()), 1)
+
+    def test_a_repeat_does_not_use_a_place_of_the_cap(self):
+        self.book("A paper", text=page(p("quokka running title."), p("quokka running title."), p("quokka a different passage of the paper that is long enough."),
+                                        p("quokka a third passage of the paper that is a good deal longer than the others.")))
+        self.assertEqual(len(self.found()), 2)
+
+    def test_a_block_is_not_dropped_for_matching_a_block_of_another_book(self):
+        one = self.book("One paper", sha="a", text=page(p("quokka running title.")))
+        two = self.book("Another paper", sha="b", text=page(p("quokka running title.")))
+        self.assertEqual({r["book_id"] for r in self.found()}, {one, two})
+
+    def test_the_limit_counts_the_results_after_the_cap(self):
+        self.book("Many", sha="a", text=self.many(5))
+        other = self.book("Weaker", sha="b", text=page(p("one quokka among a great many other words in a rather long sentence of the text.")))
+        got = self.found(limit=3)
+        self.assertEqual(len(got), 3)
+        self.assertIn(other, [r["book_id"] for r in got])
+
+    def test_with_many_books_of_many_blocks_the_search_still_returns_the_limit_with_at_most_two_of_a_book(self):
+        books = [self.book(f"Book {n}", sha=str(n), text=self.many(4)) for n in range(1, 7)]
+        process.process(self.store)
+        with mock.patch.object(search, "FIRST_WINDOW", 3):
+            got = self.search("quokka", limit=8)
+        self.assertEqual(len(got), 8)
+        counts = {b: sum(1 for r in got if r["book_id"] == b) for b in books}
+        self.assertLessEqual(max(counts.values()), 2)
+
+    def test_the_blocks_of_a_copy_stay_out_and_the_copy_is_still_listed_when_the_book_is_capped(self):
+        one = self.book("Many blocks", sha="a", text=self.many(4))
+        two = self.book("Many blocks in a copy", sha="a", text=self.many(4))
+        got = self.found()
+        self.assertEqual(len(got), 2)
+        self.assertEqual(len({r["book_id"] for r in got}), 1)
+        self.assertEqual([c["book_id"] for c in got[0]["copies"]], [({one, two} - {got[0]["book_id"]}).pop()])
+
+    def test_in_a_partial_search_the_two_kept_blocks_are_the_two_that_hold_most_of_the_words(self):
+        self.book("Partial", text=page(p("quokka alone in this passage of the book."), p("quokka and ocelot together in this passage of the book."),
+                                       p("ocelot and harbour together in this passage of the book."), p("harbour alone in this passage of the book.")))
+        got = self.found("quokka ocelot harbour")
+        self.assertEqual({r["match"] for r in got}, {"partial"})
+        self.assertEqual([len(r["matched"]) for r in got], [2, 2])
 
 
 class HeadingRuleTest(SearchCase):
@@ -837,7 +911,8 @@ class LongBlockTest(SearchCase):
     def test_ties_between_the_pieces_of_a_block_come_in_their_order(self):
         text = " ".join(["same words in each piece"] * 300)  # 7,500 characters
         book, version = self.essay_book(text=text)
-        hits = self.search("same words", limit=50)
+        with mock.patch.object(search, "_cap", lambda conn, rows: rows):  # the pieces are the same text, which the cap would take for one result
+            hits = self.search("same words", limit=50)
         offsets = [h_["locator"]["at"]["offset"] for h_ in hits]
         self.assertGreater(len(offsets), 3)
         by_rank = {}
@@ -1383,7 +1458,7 @@ class CostTest(SearchCase):
             started = time.monotonic()
             found = self.search(query)
             self.assertLess(time.monotonic() - started, 3, query)  # it took hours for the biggest block
-            self.assertEqual(len(found), search.DEFAULT_LIMIT)  # the block is in some 400 pieces, and every one has the word
+            self.assertEqual(len(found), 1)  # the block is in some 400 pieces, every one has the word, and they are the same text: one result
             self.assertTrue(all(len(f["excerpt"]) <= len(search.MARKER) + 1 + search.EXCERPT_CHARS + 4 for f in found))
 
     def test_an_excerpt_is_short_one_line_and_around_the_first_match(self):
