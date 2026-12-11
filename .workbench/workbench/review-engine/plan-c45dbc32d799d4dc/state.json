@@ -1,0 +1,123 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T02:39:15Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The README documents python3 and the soak with -B and the ResourceWarning flag; every verification line now uses them, and python3 shows the same two failures as the venv"
+    },
+    {
+      "at": "2026-12-11T02:40:33Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The post-C rerun is removed; the soak is run in increment C only and its passing run stands for the plan"
+    },
+    {
+      "at": "2026-12-11T02:40:38Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "The plan now lists the five todo item ids with the test and increment of each, and drops each only after its test has passed, keeping the output in the Result"
+    }
+  ],
+  "format": 1,
+  "generation": 7,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-10-bring-the-failing-crawl-tests-on-main-up-to-date.md",
+  "rounds": [
+    {
+      "at": "2026-12-11T02:38:54Z",
+      "bridge": "ask-codex",
+      "document_sha256": "4862d32479fdd4c32c2ba79fc680ea0dfda848c92824be9a485aa8e7b484257d",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "25a682833560e4506c018820ab444646638961d2500e94680ab35cb1249287a6",
+      "usage": {
+        "input_tokens": 222274,
+        "output_tokens": 2211,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T02:40:17Z",
+      "bridge": "ask-codex",
+      "document_sha256": "901ff1a0cff41f4b52577b72f6d7d3307ce0a875a69da5935cf730133964df82",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "2ba93bafc55fd341a014bb6aa2405c2036833648cee894d4d597edcce3c5c063",
+      "usage": {
+        "input_tokens": 209859,
+        "output_tokens": 2045,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T02:40:56Z",
+      "bridge": "ask-codex",
+      "document_sha256": "3c26a0fc7f8e01d62ba5e438357870d65912bedcc3ec2e8d4744287960be0687",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "3f4bc57a26ccc4c681604c0a9eb49fe500b383bd6d237cc06f92ca3233c45cc6",
+      "usage": {
+        "input_tokens": 88030,
+        "output_tokens": 307,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "16251ce0511ec2faf9e95de75d629307a60193d0871b0be099b3682b7840c8ae",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
