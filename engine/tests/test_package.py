@@ -1841,7 +1841,7 @@ class WalkSkillTests(ReadTheCardFirst, unittest.TestCase):
     def test_it_says_a_call_stopped_at_the_helpers_limit_is_a_fault_for_the_owner_and_not_to_ask_again(self):
         """The plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`, Increment C."""
         for phrase in ("did not finish in its time", "a fault for the owner to see", "tell the owner what it said",
-                       "do not call again with the same questions", "a python without numpy"):
+                       "do not call again with the same questions"):
             self.assertIn(phrase, self.lower)
         with open(HELPER) as f:   # the message quoted is the one the helper prints
             helper = f.read()
@@ -2016,6 +2016,45 @@ class WalkSkillTests(ReadTheCardFirst, unittest.TestCase):
 
 FIND_SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package", "kb", "harness", "neutral", "skills",
                           "find-a-passage", "SKILL.md")
+
+
+class TimeLimitSkillTests(unittest.TestCase):
+    """The plan `2026-12-11-let-a-researcher-set-the-time-a-model-search-may-take`, Increment B: the two skills that call a command that waits on the
+    model server say its limits, `--timeout`, the shell tool's own limit and what to do after a stopped call. It needs no workbench checkout."""
+
+    def setUp(self):
+        with open(HELPER, encoding="utf-8") as f:
+            source = f.read()
+        import re
+        self.numbers = {name: re.search(r"^%s = (\d+)" % name, source, re.M).group(1) for name in ("MODEL_TIMEOUT", "MAX_TIMEOUT")}
+        self.bodies = {}
+        for name, path in (("walk", WALK_SKILL), ("pose", SKILL)):
+            with open(path, encoding="utf-8") as f:
+                self.bodies[name] = " ".join(f.read().partition("\n---\n")[2].lower().split())
+
+    def test_each_skill_names_the_default_the_option_the_ceiling_and_the_shell_tools_own_limit(self):
+        for name, body in self.bodies.items():
+            with self.subTest(skill=name):
+                for phrase in ("`--timeout <seconds>`", "%s seconds by default" % self.numbers["MODEL_TIMEOUT"], "from 1 to %s" % self.numbers["MAX_TIMEOUT"],
+                               "the engine's own limit for one model call", "your shell tool has a time limit of its own",
+                               "at least as long as the one you pass"):
+                    self.assertIn(phrase, body)
+
+    def test_each_skill_allows_one_more_call_with_a_larger_timeout_and_makes_a_second_stop_a_fault_for_the_owner(self):
+        for name, body in self.bodies.items():
+            with self.subTest(skill=name):
+                for phrase in ("once more with the same questions" if name == "walk" else "once more with the same sub-problems",
+                               "a larger `--timeout`", "stopped too", "a fault for the owner to see", "tell the owner what it said"):
+                    self.assertIn(phrase, body)
+
+    def test_the_walk_skill_no_longer_says_a_stop_always_means_a_fault_of_the_setup(self):
+        self.assertNotIn("not a slow answer", self.bodies["walk"])
+        self.assertNotIn("the walk is meant to finish within the limit", self.bodies["walk"])
+
+    def test_the_problem_search_skill_agrees_on_a_call_that_runs_out_of_time(self):
+        body = self.bodies["pose"]
+        self.assertIn("a call that runs out of time can leave work running on the owner's server", body)
+        self.assertNotIn("a second call is not free. if the helper", body)
 
 
 class FindPassageSkillTests(unittest.TestCase):

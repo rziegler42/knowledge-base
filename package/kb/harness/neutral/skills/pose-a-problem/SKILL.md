@@ -34,9 +34,17 @@ Run it with the double dash before the sub-problems, so that none can be read as
 
 Put each sub-problem in single quotes, never double quotes: inside double quotes the shell expands `$` and backticks, and what is sent
 would not be what you wrote. For the same reason leave an apostrophe out of a sub-problem. The limit (5 by default) is the number of
-books asked of each sub-problem. Call it once for the problem. If the call fails or is
+books asked of each sub-problem. Call it once for the problem (once more only as the Time paragraph below allows). If the call fails or is
 refused, read the reason; do not repeat the same call in a loop, and do not run it again in the hope of a different answer. A call that
-runs out of time can leave work running on the owner's server, so a second call is not free. If the helper says it is refused because
+runs out of time can leave work running on the owner's server, so a second call is not free.
+
+**Time.** The search waits on the owner's model server, which can be busy. The helper stops it at 300 seconds by default. Put `--timeout <seconds>`
+before the double dash to ask for another limit, from 1 to 600 (600 is the engine's own limit for one model call). Your shell tool has a time limit of its own, often
+shorter (two minutes by default): set it at least as long as the one you pass, and at least 300 seconds when you pass none. If the helper says the call did not finish
+(`kb did not finish in <N> seconds`), you may call once more with the same sub-problems and a larger `--timeout` (at most 600, with your shell tool's timeout set to match); if that call is stopped too, that is a fault for the
+owner to see: tell the owner what it said, and do not call again with the same sub-problems.
+
+If the helper says it is refused because
 of its settings (a missing or wrong settings file, a launcher, an engine), stop and tell the owner what it said; do not try another way
 to reach the library or the model.
 

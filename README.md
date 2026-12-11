@@ -112,7 +112,7 @@ Two of the converters need more:
 - the article extractor needs a virtual environment built from hashes: `python3 -m venv engine/.venv`, then
   `engine/.venv/bin/python -m pip install --require-hashes --no-deps -r engine/requirements.lock`. The same lock pins numpy, which
   `python3 -m kb theme-links build` and `theme-links repair` need, for any kind of weave (`--kind same-mechanism`, the default, `--kind same-problem`, `--kind fit-together` or `--kind alike`; run them with `engine/.venv/bin/python`; a build of the second kind peaks at about 7 GB, one of the third at about 10 GB and one of alike at about 7.6 GB, so run them with other large programs closed); `theme-search` and `theme-walk` run without it, with the same results, but only with it
-  fast enough for the `kb` helper's 60-second limit; no other command needs it;
+  fast enough for the `kb` helper's limit (300 seconds by default for the commands that ask the model server, which a caller can change with `--timeout` up to 600; the helper's local reads keep 60); no other command needs it;
 - PDFs need poppler: `brew install poppler`.
 
 Then, from `engine/`:

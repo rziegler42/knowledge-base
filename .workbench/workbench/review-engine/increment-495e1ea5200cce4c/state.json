@@ -1,0 +1,62 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 1,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-let-a-researcher-set-the-time-a-model-search-may-take.md#B",
+  "rounds": [
+    {
+      "at": "2026-12-11T14:18:43Z",
+      "bridge": "ask-codex",
+      "document_sha256": "f6448056de24833c00a6884fa63fa70bf68125ab51601278b96e0d70313541ba",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "f8dd5224d27b875fb7be492ff30db2bf1d4add7e",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "README.md",
+          "b6421ed376e203e5379dbe13477a71e7db20149263b6dcaf801571c109b4bb8f"
+        ],
+        [
+          "docs/specs/theme-walk.md",
+          "cb73a14cbb35d14465ae21ee5edbd73ee805fd9b98d29238d227ee1d97a8c14a"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "cccb2dbe63505c466d8b302543afeb3d4a471e69e3a0b5b7e361d2623285149f"
+        ],
+        [
+          "package/kb/harness/neutral/skills/pose-a-problem/SKILL.md",
+          "e612eeb0f0af8ba1187caba1acdfa15b331cd3dfecdfdfeb9553071bfa0bfbf4"
+        ],
+        [
+          "package/kb/harness/neutral/skills/walk-from-themes/SKILL.md",
+          "40a76b8d559c34c544c442349892e891b4ffc4822c6ccc05bd96554859308b47"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "9bf9f42d1b5722ab57c4f90122b2d93408b347605939c3c544b200cd0793c9e1",
+      "usage": {
+        "input_tokens": 212404,
+        "output_tokens": 3475,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "e23682dbb511dcb121b39b641f81aca18324392bff262d37bf18132d96b0f897",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
