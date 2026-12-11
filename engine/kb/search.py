@@ -54,9 +54,48 @@ def _literal(text):
     return "'" + text.replace("'", "''") + "'"
 
 
+CAPTION_WORDS = 60        # a caption (a label and a number at the start) is a heading when it holds fewer spaces than this: a longer one is text that happens to begin with a label
+TABLE_ROW_WORDS = 100     # a block that starts with a bar is a table row, a heading, when it holds fewer spaces than this
+REFERENCE_WORDS = 100     # a reference entry is a heading when it holds fewer spaces than this
+LEADERS = (". . . .", ".....")  # a dot leader: four dots with a space between each, or five in a row; a block that holds one is a line of a contents page or an index, of any length
+CAPTION_LABELS = ("figure", "fig.", "fig", "table", "tab.")  # the label of a caption, in any case, then a space and a number
+CAPTION_TOKEN = 8         # the number after a label is at most this many characters, holds a digit and ends the block or ends in a colon or a full stop
+ARROW = "\u2191"          # the mark that a note of a web encyclopedia starts with
+REFERENCE_MARKS = (" pp.", "doi:", "arxiv:", "http://", "https://", "www.")  # with a year in parentheses these make a block a reference entry
 _TEXT = "trim(blocks_fts.text, char(32, 9, 10, 13))"
-_HEADING = (f"(length({_TEXT}) - length(replace({_TEXT}, ' ', '')) < {HEADING_WORDS} AND length({_TEXT}) <= {HEADING_CHARS} "
-            f"AND substr(rtrim({_TEXT}, {_literal(_CLOSERS)}), -1) NOT IN ({', '.join(_literal(m) for m in SENTENCE_MARKS)}))").replace("{", "{{").replace("}", "}}")  # the statements are filled in with str.format
+_SPACES = f"(length({_TEXT}) - length(replace({_TEXT}, ' ', '')))"
+START_CHARS = 40  # the kinds below are told from this many characters at the start of a block, after its white space, not from all of it, because a very common word asks the rule of every block
+_START = f"substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, {START_CHARS})"
+
+
+def _caption(label):
+    """SQL: the block starts with `label`, a space and a number token (at most `CAPTION_TOKEN` characters up to a space or a line break, holding a digit)
+    that ends the block or ends in a colon or a full stop."""
+    flat = f"replace(replace(substr({_START}, {len(label) + 2}, {CAPTION_TOKEN + 1}), char(10), ' '), char(13), ' ')"
+    end = f"instr({flat} || ' ', ' ')"  # the token is the first end - 1 characters of the flat text
+    token = f"substr({flat}, 1, {end} - 1)"
+    return (f"({_START} LIKE {_literal(label + ' %')} AND {end} BETWEEN 2 AND {CAPTION_TOKEN + 1} AND {token} GLOB '*[0-9]*' "
+            f"AND (substr({token}, -1) IN (':', '.') OR length({_TEXT}) = {len(label) + 1} + {end} - 1))")
+
+
+_REFERENCE_START = (f"(substr({_START}, 1, 1) = {_literal(ARROW)} OR ({_START} GLOB '[[][0-9]*' AND instr({_START}, ']') > 2 "
+                    f"AND substr({_START}, 2, instr({_START}, ']') - 2) NOT GLOB '*[^0-9, ]*'))")
+_YEAR = "(instr(blocks_fts.text, '(19') + instr(blocks_fts.text, '(20') > 0 AND (blocks_fts.text GLOB '*(19[0-9][0-9])*' OR blocks_fts.text GLOB '*(20[0-9][0-9])*'))"
+# The kinds below are looked for only in a block that starts like one (a cheap test of its first characters, with no copy of the text) or starts with white space,
+# because a search of a very common word asks the rule of every block that holds it
+_GATE = (f"(blocks_fts.text LIKE 'fig%' OR blocks_fts.text LIKE 'tab%' OR substr(blocks_fts.text, 1, 1) IN ('|', '[', {_literal(ARROW)}, char(32), char(9), char(10), char(13)))")
+_CAPTION = f"(({' OR '.join(_caption(label) for label in CAPTION_LABELS)}) AND {_SPACES} < {CAPTION_WORDS})"
+_TABLE_ROW = f"(substr({_START}, 1, 1) = '|' AND {_SPACES} < {TABLE_ROW_WORDS})"
+_REFERENCE = f"({_REFERENCE_START} AND {_SPACES} < {REFERENCE_WORDS})"
+_MARKED_YEAR = f"({_YEAR} AND ({' OR '.join(f'blocks_fts.text LIKE {_literal(chr(37) + m + chr(37))}' for m in REFERENCE_MARKS)}) AND {_SPACES} < {REFERENCE_WORDS})"
+# SQLite does not stop at the first true or false operand of AND and OR in an expression that is a value, as it does in a WHERE: each step that is dear is behind a
+# CASE, which does, so that a block that is plainly a passage costs the first few tests only
+_HEADING = (f"(CASE WHEN {_SPACES} < {HEADING_WORDS} AND length({_TEXT}) <= {HEADING_CHARS} "
+            f"AND substr(rtrim({_TEXT}, {_literal(_CLOSERS)}), -1) NOT IN ({', '.join(_literal(m) for m in SENTENCE_MARKS)}) THEN 1 "
+            f"WHEN {' OR '.join(f'instr(blocks_fts.text, {_literal(d)}) > 0' for d in LEADERS)} THEN 1 "
+            f"WHEN CASE WHEN {_GATE} THEN {_CAPTION} OR {_TABLE_ROW} OR {_REFERENCE} ELSE 0 END THEN 1 "
+            f"WHEN CASE WHEN instr(blocks_fts.text, '(19') + instr(blocks_fts.text, '(20') > 0 THEN {_MARKED_YEAR} ELSE 0 END THEN 1 "
+            f"ELSE 0 END)").replace("{", "{{").replace("}", "}}")  # the statements are filled in with str.format
 _SQL = (
     "SELECT b.id, b.book_id, b.version_id, b.locator, bm25(blocks_fts), "
     "v.title, v.added, v.is_current, v.caveats, v.structure, v.partial, v.compared, v.reasons, "

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "engine/kb/search.py:_caption",
+      "problem": "Caption recognition replaces LF in the number token but leaves CR intact. Consequently a normal CRLF caption such as `Figure 3.6:\\r\\nSample...` has a token ending in CR rather than `:`, so it is not demoted unless the old short-block rule happens to apply. This misses captions the new rule is meant to cover; the recorded Result also identifies this departure.",
+      "severity": "major",
+      "suggestion": "Normalize both CR and LF (or otherwise treat all token-ending whitespace alike) before checking the token’s final character, and add a CRLF caption regression test."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The new heading rules and documentation otherwise align with Increment B, but CRLF captions remain incorrectly classified as passages.",
+  "verdict": "changes_needed"
+}

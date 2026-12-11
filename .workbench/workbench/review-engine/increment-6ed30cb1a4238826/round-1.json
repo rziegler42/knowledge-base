@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/search.py:_START / _TABLE_ROW",
+      "problem": "The recorded real-index check says the Sturtevant thesis still returns two results-table rows rather than real passages. `_TABLE_ROW` recognizes only blocks beginning with `|`, so these rows remain passages and consume the book cap. This does not achieve Increment B's stated outcome that the two retained places go to real passages.",
+      "severity": "major",
+      "suggestion": "Add an evidence-backed rule for the actual unmarked result-table form, with false-positive tests, then rerun and record the Sturtevant check."
+    },
+    {
+      "id": "R1-F2",
+      "location": "engine/kb/search.py:_START",
+      "problem": "The caption, table-row, and bracket/arrow-reference checks inspect only the first 40 raw characters. Thus 40 or more leading whitespace characters prevent recognition, despite the completion criterion defining captions as beginning after whitespace. The Result explicitly records this departure.",
+      "severity": "major",
+      "suggestion": "Apply the start bound after removing leading whitespace, or otherwise recognize arbitrarily indented eligible blocks while preserving the query-time bound; add regression coverage."
+    },
+    {
+      "id": "R1-F3",
+      "location": "engine/tests/test_search.py:HeadingRuleTest",
+      "problem": "The required Increment B regression cases are incomplete: there is no test for `Figure 17.23` ending at the end of a block, nor for a caption with a stronger index measure ranking before a one-word heading. The Result acknowledges both omissions.",
+      "severity": "major",
+      "suggestion": "Add the two specified ranking/classification tests before accepting the increment."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "Increment B has unresolved outcome and coverage gaps, including failure to produce real passages for the named thesis results.",
+  "verdict": "changes_needed"
+}

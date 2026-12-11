@@ -2150,6 +2150,10 @@ class FindPassageSkillTests(unittest.TestCase):
         words = {12: "twelve"}[self.engine_constant("HEADING_WORDS")]  # a new limit needs its words here and in the skill
         self.assertIn(f"a short block of {words} words or fewer with no sentence end", self.lower)
         self.assertIn("comes after the passages that match", self.lower)
+        for kind in ("a contents or index line", "a figure or table caption", "a table row", "a reference entry"):  # the four kinds that look like sentences
+            self.assertIn(kind, self.lower)
+        self.assertIn("can fall outside a small limit", self.lower)
+        self.assertIn("in a partial search the number of the query's words that a block holds still comes first", self.lower)
 
     def test_it_says_that_at_most_the_cap_of_passages_of_one_book_are_results_and_a_repeat_is_left_out(self):
         cap = {2: "two"}[self.engine_constant("MAX_BLOCKS_PER_BOOK")]  # a new cap needs its word here and in the skill

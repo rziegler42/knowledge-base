@@ -717,20 +717,23 @@ class HeadingRuleTest(SearchCase):
         """A block of n words that holds the query word, the last word carrying `end`."""
         return " ".join(["{q}"] + ["lorem"] * (n - 1)) + end
 
-    def kinds_of(self, *texts):
+    def kinds_of(self, *texts, against=None, extra=""):
         """For each text (`{q}` stands for the query word of its own), 'heading' when a block of that text ranks after a passage that matches
-        worse, 'passage' when it ranks before it. One library holds all of them, each with a query word of its own."""
+        worse, 'passage' when it ranks before it. One library holds all of them, each with a query word of its own. `against` is the text of the
+        passage to rank against (a long one, for a long text under test: the index's measure ranks a shorter block first); `extra` is added to
+        each query, a word that no book holds, to make it a partial search."""
         self.approve_all()
         books = []
+        self.calls = getattr(self, "calls", 0) + 1  # a test may ask twice: the query words of the calls differ
         for n, text in enumerate(texts):
-            q = f"quokka{n}"
+            q = f"quokka{self.calls * 10 + n}"  # two digits for up to 10 texts and 9 calls, so that its length is that of "quokka10"
             under = self.add_book(f"Under test {n}", "web page", "page.html", page(p(text.replace("{q}", q))))
-            reference = self.add_book(f"Reference {n}", "web page", "page.html", page(p(self.REFERENCE.replace("{q}", q))))
+            reference = self.add_book(f"Reference {n}", "web page", "page.html", page(p((against or self.REFERENCE).replace("{q}", q))))
             books.append((q, under[0], reference[0]))
         process.process(self.store)
         kinds = []
         for q, under, reference in books:
-            order = [r["book_id"] for r in self.search(q)]
+            order = [r["book_id"] for r in self.search(q + extra)]
             self.assertIn(order, ([reference, under], [under, reference]))
             kinds.append("heading" if order == [reference, under] else "passage")
         return kinds
@@ -740,6 +743,102 @@ class HeadingRuleTest(SearchCase):
 
     def test_the_same_block_with_a_sentence_end_is_a_passage(self):
         self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS, ".")), ["passage"])
+
+    LONG = " ".join(["The island of {q} has"] + ["many"] * 150) + " animals."  # a passage that ranks after the passages under test, which are shorter
+
+    def test_a_block_with_a_dot_leader_is_a_heading_of_any_length_and_three_dots_or_an_abbreviation_are_not_leaders(self):
+        texts = ["{q} chapter . . . . 12.", "{q} " + "lorem " * 20 + ". . . . . 33.", " ".join(["{q}"] + ["lorem"] * 150) + " . . . . 7.",
+                 "{q} Index ....................... 21.", "{q} " + "lorem " * 60 + ". . . . in a stray row. " + "ipsum " * 20 + "end."]
+        self.assertEqual(self.kinds_of(*texts, against=self.LONG), ["heading"] * len(texts))
+        plain = ["{q} " + "lorem " * 14 + "wait... what, e.g. this and that.", "{q} " + "lorem " * 14 + "so.... it goes on."]
+        self.assertEqual(self.kinds_of(*plain, against=self.LONG), ["passage"] * len(plain))
+
+    def test_a_caption_with_a_number_is_a_heading_and_a_sentence_that_starts_like_one_is_not(self):
+        heads = ["Figure 3.6: Sample play of cards from {q}.", "Fig 27. The approximate solutions of {q} drift away from the exact ones.",
+                 "Table D.1. Costs of {q}.", "FIGURE 5-4: Dipole {q} and slot radiation.", "fig. 2. A {q} figure of the setup of the work.",
+                 "tab. 9: The {q} table of the results of the whole study."]
+        self.assertEqual(self.kinds_of(*heads, against=self.LONG), ["heading"] * len(heads))
+        sentences = ["Figure out the best {q} play first, then count.", "Table of {q} contents ends here.", "Figure 6-10 Jackson's {q} circuit ends here.",
+                     "Table 3 shows how {q} hands score.", "Figure 2 illustrates the {q} play."]
+        self.assertEqual(self.kinds_of(*sentences, against=self.LONG), ["passage"] * len(sentences))
+
+    def test_a_kind_is_recognised_after_any_amount_of_leading_white_space(self):
+        texts = [" " * 60 + "Figure 3.6: Sample play of cards from {q}.", "\n" * 45 + "| {q} Tips and Tricks.", "\t" * 50 + "[12] Smith, J. A {q} paper. 2010."]
+        self.assertEqual(self.kinds_of(*texts, against=self.LONG), ["heading"] * len(texts))
+
+    def test_a_caption_that_holds_the_term_often_can_rank_before_a_heading_that_holds_it_once(self):
+        self.approve_all()
+        heading = self.add_book("Heading", "web page", "page.html", page(p("quokka " + "lorem " * 10 + "lorem")))  # 12 words, no sentence end
+        caption = self.add_book("Caption", "web page", "page.html", page(p("Figure 3.6: quokka quokka quokka quokka quokka.")))
+        process.process(self.store)
+        self.assertEqual([r["book_id"] for r in self.search("quokka")], [caption[0], heading[0]])  # both are headings: the measure orders them, not the kind
+
+    def test_a_caption_whose_number_ends_a_line_with_a_carriage_return_is_a_heading(self):
+        texts = ["Figure 3.6:\r\nSample play of cards from the play in {q} with a long text that goes on.", "Table 2.4.\r\n{q} costs of the whole of the study and more."]
+        self.assertEqual(self.kinds_of(*texts, against=self.LONG), ["heading"] * len(texts))
+
+    def test_a_caption_that_is_only_a_label_and_a_number_is_a_heading(self):
+        self.assertEqual(self.kinds_of("Figure {q}"), ["heading"])
+
+    def test_the_markers_and_limits_are_the_ones_the_documents_state(self):
+        self.assertEqual(search.LEADERS, (". . . .", "....."))
+        self.assertEqual(search.CAPTION_LABELS, ("figure", "fig.", "fig", "table", "tab."))
+        self.assertEqual(search.ARROW, "\u2191")
+        self.assertEqual(search.REFERENCE_MARKS, (" pp.", "doi:", "arxiv:", "http://", "https://", "www."))
+        self.assertEqual((search.CAPTION_WORDS, search.TABLE_ROW_WORDS, search.REFERENCE_WORDS, search.CAPTION_TOKEN, search.START_CHARS), (60, 100, 100, 8, 40))
+
+    def test_every_caption_label_starts_with_what_the_gate_lets_through(self):
+        self.assertTrue(all(label.startswith(("fig", "tab")) for label in search.CAPTION_LABELS))  # `_GATE` tests these two prefixes
+
+    def test_a_caption_of_the_limit_in_words_is_a_passage_and_one_word_fewer_is_a_caption(self):
+        def caption(spaces):
+            return " ".join(["Figure", "1:", "{q}"] + ["lorem"] * (spaces - 2)) + "."
+        self.assertEqual(self.kinds_of(caption(search.CAPTION_WORDS), caption(search.CAPTION_WORDS - 1), against=self.LONG), ["passage", "heading"])
+
+    def test_a_table_row_is_a_heading_up_to_the_limit_in_words(self):
+        def row(spaces):
+            return "| " + " ".join(["{q}"] + ["lorem"] * (spaces - 1)) + "."
+        got = self.kinds_of("| {q} Tips, Tricks and Strategies.", row(search.TABLE_ROW_WORDS - 1), row(search.TABLE_ROW_WORDS), against=self.LONG)
+        self.assertEqual(got, ["heading", "heading", "passage"])
+
+    def test_a_reference_entry_is_a_heading_and_a_sentence_with_a_year_or_an_address_is_not(self):
+        heads = ["\u2191 Smith, J. ({q}) (2010). A book.", "[12] Smith, J. A {q} paper. 2010.", "[1, 2] See the {q} proof.",
+                 'Martin, P. "{q}" (2000). Theses. https://example.org/x', "Hoder, K.: The {q} paper. In: Proc. of SAT, pp. 157-171 (2012).",
+                 "Lang, S. (1983). The {q} book. doi:10.1007/x.", "Wang, D. (2021). {q} costs. arXiv:1207.4128 [cs.GT]."]
+        self.assertEqual(self.kinds_of(*heads, against=self.LONG), ["heading"] * len(heads))
+        sentences = ["[citation needed] {q} is said to be old.", "[a1] {q} is said to be old.", "[1x] {q} is said to be old.", "[12 {q} is said to be old.", "A cap (1999) was set in the app. and the {q} doing went on.",
+                     "In (2010) the {q} was widely read and no more is known of it.", " ".join(["See", "{q}", "(2010)", "https://example.org"] + ["lorem"] * (search.REFERENCE_WORDS - 3)) + "."]
+        self.assertEqual(self.kinds_of(*sentences, against=self.LONG), ["passage"] * len(sentences))
+
+    def test_every_kind_is_a_heading_in_a_partial_search_too(self):
+        texts = ["{q} chapter . . . . 12.", "Figure 3.6: {q} play.", "| {q} Tips and Tricks.", "\u2191 Smith, J. ({q}) (2010). A book."]
+        self.assertEqual(self.kinds_of(*texts, against=self.LONG, extra=" nomatchword"), ["heading"] * len(texts))
+
+    def test_in_a_partial_search_a_heading_that_holds_more_of_the_words_still_ranks_above_a_passage_that_holds_fewer(self):
+        self.approve_all()
+        head = self.add_book("Head", "web page", "page.html", page(p("Figure 3.6: quokkaone quokkatwo play.")))
+        passage = self.add_book("Passage", "web page", "page.html", page(p("The island has a large number of animals, among them one quokkaone that is shy.")))
+        process.process(self.store)
+        got = self.search("quokkaone quokkatwo quokkathree")  # no block holds all three words
+        self.assertEqual([r["book_id"] for r in got], [head[0], passage[0]])
+        self.assertEqual([r["match"] for r in got], ["partial", "partial"])
+
+    def test_the_two_results_of_a_book_are_its_passages_and_its_one_word_heading_comes_first_among_headings(self):
+        self.approve_all()
+        full = self.add_book("Thesis", "web page", "page.html", page(
+            p("{q}".replace("{q}", "quokka")), p("Figure 3.6: Sample play of cards from the play in quokka."), p("quokka . . . . . . . . . . 126."),
+            p("The quokka is a small marsupial and the quokka smiles at every visitor to the island."),
+            p("Visitors to the island feed the quokka by hand and the quokka takes the food with care.")))
+        only = self.add_book("Index", "web page", "page.html", page(
+            p("Figure 3.6: Sample play of cards from the play in quokka."), p("quokka"), p("quokka . . . . . . . . . . 126.")))
+        process.process(self.store)
+        got = self.search("quokka", limit=10)
+        mine = [r["excerpt"].split("\n", 1)[1] for r in got if r["book_id"] == full[0]]
+        self.assertEqual(len(mine), 2)
+        self.assertTrue(all("smiles" in t or "feed" in t for t in mine), mine)
+        theirs = [r["excerpt"].split("\n", 1)[1] for r in got if r["book_id"] == only[0]]
+        self.assertEqual(theirs[0].strip(), "quokka")
+        self.assertEqual(len(theirs), 2)
 
     def test_a_block_of_one_more_word_than_the_limit_with_no_sentence_end_is_a_passage(self):
         self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS + 1)), ["passage"])
@@ -771,7 +870,7 @@ class HeadingRuleTest(SearchCase):
         self.assertEqual(self.kinds_of("{q} " + "x" * (search.HEADING_CHARS + 20)), ["passage"])
 
     def test_the_cap_in_characters_is_inclusive(self):
-        at_cap = "{q} " + "x" * (search.HEADING_CHARS - len("quokka0 "))
+        at_cap = "{q} " + "x" * (search.HEADING_CHARS - len("quokka10 "))
         self.assertEqual(self.kinds_of(at_cap, at_cap + "x"), ["heading", "passage"])
 
     def test_a_one_word_heading_is_found_when_nothing_but_headings_match(self):

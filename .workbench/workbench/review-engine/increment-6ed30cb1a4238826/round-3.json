@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "engine/tests/test_search.py:749",
+      "problem": "Increment B requires each new marker to be a constant that a test reads, but the tests embed the dot leaders, arrow, and reference marks as literals. Only `CAPTION_LABELS` is read, and its test merely checks prefixes rather than the required label set.",
+      "severity": "minor",
+      "suggestion": "Add table-driven assertions for `LEADERS`, `CAPTION_LABELS`, `ARROW`, and `REFERENCE_MARKS` with the specified values, and build the relevant cases from those constants."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The implementation and documentation otherwise align with Increment B; the new marker constants lack the requested direct test coverage.",
+  "verdict": "no_meaningful_changes"
+}
