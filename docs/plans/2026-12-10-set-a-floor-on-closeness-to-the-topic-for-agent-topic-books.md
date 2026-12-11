@@ -1,6 +1,6 @@
 # Set a floor on closeness to the topic for the books of agent topics
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-10
 Candidate: none (a correction that follows from a finding: the topic sample of 2026-12-10 found kept books of agent topics that are off topic)
 Specs: crawl-topics, population
@@ -93,7 +93,8 @@ Increment A's tests stand unless Increment B changes code, which it does not. Af
 - **Applied, from the agent:** the two other callers of `topickeep.load` (`crawlrejudge`, `topicsample`) are kept unchanged by an optional `floor` keyword; `Keeper` keeps requiring a number for `cut`, with a `keeps` flag, so the existing tests that refuse `None` pass; the list of expected plan keys in `test_crawlplan.py` gains the key, and criterion 1 says so; `test_crawlsteps.py` (`TheTopicTestInTheStep`), `test_topicsample.py` and `test_agenttopics.py` are in the verification; `_EMPTY_OK` and the sentence of the keys are named; an unreadable store of agent topics, the cost and failure behaviour with the key set, the reason that `rejudge-rejected` does not list, and the bypass through `rejudge-rejected --closeness` are stated; the criteria name their test shapes and refused values.
 - **Applied, from codex:** a new proposed decision supersedes the sentence of the 2026-12-06 decision that lets a shelf alone pass an agent-topic book; the failure policy is chosen (a failed topic embedding defers the book, never keeps it unmeasured); the keeper's `cut` equals the floor when only the floor is set, guarded by `keeps`; the reason `crawl-topic books` shows an agent for a floor-weeded book is a fixed sentence with no score, and `agenttopics.py` and its test join the plan; a shelf-kept book is measured only when the floor is set.
 - **Rejected:** none.
-- **Left for the owner:** acceptance of the new decision, approval of the plan, and the owner's acts after the merge (the stop file, the fast-forward of `main`, setting the key to 0.45 and approving the crawl plan again).
+- **Increment reviews:** see the Result section: the `reviewer` agent and codex converged for Increment A (2 rounds of 3) and Increment B (3 rounds of 3).
+- **Left for the owner:** the owner accepted the new decision and approved the plan; what is left is setting the key to 0.45 and approving the crawl plan again, and removing the stop file.
 
 ## Deferred work
 
@@ -110,4 +111,14 @@ Increment A's tests stand unless Increment B changes code, which it does not. Af
 
 **Review.** The `reviewer` agent (one exchange): no blocking finding; one not blocking, an untested branch (a book no shelf keeps, under the cut-off, with the floor set above it is weeded with the shelf's reason), for which a test was added; it also read that the floor cannot keep a book the old code weeded, and that with the floor empty the calls and outcomes are those of before. Codex (review engine, kind increment, key `increment-c6246e6bbe7f5617`, 2 of 3 rounds): round 1 read the main checkout before the files were copied, so its one finding (the feature is missing) was about the wrong tree and was rejected with that reason; round 2, on the copied files, found nothing meaningful and converged.
 
-### Increment B — not started.
+### Increment B — The spec, the README and the plan example (committed with the trailer `Plan: …#B`)
+
+**Done.** `docs/specs/crawl-topics.md` (a bullet marked `[agreed]` for the floor with the sample's figures and a provenance line, a `[builder]` bullet with the two accepted limits, and the exception in the `crawl-topic books` contract for the reason shown to an agent), `docs/specs/population.md` (the key in the plan example and a sentence in the judgement bullet), `engine/README.md` (the plan bullet) and `README.md` (the bullet on books kept by their topic, with the reason the floor writes).
+
+**Verification as run:** `wb run code-work check` (114 plans, no problems), read after each edit. No engine test was needed because no code changed; Increment A's 710 tests were run in the main checkout after the copy and stand, since Increment B changed no code.
+
+**Review.** `reviewer` agent (one exchange): no blocking finding; one not blocking, applied: the floor reason applies to a book a shelf keeps or the keep rule would keep, not to a book nothing keeps (a book that nothing keeps is weeded with the shelf's reason, and unmeasured when the keep rule is off), so the three documents say so. Codex (review engine, kind increment, key `increment-448e191f2a2c5cb2`, 3 of 3 rounds): round 1 asked for the reason in the top README, applied; round 2 asked the top README to name both paths the floor covers, a shelf and the keep rule, applied; round 3 found nothing meaningful and converged.
+
+### Whole plan
+
+Both increments are committed and every completion criterion holds with the evidence above (criterion 1: the existing tests of the judge, step, loader, rejudge and topic-sample pass unchanged except the one list of plan keys, and a named test shows the empty floor makes the calls of before; 2 and 3: the judge and plan tests; 4: the summary test; 5: the documents and the plan check). **Not done, and left to the owner:** setting `topic_floor_closeness = 0.45` in the crawl plan and approving the crawl plan again (the engine changed, so the crawl's approval is void), and removing the stop file. No real judge run has been made with the floor set.

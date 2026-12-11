@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "README.md:182",
+      "problem": "The top-level README says the floor weeds only an agent-topic book “that a shelf keeps.” The implemented/documented rule also weeds a book that would otherwise be kept by `topic_keep_closeness`; omitting that path makes this named README inconsistent with the spec, population document, and engine README.",
+      "severity": "major",
+      "suggestion": "Say that the floor applies to a book a shelf keeps or that the topic keep rule would keep, when its best closeness to the topic or its test questions is below the floor."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The top README still omits one pass path to which the floor applies.",
+  "verdict": "changes_needed"
+}
