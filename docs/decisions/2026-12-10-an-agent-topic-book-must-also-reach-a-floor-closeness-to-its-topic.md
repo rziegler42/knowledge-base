@@ -1,6 +1,6 @@
 # A book of an agent topic must also reach a floor closeness to its own topic
 
-Status: Proposed
+Status: Accepted by Robert Ziegler <25854477+rziegler42@users.noreply.github.com> on 2026-12-10
 
 Supersedes, for a book that an agent topic brought in, the first sentence of point 1 of
 `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`
