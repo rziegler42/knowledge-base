@@ -1,0 +1,115 @@
+# Tune the keyword search after its first real use
+
+Status: Proposed
+Created: 2026-12-11
+Candidate: none (a correction that follows from a finding: the cribbage session's first use of the new search on 2026-12-11 showed that the heading demotion of the plan `2026-12-11-improve-the-keyword-search-results` does not work on real queries, and the owner chose a cap of two blocks per book)
+Specs: reading
+
+## Goal
+
+A keyword search of a one-word term returns passages first, at most two blocks of any one book, with no block repeated in a book, and says plainly what went wrong when a filter names a kind or shelf that does not exist. When the plan is done, the search of `cribbage` on the real library does not return ten headings of one book, a repeated page header shows once, a copy shows its content hash, and a partial result says in one line how many of the words it holds.
+
+## Scope
+
+- `engine/kb/search.py` (the heading tier, the cap and the dropping of repeated text, the `content_hash` of a copy, the notes), `engine/kb/__main__.py` (the lines printed on standard error), `engine/tests/test_search.py`.
+- `docs/specs/reading.md` and `engine/README.md` where they describe the ranking and the grouping, and the skill `package/kb/harness/neutral/skills/find-a-passage/SKILL.md` and its tests in `engine/tests/test_package.py` where they describe the results.
+
+## Non-goals
+
+- A change of the index (`FORMAT` stays 3): the heading rule and the cap are computed when a search runs, from what the index already holds.
+- Stemming, a filter by topic and the demotion of navigation and advertising pages: the owner's todo list holds them.
+- The reason of a failed fetch in `crawl-topic books` (it is the queue's own text), the time a walk took in the helper, and the exploration lane of the theme walk: separate items.
+- Removing a reference-list entry that matches the words by chance: it is a match.
+
+## Assumptions and constraints
+
+- The first heading rule (a block of at most 4 words and 60 characters) was set from a small look at three queries. On 2026-12-11 the cribbage session found that the top 12 of `cribbage` are all headings of 5 to 8 words, and that the demotion moved the one-word heading of the one academic cribbage thesis behind them. This plan sets the rule from a measurement over the library and says what was measured.
+- A measurement of 30,000 random blocks of the real index on 2026-12-11 (read only): the large majority of blocks of 12 words or fewer do not end in a sentence mark (`.`, `!`, `?`, `:`, `;`), and among blocks of 12 or more words the share that does end in one rises to about half. So a heading is a short block with no sentence end; its limit in words is chosen in Increment A from a second measurement.
+- The cap of two blocks of one book is the owner's choice of 2026-12-11. It applies to the blocks of the book that leads a work; the blocks of the copies that were left out stay out.
+- This changes `engine/kb` and so voids the crawl approval. The work is built in a worktree and copied into the main checkout only with the crawl stopped, and only on the owner's word, as for the earlier search plan.
+- Every behaviour is tested first, then checked against the real index read only, with the results shown to the owner.
+
+## Completion criteria
+
+1. A block is a heading when it has no sentence end, holds fewer spaces than the limit that Increment A sets from the measurement, and is at most `HEADING_CHARS` characters (the character cap stays, because text of a script with no spaces, a URL or a hash line is a passage however few spaces it holds); a heading ranks after every passage that matches, and inside the heading tier by the index's own measure, as the tier does today. A one-word heading is therefore still found when nothing but headings match.
+2. At most two blocks of one leading book are in the results, the best two by the order of the query (in a partial search that order puts the blocks that hold most of the words first); a block whose text, with the case and the white space folded, is the same as that of a better block of the same book is left out. The limit counts the results after the cap, and the window of rows grows until the limit is met or the rows are exhausted or `MAX_WINDOW` is reached, as now; a search that reaches `MAX_WINDOW` with fewer results than the limit returns fewer, as it does today. The copies of a capped book are still listed.
+3. A search with `--kind` or `--shelf` that names a value no book has says so on standard error (`the kind ... is not in the library`), and the old line that none of the words is in the library is not printed with it; a filter that matches books but not the words keeps the message for the words. The value in the line is written with `textutil.literal` (an escaped, cut ASCII literal), so a newline or a terminal escape in it cannot forge a line.
+4. Each entry of `copies` carries the `content_hash` of that book, or null.
+5. A search that returns partial results prints one line on standard error: how many distinct words the best result holds and how many the query has.
+6. On the real library, the search of `cribbage` returns no more than two blocks of one book, and passages before headings when passages exist; the figures are recorded in the Result.
+7. `python3 -m unittest engine.tests.test_search` and, with `KB_WORKBENCH_CHECKOUT` set, `engine.tests.test_package` pass.
+
+## Increments
+
+### Increment A — A heading is a short block with no sentence end
+
+**Outcome:** the heading tier is set by the shape of the block, with a limit in words that comes from a measurement, and passages rank before headings of 5 to 12 words.
+**Dependencies:** none.
+**Affected areas:** `engine/kb/search.py` (`HEADING_WORDS`, `HEADING_CHARS`, `_HEADING`), `engine/tests/test_search.py`, `docs/specs/reading.md`, and the one sentence of `package/kb/harness/neutral/skills/find-a-passage/SKILL.md` that says a heading is a passage of four words or fewer, with the test of `engine/tests/test_package.py` that pins it (so the skill is not wrong after this increment).
+**Tests that pin the old rule and are changed here, by name:** `test_a_long_block_with_no_spaces_is_a_passage_not_a_heading`, `test_a_block_that_is_only_a_heading_ranks_below_a_passage_that_matches_less_well` (its 15-word passage has no final stop and would become a heading), the fixtures of `PartialMatchTest` that rank by passages with no final stop, `test_the_search_still_returns_the_limit_of_distinct_works_when_duplicates_come_first` (its crowd block is eight words with no end), and the fixtures of `WorkGroupingTest`. Fixture passages get a sentence end, or the limit is read from the constant.
+**Steps:**
+1. Measure, read only on the real index (with the crawl allowed to run: nothing is written): for the queries `cribbage`, `quantile`, `agent`, `strategy` and `poker`, take the top 100 blocks by the index's measure and count how many are blocks of at most 6, 8, 10, 12 and 16 words with and without a sentence end; and say how many blocks of the 30,000-block sample that end in a mark are of at most 12 words. Choose the limit in words so that, on those five queries, the blocks it calls headings are headings (read 30 of them by eye) and the blocks it calls passages are passages (read 30 of them). Record the table and the choice in the Result.
+2. Write the tests first, with the limit taken from the constant: a block of the limit's words with no sentence end ranks after a passage that matches worse; the same block ending in a full stop is a passage; a block of the limit plus one words with no sentence end is a passage; a block ending in a closing quotation mark after a full stop counts as ending in a sentence; a one-word heading is still found when only headings match; a long block with no spaces is a passage, as now. See them fail.
+3. Change the rule in SQL, keeping the character cap: a block is a heading when `substr(rtrim(trim(text), '<closers>'), -1)` is not in the set of sentence marks, the count of spaces is below the limit, and `length(trim(text)) <= HEADING_CHARS`. SQLite's `substr` and `rtrim` count characters, not bytes, so the non-ASCII marks work. The closers are the straight and curly quotes, the closing brackets and the CJK closing quotes and brackets, so that a heading in quotes or brackets (`"Cribbage (game)"`) stays a heading and a sentence that ends in `."` or `.”)` stays a passage. The marks are `.` `!` `?` `:` `;`, the ellipsis `…`, and the fullwidth and CJK `。` `！` `？` `：` `；`; the ellipsis counts as a sentence end. A block keeps its line breaks and the rule counts only spaces, so a block of several short lines with few spaces counts as short, as it does today; a test says so. Keep the tier first and the measure second. Update the reading spec's line on the demotion and the skill's sentence.
+
+The tests of step 2 include these cases, written before step 3: a block ending in `."`, `.")` and `.”)` is a passage; `"Cribbage (game)"` is a heading; a block ending in `。` or `…` is a passage; a block of several lines with few spaces. Step 1's measurement counts the same set of marks as step 3, not only the five ASCII ones, so that the limit is chosen on the rule that is built.
+**Verification:** `python3 -m unittest engine.tests.test_search`; then the same five queries on the real index, read only, with the share of headings in the top 10 before and after recorded. No wider run: nothing outside `search.py` changes.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-11-tune-the-keyword-search-after-its-first-real-use#A`.
+
+### Increment B — At most two blocks of one book, and no repeated text
+
+**Outcome:** the results show at most two blocks of any one leading book, and a block that repeats a better block of the same book is dropped.
+**Dependencies:** A (the order inside a book is the order of the tiers).
+**Affected areas:** `engine/kb/search.py` (`_group` and the loop that fills the window), `engine/tests/test_search.py`, `docs/specs/reading.md`, `engine/README.md`, `package/kb/harness/neutral/skills/find-a-passage/SKILL.md` and `engine/tests/test_package.py` (the skill's test of the result fields).
+**Tests that pin the old behaviour and are changed here, by name:** `WorkGroupingTest.test_the_blocks_of_the_leading_book_stay_results_and_the_blocks_of_its_copies_are_left_out` (three blocks of one book become two), and `test_the_search_still_returns_the_limit_of_distinct_works_when_duplicates_come_first` where the cap changes what it counts.
+**Steps:**
+0. The rows of `_group` carry no text today; the text is read only for the final leads. Decide where the folding of a block's text is done and say how much text is compared: the text of a row is read with `substr(text, 1, 2000)`, folded in Python (lower case and white space collapsed), and compared only among the rows of one leading book, only for the rows that the cap would otherwise keep, so that the read is bounded by two blocks per book plus the dropped repeats. The cost is checked on the real index in the verification, with the time of a search of `cribbage` recorded before and after.
+1. Write the tests first, with the cap as a constant: a book with five matching passages gives two results, the best two; a book with the same running title on five pages gives one result; two blocks that differ only in case or in white space are one; a block of one book is not dropped for matching a block of another book; the blocks of a copy that was left out stay out; with many books each holding many blocks, the search still returns the limit of results, from as many books as it takes (the window grows as it does now); the limit counts results after the cap; a copy of a capped book is still listed in `copies`; in a partial search the two kept blocks are the two that hold most of the words. See them fail.
+2. In `_group`, after the leading books are chosen, keep for each leading book its first `MAX_BLOCKS_PER_BOOK = 2` rows in the order of the query, leaving out a row whose text with the case and the white space folded is the same as that of a kept row of the same book. The window loop counts the rows kept.
+3. Update the reading spec, `engine/README.md` and the skill `find-a-passage` (it says what `copies` and the results hold): at most two blocks of one book, no repeated text, and what that means for an agent that wants more of a book (`read-start`, or a search with other words).
+**Verification:** `python3 -m unittest engine.tests.test_search`, and `engine.tests.test_package` with `KB_WORKBENCH_CHECKOUT` set because the skill's tests change; then the search of `cribbage` on the real index, read only, with the count of books in the first 10 results recorded.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-11-tune-the-keyword-search-after-its-first-real-use#B`.
+
+### Increment C — Say what the search found, and show the hash of a copy
+
+**Outcome:** an unknown kind or shelf is named as such; a partial result says how many words it holds; a copy shows its content hash.
+**Dependencies:** B (the same results and the same notes list).
+**Affected areas:** `engine/kb/search.py` (the `copies` entries, the `notes` the search fills), `engine/kb/__main__.py` (the lines on standard error), `engine/tests/test_search.py`, `package/kb/harness/neutral/skills/find-a-passage/SKILL.md`, `engine/tests/test_package.py`, `docs/specs/reading.md`, `engine/README.md`.
+**Steps:**
+**Tests that pin the old behaviour and are changed here, by name:** the test at `test_search.py` line 403 that asserts the exact key set of a copy (`book_id`, `title`, `added`, `joined_by`) gains `content_hash`.
+1. Write the tests first: `--kind nonsense` and `--shelf nonsense` with words that exist print a line that names the kind or the shelf as not in the library, and the old line about the words is absent (the test checks its absence, not only the presence of the new line); a real kind with words that no book of it holds prints the line about the words; a value with a newline and a terminal escape appears in the line only as an escaped literal; a partial result prints one line `no result holds all N words; the best holds K` (N and K count distinct words) on standard error and nothing is printed for a full match; every entry of `copies` has a `content_hash` key, a hash or null. See them fail.
+2. In `search()` (it holds the connection), when the result is empty and a filter was given, check whether the kind or the shelf is held by any version (a read of the `versions` table, which has no index on these columns; the table is small and the time is recorded), and append the note, in a form the command line can tell from a note about the time limit; `__main__.py` prints the old line about the words only when no note names a filter. Add the note for a partial result and the `content_hash` of each copy (it is already one of the selected columns). Update the skill and the specs.
+**Verification:** `python3 -m unittest engine.tests.test_search`, and `engine.tests.test_package` with `KB_WORKBENCH_CHECKOUT` set; then a search of `cribbage zxqvbn` and of `cribbage` with `--shelf nonsense` on the real index, read only.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-11-tune-the-keyword-search-after-its-first-real-use#C`.
+
+## Verification for the plan as a whole
+
+Each increment's recorded verification stands unless a later increment changed its inputs. B changes which rows are kept, so A's tests are rerun after B, and A's and B's after C. `engine.tests.test_package` is rerun after C, because the skill and the field of `copies` are tested there. The trial modules (`trial.py`, `problemtrial.py`) take the distinct books in order of first appearance, so the cap cannot change a place, but the heading tier of A changes the order of the blocks, and with the cap the 50 blocks of `trial.py` (`FULL_TEXT_LIMIT`, with `text_limit_reached`) reach more books, so recall and noise rise. Unit tests will not show this. `engine.tests.test_trial` and `engine.tests.test_problemtrial` are run after A and after B, and the trial reports from before and after are not comparable; the Result says so and records the last report from before the change. No whole-suite run: the owner has a separate item for that. The engine change is copied into the main checkout with the crawl stopped and needs the owner's new approval of the crawl; the helper is unchanged, so no `wb rerender` is needed, but the skill changes reach a project only through the owner's `wb rerender` (cribbage, after an upgrade).
+
+## Risks and sensitive actions
+
+- The engine change voids the crawl approval, and a copy into the main checkout needs the crawl stopped and a new approval. The owner decides when.
+- The heading rule can still be wrong for some library: a short block with no sentence end that is a real passage (a list item, a caption) ranks lower. The measurement and the eye check of Increment A bound this, and the tier only changes the order, never what is found.
+- The cap hides blocks of a book that did match. It is the owner's choice; the text says so, and `read-start` and other words reach the rest of a book.
+- The new notes print a kind or shelf the caller gave: they are cut and cleaned as the filter values are today. Ask the owner whether to run a security review with `security-review`; this plan adds a line of text from a filter value and no new input.
+
+## Review record
+
+Reviewer agent (one exchange): 11 findings, 3 blocking, all applied or answered in the text.
+- Blocking, applied: the character cap stays in the heading rule (a block of a script with no spaces, a URL or a hash line is a passage, and the old test of it stays); the rule is written in SQL with the character set of the sentence marks (the ASCII five, the ellipsis and the fullwidth and CJK marks), the closers that are stripped first, and tests for a closing quote, a bracket, a CJK mark, an ellipsis and a block of several lines; the tests that pin the old behaviour are named in each increment.
+- Not blocking, applied: where the folding of repeated text is done and how much text is compared (B, step 0); the window ending at `MAX_WINDOW` with fewer results; the order of a partial search under the cap and a test that a copy of a capped book is still listed; how the old line is kept from printing beside the new note, and a test of its absence (C); the existence check being a read of an unindexed table; a filter value written with `textutil.literal`, with a test of a newline and an escape; the skill's sentence on headings moved into A; the effect on the trial modules, which are run after A and after B; the count in the partial note is of distinct words.
+- Not applied: none.
+
+Codex (`review-plan`, round 1 of 3): converged with no findings.
+
+Left for the owner: the approval of the plan, whether to run a security review (the plan names the one new input, a filter value in a note, which is escaped), and when to copy the engine change into the main checkout with the crawl stopped.
+
+## Deferred work
+
+- The reason of a failed fetch in `crawl-topic books`: it is the queue's own text, so a better reason needs the fetch step to record one.
+- The time a call took, reported by the helper.
+- Stemming, a filter by topic, the demotion of navigation and advertising pages: on the owner's todo list.
+
+## Result
+
+Empty until work starts.

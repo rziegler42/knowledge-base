@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is consistent with the current reading spec; its Candidate line names no roadmap candidate, so there is no candidate drift to report.",
+  "verdict": "no_meaningful_changes"
+}
