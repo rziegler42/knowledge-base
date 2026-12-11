@@ -1,0 +1,66 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-11T18:07:48Z",
+      "bridge": "ask-codex",
+      "document_sha256": "607024fbf9781245bec7e301fb0fca870304448ab3e720e1d73409fce2a226f1",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "34ae944fc82c5c3b10f2a2412efb06c9281e6803",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "engine/README.md",
+          "180f43f1c00c26f16131410359af4f7d5e3b66114d0802e5758a384fa38ee6c8"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "39f50d00918c8197dde59ce0f80df41bee58d7ee10783556ab9de4d9f1aa9f9c"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "4430d8dc99930f4a18b99317d4bf8b6cc34a6b87447bfa323a398e1734f26b5c"
+        ],
+        [
+          "package/kb/harness/neutral/skills/pose-a-problem/SKILL.md",
+          "f7ebd74d7b3a78d33401cee2856b87da516bdf1b47bc23ba953d2e4c603d1bbe"
+        ],
+        [
+          "package/kb/harness/neutral/skills/walk-from-themes/SKILL.md",
+          "f5c7781e454e1b636ac6d543dddbdda80adeebf35f1dc1129865aabb3a7a25f8"
+        ],
+        [
+          "package/kb/helper/kb",
+          "c97ccdec7c07913fd1597eac91d2c06d20a371fbcc75ff7a2d9dc39fdddf873e"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "8c5c8a7d69a100c8aaba141bb0f8f4111fa402f6f1947ebe3e67ea54d521266a",
+      "usage": {
+        "input_tokens": 265290,
+        "output_tokens": 3421,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "4aa85dd226885a52b882099262963454b9c2a05ce0b77536148f15baab84c764",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

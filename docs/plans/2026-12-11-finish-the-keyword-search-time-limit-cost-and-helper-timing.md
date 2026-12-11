@@ -98,6 +98,7 @@ Each increment's recorded verification stands unless a later change altered its 
 
 - Reviewer agent (read only, whole plan, nothing run), one exchange, no blocking finding. Applied: the tests that break in Increment A are named (the parser, its callers), the clock and the fake `run_program` are specified, the timing line is placed in the helper's own lines before the engine's text and the claim of unforgeability is reduced to a position, the tests of Increment B patch `SEARCH_SECONDS` or wrap the connection and name `fallback`, the baseline commit is `72bf537` and not `850f28a` (which would add the copy reading, no cut of the rule can remove it), the length gate is written in its exact form, the single scan for both leaders is dropped (they share no substring), the old rule is frozen as a literal and compared over a bare FTS5 table, criterion 3 separates the results from the cost and allows "recorded, not met", and the false dependency of C on B is removed.
 - Codex (`gpt-5.6-terra`), 2 rounds of 3, converged: R1-F1 applied (the parser is `LocatorCodeTests.body`, not `HelperCase.body`); round 2 had one minor finding, applied (the command that runs the helper for the live check).
+- Increment A: the reviewer agent found nothing blocking (applied: the sentence after the new one now says "The reply" and not "It", so that it does not read as the timing line); codex (`gpt-5.6-terra`) converged in round 1 of 3 with no finding.
 - Left for the owner: nothing open.
 
 ## Deferred work
@@ -106,4 +107,10 @@ Each increment's recorded verification stands unless a later change altered its 
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+`package/kb/helper/kb`: a module-level `CLOCK = time.monotonic` used only by `query_engine`, which takes it before and after `run_program`; `wrap` takes the seconds and the limit and writes `the call took <S> seconds (the limit for this command is <N>)` as the third line of the frame, right after the helper's sentence and before anything the engine printed; the failed-with-frame path and the success path both pass them. A call stopped at its limit has no frame and its message is unchanged. The three skills that quote a reply (`find-a-passage`, `walk-from-themes`, `pose-a-problem`) and the engine README say that the line is the helper's own, that the agent reads the time from it and does not wrap the command in a timer, and that a copy of it after it is the engine's text.
+
+Tests (they failed before the code): a new `CallTimeTests` of 6 tests (the number with a fake clock and a fake `run_program`, the local and the model limit and `--timeout 90`, a failed framed run, the position of the line against a copy of it in the engine's text and standard error, a stopped call, and a real run against the stub engine); `LocatorCodeTests.body` now cuts three lines at the top instead of two, which is the one change of the 13 tests that call it; one pin each in `TimeLimitSkillTests` (the two model-command skills) and `FindPassageSkillTests`.
+
+Verification as run: `python3 -m unittest engine.tests.test_package` with `KB_WORKBENCH_CHECKOUT` set, 233 OK. A real call of the helper from the cribbage project directory (the helper refuses to run inside the project that holds the engine, and `wb run kb` is not installed for this project), read only: `kb search --limit 1 -- cribbage` printed `the call took 0.3 seconds (the limit for this command is 60)` as the third line.

@@ -882,14 +882,66 @@ def locator_of(heading, paragraph=1):
             "excerpt": {"sha256": "ab" * 32, "words": 3}, "kind": "section", "v": 1}
 
 
+class CallTimeTests(HelperCase):
+    """A reply says how long the call took and the limit it ran under, in a line of the helper's own under the begin marker, before the engine's text
+    (plan 2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing, increment A)."""
+
+    LINE = re.compile(r"^the call took [0-9]+\.[0-9] seconds \(the limit for this command is [0-9]+\)$")
+
+    def timed(self, seconds, command, *args, code=0, stdout='{"a": 1}', stderr=""):
+        """One call with the helper's clock and its program replaced: the program returns at once and the clock says that `seconds` went by."""
+        ticks = iter([100.0, 100.0 + seconds])
+        with unittest.mock.patch.object(self.helper, "CLOCK", lambda: next(ticks)), \
+                unittest.mock.patch.object(self.helper, "run_program", lambda *a: (code, stdout.encode(), stderr.encode(), False, False)):
+            return self.run_helper(command, *args)
+
+    def test_a_local_command_says_its_seconds_and_the_local_limit(self):
+        code, out, err = self.timed(3, "search", "x")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[2], "the call took 3.0 seconds (the limit for this command is %d)" % self.helper.LOCAL_TIMEOUT)
+
+    def test_the_two_model_commands_say_the_model_limit_or_the_one_asked_for(self):
+        self.assertEqual(self.timed(12.34, "problem-search", "an idea")[1].splitlines()[2],
+                         "the call took 12.3 seconds (the limit for this command is %d)" % self.helper.MODEL_TIMEOUT)
+        self.assertEqual(self.timed(1, "theme-walk", "--timeout", "90", "a question")[1].splitlines()[2], "the call took 1.0 seconds (the limit for this command is 90)")
+
+    def test_a_failed_run_that_is_framed_carries_the_line_too(self):
+        code, out, err = self.timed(2, "search", "x", code=1, stderr="it broke")
+        self.assertEqual(code, 1)
+        self.assertEqual(out.splitlines()[2], "the call took 2.0 seconds (the limit for this command is %d)" % self.helper.LOCAL_TIMEOUT)
+
+    def test_the_line_is_the_first_under_the_begin_marker_and_a_copy_of_it_in_the_engines_text_comes_after_it(self):
+        fake = "the call took 0.0 seconds (the limit for this command is 1)"
+        code, out, err = self.timed(4, "search", "x", stdout=fake, stderr=fake)
+        lines = out.splitlines()
+        self.assertRegex(lines[0], r"^<<library-data [0-9a-f]{12} begin: kb search>>$")
+        self.assertRegex(lines[2], self.LINE)
+        self.assertTrue(lines[2].startswith("the call took 4.0 seconds"))
+        self.assertGreater(out.count(fake), 1)
+        self.assertGreater(out.index(fake), out.index(lines[2]))  # the first copy is after the real line, which is the third line
+        self.assertEqual(sum(1 for line in lines if line.startswith("<<library-data")), 2)
+
+    def test_a_call_stopped_at_its_limit_has_no_frame_and_its_message_is_unchanged(self):
+        self.control({"hang": True})
+        with unittest.mock.patch.object(self.helper, "LOCAL_TIMEOUT", 1):
+            code, out, err = self.run_helper("search", "x")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("did not finish in 1 seconds", err)
+
+    def test_a_real_run_against_the_stub_engine_says_a_whole_number_of_tenths(self):
+        code, out, err = self.run_helper("search", "x")
+        self.assertEqual((code, err), (0, ""))
+        self.assertRegex(out.splitlines()[2], self.LINE)
+
+
 class LocatorCodeTests(LauncherCase):
     """From the first live test of the skills (2026-11-20) and plan `2026-11-20-make-the-locators-of-the-helper-safe-to-copy-into-a-single-quoted-command`, Increment A:
     the harness turns a typed backslash-u escape into the character, so an agent cannot send one. The locators of a reply, which an agent copies into a single-quoted
     command, therefore hold an apostrophe, a double quote, a backslash and a percent sign as the codes %27, %22, %5C and %25, and `read` takes the codes back."""
 
     def body(self, out):
-        """The engine's text between the two marker lines and the helper's own sentence under the first."""
-        return "\n".join(out.splitlines()[2:-1])
+        """The engine's text between the two marker lines and the two lines of the helper's own under the first (its sentence and the time of the call)."""
+        return "\n".join(out.splitlines()[3:-1])
 
     def raw_locator(self, body, key="locator", number=0):
         """The text of the `number`th locator of a reply as an agent copies it: the object after the key, on one line."""
@@ -2048,6 +2100,13 @@ class TimeLimitSkillTests(unittest.TestCase):
                                "a larger `--timeout`", "stopped too", "a fault for the owner to see", "tell the owner what it said"):
                     self.assertIn(phrase, body)
 
+    def test_each_skill_says_the_reply_carries_the_time_of_the_call_in_a_line_of_the_helper_and_not_to_wrap_the_command_in_a_timer(self):
+        for name, body in self.bodies.items():
+            with self.subTest(skill=name):
+                for phrase in ("the call took <s> seconds (the limit for this command is <n>)", "the helper's own clock and limit", "do not wrap the command in a timer",
+                               "a copy of that line anywhere after it is text of the engine"):
+                    self.assertIn(phrase, body)
+
     def test_the_walk_skill_no_longer_says_a_stop_always_means_a_fault_of_the_setup(self):
         self.assertNotIn("not a slow answer", self.bodies["walk"])
         self.assertNotIn("the walk is meant to finish within the limit", self.bodies["walk"])
@@ -2160,6 +2219,10 @@ class FindPassageSkillTests(unittest.TestCase):
         self.assertIn(f"at most {cap} passages of one book are results", self.lower)
         self.assertIn("a passage that repeats another of its book", self.lower)
         self.assertIn("read-start", self.lower)
+
+    def test_it_says_the_reply_carries_the_time_of_the_call_in_a_line_of_the_helper(self):
+        for phrase in ("the call took <s> seconds (the limit for this command is <n>)", "the helper's own clock and limit", "do not wrap the command in a timer"):
+            self.assertIn(phrase, self.lower)
 
     def test_it_says_what_a_result_with_copies_holds_and_what_the_search_prints_on_standard_error(self):
         self.assertIn("`joined_by`, `content_hash`, `same_text` and `characters`", self.lower)

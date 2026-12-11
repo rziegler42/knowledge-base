@@ -914,7 +914,7 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   on the `PATH` as for every model call.
 - **The same, from a project, through the `kb` helper** (`wb run kb problem-search [--limit 1-10] [--timeout 1-600] [--] SUB_PROBLEM ...`, one to five
   sub-problems, each one line of at most 1000 characters). It starts the command above with a fixed argument shape and the helper's short
-  environment, and prints the reply between its marker lines with the paths of this machine hidden, within its time limit (300 seconds by default, or `--timeout <1-600>`).
+  environment, and prints the reply between its marker lines with the paths of this machine hidden, within its time limit (300 seconds by default, or `--timeout <1-600>`), with the helper's own line `the call took <S> seconds (the limit for this command is <N>)` under the begin marker, before the engine's text (every framed reply has it, that of a failed run too).
   **It is one of the two arguments of the helper that send anything out** (the other is `theme-walk`, below): the sub-problems go to the embedding model of the config and to
   nothing else (`search`, `read` and `card` send nothing). The helper's `PATH` does not hold `wb`, so you add a third key to the owner-only
   `~/.config/knowledge-base/helper.json`: `"launcher": "<absolute path of wb>"`. It must be a plain absolute path (no link, no `..`) to an
