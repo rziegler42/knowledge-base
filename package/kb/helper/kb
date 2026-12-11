@@ -9,8 +9,8 @@ private copy of it through the kit runner with nothing beside it.
     kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json>
     kb read-start [--version v<N>] [--chars <100-20000>] <book>
     kb card [--version v<N>] <book>
-    kb problem-search [--limit <1-10>] [--] <sub-problem> ... (one to five)
-    kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
+    kb problem-search [--limit <1-10>] [--timeout <1-600>] [--] <sub-problem> ... (one to five)
+    kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--timeout <1-600>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
                   [--] <question> ... (one to five)
     kb crawl-topic add --topic <text> --reason <text> --project <name>
     kb crawl-topic renew --topic <text>
@@ -67,7 +67,10 @@ import unicodedata
 
 from wbkit import display, jsonstrict
 
-TIMEOUT = 60
+LOCAL_TIMEOUT = 60      # seconds a command that only reads the library may take
+MODEL_TIMEOUT = 300     # seconds `problem-search` and `theme-walk` may take, which wait on the model server; `--timeout` replaces it for one call
+MAX_TIMEOUT = 600       # the most `--timeout` may ask: the engine's own limit for one model call (`models.DEFAULT_TIMEOUT`), so the helper's limit is the shorter one
+MODEL_COMMANDS = ("problem-search", "theme-walk")
 MAX_OUTPUT = 1048576
 MAX_TEXT = 65536
 MAX_STDERR = 2000
@@ -116,12 +119,12 @@ NUMBER = re.compile(r"^[1-9][0-9]{0,4}$")
 REF = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}/v[1-9][0-9]{0,5}/[a-z0-9][a-z0-9_-]{0,31}")   # book / version / theme id, as the engine's ids are, matched whole
 USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--] <query> | "
          "wb run kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json> | "
-         "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
-         "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--from <ref>]... [--seen <ref>]... "
+         "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--timeout <1-%d>] [--] <sub-problem> ... (1 to %d) | "
+         "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--timeout <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
          "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic list | "
          "wb run kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]"
-         % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_QUESTIONS))
+         % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_TIMEOUT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_TIMEOUT, MAX_QUESTIONS))
 
 
 class Refused(Exception):
@@ -421,21 +424,23 @@ def wrap(command, text, notes=""):
             % (token, command, text.strip("\n"), notes, token))
 
 
-def query_engine(command, tail, cwd, with_launcher=False, shape=None):
+def query_engine(command, tail, cwd, with_launcher=False, shape=None, timeout=None):
     """The cleaned text of one run of the engine, framed as data, or ``Failed`` / ``Refused``. With `with_launcher`, the launcher of
     the owner's settings, if there is one, is passed as the option ``--launcher`` ahead of the rest of `tail`; no caller's text is. With
-    `shape`, what the engine printed is first given to it, and only what it returns is shown (it raises ``Failed`` when it cannot read it)."""
+    `shape`, what the engine printed is first given to it, and only what it returns is shown (it raises ``Failed`` when it cannot read it). The call is stopped at
+    `timeout` seconds, or at the limit of the command (`MODEL_TIMEOUT` for the two that wait on the model server, `LOCAL_TIMEOUT` for the rest)."""
+    limit = timeout if timeout is not None else (MODEL_TIMEOUT if command in MODEL_COMMANDS else LOCAL_TIMEOUT)
     python, engine, spellings, launcher = settings(cwd)
     home = home_directory()
     hide = spellings + [home, os.path.realpath(home)]
     if with_launcher and launcher:
         tail = ["--launcher", launcher] + tail
     try:
-        code, out, err, over, timed_out = run_program([python, "-m", "kb", command] + tail, engine, environment(home), TIMEOUT)
+        code, out, err, over, timed_out = run_program([python, "-m", "kb", command] + tail, engine, environment(home), limit)
     except OSError:
         raise Refused("the engine could not be started")
     if timed_out:
-        raise Failed("kb did not finish in %d seconds" % TIMEOUT)
+        raise Failed("kb did not finish in %d seconds" % limit)
     if over:
         raise Failed("kb printed more than %d bytes" % MAX_OUTPUT)
     if shape is not None and code == 0:
@@ -523,21 +528,22 @@ def problem_search(args, cwd):
     """One to five sub-problems, each one line of text, searched by meaning by the engine. **This is one of the two arguments of the helper
     that send anything out** (the other is ``theme-walk``): the sub-problems go, through the engine, to the embedding model that the owner's config names, and to nothing
     else. No caller's text names a program, a server or a path."""
-    values, rest = options("problem-search", args, ("--limit",))
+    values, rest = options("problem-search", args, ("--limit", "--timeout"))
     limit = whole_number(values["--limit"], 1, CEILING_PROBLEM_LIMIT, "--limit") if "--limit" in values else DEFAULT_LIMIT
+    timeout = whole_number(values["--timeout"], 1, MAX_TIMEOUT, "--timeout") if "--timeout" in values else None      # the helper's own, never given to the engine
     if not 1 <= len(rest) <= MAX_SUB_PROBLEMS:
         raise Refused("problem-search takes from 1 to %d sub-problems; %s" % (MAX_SUB_PROBLEMS, USAGE))
     for sub in rest:
         if not sub.strip() or len(sub) > MAX_QUERY or plain(sub) != sub:
             raise Refused("a sub-problem is one line of text of 1 to %d characters, with no control character" % MAX_QUERY)
-    return query_engine("problem-search", ["--limit", str(limit), "--"] + rest, cwd, with_launcher=True)
+    return query_engine("problem-search", ["--limit", str(limit), "--"] + rest, cwd, with_launcher=True, timeout=timeout)
 
 
 def walk_options(args):
-    """``(single, refs, rest)`` for ``theme-walk``: each of ``--kind``, ``--level``, ``--steps`` and ``--limit`` at most once, each of ``--from``, ``--seen``
+    """``(single, refs, rest)`` for ``theme-walk``: each of ``--kind``, ``--level``, ``--steps``, ``--limit`` and ``--timeout`` at most once, each of ``--from``, ``--seen``
     and ``--drop`` as often as the caller likes (the count is checked by the caller), all with a value, at the front of `args`, and what
     follows (after a ``--`` if one ends the options)."""
-    single_names, ref_names = ("--kind", "--level", "--steps", "--limit"), ("--from", "--seen", "--drop")
+    single_names, ref_names = ("--kind", "--level", "--steps", "--limit", "--timeout"), ("--from", "--seen", "--drop")
     single, refs = {}, {name: [] for name in ref_names}
     position = 0
     while position < len(args) and args[position].startswith("--"):
@@ -580,6 +586,7 @@ def theme_walk(args, cwd):
         tail += ["--steps", str(whole_number(single["--steps"], 1, MAX_WALK_STEPS, "--steps"))]
     if "--limit" in single:
         tail += ["--limit", str(whole_number(single["--limit"], 1, CEILING_WALK_LIMIT, "--limit"))]
+    timeout = whole_number(single["--timeout"], 1, MAX_TIMEOUT, "--timeout") if "--timeout" in single else None      # the helper's own, never given to the engine
     for name, most in (("--from", MAX_FROM), ("--seen", MAX_REFS), ("--drop", MAX_REFS)):
         if len(refs[name]) > most:
             raise Refused("%s takes at most %d refs" % (name, most))
@@ -593,7 +600,7 @@ def theme_walk(args, cwd):
     for question in rest:
         if not question.strip() or len(question) > MAX_QUERY or plain(question) != question:
             raise Refused("a question is one line of text of 1 to %d characters, with no control character" % MAX_QUERY)
-    return query_engine("theme-walk", tail + ["--question=" + question for question in rest], cwd, with_launcher=True)
+    return query_engine("theme-walk", tail + ["--question=" + question for question in rest], cwd, with_launcher=True, timeout=timeout)
 
 
 def depth(value, level=1):

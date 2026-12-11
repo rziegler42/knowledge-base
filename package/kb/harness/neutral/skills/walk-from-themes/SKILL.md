@@ -55,7 +55,7 @@ different answer. A call that runs out of time can leave work running on the own
 says it is refused because of its settings (a missing or wrong settings file, a launcher, an engine), or because the weave or the
 theme vectors are missing, stop and tell the owner what it said; do not try another way to reach the library or the model.
 
-If the helper says the call did not finish in its time (`kb did not finish in 60 seconds`), the call was stopped at the helper's limit.
+If the helper says the call did not finish in its time (`kb did not finish in <N> seconds`), the call was stopped at the helper's limit.
 That is a fault for the owner to see, not a slow answer: tell the owner what it said, and do not call again with the same questions. The
 walk is meant to finish within the limit when it is set up as the engine's documents say, so a stopped one may mean that the helper runs
 a Python without numpy.

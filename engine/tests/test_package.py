@@ -296,7 +296,7 @@ class ProblemSearchTests(LauncherCase):
 
     def test_an_engine_that_does_not_finish_is_stopped(self):
         self.control({"hang": True})
-        with unittest.mock.patch.object(self.helper, "TIMEOUT", 1):
+        with unittest.mock.patch.object(self.helper, "MODEL_TIMEOUT", 1):
             code, out, err = self.run_helper("problem-search", "x")
         self.assertEqual(code, 1)
         self.assertIn("did not finish in 1 seconds", err)
@@ -522,7 +522,7 @@ class ThemeWalkTests(LauncherCase):
         self.assertTrue(err.startswith("failed: "), err)
         self.assertIn("build the weave first", out)
         self.control({"hang": True})
-        with unittest.mock.patch.object(self.helper, "TIMEOUT", 1):
+        with unittest.mock.patch.object(self.helper, "MODEL_TIMEOUT", 1):
             code, out, err = self.run_helper("theme-walk", "x")
         self.assertEqual(code, 1)
         self.assertIn("did not finish in 1 seconds", err)
@@ -690,6 +690,80 @@ class CardTests(LauncherCase):
         self.refused("cards", BOOK, words="usage")
 
 
+class TimeoutTests(LauncherCase):
+    """The plan `2026-12-11-let-a-researcher-set-the-time-a-model-search-may-take`, Increment A: a limit for each command, and `--timeout` for the
+    two commands that ask the model server."""
+
+    def stopped(self, argv, local, model):
+        """Run `argv` against an engine that never answers, with the two limits patched; the call is stopped, and the engine's process is gone."""
+        self.control({"hang": True})
+        with unittest.mock.patch.object(self.helper, "LOCAL_TIMEOUT", local), unittest.mock.patch.object(self.helper, "MODEL_TIMEOUT", model):
+            code, out, err = self.run_helper(*argv)
+        self.assertEqual(code, 1, (out, err))
+        with open(os.path.join(self.engine, "pid")) as handle:
+            pid = int(handle.read())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        return err
+
+    def test_the_limits_are_one_minute_for_a_local_read_and_five_minutes_by_default_for_the_model_commands_up_to_ten(self):
+        self.assertEqual((self.helper.LOCAL_TIMEOUT, self.helper.MODEL_TIMEOUT, self.helper.MAX_TIMEOUT), (60, 300, 600))
+        self.assertFalse(hasattr(self.helper, "TIMEOUT"))
+
+    def test_each_local_command_is_stopped_at_the_local_limit_and_not_at_the_model_limit(self):
+        for argv in (("search", "x"), ("read", BOOK, LOCATOR), ("read-start", BOOK), ("card", BOOK), ("crawl-topic", "list"),
+                     ("crawl-topic", "books", "--topic", "x")):
+            with self.subTest(argv=argv[:2]):
+                self.assertIn("did not finish in 1 seconds", self.stopped(argv, 1, 30))
+
+    def test_the_two_model_commands_are_stopped_at_the_model_limit_and_not_at_the_local_limit(self):
+        for argv in (("problem-search", "x"), ("theme-walk", "x")):
+            with self.subTest(argv=argv[0]):
+                self.assertIn("did not finish in 1 seconds", self.stopped(argv, 30, 1))
+
+    def test_timeout_replaces_the_model_limit_for_one_call(self):
+        for argv in (("problem-search", "--timeout", "1", "--", "x"), ("theme-walk", "--timeout", "1", "x")):
+            with self.subTest(argv=argv[0]):
+                self.assertIn("did not finish in 1 seconds", self.stopped(argv, 30, 30))
+
+    def test_the_timeout_is_never_given_to_the_engine(self):
+        for argv, command in ((("problem-search", "--timeout", "7", "--", "x"), "problem-search"), (("theme-walk", "--timeout", "7", "x"), "theme-walk")):
+            with self.subTest(command=command):
+                before = len(self.calls())
+                code, out, err = self.run_helper(*argv)
+                self.assertEqual(code, 0, (out, err))
+                sent = self.calls()[before]["argv"]
+                self.assertEqual(sent[0], command)
+                self.assertFalse([a for a in sent if "timeout" in a or a == "7"], sent)
+
+    def test_a_timeout_that_is_not_a_whole_number_of_seconds_up_to_the_ceiling_is_refused_before_the_engine_starts(self):
+        over = str(self.helper.MAX_TIMEOUT + 1)
+        for command in (("problem-search",), ("theme-walk",)):
+            for bad in ("0", "1.5", "-1", "x", " 5", "05", "", over, "99999999"):
+                with self.subTest(command=command[0], bad=bad):
+                    self.refused(*command, "--timeout", bad, "--", "x", words="--timeout")
+            self.refused(*command, "--timeout", "5", "--timeout", "6", "--", "x", words="twice")
+            self.refused(*command, "--timeout", words="--timeout")
+        code, out, err = self.run_helper("problem-search", "--timeout", str(self.helper.MAX_TIMEOUT), "--", "x")
+        self.assertEqual((code, err), (0, ""))
+
+    def test_the_commands_that_read_locally_take_no_timeout(self):
+        for argv in (("search", "--timeout", "5", "--", "x"), ("read", "--timeout", "5", BOOK, LOCATOR), ("read-start", "--timeout", "5", BOOK),
+                     ("card", "--timeout", "5", BOOK), ("crawl-topic", "list", "--timeout", "5"), ("crawl-topic", "books", "--topic", "x", "--timeout", "5")):
+            with self.subTest(argv=argv[:2]):
+                self.refused(*argv, words="option")
+        self.refused("problem-search", "--nonsense", "1", "--", "x", words="not an option")
+
+    def test_theme_walk_still_refuses_an_option_it_does_not_know_and_lists_timeout_among_its_options(self):
+        err = self.refused("theme-walk", "--nonsense", "1", "x", words="not an option of theme-walk")
+        self.assertIn("--timeout", err)
+
+    def test_the_usage_names_timeout_for_the_two_model_commands(self):
+        usage = self.helper.USAGE
+        self.assertIn("wb run kb problem-search [--limit <1-%d>] [--timeout <1-%d>]" % (self.helper.CEILING_PROBLEM_LIMIT, self.helper.MAX_TIMEOUT), usage)
+        self.assertIn("[--limit <1-%d>] [--timeout <1-%d>] [--from <ref>]" % (self.helper.CEILING_WALK_LIMIT, self.helper.MAX_TIMEOUT), usage)
+
+
 class OutputTests(HelperCase):
     def test_output_names_no_absolute_path_of_the_machine(self):
         text = json.dumps({"x": "%s/kb %s/a %s/python" % (self.engine, self.home, os.path.dirname(sys.executable))})
@@ -761,7 +835,7 @@ class OutputTests(HelperCase):
 
     def test_an_engine_that_does_not_finish_is_stopped(self):
         self.control({"hang": True})
-        with unittest.mock.patch.object(self.helper, "TIMEOUT", 1):
+        with unittest.mock.patch.object(self.helper, "LOCAL_TIMEOUT", 1):
             code, out, err = self.run_helper("search", "x")
         self.assertEqual(code, 1)
         self.assertIn("did not finish in 1 seconds", err)
@@ -1771,9 +1845,10 @@ class WalkSkillTests(ReadTheCardFirst, unittest.TestCase):
             self.assertIn(phrase, self.lower)
         with open(HELPER) as f:   # the message quoted is the one the helper prints
             helper = f.read()
-        timeout = int([line for line in helper.splitlines() if line.startswith("TIMEOUT = ")][0].split("=")[1])
-        self.assertIn('raise Failed("kb did not finish in %d seconds" % TIMEOUT)', helper)
-        self.assertIn(f"`kb did not finish in {timeout} seconds`", self.body)
+        for name in ("LOCAL_TIMEOUT", "MODEL_TIMEOUT", "MAX_TIMEOUT"):
+            self.assertEqual(len([line for line in helper.splitlines() if line.startswith(name + " = ")]), 1, name)
+        self.assertIn('raise Failed("kb did not finish in %d seconds" % limit)', helper)      # the template, with the limit that applied
+        self.assertIn("`kb did not finish in <N> seconds`", self.body)
 
     def test_it_says_a_lead_is_a_lead_and_never_a_finding_and_never_to_present_a_combination_as_one(self):
         for phrase in ("a lead is a lead and not a finding", "never present a combination of leads as a finding", "nothing fit", "say so plainly"):
