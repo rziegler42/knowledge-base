@@ -12,13 +12,17 @@ processes it between the writes of a move; no rejection is in force; it has no `
 
 The digest is of the sorted ids that are listed and `N`, not of the figures, which can change in the last place between two runs."""
 import hashlib
+import re
+from contextlib import closing
 
-from . import KbError, crawlbooks, crawlholding, crawljudge, ids, placement, textutil, topickeep, topicsample
+from . import KbError, crawlbooks, crawlguard, crawlholding, crawljudge, crawlplan, crawlqueue, ids, placement, textutil, topickeep, topicsample
 
 MAX_NAMED = 50                              # the most books named in one run of the command
 EXTRACT = 300
 TITLE = 120
-WITHDRAWN = "crawl_withdrawn"
+WITHDRAWN = crawlbooks.WITHDRAWN
+_DIGEST = re.compile(r"[0-9a-f]{32}")
+NOT_PUT_AWAY = "the book changed since the list was made"
 NOT_CRAWL = "the crawl did not file this book"
 NOT_ACTIVE = "the book is not active"
 NOT_AGENT = "the book is not one that an agent topic brought in"
@@ -82,7 +86,7 @@ def gather(store, keeper, books):
         if not usable:
             skipped.append(_skip(book, UNREADABLE))
             continue
-        rows.append({"id": book, "key": got[0], "finish": got[1], "title": title, "text": text[:topicsample.CUT_TEXT], "shelf": root.get("shelf")})
+        rows.append({"id": book, "key": got[0], "finish": got[1], "row": entry["found"].get("candidate"), "rescued": any(isinstance(e, dict) and e.get("event") == crawlbooks.REJUDGED for e in entry["events"]), "title": title, "text": text[:topicsample.CUT_TEXT], "shelf": root.get("shelf")})
     return rows, skipped
 
 
@@ -95,9 +99,9 @@ def _ready(store, cfg, keeper, books, embed):
     rows, skipped = gather(store, keeper, books)
     if rows:
         topicsample.closeness(cfg, keeper, rows, embed)
-    ready = [r for r in rows if r["closeness"] < keeper.cut]
+    ready = [r for r in rows if r["closeness"] < keeper.cut or r["finish"]]            # a book to finish was under the bound when its event was written, and the figure may have moved in the last place since: it is finished, not stranded
     for row in rows:
-        if row["closeness"] >= keeper.cut:
+        if row not in ready:
             skipped.append(_skip(row["id"], f"its closeness to its topic, {row['closeness']:.3f}, is not under {keeper.cut:.3f}"))
     return ready, rows, skipped
 
@@ -116,15 +120,66 @@ def _named(books):
     return [ids.check_id(b) for b in books]
 
 
-def command(store, cfg, now, below, books, embed=None):
-    """What `python3 -m kb withdraw-kept --below N --book ID ...` runs: the listing. The agent topics are read once, read only. `KbError` for a bound that is not a number from 0 to 1, for books that are not
-    1 to 50 ids, and for a store of topics that cannot be read or holds none."""
+def _row_status(conn, row):
+    """The status of the queue row of a book, or None when the row is missing or its id is not a whole number."""
+    if type(row) is not int:
+        return None
+    found = conn.execute("SELECT status FROM candidates WHERE id = ?", (row,)).fetchone()
+    return None if found is None else found[0]
+
+
+def _reason(closeness, below):
+    return f"closeness to its topic {closeness:.3f} is under {below:.3f}, withdrawn by the owner"          # begins as the floor's reason does, so `crawl-topic books` shows an agent its fixed sentence
+
+
+def apply(store, cfg, keeper, books, digest, now, embed=None):
+    """Put away the books of the list whose digest is `digest`. `KbError`, with nothing written, when the digest is not 32 hexadecimal characters, when a crawl run holds the run lock, when nothing is listed or when
+    the list is not the one that was previewed. Returns `{"withdrawn", "skipped"}`. For each book, in this order, each step skipped when it is done already: the event `crawl_withdrawn`; the queue row from `kept` to
+    `rejected` (`crawlstate.reject_kept`), because `crawl-topic books` and the crawl report read the row; the state `removed`. A stop between two steps leaves an `active` book with the event, which the listing
+    names `finish` and a second run finishes; the book is in the search until the state is written, and `reshelved` keeps every crawl step off it."""
+    if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        raise KbError("--digest is the 32 characters that the listing printed")
+    index_root = store.cfg["index_root"]
+    lock = crawlguard.acquire_run_lock(index_root)
+    if lock is None:
+        raise KbError("a crawl run holds the run lock: stop it (the stop file) and wait for it to end, then run this again")
+    with lock:
+        ready, _, skipped = _ready(store, cfg, keeper, books, embed)
+        if not ready:
+            raise KbError("no book is listed to put away")
+        if _digest(keeper.cut, [r["id"] for r in ready]) != digest:
+            raise KbError("the list is not the one that was shown: run the listing again and read it")
+        withdrawn, plan = [], crawlplan.defaults()
+        with closing(crawlqueue.connect(index_root)) as conn:
+            for row in ready:
+                book = row["id"]
+                status = _row_status(conn, row["row"])
+                if status != "kept" and not ((row["finish"] or row["rescued"]) and status == "rejected"):          # the row must still be the book's kept row; for a book to finish the row this command rejected, and for a book that `rejudge-rejected` rescued the row it leaves rejected on purpose
+                    skipped.append(_skip(book, NOT_PUT_AWAY))
+                    continue
+                reason = _reason(row["closeness"], keeper.cut)
+                if row["finish"]:
+                    reason = next((e.get("reason") for e in reversed(store.read_events(book)) if isinstance(e, dict) and e.get("event") == WITHDRAWN and isinstance(e.get("reason"), str)), reason)
+                elif not crawlbooks.record_withdrawn(store, book, row["closeness"], keeper.cut, reason):
+                    skipped.append(_skip(book, NOT_PUT_AWAY))
+                    continue
+                crawljudge._reject_row(conn, plan, row["row"], reason, now)
+                store.set_state(book, "removed")
+                withdrawn.append(book)
+        return {"withdrawn": withdrawn, "skipped": skipped}
+
+
+def command(store, cfg, now, below, books, digest, is_tty, embed=None):
+    """What `python3 -m kb withdraw-kept --below N --book ID ... [--digest D]` runs: the listing, or with a digest the move, which **needs the owner's terminal** (`is_tty()`). The agent topics are read once, read
+    only. `KbError` for a bound that is not a number from 0 to 1, for books that are not 1 to 50 ids, for a store of topics that cannot be read or holds none, and for each refusal of `apply`."""
     if type(below) not in (int, float) or not 0 <= below <= 1:
         raise KbError("--below is a number from 0 to 1")
     books = _named(books)
+    if digest is not None and not is_tty():
+        raise KbError("putting books away needs your own terminal")
     keeper, why = topickeep.load(store.cfg["index_root"], below, now)
     if keeper is None:
         raise KbError(why or "there are no agent topics")
     if not keeper.topics:
         raise KbError("there are no agent topics")
-    return listing(store, cfg, keeper, books, embed)
+    return listing(store, cfg, keeper, books, embed) if digest is None else apply(store, cfg, keeper, books, digest, now, embed)

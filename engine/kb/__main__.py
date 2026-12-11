@@ -237,9 +237,11 @@ def main(argv=None):
     rj.add_argument("--closeness", type=float, required=True, metavar="N", help="a number from 0 to 1: the closeness to the topic that keeps a book (the plan's topic_keep_closeness)")
     rj.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it moves the books")
     wk = sub.add_parser("withdraw-kept", help="list the kept books of agent topics that you name and that are under a closeness to their topic that you give (read only: it writes nothing, and it sends the books' texts and the "
-                                              "topics' questions to the embedding models on your network); it never picks a book, and a named book that is not under the bound is skipped with the reason")
+                                              "topics' questions to the embedding models on your network); with --digest, the digest of that list, put exactly those books away (the event crawl_withdrawn, the queue row rejected, the state removed), "
+                                              "in your own terminal; it never picks a book, and a named book that is not under the bound is skipped with the reason")
     wk.add_argument("--book", action="append", required=True, metavar="ID", help="the id of a book to consider; give it once for each book (1 to 50)")
     wk.add_argument("--below", type=float, required=True, metavar="N", help="a number from 0 to 1: a named book is listed only when its closeness to its topic is under it")
+    wk.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it puts exactly those books away, in your own terminal and only while no crawl run holds the run lock")
     rh = sub.add_parser("release-held", help="list the crawl books that the scan held only for embedded content or a meta refresh (read only: it writes nothing and reads no stored page); with --digest, the digest of "
                                              "that list, release exactly those books so that the next crawl runs convert, index and judge them, in your own terminal and only while no crawl run holds the run lock")
     rh.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it releases the books")
@@ -559,7 +561,8 @@ def main(argv=None):
             import datetime
             from . import crawlwithdraw
             cfg = config.load()
-            print(json.dumps(crawlwithdraw.command(Store.open(write=False), cfg, datetime.datetime.now(datetime.timezone.utc), args.below, args.book), indent=1))
+            print(json.dumps(crawlwithdraw.command(Store.open(write=args.digest is not None), cfg, datetime.datetime.now(datetime.timezone.utc), args.below, args.book, args.digest,
+                                                   is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty()), indent=1))
             return 0
         if args.command == "release-held":
             from . import crawlrelease

@@ -1312,6 +1312,14 @@ class Books(StoreCase):
         for text in (self.bulk, "passwd", "cannot be read", "not a book id"):
             self.assertNotIn(text, printed)
 
+    def test_a_book_the_owner_withdrew_is_shown_as_rejected_with_the_fixed_sentence_and_no_number(self):
+        self.row("rejected", book=self.book(state="removed"), reason="closeness to its topic 0.212 is under 0.450, withdrawn by the owner")
+        got = [b for b in self.books()["books"] if b["outcome"] == "rejected"]
+        self.assertEqual([b["reason"] for b in got], [agenttopics.NOT_NEAR_TOPIC])
+        printed = json.dumps(self.books())
+        for text in ("0.212", "0.450", "withdrawn"):
+            self.assertNotIn(text, printed)
+
     def test_a_book_the_floor_on_closeness_to_the_topic_weeded_is_shown_with_a_fixed_sentence_and_no_number(self):
         self.row("rejected", book=self.book(state="weeded"), reason="closeness to its topic 0.412 is under the floor 0.450")
         self.row("rejected", book=self.book(state="weeded"), reason="the best shelf is spam-and-phishing-detection at 0.392, under the threshold 0.45")

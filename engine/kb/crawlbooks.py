@@ -181,6 +181,20 @@ def record_rejudged(store, book_id, closeness):
     return True
 
 
+WITHDRAWN = "crawl_withdrawn"                                          # written by `crawlwithdraw` only, in the owner's terminal: the owner put a kept book away; not terminal (the book has `reshelved`)
+
+
+def record_withdrawn(store, book_id, closeness, below, reason):
+    """The owner put this kept book away (`crawlwithdraw`): one event, with the book's `closeness` to its topic and the bound `below` that the owner gave (numbers from -1 to 1) and a `reason`. `False`, and nothing
+    written, when the book has a rejection in force or has the event already. It sets no state and no queue row: the caller finishes the book. A book the crawl did not file is refused."""
+    closeness, below, reason = _score(closeness, required=True), _score(below, required=True), _text(reason, "reason")
+    events = _crawl_events(store, book_id)
+    if WITHDRAWN in [e.get("event") for e in events if isinstance(e, dict)] or "crawl_rejected" in _names(events):
+        return False
+    store.append_event(book_id, WITHDRAWN, closeness=closeness, below=below, reason=reason)
+    return True
+
+
 def record_unplaced(store, book_id, reason):
     """The book stays on the default shelf, with this reason. Terminal."""
     return _terminal(store, book_id, "crawl_unplaced", reason=_text(reason, "reason"))

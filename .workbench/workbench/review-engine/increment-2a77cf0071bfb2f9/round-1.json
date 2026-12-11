@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/crawlwithdraw.py:151-155",
+      "problem": "A queue row that changed after the preview can be silently bypassed: `_reject_row` returns `False` when the candidate is no longer `kept`, but `apply` ignores that result and still sets the book state to `removed`. For a non-finish book this writes `crawl_withdrawn` and removes it without changing its queue row to rejected, contrary to the required move order and the plan's changed-book safeguard.",
+      "severity": "major",
+      "suggestion": "Before recording a new withdrawal event, require the candidate row to still be `kept`; treat any other status as changed and refuse/skip without writing. For recovery, accept an already-rejected row only when it is the expected completed step, then set `removed`; otherwise refuse. Add a test for a queue row changed between listing and apply."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The move can remove a book while leaving its queue row out of sync if that row changed after listing.",
+  "verdict": "changes_needed"
+}

@@ -265,8 +265,8 @@ def book_facts(store, book_ids):
     not held and not judged out, with the answer of the newest proposal and nothing else of it), the ones **held** by the scan (the kinds of the newest
     `crawl_held`), the ones **judged out** (the reason and the score of the newest `crawl_rejected`), and the ones whose files cannot be read. No card is
     opened and nothing is written. Each list holds at most `MAX_LISTED`; `totals` counts them all."""
-    out = {"moved": [], "left_default": [], "held": [], "rejected": [], "unreadable": [],
-           "totals": {"checked": 0, "moved": 0, "left_default": 0, "held": 0, "rejected": 0, "unreadable": 0, "not_filed_by_the_crawl": 0, "log_too_large": 0}}
+    out = {"moved": [], "left_default": [], "held": [], "rejected": [], "withdrawn": [], "unreadable": [],
+           "totals": {"checked": 0, "moved": 0, "left_default": 0, "held": 0, "rejected": 0, "withdrawn": 0, "unreadable": 0, "not_filed_by_the_crawl": 0, "log_too_large": 0}}
     totals = out["totals"]
 
     def add(kind, entry):
@@ -295,7 +295,10 @@ def book_facts(store, book_ids):
         reshelved = _events_named(events, "reshelved")
         held = _events_named(crawlbooks.live(events), "crawl_held")                # a hold the owner released (`crawlrelease`) is not counted
         rejected = _events_named(crawlbooks.live(events), "crawl_rejected")
-        if reshelved and reshelved[-1].get("via") == "crawl" and reshelved[-1].get("basis") == "model-pick":
+        withdrawn = _events_named(events, crawlbooks.WITHDRAWN)                  # a book the owner put away (`crawlwithdraw`) is not a book the crawl moved, whatever day the report is of
+        if withdrawn:
+            add("withdrawn", {"book": name, "reason": _short(withdrawn[-1].get("reason"), 200)})
+        elif reshelved and reshelved[-1].get("via") == "crawl" and reshelved[-1].get("basis") == "model-pick":
             add("moved", {"book": name, "from": _short(reshelved[-1].get("from"), 100), "to": _short(reshelved[-1].get("to"), 100), "shelf": shelf})
         if held:
             add("held", {"book": name, "kinds": _kinds(held[-1].get("kinds"))})
@@ -476,11 +479,14 @@ def _render_books(books, filed):
     out += [f"  - {code(b['book'])} kinds {', '.join(code(k) for k in b['kinds']) or code('')}" for b in books["held"]]
     out.append(f"- Judged out and kept as weeded: {number(totals['rejected'])}")
     out += [f"  - {code(b['book'])} reason {code(b['reason'], 200)} score {code(b['score'])}" for b in books["rejected"]]
+    if totals.get("withdrawn"):
+        out.append(f"- Withdrawn by the owner: {number(totals['withdrawn'])}")
+        out += [f"  - {code(b['book'])} reason {code(b['reason'], 200)}" for b in books.get("withdrawn", [])]
     out.append(f"- Whose files could not be read: {number(totals['unreadable'])}")
     out += [f"  - {code(b['book'])}: {code(b['why'], 100)}" for b in books["unreadable"]]
     if totals["log_too_large"]:
         out.append(f"- Whose event log is too large to read for this report: {number(totals['log_too_large'])}")
-    if any(totals[k] > len(books[k]) for k in ("moved", "left_default", "held", "rejected", "unreadable")):
+    if any(totals.get(k, 0) > len(books.get(k, [])) for k in ("moved", "left_default", "held", "rejected", "withdrawn", "unreadable")):
         out.append("- A list above is cut to its first books; the number before it is the whole count.")
     return out
 

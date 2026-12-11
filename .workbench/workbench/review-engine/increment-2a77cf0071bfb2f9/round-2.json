@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "engine/kb/crawlwithdraw.py:151-161; engine/kb/crawlbooks.py:192",
+      "problem": "A book previously rejected and then restored by `rejudge-rejected` can become an eligible, active, reshelved kept book, but its original queue row intentionally remains `rejected`. The new apply path requires `kept` for every non-recovery book, so it skips this legitimate listed book; even if that check were relaxed, `record_withdrawn` rejects it because it checks all historical `crawl_rejected` events rather than the live events. This leaves a qualifying owner-named kept book impossible to withdraw.",
+      "severity": "major",
+      "suggestion": "Treat a `rejected` queue row as valid when its earlier rejection has been superseded by `crawl_rejudged`, and have `record_withdrawn` test `crawlbooks._names(events)`/`live(events)` for a rejection in force. Preserve the changed-row guard for other statuses and add a rejudged-then-reshelved withdrawal test."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "A rejudged book that is kept again cannot be withdrawn despite meeting the increment’s eligibility rules.",
+  "verdict": "changes_needed"
+}

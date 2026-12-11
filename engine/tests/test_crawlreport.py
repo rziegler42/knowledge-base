@@ -1150,7 +1150,31 @@ class BooksTest(StoreCase):
         got = self.facts(book)
         self.assertEqual(got["moved"], [{"book": book, "from": "default", "to": "physics", "shelf": "physics"}])
         self.assertEqual((got["left_default"], got["held"], got["rejected"], got["unreadable"]), ([], [], [], []))
-        self.assertEqual(got["totals"], {"checked": 1, "moved": 1, "left_default": 0, "held": 0, "rejected": 0, "unreadable": 0, "not_filed_by_the_crawl": 0, "log_too_large": 0})
+        self.assertEqual(got["totals"], {"checked": 1, "moved": 1, "left_default": 0, "held": 0, "rejected": 0, "withdrawn": 0, "unreadable": 0, "not_filed_by_the_crawl": 0, "log_too_large": 0})
+
+    def test_a_book_the_owner_withdrew_is_listed_as_withdrawn_and_no_longer_as_moved_in_the_report_of_any_day(self):
+        moved = ("reshelved", {"from": "default", "to": "physics", "action": "move", "basis": "model-pick", "via": "crawl", "run": "r1", "plan_digest": "0" * 32})
+        book = self.book(shelf="physics", events=[moved, ("crawl_withdrawn", {"closeness": 0.2, "below": 0.45, "reason": "closeness to its topic 0.200 is under 0.450, withdrawn by the owner"})])
+        kept = self.book(shelf="physics", events=[moved])
+        got = self.facts(book, kept)
+        self.assertEqual([m["book"] for m in got["moved"]], [kept])
+        self.assertEqual(got["withdrawn"], [{"book": book, "reason": "closeness to its topic 0.200 is under 0.450, withdrawn by the owner"}])
+        self.assertEqual((got["totals"]["moved"], got["totals"]["withdrawn"], got["totals"]["checked"]), (1, 1, 2))
+        self.assertEqual(got["left_default"], [])
+
+    def test_a_cut_list_of_withdrawn_books_says_so(self):
+        totals = {k: 0 for k in ("checked", "moved", "left_default", "held", "rejected", "unreadable", "not_filed_by_the_crawl", "log_too_large")}
+        totals.update(checked=3, withdrawn=3)
+        books = {"totals": totals, "moved": [], "left_default": [], "held": [], "rejected": [], "unreadable": [], "withdrawn": [{"book": "b1", "reason": "r"}]}
+        self.assertIn("A list above is cut", "\n".join(cr._render_books(books, [])))
+
+    def test_the_report_says_how_many_books_were_withdrawn_and_which(self):
+        totals = {k: 0 for k in ("checked", "moved", "left_default", "held", "rejected", "unreadable", "not_filed_by_the_crawl", "log_too_large")}
+        totals.update(checked=1, withdrawn=1)
+        books = {"totals": totals, "moved": [], "left_default": [], "held": [], "rejected": [], "unreadable": [], "withdrawn": [{"book": "b`1", "reason": "r`2"}]}
+        text = cr._render_books(books, [])
+        self.assertIn("- Withdrawn by the owner: 1", "\n".join(text))
+        self.assertIn("  - `b%601` reason `r%602`", "\n".join(text))
 
     def test_a_move_that_is_not_the_crawls_or_not_the_models_pick_is_not_a_move_of_the_crawl(self):
         owner = self.book(shelf="physics", events=[("reshelved", {"from": "default", "to": "physics", "via": "place-apply", "basis": "model-pick"})])

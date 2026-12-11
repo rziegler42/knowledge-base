@@ -44,7 +44,7 @@ def candidates(store, keeper):
     found, unreadable, truncated = [], 0, False
     for entry in crawlbooks.scan_crawl_books(store).entries:
         key = keeper.key(entry["found"].get("topic"))
-        verdict = _verdict(entry["events"]) if key is not None else None
+        verdict = _verdict(entry["events"]) if key is not None and not any(isinstance(e, dict) and e.get("event") == crawlbooks.WITHDRAWN for e in entry["events"]) else None      # a book the owner put away is not a book to judge by
         if verdict is None:
             continue
         if len(found) >= MAX_CANDIDATES:

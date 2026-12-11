@@ -286,6 +286,33 @@ class HeldByTopic(Case):
         self.assertEqual(self.names(fresh), ["crawl_found"])
 
 
+class Withdrawn(Case):
+    """The event of a kept book that the owner put away (`crawlwithdraw`): written once, only for a book the crawl filed, never for a book with a rejection in force, and not terminal."""
+
+    def test_the_event_is_written_once_with_its_numbers_and_is_not_terminal(self):
+        digest = self.approve()
+        ident = self.found(digest)
+        self.assertTrue(crawlbooks.record_withdrawn(self.store, ident, 0.21, 0.45, "closeness to its topic 0.210 is under 0.450, withdrawn by the owner"))
+        self.assertFalse(crawlbooks.record_withdrawn(self.store, ident, 0.21, 0.45, "again"))
+        self.assertEqual(self.names(ident), ["crawl_found", "crawl_withdrawn"])
+        event = self.events(ident)[-1]
+        self.assertEqual((event["closeness"], event["below"]), (0.21, 0.45))
+        self.assertNotIn("crawl_withdrawn", crawlbooks.TERMINAL)
+
+    def test_a_book_with_a_rejection_in_force_or_that_the_crawl_did_not_file_is_refused_or_left_alone(self):
+        digest = self.approve()
+        ident = self.found(digest)
+        crawlbooks.weed(self.store, ident, "no shelf was close enough", 0.1, "judge")
+        self.assertFalse(crawlbooks.record_withdrawn(self.store, ident, 0.2, 0.45, "x"))
+        self.assertEqual(self.names(ident), ["crawl_found", "crawl_rejected"])
+        mine = self.store.create_book(title="Mine", kind="preprint")
+        with self.assertRaises(KbError):
+            crawlbooks.record_withdrawn(self.store, mine, 0.2, 0.45, "x")
+        for bad in (None, True, 2, float("nan")):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                crawlbooks.record_withdrawn(self.store, self.found(digest), bad, 0.45, "x")
+
+
 class Holding(Case):
     def test_a_hold_writes_the_event_first_and_then_weeds_the_book_so_that_no_other_command_walks_it(self):
         ident = self.found()

@@ -70,6 +70,15 @@ class Sample(SampleCase):
         self.assertEqual((got["books"], got["items"]), (0, []))
         self.assertEqual(len(got["notes"]), 1)
 
+    def test_a_book_the_owner_withdrew_is_left_out_and_a_weeded_book_is_still_taken(self):
+        withdrawn = self.judged("pid", 0.7)                                   # kept by a shelf
+        self.store.append_event(withdrawn, "crawl_withdrawn", closeness=0.2, below=0.45, reason="closeness to its topic 0.200 is under 0.450, withdrawn by the owner")
+        self.store.set_state(withdrawn, "removed")
+        weeded = self.judged("gene-editing", 0.2)                             # no shelf keeps it: weeded, and still a row of the sample
+        self.assertEqual(self.store.read_book(weeded)["state"], "weeded")
+        got = self.sample()
+        self.assertEqual([i["book"] for i in got["items"]], [weeded])
+
     def test_the_limit_picks_at_even_steps_and_the_same_library_gives_the_same_sample(self):
         for i in range(10):
             self.judged("gene-editing", 0.30 + i * 0.01, text=document("gene-editing", 0.30 + i * 0.01) + SENTENCE * i)

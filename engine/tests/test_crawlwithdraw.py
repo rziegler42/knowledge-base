@@ -7,7 +7,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR  # noqa: F401
 from engine.tests.test_crawljudge import NOW, TOPIC, TOPIC_MARK, FakeEmbed, RecordCase, document
 
-from kb import KbError, agenttopics, crawlbooks, crawljudge, crawlwithdraw, topickeep
+from kb import KbError, agenttopics, crawlbooks, crawlguard, crawljudge, crawlstate, crawlwithdraw, topickeep
 
 OFF = document("gene-editing", 0.99)                 # a text whose fake embedding is far from the topic (about 0.14)
 ON = document("gene-editing", 0.3)                   # a text whose fake embedding is close to the topic (above 0.9)
@@ -140,12 +140,141 @@ class Listing(Case):
         self.assertEqual(self.listing([a, b])["digest"], self.listing([b, a])["digest"])
 
 
+class Apply(Case):
+    def apply(self, books, digest=None, below=0.45, embed=None):
+        digest = digest or self.listing(books, below)["digest"]
+        return crawlwithdraw.apply(self.store, self.cfg, self.keeper(below), list(books), digest, NOW, embed or FakeEmbed())
+
+    def test_the_listed_books_get_the_event_a_rejected_row_and_the_state_removed(self):
+        book, _, row = self.kept()
+        done = self.apply([book])
+        self.assertEqual(done["withdrawn"], [book])
+        (event,) = self.named(book, "crawl_withdrawn")
+        self.assertLess(event["closeness"], 0.3)
+        self.assertEqual(event["below"], 0.45)
+        self.assertTrue(event["reason"].startswith("closeness to its topic 0.") and event["reason"].endswith("withdrawn by the owner"))
+        self.assertEqual(self.store.read_book(book)["state"], "removed")
+        state = self.row(row)
+        self.assertEqual((state["status"], state["reason"]), ("rejected", event["reason"]))
+        self.assertEqual([e["event"] for e in self.events(book)][-2:], ["reshelved", "crawl_withdrawn"])
+
+    def test_only_the_listed_books_are_moved_and_a_named_book_over_the_bound_is_left_as_it_was(self):
+        off, _, _ = self.kept()
+        on, _, on_row = self.kept(text=ON)
+        other, _, _ = self.kept()
+        done = self.apply([off, on])
+        self.assertEqual(done["withdrawn"], [off])
+        for book in (on, other):
+            self.assertEqual((self.store.read_book(book)["state"], self.named(book, "crawl_withdrawn")), ("active", []))
+        self.assertEqual(self.row(on_row)["status"], "kept")
+
+    def test_a_malformed_or_changed_digest_an_empty_list_and_a_held_run_lock_are_refused_with_nothing_written(self):
+        book, _, row = self.kept()
+        good = self.listing([book])["digest"]
+        before = (self.events(book), self.store.read_book(book), self.row(row))
+        for bad in (None, "", "xyz", good.upper(), good[:-1], "0" * 32):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                crawlwithdraw.apply(self.store, self.cfg, self.keeper(), [book], bad, NOW, FakeEmbed())
+        on, _, _ = self.kept(text=ON)
+        with self.assertRaises(KbError):
+            self.apply([on], digest=self.listing([on])["digest"])                    # nothing is listed
+        with mock.patch.object(crawlguard, "acquire_run_lock", return_value=None), self.assertRaises(KbError):
+            self.apply([book], digest=good)
+        self.assertEqual((self.events(book), self.store.read_book(book), self.row(row)), before)
+
+    def test_a_stop_after_the_event_is_finished_by_a_second_run_and_no_crawl_step_acts_on_the_book_in_between(self):
+        book, _, row = self.kept()
+        with mock.patch.object(crawlstate, "reject_kept", side_effect=KbError("stopped")), self.assertRaises(KbError):
+            self.apply([book])
+        self.assertEqual((len(self.named(book, "crawl_withdrawn")), self.store.read_book(book)["state"], self.row(row)["status"]), (1, "active", "kept"))
+        scan = crawlbooks.scan_crawl_books(self.store)
+        self.assertNotIn(book, crawlbooks.crawl_books(self.store, {"a" * 32}, scan))              # the terminal event `reshelved` keeps every crawl step off it
+        got = self.listing([book])
+        self.assertEqual([(i["book"], i["finish"]) for i in got["ready"]], [(book, True)])
+        self.assertEqual(self.apply([book])["withdrawn"], [book])
+        self.assertEqual((len(self.named(book, "crawl_withdrawn")), self.store.read_book(book)["state"], self.row(row)["status"]), (1, "removed", "rejected"))
+
+    def test_a_book_whose_queue_row_is_no_longer_kept_is_skipped_with_nothing_written(self):
+        book, _, row = self.kept()
+        digest = self.listing([book])["digest"]
+        self.conn.execute("UPDATE candidates SET status = 'blocked' WHERE id = ?", (row,))
+        before = (self.events(book), self.store.read_book(book))
+        done = self.apply([book], digest=digest)
+        self.assertEqual((done["withdrawn"], [s["book"] for s in done["skipped"]]), ([], [book]))
+        self.assertEqual((self.events(book), self.store.read_book(book), self.row(row)["status"]), (before[0], before[1], "blocked"))
+
+    def test_a_book_that_rejudge_rejected_rescued_can_be_put_away_though_its_queue_row_stays_rejected(self):
+        book, _, row = self.crawl_book(OFF, topic=TOPIC)
+        crawlbooks.weed(self.store, book, "the best shelf is gene-editing at 0.300, under the threshold 0.4", 0.3, "judge")
+        self.conn.execute("UPDATE candidates SET status = 'rejected' WHERE id = ?", (row,))
+        crawlbooks.record_rejudged(self.store, book, 0.9)                    # what the owner's command writes, then the move, then the card and the shelf
+        self.store.set_state(book, "active")
+        crawlbooks.record_judged(self.store, book, 0.3, "gene-editing", True, via="topic", closeness=0.9)
+        self.store.append_event(book, "reshelved", via="crawl", basis="model-pick", to="gene-editing")
+        self.store.set_shelf(book, "gene-editing")
+        done = self.apply([book])
+        self.assertEqual((done["withdrawn"], self.store.read_book(book)["state"], self.row(row)["status"]), ([book], "removed", "rejected"))
+        self.assertEqual(len(self.named(book, "crawl_withdrawn")), 1)
+
+    def test_a_book_to_finish_whose_queue_row_is_neither_kept_nor_rejected_is_skipped(self):
+        book, _, row = self.kept()
+        with mock.patch.object(crawlstate, "reject_kept", side_effect=KbError("stopped")), self.assertRaises(KbError):
+            self.apply([book])
+        self.conn.execute("UPDATE candidates SET status = 'blocked' WHERE id = ?", (row,))
+        done = self.apply([book])
+        self.assertEqual((done["withdrawn"], self.store.read_book(book)["state"]), ([], "active"))
+
+    def test_a_book_to_finish_is_finished_even_when_its_closeness_has_moved_to_the_bound(self):
+        book, _, row = self.kept()
+        with mock.patch.object(crawlstate, "reject_kept", side_effect=KbError("stopped")), self.assertRaises(KbError):
+            self.apply([book])
+        done = self.apply([book], below=0.05)                    # the figure is now over the bound given: the book is already half put away
+        self.assertEqual((done["withdrawn"], self.store.read_book(book)["state"], self.row(row)["status"]), ([book], "removed", "rejected"))
+
+    def test_the_reason_of_a_book_to_finish_is_the_one_its_event_holds(self):
+        book, _, row = self.kept()
+        with mock.patch.object(crawlstate, "reject_kept", side_effect=KbError("stopped")), self.assertRaises(KbError):
+            self.apply([book])
+        (event,) = self.named(book, "crawl_withdrawn")
+        self.apply([book])
+        self.assertEqual(self.row(row)["reason"], event["reason"])
+
+    def test_a_stop_after_the_queue_row_is_finished_by_a_second_run(self):
+        book, _, row = self.kept()
+        with mock.patch.object(self.store, "set_state", side_effect=KbError("stopped")), self.assertRaises(KbError):
+            self.apply([book])
+        self.assertEqual((len(self.named(book, "crawl_withdrawn")), self.store.read_book(book)["state"], self.row(row)["status"]), (1, "active", "rejected"))
+        self.assertEqual(self.apply([book])["withdrawn"], [book])
+        self.assertEqual((len(self.named(book, "crawl_withdrawn")), self.store.read_book(book)["state"]), (1, "removed"))
+
+    def test_a_withdrawn_book_is_not_listed_again_and_the_crawl_steps_never_met_it(self):
+        book, _, _ = self.kept()
+        self.apply([book])
+        self.assertEqual(self.listing([book])["ready"], [])
+        scan = crawlbooks.scan_crawl_books(self.store)
+        self.assertNotIn(book, crawlbooks.crawl_books(self.store, {"a" * 32}, scan))
+
+
 class Command(Case):
     """`crawlwithdraw.command`: what `python3 -m kb withdraw-kept` runs."""
 
-    def run_it(self, books, below=0.45, keeper=None, why=None):
+    def run_it(self, books, below=0.45, keeper=None, why=None, digest=None, tty=True):
         with mock.patch.object(topickeep, "load", return_value=(keeper, why)):
-            return crawlwithdraw.command(self.store, self.cfg, NOW, below, books, embed=FakeEmbed())
+            return crawlwithdraw.command(self.store, self.cfg, NOW, below, books, digest, lambda: tty, embed=FakeEmbed())
+
+    def test_with_a_digest_it_moves_the_books_only_in_a_terminal(self):
+        book, _, _ = self.kept()
+        digest = self.listing([book])["digest"]
+        with self.assertRaises(KbError):
+            self.run_it([book], keeper=self.keeper(), digest=digest, tty=False)
+        self.assertEqual(self.store.read_book(book)["state"], "active")
+        self.assertEqual(self.run_it([book], keeper=self.keeper(), digest=digest)["withdrawn"], [book])
+        self.assertEqual(self.store.read_book(book)["state"], "removed")
+
+    def test_with_no_digest_it_lists_and_needs_no_terminal(self):
+        book, _, _ = self.kept()
+        self.run_it([book], keeper=self.keeper(), tty=False)
+        self.assertEqual(self.store.read_book(book)["state"], "active")
 
     def test_it_lists_the_named_books(self):
         book, _, _ = self.kept()
