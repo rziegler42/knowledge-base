@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A — “Tests that pin the old behaviour and are changed here, by name”",
+      "problem": "The plan names `HelperCase.body`, but that method does not exist. The `splitlines()[2:-1]` helper is `LocatorCodeTests.body` at `engine/tests/test_package.py:890`; `HelperCase` only provides the common test harness. The named test change therefore cannot be performed as written, and the claimed coverage scope is misleading.",
+      "severity": "major",
+      "suggestion": "Name `LocatorCodeTests.body` (and any other frame parsers) explicitly, then list the tests that consume its returned body and how each will skip the new helper-owned timing line."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is otherwise aligned with the named reading spec, but Increment A identifies a nonexistent test helper and needs its test-update scope corrected.",
+  "verdict": "changes_needed"
+}
