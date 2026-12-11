@@ -1,6 +1,6 @@
 # Name why a fetch failed in the crawl-topic books list, and check the reason and the host the same way in both layers
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-11
 Candidate: none (corrections that follow from findings: four todo items that the plans of 2026-12-11 on the keyword search left, from the cribbage session and from the security review of the books list)
 Specs: crawl-topics
