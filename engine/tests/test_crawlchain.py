@@ -1098,7 +1098,7 @@ class TheOtherMachinesReaders(Mixed):
         self.assertEqual([(b["book"], b["kinds"]) for b in data["books"]["held"]], [(books["held"], ["javascript"])])
         self.assertEqual([b["book"] for b in data["books"]["rejected"]], [books["weak"]])
         self.assertLess(data["books"]["rejected"][0]["score"], 0.9)
-        self.assertEqual(data["books"]["totals"], {"checked": 4, "held": 1, "left_default": 1, "log_too_large": 0, "moved": 1, "not_filed_by_the_crawl": 0, "rejected": 1, "unreadable": 0})
+        self.assertEqual(data["books"]["totals"], {"checked": 4, "held": 1, "left_default": 1, "log_too_large": 0, "moved": 1, "not_filed_by_the_crawl": 0, "rejected": 1, "unreadable": 0, "withdrawn": 0})
         self.assertEqual(data["unreviewed"]["unreviewed"], 4)
         self.assertEqual({k: data["steps"][k] for k in ("capture", "scan", "hold", "convert", "index", "judge", "card", "propose", "move")},
                          {"capture": {"ok": 4}, "scan": {"ok": 3}, "hold": {"held": 1}, "convert": {"ok": 3}, "index": {"ok": 3}, "judge": {"ok": 2, "rejected": 1}, "card": {"ok": 2}, "propose": {"ok": 2, "skipped": 1}, "move": {"ok": 1, "refused": 1}})
@@ -1124,7 +1124,7 @@ class TheOtherMachinesReaders(Mixed):
         self.assertEqual(os.listdir(os.path.join(self.index, "crawl", "log")), ["crawl-2026-11-16.jsonl"])
         conn = self.conn()
         self.assertEqual(sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")), ["candidates", "counters"])
-        self.assertEqual(sorted(k for _day, k, _n in conn.execute("SELECT day, key, n FROM counters") if not k.startswith("fetch:")), ["card", "fetch", "seed_searches", "topic_searches"])   # the refill counts the day's topic searches (increment C)
+        self.assertEqual(sorted(k for _day, k, _n in conn.execute("SELECT day, key, n FROM counters") if not k.startswith("fetch:")), ["card", "fetch", "seed_searches", "topic_decay_measured", "topic_decay_noted", "topic_searches"])   # the refill counts the day's topic searches (increment C); a whole run also measures the topic decay and notes it, which `crawlstatus.DECAY_COUNTERS` names
         for book in self.books().values():
             found = self.events(book, "crawl_found")[0]
             self.assertEqual({k: found[k] for k in ("source", "found_from", "topic", "plan_digest")}, {"source": "openalex", "found_from": "openalex:W1", "topic": "verification", "plan_digest": self.digest})

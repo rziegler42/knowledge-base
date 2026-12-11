@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "Increment A makes exactly the two planned expectation updates: withdrawn total and both decay counters in sorted order with the required rationale.",
+  "verdict": "no_meaningful_changes"
+}

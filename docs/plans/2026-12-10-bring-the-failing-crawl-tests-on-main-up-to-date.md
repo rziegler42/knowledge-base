@@ -105,4 +105,10 @@ Rejected: none. Left for the owner: whether to run the whole suite once after th
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Done on 2026-12-10, in `engine/tests/test_crawlchain.py` only: the expected totals of the report test now hold `"withdrawn": 0`, and the expected counters of the files test hold `topic_decay_measured` and `topic_decay_noted` between `seed_searches` and `topic_searches`, with a comment that names `crawlstatus.DECAY_COUNTERS`. Step 1 was confirmed first: the two failures differed from the expectation by those keys and nothing else.
+
+Verification as run (`python3`, main checkout): `python3 -m unittest engine.tests.test_crawlchain` gave 60 tests, 2 failures before the change and OK after it.
+
+Review: the `reviewer` agent found nothing, blocking or not; codex (`review-increment`, 1 round of 3) found nothing and converged. Not run: the other modules, which the increment does not touch.
