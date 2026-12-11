@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "engine/kb/search.py:41; engine/tests/test_search.py:543; docs/specs/reading.md:128; package/kb/harness/neutral/skills/find-a-passage/SKILL.md:39",
+      "problem": "The implementation deliberately excludes question marks and colons (including their fullwidth forms) from sentence ends, and the tests and documentation encode that exclusion. Increment A explicitly requires `?`, `:`, `？`, and `：` to be sentence marks, so these short blocks are incorrectly demoted as headings.",
+      "severity": "blocker",
+      "suggestion": "Include all required ASCII, fullwidth, and CJK question/colon marks in `SENTENCE_MARKS`; change the contradictory test expectations and align both documents with that rule."
+    },
+    {
+      "id": "R2-F2",
+      "location": "engine/kb/search.py:40; docs/specs/reading.md:128; engine/tests/test_search.py:485",
+      "problem": "`HEADING_CHARS` was raised from 60 to 120, although Increment A explicitly says to keep the character cap. This changes ranking for 61–120-character short blocks, and the updated test masks the unplanned behavior.",
+      "severity": "major",
+      "suggestion": "Restore the existing 60-character cap and update the spec/tests to describe and exercise that unchanged boundary."
+    },
+    {
+      "id": "R2-F3",
+      "location": "engine/tests/test_package.py:2060",
+      "problem": "Increment A requires changing the package test that pins the find-a-passage heading description. This file is unchanged from the specified head and its FindPassageSkillTests contain no assertion for the heading rule, so the changed skill text is not pinned.",
+      "severity": "major",
+      "suggestion": "Add or update a FindPassageSkillTests assertion that pins the complete new heading rule, including its word limit, character cap, and sentence-end behavior."
+    },
+    {
+      "id": "R2-F4",
+      "location": "docs/plans/2026-12-11-tune-the-keyword-search-after-its-first-real-use.md:51; docs/plans/2026-12-11-tune-the-keyword-search-after-its-first-real-use.md:113",
+      "problem": "Increment A requires recording the real-index measurement table, the selected word limit, and the verification query results in the plan Result. The Result remains \"Empty until work starts,\" so there is no evidence that 12 was selected from the required measurement or that the real-library check occurred.",
+      "severity": "major",
+      "suggestion": "Record the required measurement, choice rationale, and verification results in the plan Result before treating Increment A as complete."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "Increment A conflicts with its required sentence-end set, changes the preserved character cap, lacks the required package-level pinning test, and has no required measurement or verification record.",
+  "verdict": "changes_needed"
+}

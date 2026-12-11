@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "docs/specs/reading.md; engine/kb/search.py; engine/tests/test_search.py; package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+      "problem": "All four named working-tree files are unchanged from head commit 32dafae. They still implement and describe the old four-word heading rule, so Increment A's required sentence-end-based classification, selected word limit, tests, and aligned documentation are absent.",
+      "severity": "blocker",
+      "suggestion": "Implement Increment A in the named files: choose and record the measured limit, change the SQL heading predicate to account for sentence endings and closers while retaining the character cap, add the specified boundary/Unicode/line-break tests, and update the spec and skill wording."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The named increment files contain no change relative to the supplied head and do not deliver Increment A.",
+  "verdict": "changes_needed"
+}

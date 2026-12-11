@@ -1,0 +1,233 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T15:06:47Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The reviewer read the main checkout, where the engine files are not yet changed, because the work is built in a worktree and copied only with the crawl stopped; the finding describes that checkout, not the work. Review is repeated on the copied files."
+    },
+    {
+      "at": "2026-12-11T15:48:36Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F3",
+      "reason": "Added a test of the skill that reads the word limit from the engine source and pins the skill sentence on headings."
+    },
+    {
+      "at": "2026-12-11T15:48:37Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F4",
+      "reason": "The plan Result now records the measurement table, the choice of the limit and the cap, the real library figures and the departures."
+    },
+    {
+      "at": "2026-12-11T15:48:42Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The owner decided that the question mark and the colon are not sentence marks, on the evidence of the real search; the plan text was changed and approved again, so the build matches the approved plan."
+    },
+    {
+      "at": "2026-12-11T15:48:42Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "The cap stays and is raised from 60 to 120 characters because titles of nine to twelve words are longer than 60; the changed and approved plan says so, and the test of the cap reads it from the constant."
+    },
+    {
+      "at": "2026-12-11T15:54:17Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "Added the missing CJK and fullwidth closing brackets and the single closing guillemet to the closers, and a test that puts every closer after a full stop."
+    },
+    {
+      "at": "2026-12-11T15:54:17Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F2",
+      "reason": "The grouping fixture now ends in a full stop, so it is a passage as the checklist says."
+    }
+  ],
+  "format": 1,
+  "generation": 10,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-tune-the-keyword-search-after-its-first-real-use.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-11T15:06:37Z",
+      "bridge": "ask-codex",
+      "document_sha256": "e6d336f4fb6ac1655192b694d56f9c82b00618738729829b8129b63f990fd5b7",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "blocker"
+        }
+      ],
+      "head": "32dafae2382e9574305133cbc97f73ae97ea0666",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "de455b7f9f8d0eef11bfffe3dd20dff70750c2bc2951a0762aca924dbaf153a6"
+        ],
+        [
+          "engine/kb/search.py",
+          "81fb0df1f0fd062c13edaa4229efb8cdd013cab3d6d7ab29acfa144fa0968fd3"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "e0c09775bd7b2df74035e33047a86381c1bf8768cd977eea28ee42d139027329"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "d3a6018a50275641d95ef49a48a8b614d28ab6309bb313da524648b970db7fab"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "1422c9932ae567b07e591a899aee6570b57af24b870359cf4b7dba6b47a3db41",
+      "usage": {
+        "input_tokens": 134112,
+        "output_tokens": 1920,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T15:42:20Z",
+      "bridge": "ask-codex",
+      "document_sha256": "e6d336f4fb6ac1655192b694d56f9c82b00618738729829b8129b63f990fd5b7",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "blocker"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F3",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F4",
+          "severity": "major"
+        }
+      ],
+      "head": "f50cf915d4e3a6753115fc5ebb6e67b20fa1e22a",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "e530bc095caefcd0bb929be07fd8921197964ede95ea2a4696b9df3ac8d96ed9"
+        ],
+        [
+          "engine/kb/search.py",
+          "11146edda0c0d026018128fe2fe27f2c26b66d1ab0da9486a384bb4efacaf4a1"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "ebcd14eb98b92af55ce03033ce68fb74c8bd8456a397d810693f9cf6469a62fa"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "8a1aa4e7da7c6f39ebd94fb254ab0df9d105b16547843b244b81e75ea5723b0a"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "cda1a252316ba62bcf26b34392a0971331c4d2f2b88c6415e1f5cd23651eb53a",
+      "usage": {
+        "input_tokens": 404899,
+        "output_tokens": 5506,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T15:51:05Z",
+      "bridge": "ask-codex",
+      "document_sha256": "76fc8cd2072d0855bf9e4b4e4a0a8571beda7e3afa93b43d4a034cf4ce7f9cae",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F2",
+          "severity": "minor"
+        }
+      ],
+      "head": "f50cf915d4e3a6753115fc5ebb6e67b20fa1e22a",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 3,
+      "paths": [
+        [
+          "docs/plans/2026-12-11-tune-the-keyword-search-after-its-first-real-use.md",
+          "76fc8cd2072d0855bf9e4b4e4a0a8571beda7e3afa93b43d4a034cf4ce7f9cae"
+        ],
+        [
+          "docs/specs/reading.md",
+          "e530bc095caefcd0bb929be07fd8921197964ede95ea2a4696b9df3ac8d96ed9"
+        ],
+        [
+          "engine/kb/search.py",
+          "11146edda0c0d026018128fe2fe27f2c26b66d1ab0da9486a384bb4efacaf4a1"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "72be7e9d608d0384934f909b5de428b97d0fd9b0a8cc4df6e7c5d1bfccff3afb"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "ebcd14eb98b92af55ce03033ce68fb74c8bd8456a397d810693f9cf6469a62fa"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "8a1aa4e7da7c6f39ebd94fb254ab0df9d105b16547843b244b81e75ea5723b0a"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "ab512de4cbbf734b3ffd5402e2d38057a24d361dde7e1dfd7aae21b710224f98",
+      "usage": {
+        "input_tokens": 420974,
+        "output_tokens": 4472,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "e96865141c9840a28223832664a85461c40b0213e6875932d5b0c6540452eb1a",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

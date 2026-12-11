@@ -34,14 +34,23 @@ PROGRESS_STEPS = 1000  # the index is asked every this many steps whether the ti
 _WORD = re.compile(r"\w+")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
-HEADING_WORDS = 4      # a block of this many words or fewer is a heading, a name or a label, not a passage: it ranks below every passage that matches
+HEADING_WORDS = 12     # a block of this many words or fewer with no sentence end is a heading, a name, a caption or a label, not a passage: it ranks below every passage that matches
 FIRST_WINDOW = 100     # the rows the first look takes; when they make fewer works than the limit, the next look takes four times as many
 MAX_WINDOW = 100_000
-HEADING_CHARS = 60     # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
-# 1 for a block of `HEADING_WORDS` words or fewer (the blocks are cut at spaces: n words hold n - 1 of them), which puts it after the passages. The index's own
-# measure ranks a short block best (a one-word heading of the real library scores about -15 for a word that its passages score -2 to -10 for), so no small amount
-# added to the measure would move it: the heading is a tier of its own, ordered inside by the measure
-_HEADING = f"(length(trim(blocks_fts.text)) - length(replace(trim(blocks_fts.text), ' ', '')) < {HEADING_WORDS} AND length(trim(blocks_fts.text)) <= {HEADING_CHARS})"
+HEADING_CHARS = 120    # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
+SENTENCE_MARKS = ".!;\u2026\u3002\uff01\uff1b"  # the last character that makes a block a sentence: the full stop, the exclamation and semicolon, the ellipsis and the CJK and fullwidth forms. Not "?" and ":" (nor their fullwidth forms): a short block that ends in one is a question put as a heading or the lead-in of a list
+_CLOSERS = "\"')]}\u201d\u2019\u00bb\u203a\u300d\u300f\uff09\uff3d\uff5d\uff60\uff63\u3011\u3015\u3017\u3019\u301b\u3009\u300b"  # quotation marks and brackets that may close a sentence: they are looked through
+# 1 for a heading, which puts it after the passages: a block of `HEADING_WORDS` words or fewer (the blocks are cut at spaces: n words hold n - 1 of them) and
+# `HEADING_CHARS` characters or fewer whose last character, after the closers, is not one of the `SENTENCE_MARKS`. The index's own measure ranks a short block
+# best (a one-word heading of the real library scores about -15 for a word that its passages score -2 to -10 for), so no small amount added to the measure
+# would move it: the heading is a tier of its own, ordered inside by the measure. A block keeps its line breaks and only spaces are counted, as before
+def _literal(text):
+    return "'" + text.replace("'", "''") + "'"
+
+
+_TEXT = "trim(blocks_fts.text, char(32, 9, 10, 13))"
+_HEADING = (f"(length({_TEXT}) - length(replace({_TEXT}, ' ', '')) < {HEADING_WORDS} AND length({_TEXT}) <= {HEADING_CHARS} "
+            f"AND substr(rtrim({_TEXT}, {_literal(_CLOSERS)}), -1) NOT IN ({', '.join(_literal(m) for m in SENTENCE_MARKS)}))").replace("{", "{{").replace("}", "}}")  # the statements are filled in with str.format
 _SQL = (
     "SELECT b.id, b.book_id, b.version_id, b.locator, bm25(blocks_fts), "
     "v.title, v.added, v.is_current, v.caveats, v.structure, v.partial, v.compared, v.reasons, "

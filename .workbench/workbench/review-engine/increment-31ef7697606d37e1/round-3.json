@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "engine/kb/search.py:42",
+      "problem": "`_CLOSERS` does not contain all CJK closing brackets despite Increment A and the reading spec saying sentence marks are checked after any CJK closing quotation mark or bracket. For example, `〗`, `〙`, and `〛` are absent, so a short sentence ending `。〛` is classified as a heading rather than a passage.",
+      "severity": "major",
+      "suggestion": "Add the missing CJK closing brackets (and the relevant fullwidth closing brackets) to `_CLOSERS`, and add parameterized heading-rule tests for a sentence mark followed by each supported closer."
+    },
+    {
+      "id": "R3-F2",
+      "location": "engine/tests/test_search.py:444",
+      "problem": "The Increment A checklist says WorkGroupingTest fixtures that would become headings should gain a sentence end or derive their boundary from the constant. Its middle fixture remains an eight-word block without a sentence end, so it is now silently a heading rather than the passage fixture the checklist calls for.",
+      "severity": "minor",
+      "suggestion": "End that fixture with a sentence mark, or make its intended heading status explicit and adjust the plan/checklist accordingly."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The core rule is implemented and documented, but its closer set is incomplete for the promised CJK-bracket behavior.",
+  "verdict": "changes_needed"
+}

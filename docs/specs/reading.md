@@ -125,7 +125,7 @@ cover, or the module declaration's exact form, which is designed in the module's
   joins two books) on the same host of the address they came from; a chain of these is one work. The book whose block ranks best leads: its blocks stay
   results, the blocks of the other books of the work are left out, and the results of the leading book list those books in `copies`, each with its title, its
   date added and what joined it (`hash`, `link` or `title and host`). This is a way to show results: no book is merged or changed, and `book.md` still
-  keeps books of one title as two books with a "same work" note. A block of four words or fewer (a heading, a name, a label) ranks after every passage that
+  keeps books of one title as two books with a "same work" note. A block of twelve words or fewer and 120 characters or fewer whose last character is not a sentence end (a full stop, an exclamation mark, a semicolon, an ellipsis, or the CJK and fullwidth forms, after any closing quotation mark or bracket; not a question mark or a colon) is a heading, a caption or a label, and ranks after every passage that
   matches. The search looks at a window of rows and a larger one until it has the limit of results, and at its time limit it shows what it has and says so
   on standard error.
 - **[proposed]** A result also says which pipeline stages its book has finished (for example, a card but no themes yet), so the agent

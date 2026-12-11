@@ -122,7 +122,7 @@ class SearchResultsTest(SearchCase):
         # the worse match is the first block of its book and the better one the second block of its own, and the books are
         # filed in the order that would put the worse one first by id as well
         worse = self.add_book("Worse", "web page", "page.html", page(p("one quokka among a great many other words in a rather long sentence")))
-        better = self.add_book("Better", "web page", "page.html", page(p("a short lead in"), p("quokka quokka quokka quokka quokka quokka")))
+        better = self.add_book("Better", "web page", "page.html", page(p("a short lead in."), p("quokka quokka quokka quokka quokka quokka.")))
         process.process(self.store)
         found = self.search("quokka")
         self.assertEqual([r["title"] for r in found], ["Better", "Worse"])
@@ -443,7 +443,7 @@ class WorkGroupingTest(SearchCase):
 
     def test_the_blocks_of_the_leading_book_stay_results_and_the_blocks_of_its_copies_are_left_out(self):
         self.approve_all()
-        many = page(p("a quokka and some more words so that this block is a passage"), p("quokka quokka quokka quokka quokka quokka quokka quokka"),
+        many = page(p("a quokka and some more words so that this block is a passage."), p("quokka quokka quokka quokka quokka quokka quokka quokka."),
                     p("quokka again here with a few other words so that this is a passage"))
         one = self.book("Many blocks", sha="a", text=many)
         two = self.book("Many blocks in a copy", sha="a", text=many)
@@ -453,7 +453,7 @@ class WorkGroupingTest(SearchCase):
         self.assertTrue(all(len(r["copies"]) == 1 for r in got))
 
     def test_the_search_still_returns_the_limit_of_distinct_works_when_duplicates_come_first(self):
-        crowd = [self.book(f"Crowd {n}", sha="c", text=page(p("quokka quokka quokka quokka quokka quokka quokka quokka"))) for n in range(8)]
+        crowd = [self.book(f"Crowd {n}", sha="c", text=page(p("quokka quokka quokka quokka quokka quokka quokka quokka."))) for n in range(8)]
         distinct = [self.book(f"Distinct work {n}", sha=str(n), text=page(p(f"one quokka among a great many other words in sentence number {n} of the long text"))) for n in range(1, 4)]
         process.process(self.store)
         with mock.patch.object(search, "FIRST_WINDOW", 3):
@@ -484,7 +484,7 @@ class WorkGroupingTest(SearchCase):
     def test_a_long_block_with_no_spaces_is_a_passage_not_a_heading(self):
         self.approve_all()
         heading = self.add_book("Heading only", "web page", "page.html", page(h("Quokka")))
-        long = self.add_book("No spaces", "web page", "page.html", page(p("quokka " + "x" * 80)))
+        long = self.add_book("No spaces", "web page", "page.html", page(p("quokka " + "x" * (search.HEADING_CHARS + 20))))
         process.process(self.store)
         got = self.search("quokka")
         self.assertEqual([r["book_id"] for r in got], [long[0], heading[0]])
@@ -497,6 +497,80 @@ class WorkGroupingTest(SearchCase):
         got = self.search("quokka")
         self.assertEqual([r["book_id"] for r in got], [passage[0], heading[0]])
         self.assertLess(got[1]["rank"], got[0]["rank"])  # the heading matches better by the index's own measure and still comes last
+
+
+class HeadingRuleTest(SearchCase):
+    """A heading is a short block with no sentence end (plan 2026-12-11-tune-the-keyword-search-after-its-first-real-use, increment A): it ranks
+    after every passage that matches. The limit in words is `search.HEADING_WORDS`, the cap in characters `search.HEADING_CHARS`."""
+
+    REFERENCE = "the island has a large number of animals, among them one {q} that is shy."
+
+    def words(self, n, end=""):
+        """A block of n words that holds the query word, the last word carrying `end`."""
+        return " ".join(["{q}"] + ["lorem"] * (n - 1)) + end
+
+    def kinds_of(self, *texts):
+        """For each text (`{q}` stands for the query word of its own), 'heading' when a block of that text ranks after a passage that matches
+        worse, 'passage' when it ranks before it. One library holds all of them, each with a query word of its own."""
+        self.approve_all()
+        books = []
+        for n, text in enumerate(texts):
+            q = f"quokka{n}"
+            under = self.add_book(f"Under test {n}", "web page", "page.html", page(p(text.replace("{q}", q))))
+            reference = self.add_book(f"Reference {n}", "web page", "page.html", page(p(self.REFERENCE.replace("{q}", q))))
+            books.append((q, under[0], reference[0]))
+        process.process(self.store)
+        kinds = []
+        for q, under, reference in books:
+            order = [r["book_id"] for r in self.search(q)]
+            self.assertIn(order, ([reference, under], [under, reference]))
+            kinds.append("heading" if order == [reference, under] else "passage")
+        return kinds
+
+    def test_a_block_of_the_limit_in_words_with_no_sentence_end_is_a_heading(self):
+        self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS)), ["heading"])
+
+    def test_the_same_block_with_a_sentence_end_is_a_passage(self):
+        self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS, ".")), ["passage"])
+
+    def test_a_block_of_one_more_word_than_the_limit_with_no_sentence_end_is_a_passage(self):
+        self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS + 1)), ["passage"])
+
+    def test_every_sentence_mark_ends_a_sentence(self):
+        marks = list(search.SENTENCE_MARKS)
+        self.assertEqual(self.kinds_of(*[self.words(4, mark) for mark in marks]), ["passage"] * len(marks))
+
+    def test_a_question_or_a_lead_in_that_ends_in_a_question_mark_or_a_colon_is_a_heading(self):
+        texts = ["Is {q} hard to learn?", "What does {q} mean?", "Parameterizing {q}:", "Is {q} free\uff1f", "{q}\uff1a"]
+        self.assertEqual(self.kinds_of(*texts), ["heading"] * len(texts))
+
+    def test_a_closing_quotation_mark_or_bracket_after_a_sentence_end_does_not_hide_it(self):
+        ends = ['."', '.")', ".\u201d)", ".'", "!\u300d", "\u3002\uff09"]
+        self.assertEqual(self.kinds_of(*[self.words(4, end) for end in ends]), ["passage"] * len(ends))
+
+    def test_a_sentence_mark_followed_by_any_closer_the_search_looks_through_is_still_a_sentence(self):
+        closers = list(search._CLOSERS)
+        self.assertEqual(self.kinds_of(*[self.words(4, "." + closer) for closer in closers]), ["passage"] * len(closers))
+
+    def test_a_heading_inside_quotation_marks_or_brackets_is_still_a_heading(self):
+        texts = ['"{q} (game)"', "({q})", "\u201c{q} island\u201d", "{q} (game)"]
+        self.assertEqual(self.kinds_of(*texts), ["heading"] * len(texts))
+
+    def test_a_block_of_several_short_lines_with_few_spaces_counts_as_short_as_it_does_today(self):
+        self.assertEqual(self.kinds_of("{q}\nlorem\nipsum\ndolor\nsit\namet\nconsectetur\nadipiscing\nelit\nsed\ndo\neiusmod\ntempor"), ["heading"])
+
+    def test_a_block_with_few_spaces_but_more_than_the_cap_in_characters_is_a_passage(self):
+        self.assertEqual(self.kinds_of("{q} " + "x" * (search.HEADING_CHARS + 20)), ["passage"])
+
+    def test_the_cap_in_characters_is_inclusive(self):
+        at_cap = "{q} " + "x" * (search.HEADING_CHARS - len("quokka0 "))
+        self.assertEqual(self.kinds_of(at_cap, at_cap + "x"), ["heading", "passage"])
+
+    def test_a_one_word_heading_is_found_when_nothing_but_headings_match(self):
+        self.approve_all()
+        heading = self.add_book("Heading only", "web page", "page.html", page(h("Quokka")))
+        process.process(self.store)
+        self.assertEqual([r["book_id"] for r in self.search("quokka")], [heading[0]])
 
 
 class LocatorShownTest(SearchCase):
