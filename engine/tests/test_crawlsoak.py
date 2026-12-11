@@ -782,7 +782,7 @@ class TheLongSpan(Soak):
         for name in logs:
             with open(os.path.join(folder, "log", name), "rb") as f:
                 self.assertLessEqual(max(len(line) for line in f), crawllog.LINE_MAX)                       # a line is never longer than the log's own bound
-        self.assertLessEqual(set(os.listdir(folder)), {"approved", "breaker.json", "guard.json", "lists", "log", "query-cache.json", "topic-cursor.sqlite"})
+        self.assertLessEqual(set(os.listdir(folder)), {"approved", "breaker.json", "guard.json", "lists", "log", "query-cache.json", "topic-cursor.sqlite", "topic-decay.json"})
         self.assertLessEqual(os.path.getsize(os.path.join(folder, "guard.json")), 400)
         state = crawlguard.load_state(self.index)[0]
         self.assertEqual((len(state["history"]), state["entries_down"], state["model_down_since"]), (40, {}, None))      # the history is the last 40 fetches and no more

@@ -1,6 +1,6 @@
 # Bring the failing crawl tests on main up to date
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-10
 Candidate: none (a correction that follows from a finding: five todo items name tests that fail on main, and one failure was found on 2026-12-10 to be caused by the commit `29706ee` of the plan `2026-12-10-withdraw-kept-books-of-agent-topics-that-the-owner-names`)
 Specs: none (tests only)
@@ -120,3 +120,15 @@ Done on 2026-12-10. The fixture `engine/tests/fixtures/crawlstatus/report/crawl-
 Verification as run (`python3`, main checkout): `python3 -m unittest engine.tests.test_crawlreport` gave 162 tests, with the two named tests failing before. After the two fixture lines only those two named tests passed and exactly two others differed, by 47 against 45. After the two literals it gave 162 OK. `python3 -m unittest engine.tests.test_crawlstatus` gave 362 OK.
 
 Review: the `reviewer` agent found nothing; codex (`review-increment`, 1 round of 3) found nothing and converged.
+
+### Increment C
+
+Done on 2026-12-10. In `engine/tests/test_crawlsoak.py` the set of crawl files that `audit_the_sizes` allows now holds `topic-decay.json`, the file that `topicdecay.FILE` names; the assertion is still a subset check and nothing else changed. Step 1 was confirmed first: that name was the only extra file in the failure.
+
+Verification as run (`python3 -B -W error::ResourceWarning -m unittest engine.tests.test_crawlsoak`, main checkout): 15 tests OK in 477 seconds, where `TheLongSpan` had failed before. The assertions after the old failure (the size bounds of `guard.json` and `breaker.json`, and the counters per day, at most 15, and in all) ran on today's data and passed, so the stop condition of the step did not arise and no bound was changed. The soak ran once.
+
+Review: the `reviewer` agent found nothing; codex (`review-increment`, 1 round of 3) found nothing and converged.
+
+### The plan as a whole
+
+All three increments are committed (A `39121ce`, B `fc81a72`, C in the commit that holds this text). `test_crawlchain` (60), `test_crawlreport` (162) and `test_crawlsoak` (15) pass, and `test_crawlstatus` (362) still passes. No file under `engine/kb` was changed. No whole-suite run was made: it was left to the owner and the owner has not asked for it.

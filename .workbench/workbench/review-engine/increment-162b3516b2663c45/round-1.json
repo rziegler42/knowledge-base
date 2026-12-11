@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "The sole change adds the engine-created `topic-decay.json` to TheLongSpan allowed crawl-file set, exactly as Increment C requires.",
+  "verdict": "no_meaningful_changes"
+}
