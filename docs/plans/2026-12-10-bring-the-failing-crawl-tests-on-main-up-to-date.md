@@ -112,3 +112,11 @@ Done on 2026-12-10, in `engine/tests/test_crawlchain.py` only: the expected tota
 Verification as run (`python3`, main checkout): `python3 -m unittest engine.tests.test_crawlchain` gave 60 tests, 2 failures before the change and OK after it.
 
 Review: the `reviewer` agent found nothing, blocking or not; codex (`review-increment`, 1 round of 3) found nothing and converged. Not run: the other modules, which the increment does not touch.
+
+### Increment B
+
+Done on 2026-12-10. The fixture `engine/tests/fixtures/crawlstatus/report/crawl-2026-11-18.jsonl` got two lines: a `shelf` line (`ok`, n 1, 05:01:10Z, after the `move` line) and a `weave-alike` line (`skipped`, reason `not due`, n 1, 07:00:28Z, after `weave-fit-together`), so the first and last times and the idle counts are unchanged. In `engine/tests/test_crawlreport.py` two literals changed, 45 to 47: the `"lines"` of the day-counts test and the count of the bad-lines test. Each of the two was changed only after the failure showed the count of lines as the one difference.
+
+Verification as run (`python3`, main checkout): `python3 -m unittest engine.tests.test_crawlreport` gave 162 tests, with the two named tests failing before. After the two fixture lines only those two named tests passed and exactly two others differed, by 47 against 45. After the two literals it gave 162 OK. `python3 -m unittest engine.tests.test_crawlstatus` gave 362 OK.
+
+Review: the `reviewer` agent found nothing; codex (`review-increment`, 1 round of 3) found nothing and converged.
