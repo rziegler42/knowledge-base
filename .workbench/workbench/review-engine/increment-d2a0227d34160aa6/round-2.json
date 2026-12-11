@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "engine/kb/search.py:413",
+      "problem": "The grace deadline is enforced only by SQLite's progress callback. A post-loop statement that blocks long enough to pass `grace_end` but completes before the next `PROGRESS_STEPS` callback (including a short statement delayed on I/O) succeeds; the final clock check tests only `end`, so it returns results with the note even though the read ran beyond the grace. This violates Increment A's required error for a read that runs past the grace.",
+      "severity": "major",
+      "suggestion": "After the post-loop reads complete, explicitly check `time.monotonic() > grace_end` and raise the existing timeout `KbError` before appending the post-loop note. Add a test that advances the clock past the grace during a post-loop read without relying on a progress-handler interrupt."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The post-loop grace can be bypassed when SQLite does not invoke its progress callback after a slow read completes.",
+  "verdict": "changes_needed"
+}

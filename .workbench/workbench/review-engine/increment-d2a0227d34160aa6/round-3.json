@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "engine/tests/test_search.py:831",
+      "problem": "The tests for post-loop lead text, kind lookup, shelf lookup, copy comparison, and partial held-word reads merely move the clock past the limit after `_cap` returns. They do not interrupt each respective read, as Increment A step 1 explicitly requires. Consequently, a regression in an individual read path's handling of the expired original limit could remain unpinned.",
+      "severity": "major",
+      "suggestion": "Add focused tests that force the relevant post-loop read operation to encounter the expired limit for each of the five paths, then assert the results and the post-loop note; retain the grace-expiry tests separately."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "Increment A's implementation and documentation align, but the required per-read interruption coverage is absent.",
+  "verdict": "changes_needed"
+}

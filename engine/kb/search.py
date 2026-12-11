@@ -31,6 +31,7 @@ MAX_LIMIT = 50
 EXCERPT_CHARS = 400
 SCAN_CHARS = 100_000  # how much of a block is looked through for the first match, and the most of it that is read at all
 SEARCH_SECONDS = 10
+GRACE_SECONDS = 2  # the reads after the loop of windows may end this long after the limit (they took at most 0.015 s on the real index, 2026-12-11); one that runs longer is the error
 PROGRESS_STEPS = 1000  # the index is asked every this many steps whether the time is up
 _WORD = re.compile(r"\w+")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -328,9 +329,10 @@ def _read_text(conn, book_id, version_id, allowance):
     return (digest.hexdigest(), length), read
 
 
-def _compare_texts(conn, leads, copies, notes):
+def _compare_texts(conn, leads, copies, notes, grace_end=None):
     """{(book id, version id): (digest, length) or None} for each leading book that has copies and for its copies: None when the text is over `MAX_COMPARE_CHARS`,
-    when the budget of the search (`COMPARE_BUDGET_CHARS`) is spent, or when the time limit stopped the reading, which a note says."""
+    when the budget of the search (`COMPARE_BUDGET_CHARS`) is spent, or when the time limit stopped the reading, which a note says. Given `grace_end` (the time the grace after the
+    limit ends), an interrupt that it catches after that time is raised again, to be the error of the search that took too long, and is not left as unknown texts."""
     texts, budget = {}, COMPARE_BUDGET_CHARS
     try:
         for lead in (lead for lead in leads if copies[lead[1]]):
@@ -344,7 +346,7 @@ def _compare_texts(conn, leads, copies, notes):
                 texts[key], read = _read_text(conn, row[1], row[2], min(MAX_COMPARE_CHARS, budget))
                 budget -= read
     except sqlite3.OperationalError as e:
-        if "interrupt" not in str(e):
+        if "interrupt" not in str(e) or (grace_end is not None and time.monotonic() > grace_end):
             raise
         conn.set_progress_handler(None, 0)
         for key in [(lead[1], lead[2]) for lead in leads if copies[lead[1]]] + [(row[1], row[2]) for lead in leads for _b, row, _how in copies[lead[1]]]:
@@ -359,13 +361,16 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
     are listed in `copies` of the results of the leading book. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
     after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
     the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit: the limit that comes while a larger window is
-    fetched or capped gives the results of the window before; one that comes before the first window is capped, or in the reads after the loop of windows, is an error)."""
+    fetched or capped gives the results of the window before; one that comes after the last window, in the reads that follow the loop of windows, gives its results with a note when
+    the reads end within `GRACE_SECONDS` of it; one that comes before the first window is capped, or a read that runs past the grace, is an error)."""
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise KbError(f"the limit must be a whole number from 1 to {MAX_LIMIT}")
     words = words_of(query)
     expression = quote_words(words)
     where, values = _filters(kind, since, shelf)
     end = time.monotonic() + SEARCH_SECONDS
+    grace_end = end + GRACE_SECONDS
+    in_loop = False   # whether the limit came while a larger window was fetched or capped, and a note says so
     try:
         with closing(index.connect(index.path_of(index_root), readonly=True)) as conn:
             conn.set_progress_handler(lambda: 1 if time.monotonic() > end else 0, PROGRESS_STEPS)
@@ -383,23 +388,29 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                     if "interrupt" not in str(e):
                         raise
                     conn.set_progress_handler(None, 0)   # what follows reads a few rows and must not be stopped by the limit that has passed
+                    in_loop = True
                     if notes is not None:
                         notes.append(f"the search reached its time limit ({SEARCH_SECONDS} seconds) while it looked for more results, so it shows fewer than the limit")
                     break
                 rows, fallback, kept, copies = more, more_fallback, more_kept, more_copies  # together, so that the leads, their copies and the words held are those of one window
+            conn.set_progress_handler(lambda: 1 if time.monotonic() > grace_end else 0, PROGRESS_STEPS)   # the reads that follow may end up to the grace after the limit: an interrupt is then a stuck read
             leads = kept[:limit]
             texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0] for row in leads}
             if not leads and notes is not None:  # nothing found: a kind or shelf that no book has is the reason to name, not the words
                 for name, value in (("kind", kind), ("shelf", shelf)):
                     if value is not None and conn.execute(f"SELECT 1 FROM versions WHERE {name} = ? LIMIT 1", (value,)).fetchone() is None:
                         notes.append(f"the {name} {textutil.literal(value, 80)} {NOT_IN_LIBRARY}")
-            same = _compare_texts(conn, leads, copies, notes)
+            same = _compare_texts(conn, leads, copies, notes, grace_end)
             held = None
             if fallback is not None:
                 distinct, each = fallback
                 held = (distinct, {row[0]: [w for w, e in zip(distinct, each) if conn.execute(_HOLDS_SQL, (row[0], e)).fetchone()] for row in leads})
                 if leads and notes is not None:
                     notes.append(f"no result holds all {len(distinct)} words; the best holds {max(len(held[1][row[0]]) for row in leads)}")
+            if time.monotonic() > grace_end:   # the handler is asked only every PROGRESS_STEPS steps, so a read that ended late without being stopped is found here
+                raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped")
+            if not in_loop and notes is not None and time.monotonic() > end:   # the old handler is not asked after the loop, so the clock is
+                notes.append(f"the search reached its time limit ({SEARCH_SECONDS} seconds) while its results were read, so they are shown as found")
     except sqlite3.Error as e:
         if time.monotonic() > end:
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None

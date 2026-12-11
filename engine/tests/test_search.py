@@ -784,9 +784,158 @@ class CapTimeLimitTest(GroupingCase):
         with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "_cap", self.interrupting_on(2)), mock.patch.object(index, "connect", connect):
             got = self.search("quokka", limit=5)
         self.assertEqual(len(got), 2)
-        self.assertEqual(len(handlers), 2)
-        self.assertIsNotNone(handlers[0])
-        self.assertIsNone(handlers[1])  # cleared, once
+        self.assertEqual(len(handlers), 3)
+        self.assertIsNotNone(handlers[0])  # the limit
+        self.assertIsNone(handlers[1])  # cleared, once, by the interrupt
+        self.assertIsNotNone(handlers[2])  # the one of the grace, for the reads after the loop (plan 2026-12-11-keep-search-results-at-the-time-limit-and-cut-the-query-from-shown-addresses, increment A)
+
+
+class Clock:
+    """A clock that the test moves: `search.time` is replaced by it, so that the limit can pass at a chosen moment."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+
+class AfterTheLoopTimeLimitTest(GroupingCase):
+    """The time limit that comes after the last window was fetched and capped, in the reads that follow the loop, gives the results with a note, as long as the reads end within the
+    grace that follows the limit; a read that runs past the grace is the error it was (plan 2026-12-11-keep-search-results-at-the-time-limit-and-cut-the-query-from-shown-addresses, increment A)."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+
+    def after_the_cap(self, at):
+        """`search._cap` as it is, except that the clock is at `at` seconds when it has returned (the loop of windows is over, or ends next)."""
+        real = search._cap
+
+        def cap(*args):
+            got = real(*args)
+            self.clock.now = at
+            return got
+        return cap
+
+    def run_search(self, query, at, steps=1, **kw):
+        notes = kw.setdefault("notes", [])
+        with mock.patch.object(search, "time", self.clock), mock.patch.object(search, "_cap", self.after_the_cap(at)), mock.patch.object(search, "PROGRESS_STEPS", steps):
+            return self.search(query, **kw), notes
+
+    def within(self):
+        return search.SEARCH_SECONDS + search.GRACE_SECONDS / 2
+
+    def beyond(self):
+        return search.SEARCH_SECONDS + search.GRACE_SECONDS + 1
+
+    def reached(self, notes):
+        return [n for n in notes if "while its results were read" in n]
+
+    def test_the_grace_is_a_named_number_of_seconds_that_is_small_against_the_limit_of_the_helper(self):
+        self.assertIsInstance(search.GRACE_SECONDS, (int, float))
+        self.assertTrue(0 < search.GRACE_SECONDS <= 5)
+
+    def test_a_limit_that_passes_after_the_last_window_gives_the_results_and_a_note(self):
+        self.library()
+        got, notes = self.run_search("ocelot", self.within())
+        self.assertGreater(len(got), 0)
+        self.assertEqual(len(self.reached(notes)), 1)
+        self.assertIn(f"time limit ({search.SEARCH_SECONDS} seconds)", self.reached(notes)[0])
+
+    def test_a_search_that_ends_in_time_has_no_such_note(self):
+        self.library()
+        got, notes = self.run_search("ocelot", search.SEARCH_SECONDS - 1)
+        self.assertGreater(len(got), 0)
+        self.assertEqual(notes, [])
+
+    def test_the_kind_lookup_of_an_empty_result_is_read_when_the_limit_passes_after_the_last_window(self):
+        self.library()
+        got, notes = self.run_search("ocelot", self.within(), kind="no such kind")
+        self.assertEqual(got, [])
+        self.assertEqual(len(self.reached(notes)), 1)
+        self.assertTrue(any("no such kind" in n for n in notes))
+
+    def test_the_shelf_lookup_of_an_empty_result_is_read_when_the_limit_passes_after_the_last_window(self):
+        self.library()
+        got, notes = self.run_search("ocelot", self.within(), shelf="no such shelf")
+        self.assertEqual(got, [])
+        self.assertEqual(len(self.reached(notes)), 1)
+        self.assertTrue(any("no such shelf" in n for n in notes))
+
+    def test_the_held_words_of_a_partial_search_are_read_when_the_limit_passes_after_the_last_window(self):
+        self.library()
+        got, notes = self.run_search("ocelot dawn syzygy", self.within())
+        self.assertGreater(len(got), 0)
+        self.assertEqual({r["match"] for r in got}, {"partial"})
+        self.assertTrue(any(n.startswith("no result holds all 3 words") for n in notes))
+        self.assertEqual(len(self.reached(notes)), 1)
+
+    def test_the_comparison_of_copies_is_read_when_the_limit_passes_after_the_last_window(self):
+        one = self.book("First of the work", sha="a")
+        self.book("Second of the work", sha="b", links=[one])
+        process.process(self.store)
+        got, notes = self.run_search("quokka", self.within())
+        self.assertIsNotNone(got[0]["copies"][0]["same_text"])  # it was read, and not left unknown
+        self.assertEqual(len(self.reached(notes)), 1)
+
+    def test_a_read_after_the_loop_that_runs_past_the_grace_is_the_error_and_no_result(self):
+        self.library()
+        with self.assertRaises(KbError) as cm:
+            self.run_search("ocelot", self.beyond())
+        self.assertIn("took too long", str(cm.exception))
+
+    def test_reads_that_end_after_the_grace_without_an_interrupt_are_the_error_too(self):
+        self.library()
+        with self.assertRaises(KbError) as cm:
+            self.run_search("ocelot", self.beyond(), steps=10 ** 9)   # the handler is never asked, so only the check of the clock after the reads can find it
+        self.assertIn("took too long", str(cm.exception))
+
+    def test_an_interrupt_of_the_comparison_of_copies_after_the_grace_is_raised_and_not_left_unknown(self):
+        one = self.book("First of the work", sha="a")
+        self.book("Second of the work", sha="b", links=[one])
+        process.process(self.store)
+
+        def late(*args, **kw):
+            self.clock.now = self.beyond()
+            raise sqlite3.OperationalError("interrupted")
+        with mock.patch.object(search, "time", self.clock), mock.patch.object(search, "_read_text", late):
+            with self.assertRaises(KbError) as cm:
+                self.search("quokka", notes=[])
+        self.assertIn("took too long", str(cm.exception))
+
+    def test_a_limit_that_passes_inside_the_loop_keeps_its_own_note_and_no_second_one(self):
+        self.library_of(6)
+        notes = []
+        real = self.interrupting_on(2)
+
+        def cap(*args):
+            try:
+                return real(*args)
+            except sqlite3.OperationalError:
+                self.clock.now = self.within()   # the limit has passed when the loop ends, so that a second note would be written without the flag
+                raise
+        with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "time", self.clock), mock.patch.object(search, "_cap", cap):
+            got = self.search("quokka", limit=5, notes=notes)
+            self.assertEqual(len(got), 2)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("while it looked for more results", notes[0])
+        self.assertEqual(self.reached(notes), [])
+
+    def library_of(self, n):
+        for k in range(n):
+            self.book(f"Work {k}", sha=str(k))
+        process.process(self.store)
+
+    def interrupting_on(self, call, error="interrupted"):
+        real, calls = search._cap, []
+
+        def cap(*args):
+            calls.append(1)
+            if len(calls) == call:
+                raise sqlite3.OperationalError(error)
+            return real(*args)
+        return cap
 
 
 class CapPerBookTest(GroupingCase):
