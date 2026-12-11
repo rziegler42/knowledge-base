@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/crawlwithdraw.py:71",
+      "problem": "The holding-shelf exclusion only runs when eligibility already failed for lack of `reshelved`. A kept book that has `reshelved` but whose current shelf is `holding` passes `_eligible` and is returned in `ready`, despite the plan explicitly excluding books on holding.",
+      "severity": "major",
+      "suggestion": "Check the current shelf for `holding` independently of the `NOT_SHELVED` result, and add a test for a reshelved kept book whose shelf is holding."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The listing can include a book on the holding shelf in a valid reshelved state.",
+  "verdict": "changes_needed"
+}

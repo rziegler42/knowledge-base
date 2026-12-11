@@ -1,6 +1,6 @@
 # Withdraw kept books of agent topics that the owner names
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-10
 Candidate: none (a correction that follows from a finding: the floor on closeness to the topic weeds only the books judged from now on, and the sample of 2026-12-10 found kept books of agent topics that are off topic)
 Specs: crawl-topics, population
@@ -107,4 +107,17 @@ Each increment's recorded verification stands. After C, the tests of Increments 
 
 ## Result
 
-Empty until work starts.
+### Increment A — The listing (committed with the trailer `Plan: …#A`)
+
+**Done.** Built in the worktree `withdraw-kept`, copied to the main checkout with the crawl stopped (the stop file was made at the owner's word to implement, and `crawl-status` showed no run and no lock before the copy), and then edited in the main checkout while it stayed stopped. New: `engine/kb/crawlwithdraw.py` (`gather`, `listing`, `command`; the ids are checked with `ids.check_id`) and `engine/tests/test_crawlwithdraw.py` (15 tests). Changed: `engine/kb/__main__.py` (the parser entry and the dispatch of `withdraw-kept --book ID ... --below N`, which opens the store read only). A named book that fails a rule is skipped with a reason: not filed by the crawl, not active, withdrawn already, not of an agent topic, a rejection in force, no kept verdict, not shelved yet, on the holding shelf, text unreadable, or not under the bound.
+
+**Verification as run** (Python from `engine/.venv`, `python -m unittest engine.tests.<module>`): `test_crawlwithdraw` 15 tests OK with `-W error::ResourceWarning`; `test_crawlrejudge`, `test_topicsample` and `test_agenttopics` together 184 tests OK. The new tests were written first and failed because the module did not exist. Not run: the whole suite, and a real listing on `ned` (it needs the ids of the books; the owner names them, and the listing runs once the plan is done and the crawl approved again).
+
+**Step 4, how each reader treats a withdrawn book** (state `removed`, a rejected queue row, `crawl_withdrawn` after `reshelved`), read in the code:
+- Skip it, no change: `crawlcards` and `crawlmove` (both go through `crawlbooks.crawl_books`, which needs state `active` and no terminal event), `cardqueue`, `placement`, `shelfmake` and `crawlstatus` (they need `active`); the search and `index.forget_inactive` (`index.INACTIVE` holds `removed`); `crawlsteps._ready_for_the_judge` (only a guard that a verdict exists).
+- `crawl-topic books` (`agenttopics.books`) and the crawl report's queue counts read the queue row, which Increment B sets to `rejected`.
+- **Reads it as kept, to change in Increment B:** `topicsample.candidates` (it does not look at the state, so a withdrawn book stays in the sample as kept) and `crawlreport.book_facts` (it lists the book as moved from its `reshelved` event). **A correction to the plan's wording for B:** the plan says `topic-sample` leaves out a book "whose state is not `active`"; that would also drop the weeded books the sample takes as rejected, so B leaves out a book that has a `crawl_withdrawn` event, which gives the outcome the plan states.
+
+**Review.** `reviewer` agent (one exchange): no blocking finding. Applied: the ids are checked with the store's own `ids.check_id` (the first regex was looser); a book on `holding` is skipped with its own reason and a test (it was skipped before only incidentally as not shelved). Not applied, noted: the order of the reason checks differs from the plan's list and changes only which reason is shown; `Keeper.closeness` raises `ValueError` when a topic's text and its questions are all empty after cleaning, which `topic-sample` and `rejudge-rejected` share and this increment did not add. Codex (review engine, kind increment, key `increment-5b6f1df5406db0c9`, 2 of 3 rounds): round 1 found that the holding exclusion ran only when the book also lacked `reshelved`, applied by checking the shelf for every book and adding a test; round 2 found nothing meaningful and converged.
+
+### Increment B — not started.
