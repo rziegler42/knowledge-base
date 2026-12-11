@@ -1,6 +1,6 @@
 # Treat contents lines, captions, references and table rows as headings, and say whether a copy is the same text
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-11
 Candidate: none (a correction that follows from a finding: the cribbage session's second test of the keyword search on 2026-12-11 found that contents lines, figure captions, table rows and bare references, which end in a full stop, still rank as passages and fill the places of a book that the cap leaves; and that the hash shown for a copy was read as a hash of the text, which it is not)
 Specs: reading
