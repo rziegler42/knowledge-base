@@ -1,6 +1,6 @@
 # Improve the keyword search results
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-11
 Candidate: none (work too small to need roadmap direction: three owner todo items from one search session that found the same gaps)
 Specs: reading, book
