@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope — readers paragraph; Increment B, step 3",
+      "problem": "The plan says the crawl report needs no reader change, but `crawlreport.book_facts` does not check a book's state or a withdrawal event. When a report for the book's original filing day is regenerated, its historical `reshelved` event will still put it in the report's “moved” list even after it is removed. That is a reader presenting the withdrawn book’s outcome as retained, distinct from the already-accepted historical judge-line count limitation.",
+      "severity": "major",
+      "suggestion": "Define the intended report treatment for withdrawn books and implement it in Increment B—e.g. exclude non-active/withdrawn books from the moved facts or show them in a clearly withdrawn category. Add a `test_crawlreport` case that regenerates the original-day report after withdrawal; amend the Scope statement and the spec limit accordingly."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The recovery and historical-count handling from round 1 are addressed, but the plan still misses the report’s per-book moved-reader path.",
+  "verdict": "changes_needed"
+}
