@@ -1264,6 +1264,117 @@ class TopicTest(RecordCase):
         self.assertEqual(self.named(book, "crawl_judged"), [])
 
 
+class TopicFloorTest(RecordCase):
+    """The floor on closeness to the topic (plan `2026-12-10-set-a-floor-on-closeness-to-the-topic-for-agent-topic-books`, Increment A): a book of an agent topic that a shelf or the topic test would keep is weeded when its closeness to its topic is under `topic_floor_closeness`."""
+
+    def keeper(self, floor=0.9, cut=0.8, keeps=True):
+        return topickeep.Keeper(cut, {agenttopics.key_of(TOPIC): (TOPIC + TOPIC_MARK, ["How is a hand scored?" + TOPIC_MARK])}, floor=floor, keeps=keeps)
+
+    def book(self, topic=TOPIC, slug="pid", score=0.7):
+        return self.crawl_book(document(slug, score), topic=topic)
+
+    def judge_with(self, book, version, keeper, embed=None, charge=True):
+        embed = embed or FakeEmbed()
+        return crawljudge.judge_book(self.store, self.conn, self.cfg, plan(), book, version, "r1", NOW, embed=embed, keeper=keeper, charge=charge), embed
+
+    def test_a_book_a_shelf_of_the_schema_keeps_is_weeded_under_the_floor_with_a_reason_that_names_both_numbers(self):
+        book, version, row = self.book()
+        got, embed = self.judge_with(book, version, self.keeper(floor=0.99))
+        self.assertEqual((got["outcome"], got["ok"]), ("rejected", False))
+        self.assertRegex(got["reason"], r"^closeness to its topic 0\.[0-9]{3} is under the floor 0\.990$")
+        read = self.store.read_book(book)
+        self.assertEqual((read["state"], read["shelf"], self.row(row)["status"]), ("weeded", "default", "rejected"))
+        self.assertEqual((self.named(book, "crawl_judged"), self.named(book, "crawl_held_by_topic")), ([], []))
+        self.assertEqual(len(embed.calls), 2)                                  # the book, and the topic with its question
+        self.assertEqual([line["outcome"] for line in self.log_lines()], ["rejected"])
+
+    def test_the_same_book_over_the_floor_is_kept_by_its_shelf_as_before(self):
+        book, version, row = self.book()
+        got, _ = self.judge_with(book, version, self.keeper(floor=0.5))
+        self.assertEqual((got["outcome"], got["shelf"], got.get("via")), ("kept", "pid", None))
+        self.assertEqual((self.store.read_book(book)["shelf"], self.row(row)["status"]), ("default", "kept"))
+
+    def test_a_closeness_equal_to_the_floor_is_kept_and_one_under_it_is_weeded(self):
+        for closeness, outcome in ((0.45, "kept"), (0.4499, "rejected")):
+            book, version, _ = self.book()
+            keeper = self.keeper(floor=0.45)
+            with mock.patch.object(keeper, "closeness", return_value=closeness):
+                got, _ = self.judge_with(book, version, keeper)
+            self.assertEqual(got["outcome"], outcome, closeness)
+
+    def test_a_book_a_made_shelf_keeps_is_weeded_under_the_floor_and_a_book_that_waited_on_holding_goes_back_to_default(self):
+        row = libshelves.add(self.store, self.cfg, SCHEMA, "Brand New", "Works on a new subject.", "topic-key", ["b1"], vector_for("pid", 0.9))
+        book, version, queue_row = self.crawl_book(document("pid", 0.3), topic=TOPIC)
+        with mock.patch.object(crawlbooks, "record_judged", side_effect=KbError("the log cannot take a line")):
+            with self.assertRaises(KbError):
+                self.judge_with(book, version, self.keeper(floor=0.0))
+        self.assertEqual(self.store.read_book(book)["shelf"], "holding")
+        got, _ = self.judge_with(book, version, self.keeper(floor=0.999))
+        self.assertEqual(got["outcome"], "rejected")
+        read = self.store.read_book(book)
+        self.assertEqual((read["state"], read["shelf"], self.row(queue_row)["status"]), ("weeded", "default", "rejected"))
+        self.assertIn("under the floor", got["reason"])
+        self.assertNotEqual(got["shelf"], None)
+        self.assertEqual(row["slug"], got["shelf"])
+
+    def test_a_book_the_topic_test_would_keep_is_weeded_when_the_floor_is_over_the_cut_off_and_its_closeness(self):
+        book, version, _ = self.crawl_book(document("gene-editing", 0.3), topic=TOPIC)
+        got, _ = self.judge_with(book, version, self.keeper(floor=0.999, cut=0.5))
+        self.assertEqual(got["outcome"], "rejected")
+        self.assertIn("under the floor", got["reason"])
+        self.assertEqual(self.named(book, "crawl_held_by_topic"), [])
+        other, version2, _ = self.crawl_book(document("gene-editing", 0.3), topic=TOPIC)
+        got, _ = self.judge_with(other, version2, self.keeper(floor=0.5, cut=0.5))
+        self.assertEqual((got["outcome"], got["via"]), ("kept", "topic"))
+
+    def test_a_book_no_shelf_keeps_and_under_the_cut_off_is_weeded_with_the_reason_of_its_shelf_not_the_floor(self):
+        book, version, _ = self.crawl_book(document("gene-editing", 0.3), topic=TOPIC)
+        got, _ = self.judge_with(book, version, self.keeper(floor=0.999, cut=0.97))
+        self.assertEqual((got["outcome"], got["reason"]), ("rejected", below(0.3, "gene-editing")))
+
+    def test_with_the_keep_rule_off_the_floor_never_keeps_a_book_and_a_book_no_shelf_keeps_asks_no_second_call(self):
+        book, version, _ = self.crawl_book(document("gene-editing", 0.3), topic=TOPIC)
+        got, embed = self.judge_with(book, version, self.keeper(floor=0.0, cut=0.0, keeps=False))
+        self.assertEqual((got["outcome"], len(embed.calls), self.store.read_book(book)["shelf"], got["reason"]), ("rejected", 1, "default", below(0.3, "gene-editing")))
+
+    def test_with_the_floor_empty_a_book_a_shelf_keeps_asks_no_second_call(self):
+        book, version, _ = self.book()
+        got, embed = self.judge_with(book, version, self.keeper(floor=None))
+        self.assertEqual((got["outcome"], got.get("via"), len(embed.calls)), ("kept", None, 1))
+
+    def test_a_seed_topic_a_book_with_no_topic_and_a_book_that_is_not_a_document_are_not_touched_by_the_floor(self):
+        for topic in ("A seed topic", None, ""):
+            book, version, _ = self.book(topic=topic)
+            got, embed = self.judge_with(book, version, self.keeper(floor=0.999))
+            self.assertEqual((got["outcome"], len(embed.calls)), ("kept", 1), repr(topic))
+        book, version, _ = self.crawl_book("too short", topic=TOPIC)
+        got, embed = self.judge_with(book, version, self.keeper(floor=0.999))
+        self.assertEqual((got["outcome"], embed.calls), ("rejected", []))
+
+    def test_a_topic_embedding_that_fails_for_a_book_a_shelf_keeps_defers_the_book_and_writes_nothing(self):
+        book, version, row = self.book()
+        embed = FakeEmbed()
+        real = embed.__call__
+
+        def second_fails(cfg, name, texts, launcher=None, root=None, kind="document"):
+            if embed.calls:
+                embed.calls.append({})
+                raise KbError("down")
+            return real(cfg, name, texts, kind=kind)
+
+        got, _ = self.judge_with(book, version, self.keeper(floor=0.5), second_fails, charge=False)
+        self.assertEqual(got["outcome"], "model_failed")
+        read = self.store.read_book(book)
+        self.assertEqual((read["state"], read["shelf"], self.row(row)["status"]), ("active", "default", "kept"))
+        self.assertEqual((self.named(book, "crawl_judged"), self.named(book, "crawl_rejected")), ([], []))
+
+    def test_a_book_already_kept_is_not_measured_again(self):
+        book, version, _ = self.book()
+        self.judge_with(book, version, self.keeper(floor=0.5))
+        got, embed = self.judge_with(book, version, self.keeper(floor=0.999))
+        self.assertEqual((got["outcome"], embed.calls), ("already_kept", []))
+
+
 class RejudgedTest(RecordCase):
     """A rejection that a `crawl_rejudged` event supersedes is not final for the judge (`crawlbooks.live`, Increment E of the plan `2026-12-06-keep-agent-topic-books-by-topic-and-make-shelves-automatically`)."""
     keeper, book, judge_with = TopicTest.keeper, TopicTest.book, TopicTest.judge_with

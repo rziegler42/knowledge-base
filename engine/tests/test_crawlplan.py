@@ -83,7 +83,7 @@ class Defaults(Files):
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "shelf_group_min": 3, "shelf_wait_days": 30, "shelf_near": 0.45, "shelf_group_closeness": 0.6,
-            "threshold": None, "topic_keep_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "repo_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
+            "threshold": None, "topic_keep_closeness": None, "topic_floor_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "repo_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
         for key, value in expected.items():
@@ -254,6 +254,15 @@ topics = ~/somewhere/topics.txt
         for bad in ("abc", "nan", "inf", "1.01", "-0.1", "-1", "1e3", "0x1"):
             with self.subTest(bad):
                 self.refused(f"[judge]\ntopic_keep_closeness = {bad}\n", "line 2")
+
+    def test_the_topic_floor_closeness_is_empty_by_default_and_read_as_a_number_from_0_to_1(self):
+        self.assertIsNone(self.read("")["topic_floor_closeness"])
+        self.assertIsNone(self.read("[judge]\ntopic_floor_closeness =\n")["topic_floor_closeness"])
+        for good, value in (("0", 0), ("0.45", 0.45), ("1", 1)):
+            self.assertEqual(self.read(f"[judge]\ntopic_floor_closeness = {good}\n")["topic_floor_closeness"], value)
+        for bad in ("abc", "nan", "inf", "1.01", "-0.1", "-1", "1e3", "0x1"):
+            with self.subTest(bad):
+                self.refused(f"[judge]\ntopic_floor_closeness = {bad}\n", "line 2")
 
     def test_the_keys_of_the_shelves_the_system_makes_have_their_starting_values_and_ranges(self):
         plan = self.read("")

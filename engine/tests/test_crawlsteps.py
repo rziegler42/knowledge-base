@@ -1095,6 +1095,31 @@ class TheTopicTestInTheStep(JudgeCase):
         self.assertIs(keepers[0], keepers[1])
         self.assertEqual((keepers[0].cut, sorted(keepers[0].topics)), (0.8, ["cribbage"]))
 
+    def test_with_only_the_floor_set_the_judgement_is_given_a_keeper_that_does_not_keep(self):
+        self.plan["topic_floor_closeness"] = 0.45
+        self.ready()
+        with mock.patch.object(crawlsteps.topickeep.agenttopics, "listing", return_value=[{"topic": "Cribbage", "questions": ["How is a hand scored?"]}]):
+            self.run_judge()
+        (keeper,) = [c["keeper"] for c in self.judge.calls]
+        self.assertEqual((keeper.keeps, keeper.floor, sorted(keeper.topics)), (False, 0.45, ["cribbage"]))
+
+    def test_with_both_numbers_set_the_keeper_keeps_and_has_the_floor(self):
+        self.plan["topic_keep_closeness"] = 0.8
+        self.plan["topic_floor_closeness"] = 0.45
+        self.ready()
+        with mock.patch.object(crawlsteps.topickeep.agenttopics, "listing", return_value=[{"topic": "Cribbage", "questions": []}]):
+            self.run_judge()
+        (keeper,) = [c["keeper"] for c in self.judge.calls]
+        self.assertEqual((keeper.keeps, keeper.cut, keeper.floor), (True, 0.8, 0.45))
+
+    def test_a_store_of_topics_that_cannot_be_read_turns_the_floor_off_for_the_run_with_the_one_fixed_line(self):
+        self.plan["topic_floor_closeness"] = 0.45
+        self.ready()
+        with mock.patch.object(crawlsteps.topickeep.agenttopics, "listing", side_effect=KbError("the store of agent topics cannot be read (boom)")):
+            self.run_judge()
+        self.assertEqual([c["keeper"] for c in self.judge.calls], [None])
+        self.assertEqual([line["reason"] for line in self.lines("skipped")], [crawlsteps.topickeep.UNREADABLE])
+
     def test_a_store_of_topics_that_cannot_be_read_is_said_once_and_the_judgement_goes_on_with_no_keeper(self):
         self.plan["topic_keep_closeness"] = 0.8
         self.ready(), self.ready()

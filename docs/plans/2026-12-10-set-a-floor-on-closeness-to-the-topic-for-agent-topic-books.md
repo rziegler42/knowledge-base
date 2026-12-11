@@ -1,6 +1,6 @@
 # Set a floor on closeness to the topic for the books of agent topics
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-10
 Candidate: none (a correction that follows from a finding: the topic sample of 2026-12-10 found kept books of agent topics that are off topic)
 Specs: crawl-topics, population
@@ -102,4 +102,12 @@ Increment A's tests stand unless Increment B changes code, which it does not. Af
 
 ## Result
 
-Empty until work starts.
+### Increment A — The floor in the judge and the plan (committed with the trailer `Plan: …#A`)
+
+**Done.** Built in the worktree `topic-floor`, then copied to the main checkout with the crawl stopped (the stop file `crawl.stop` was made by the owner's word, and `crawl-status` showed no run and no lock before the copy). Changed: `engine/kb/crawlplan.py` (the key `topic_floor_closeness`, kind `threshold`, 0 to 1, in `_EMPTY_OK`), `engine/kb/topickeep.py` (`load(..., floor=None)`, `Keeper(cut, topics, floor=None, keeps=True)`; with only the floor set `cut` equals the floor and `keeps` is false), `engine/kb/crawljudge.py` (a book a shelf keeps is measured only when the floor is set; a book under the floor is weeded with `closeness to its topic <n> is under the floor <f>`; the keep-by-topic branch is guarded by `keeps`), `engine/kb/crawlsteps.py` (the judge step passes the floor), `engine/kb/crawlapprove.py` (the summary line and the sentence of the keys), `engine/kb/agenttopics.py` (`NOT_NEAR_TOPIC`, the fixed sentence shown for a floor-weeded book), and the tests of the six modules. `crawlrejudge.py` and `topicsample.py` are unchanged.
+
+**Verification as run** (Python from `engine/.venv`, `python -m unittest engine.tests.<module>`; first in the worktree, then again in the main checkout after the copy, ten modules together): `test_topickeep` 16, `test_crawlplan` 75, `test_crawljudge` 146, `test_crawlsteps` 133, `test_crawlapprove` 89, `test_agenttopics` 136, `test_crawlrejudge` 26, `test_crawlrejudged` 21, `test_topicsample` 22, `test_crawltopics` 46: 710 tests, OK. The new tests were written first and failed for the missing floor before the code. Not run: the whole suite, and a real judge run (the crawl stays stopped until the owner approves the crawl plan again). The `ResourceWarning` lines in the output of `test_crawlapprove` and `test_agenttopics` come from older test code that opens files without closing them; not touched.
+
+**Review.** The `reviewer` agent (one exchange): no blocking finding; one not blocking, an untested branch (a book no shelf keeps, under the cut-off, with the floor set above it is weeded with the shelf's reason), for which a test was added; it also read that the floor cannot keep a book the old code weeded, and that with the floor empty the calls and outcomes are those of before. Codex (review engine, kind increment, key `increment-c6246e6bbe7f5617`, 2 of 3 rounds): round 1 read the main checkout before the files were copied, so its one finding (the feature is missing) was about the wrong tree and was rejected with that reason; round 2, on the copied files, found nothing meaningful and converged.
+
+### Increment B — not started.

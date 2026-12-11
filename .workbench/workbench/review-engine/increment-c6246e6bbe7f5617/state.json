@@ -1,0 +1,178 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T00:05:19Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The engine read the files of the main checkout, which do not hold the change yet because the work is in a worktree, so the finding is about the wrong tree. The review is run again once the files are in the main checkout."
+    }
+  ],
+  "format": 1,
+  "generation": 3,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-10-set-a-floor-on-closeness-to-the-topic-for-agent-topic-books.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-11T00:05:13Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c8d3fe57bdb04848b3b0d9ab266b0a1d22f12d77377e99846a43276f68474606",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "blocker"
+        }
+      ],
+      "head": "5a3007951b64b0f7c5b4d6c890f51032cbdc02b6",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "engine/kb/agenttopics.py",
+          "632ce776395ce29981cb512e31283a1ecbee218b1d5556443fee3791c3e217aa"
+        ],
+        [
+          "engine/kb/crawlapprove.py",
+          "a67f985e7bfa3247ee7427a97eeeb03d3469b81daa284d48fe58a7fa5882571a"
+        ],
+        [
+          "engine/kb/crawljudge.py",
+          "270a13ce2bb4e0f8b460b3d4aa13c0e8cd0ab818450452f9abecfd12b27febe7"
+        ],
+        [
+          "engine/kb/crawlplan.py",
+          "12fd77406c7838091a0e234cce7faac2163bfad477bc45e8a3b686502ff5d102"
+        ],
+        [
+          "engine/kb/crawlsteps.py",
+          "c32e726d00915ebcacae18a3ed2ce7014e182af46d1443581f233eb6311b4eae"
+        ],
+        [
+          "engine/kb/topickeep.py",
+          "ce9cdf5196bcf093d89170ba45bc8add7514227d1fd191a7a28a2edddd3eeb70"
+        ],
+        [
+          "engine/tests/test_agenttopics.py",
+          "ed6db0082523b5d921c5822b77d9dbc3b2e722d84052578974aa45fc1845a800"
+        ],
+        [
+          "engine/tests/test_crawlapprove.py",
+          "a291708d409db63d61796010a2b02896f63211561f1fba513cd06e7e74130385"
+        ],
+        [
+          "engine/tests/test_crawljudge.py",
+          "78fa4c0cdd62e19068cbf106fa16b9c7ad575161bfa1af1f14a474e96692c294"
+        ],
+        [
+          "engine/tests/test_crawlplan.py",
+          "fa545e968b51178dd592402ef2c0f0f46f1e104c29577a9316068b91764d1dd7"
+        ],
+        [
+          "engine/tests/test_crawlsteps.py",
+          "f239aca2dd1e4fbcb2ffef5ffb8564ebbbf02d96b4284c500d0678b2c39904d8"
+        ],
+        [
+          "engine/tests/test_topickeep.py",
+          "b00439d36f4a6e0ae4f86f5bb72a9da2b11ff7293079f19a3ab8bafcf23e2ae8"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "93448287c1969109b3a394e4057339e8c7ccd24c3980e702f0c1312bd8b61b26",
+      "usage": {
+        "input_tokens": 324178,
+        "output_tokens": 4760,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T00:23:19Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c8d3fe57bdb04848b3b0d9ab266b0a1d22f12d77377e99846a43276f68474606",
+      "file": "round-2.json",
+      "findings": [],
+      "head": "5a3007951b64b0f7c5b4d6c890f51032cbdc02b6",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "paths": [
+        [
+          "engine/kb/agenttopics.py",
+          "ea76892cab99934498e5444411edfad69b35916f0e3cec0a9ecbbe957d8cffe2"
+        ],
+        [
+          "engine/kb/crawlapprove.py",
+          "2adce159480272489955b5cc9cb86c976b7255e3295a75d61bbb27757312a32c"
+        ],
+        [
+          "engine/kb/crawljudge.py",
+          "16711cd4c9333bcd9c6cd81eb15e6df78795132fae457ec42b3837f977fde082"
+        ],
+        [
+          "engine/kb/crawlplan.py",
+          "7e3b99b2798df4320ba969376f4151d3ffe33787977aa50a06c678ea3d1d7967"
+        ],
+        [
+          "engine/kb/crawlsteps.py",
+          "24a3f261c412dbc7f9c07e1cca452397b0e03da05acfd949dcb14ac805c57f8d"
+        ],
+        [
+          "engine/kb/topickeep.py",
+          "83b6e79115e466588ec28720a6caf96b55fb0c60cc4f6dd3f9b18ed5169369ae"
+        ],
+        [
+          "engine/tests/test_agenttopics.py",
+          "a5606c37891f7fabdff0aae78c4d7888ebc6252b0c678391efc8cc1d886b1f45"
+        ],
+        [
+          "engine/tests/test_crawlapprove.py",
+          "5a282a8d58d404dd646199366294719a8a63badcb6a75b92d4fd5fc29277dea4"
+        ],
+        [
+          "engine/tests/test_crawljudge.py",
+          "f953f99c595b9c7fac2bebfd09a6b9d9493af7401770bb401ffab4d73253c6e7"
+        ],
+        [
+          "engine/tests/test_crawlplan.py",
+          "8b66368e4fa46d6ac2d30b23d52d8a845f652f6b7ef776453a94bee234e5a146"
+        ],
+        [
+          "engine/tests/test_crawlsteps.py",
+          "9f1bc660a3f40bd962c0090690924857b3e43d70e082b55dbadc0b6da1afdf06"
+        ],
+        [
+          "engine/tests/test_topickeep.py",
+          "09db8404cc95437375af570a7e49c7abab59f1c5faf50f2eb9ee1e38f3981caf"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "fad4c14b50d2eaada767f9d52ff6e768982266252a860b36e1bc0147dd9c4f01",
+      "usage": {
+        "input_tokens": 724573,
+        "output_tokens": 4495,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "22026e70a326f89156b1dc90fbf4ba4cd1c1fe5c4450344c7de416df35189c92",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

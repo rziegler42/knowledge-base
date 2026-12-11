@@ -386,7 +386,7 @@ def make_judge_step(judge=None, embed=None, open_store=None, statvfs=None, probe
         approved = crawlbooks.approved_digests(ctx.index_root)
         listed = crawlbooks.crawl_books(library, approved, crawlbooks.scan_crawl_books(library))
         report, ended, streak, answered = {"kept": 0, "rejected": 0, "retry": 0, "parked": 0}, JUDGED, 0, False
-        keeper, unreadable = topickeep.load(ctx.index_root, ctx.plan.get("topic_keep_closeness"), ctx.clock())
+        keeper, unreadable = topickeep.load(ctx.index_root, ctx.plan.get("topic_keep_closeness"), ctx.clock(), floor=ctx.plan.get("topic_floor_closeness"))
         if unreadable:
             ctx.log.write("judge", "skipped", reason=unreadable, now=ctx.clock())
         extra = {} if keeper is None else {"keeper": keeper}              # (with the cut-off empty the call is the call it always was)

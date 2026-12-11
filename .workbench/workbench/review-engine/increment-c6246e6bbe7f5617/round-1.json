@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/crawlplan.py",
+      "problem": "Increment A has not been implemented: `topic_floor_closeness` is absent from the plan table and `_EMPTY_OK`. Corresponding integration is also absent from the named loader, judge, judge step, approval summary, displayed-reason code, and their tests, so an agent-topic book kept by a shelf cannot be weeded by the requested floor.",
+      "severity": "blocker",
+      "suggestion": "Implement all Increment A steps: parse and summarize the optional 0–1 floor, load a keeper when either topic threshold is set, apply the floor to shelf-kept agent-topic books in `judge_book`, expose the safe fixed reason, and add the specified focused tests."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The named files contain the pre-existing topic-keep behavior; the requested floor feature is missing.",
+  "verdict": "changes_needed"
+}

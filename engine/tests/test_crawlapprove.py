@@ -1063,6 +1063,19 @@ class Hardening(Case):
         for words in ("0.5", "agent topic", "no shelf keeps", "holding", "makes a shelf", "no question to you", "30 days", "3 books"):
             self.assertIn(words, line)
 
+    def test_the_summary_says_whether_the_floor_on_closeness_to_the_topic_is_on_and_at_what_number(self):
+        self.set_plan()
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Floor on closeness to the topic:"))
+        self.assertIn("off", line)
+        self.assertNotIn("0.45", line)
+        self.set_plan(PLAN_TEXT.replace("threshold = 0.4\n", "threshold = 0.4\ntopic_floor_closeness = 0.45\n"))
+        text, _ = self.approve()
+        line = next(x for x in text.splitlines() if x.startswith("Floor on closeness to the topic:"))
+        for words in ("0.45", "agent topic", "weeds", "never keeps", "whatever shelf"):
+            self.assertIn(words, line)
+        self.assertIn("topic_floor_closeness", text)
+
     def test_the_summary_says_a_book_kept_by_a_made_shelf_waits_on_holding_and_then_goes_to_it(self):
         for text_of_plan in (PLAN_TEXT, PLAN_TEXT.replace("threshold = 0.4\n", "threshold = 0.4\ntopic_keep_closeness = 0.5\n")):
             self.set_plan(text_of_plan)

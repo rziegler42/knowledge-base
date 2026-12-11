@@ -63,6 +63,7 @@ PLAN.update({
     "hold_kinds": ("scan", "kinds", list(DEFAULT_HOLD), None, None),
     "threshold": ("judge", "threshold", None, -1, 1),
     "topic_keep_closeness": ("judge", "threshold", None, 0, 1),   # an agent topic's book that no shelf keeps is kept when it is this close to its topic or a test question; empty is off (set from samples)
+    "topic_floor_closeness": ("judge", "threshold", None, 0, 1),   # an agent topic's book under this closeness to its topic or a test question is weeded, whatever shelf would keep it; empty is off (0.45 from the sample of 2026-12-10)
     "min_chars": ("judge", "int", 400, 1, 100_000),
     "model_pick": ("moves", "switch", True, None, None),
     "pdf_max_mb": ("pdf", "int", 0, 0, 200),                # the largest PDF the crawl takes, in megabytes; 0 takes none (the client holds a response whole in memory, about twice its size at peak)
@@ -97,7 +98,7 @@ PLAN.update({
     "allow": ("files", "path", HOME + "crawl-allow.txt", None, None),
 })
 SECTIONS = frozenset(spec[0] for spec in PLAN.values())
-_EMPTY_OK = ("hold_kinds", "threshold", "topic_keep_closeness")
+_EMPTY_OK = ("hold_kinds", "threshold", "topic_keep_closeness", "topic_floor_closeness")
 
 
 def _refuse(number, message):

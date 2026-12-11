@@ -17,12 +17,18 @@ UNREADABLE = "the store of agent topics could not be read, so no row is judged b
 
 
 class Keeper:
-    """The agent topics of one run, with their embeddings made when first needed. `cut` is the plan's `topic_keep_closeness`."""
+    """The agent topics of one run, with their embeddings made when first needed. `cut` is the plan's `topic_keep_closeness`; `floor` is the plan's `topic_floor_closeness` (None when empty): a book of an agent
+    topic under it is weeded, whatever shelf would keep it (the decision `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic`). `keeps` is False when only the floor is set: then `cut`
+    holds the floor, is never compared, and the floor never keeps a book, it only weeds one."""
 
-    def __init__(self, cut, topics):
+    def __init__(self, cut, topics, floor=None, keeps=True):
         if type(cut) not in (int, float) or isinstance(cut, bool) or not math.isfinite(cut) or not 0 <= cut <= 1:
             raise KbError("the cut-off of the topic test is a number from 0 to 1")
+        if floor is not None and (type(floor) not in (int, float) or isinstance(floor, bool) or not math.isfinite(floor) or not 0 <= floor <= 1):
+            raise KbError("the floor of the topic test is a number from 0 to 1")
         self.cut = float(cut)
+        self.floor = None if floor is None else float(floor)
+        self.keeps = bool(keeps)
         self.topics = topics                # {key: (text, [questions])}
         self._vectors = {}
 
@@ -44,9 +50,10 @@ class Keeper:
         return max(-1.0, min(1.0, best))
 
 
-def load(index_root, cut, now):
-    """`(Keeper, None)` for the agent topics of the store, `(None, None)` when the cut-off is empty, and `(None, UNREADABLE)` when the store cannot be read."""
-    if cut is None:
+def load(index_root, cut, now, floor=None):
+    """`(Keeper, None)` for the agent topics of the store, `(None, None)` when the cut-off and the floor are both empty, and `(None, UNREADABLE)` when the store cannot be read. With only the floor set the keeper does not keep
+    (`keeps` is False) and its `cut` is the floor. `rejudge-rejected` and `topic-sample` give the cut-off and no floor."""
+    if cut is None and floor is None:
         return None, None
     try:
         rows = agenttopics.listing(index_root, now=now, upgrade=False)
@@ -58,4 +65,4 @@ def load(index_root, cut, now):
         if isinstance(topic, str) and topic:
             entry = topics.setdefault(agenttopics.key_of(topic), (topic, []))      # a topic added again is one topic: its questions are joined
             entry[1].extend(q for q in row.get("questions", []) if isinstance(q, str) and q not in entry[1])
-    return Keeper(cut, topics), None
+    return Keeper(floor if cut is None else cut, topics, floor=floor, keeps=cut is not None), None

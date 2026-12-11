@@ -354,7 +354,8 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
     notes, trace, nearness = [], {}, None
     try:
         ok, score, shelf, reason = _verdict(store, cfg, plan, threshold, title, text, embed, notes, trace)
-        if not ok and score is not None and keeper is not None and "vector" in trace:         # no shelf keeps the book: an agent topic's book may be kept by its topic
+        if score is not None and keeper is not None and "vector" in trace and ((not ok and keeper.keeps) or (ok and keeper.floor is not None)):
+            # no shelf keeps the book: an agent topic's book may be kept by its topic; a shelf keeps it: the floor may weed it (with the floor empty a book a shelf keeps is not measured)
             nearness = topic_closeness(cfg, keeper, found.get("topic"), trace["vector"], embed)
     except ModelFailed as failed:
         if not charge:
@@ -363,7 +364,11 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
     seconds = round(time.monotonic() - started, 3) if score is not None else None
     for note in notes:                                      # the file of made shelves was not usable: said once for this book, the verdict is on the schema alone
         line("skipped", note)
-    if not ok and nearness is not None and nearness >= keeper.cut and _keep_by_topic(store, book_id, nearness, score, shelf):
+    if nearness is not None and keeper.floor is not None and nearness < keeper.floor and (ok or (keeper.keeps and nearness >= keeper.cut)):
+        floored = f"closeness to its topic {nearness:.3f} is under the floor {keeper.floor:.3f}"           # numbers only: the agent is shown a fixed sentence (`agenttopics._shown_reason`)
+        weed(floored, score, len(text), seconds)
+        return _result("rejected", False, score, shelf, floored)
+    if not ok and nearness is not None and keeper.keeps and nearness >= keeper.cut and _keep_by_topic(store, book_id, nearness, score, shelf):
         line("ok", f"score {score:.3f} shelf {shelf}, kept by its topic at {nearness:.3f}", len(text), seconds)
         return dict(_result("kept", True, score, shelf), via="topic", closeness=nearness)
     if ok and trace.get("made") is True and _keep_by_made_shelf(store, book_id, score, shelf):

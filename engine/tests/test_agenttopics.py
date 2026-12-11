@@ -1312,6 +1312,15 @@ class Books(StoreCase):
         for text in (self.bulk, "passwd", "cannot be read", "not a book id"):
             self.assertNotIn(text, printed)
 
+    def test_a_book_the_floor_on_closeness_to_the_topic_weeded_is_shown_with_a_fixed_sentence_and_no_number(self):
+        self.row("rejected", book=self.book(state="weeded"), reason="closeness to its topic 0.412 is under the floor 0.450")
+        self.row("rejected", book=self.book(state="weeded"), reason="the best shelf is spam-and-phishing-detection at 0.392, under the threshold 0.45")
+        shown = [b["reason"] for b in self.books()["books"] if b["outcome"] == "rejected"]
+        self.assertEqual(sorted(shown), sorted([agenttopics.NOT_NEAR_TOPIC, agenttopics.NO_SHELF_NEAR]))
+        printed = json.dumps(self.books())
+        for text in ("0.412", "0.450", "0.45", "floor"):
+            self.assertNotIn(text, printed)
+
     def test_no_address_float_project_reason_or_question_is_in_the_reply(self):
         self.row("kept", book=self.book())
         self.row("rejected", book=self.book(state="weeded"), reason="the best shelf is spam-and-phishing-detection at 0.392, under the threshold 0.45")

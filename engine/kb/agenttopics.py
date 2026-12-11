@@ -776,11 +776,15 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # A reason that holds a number with a fraction is the judge's (its score, the threshold and the best shelf, `crawljudge`): those are the
 # owner's, as the shelf of a book that is not active is, so the agent is told only what they mean (review of increment A, F2)
 NO_SHELF_NEAR = "no shelf of the library was close enough to keep it"
+NOT_NEAR_TOPIC = "the book was not close enough to its topic to keep it"
+FLOOR_REASON = "closeness to its topic "         # how the judge begins the reason of a book the floor on closeness to the topic weeded (`crawljudge.judge_book`)
 _FRACTION = re.compile(r"[0-9]\.[0-9]")
 
 
 def _shown_reason(reason):
     text = textutil.clean(_normal(reason or ""), MAX_BOOK_REASON) or None
+    if text and _normal(reason).startswith(FLOOR_REASON) and text.startswith(FLOOR_REASON):
+        return NOT_NEAR_TOPIC
     # checked on what is shown as well, so that a hidden character between the digits cannot carry a score past it (second look, Low B)
     return NO_SHELF_NEAR if text and (_FRACTION.search(_normal(reason)) or _FRACTION.search(text)) else text
 

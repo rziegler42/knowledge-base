@@ -277,7 +277,10 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
          f"Books kept by their topic: on at {plan['topic_keep_closeness']}: a book that an agent topic brought in and that no shelf keeps is kept when it is that close to its topic or to one of the topic's test questions, "
          "and waits on the holding shelf, still getting its card. The crawl then makes a shelf for such books, with no question to you, when "
          f"{plan['shelf_group_min']} books of one topic are close to one another and near no shelf, or the topic has ended with books waiting, or a book has waited {plan['shelf_wait_days']} days; it names the shelf with the "
-         "shelf-name model on your server, or from the topic's own text, and moves the books onto it. (The keys: topic_keep_closeness in [judge]; shelf_group_min, shelf_wait_days, shelf_near, shelf_group_closeness in [shelves].)"),
+         "shelf-name model on your server, or from the topic's own text, and moves the books onto it. (The keys: topic_keep_closeness in [judge]; shelf_group_min, shelf_wait_days, shelf_near, shelf_group_closeness in [shelves]; topic_floor_closeness in [judge], below.)"),
+        ("Floor on closeness to the topic: off (topic_floor_closeness is empty): a book that an agent topic brought in is not measured against its topic when a shelf keeps it." if plan["topic_floor_closeness"] is None else
+         f"Floor on closeness to the topic: on at {plan['topic_floor_closeness']} (topic_floor_closeness in [judge]): a book that an agent topic brought in is weeded when it is closer than that to neither its topic nor any of the topic's test questions, "
+         "whatever shelf would keep it. The floor only weeds and never keeps a book; a seed topic's book is not measured. One more embedding call a run for each topic, on your server."),
         "Books kept by a shelf the system made: a book whose best match is such a shelf waits on the holding shelf until it has its card, then goes to that shelf "
         "(or to the shelf made for its own agent topic, if there is one); it never makes a shelf, and it waits if that shelf is gone.",
         ("PDF files: none are taken (pdf_max_mb is 0)." if plan["pdf_max_mb"] == 0 else

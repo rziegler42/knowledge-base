@@ -22,6 +22,21 @@ class Load(unittest.TestCase):
         with mock.patch.object(agenttopics, "listing", side_effect=AssertionError("read")):
             self.assertEqual(topickeep.load("/index", None, NOW), (None, None))
 
+    def test_with_both_numbers_empty_nothing_is_read_and_with_only_the_floor_set_the_keeper_does_not_keep(self):
+        with mock.patch.object(agenttopics, "listing", side_effect=AssertionError("read")):
+            self.assertEqual(topickeep.load("/index", None, NOW, floor=None), (None, None))
+        with mock.patch.object(agenttopics, "listing", return_value=[row("Cribbage")]):
+            keeper, why = topickeep.load("/index", None, NOW, floor=0.45)
+            both, _ = topickeep.load("/index", 0.7, NOW, floor=0.45)
+            plain, _ = topickeep.load("/index", 0.7, NOW)
+        self.assertEqual((why, keeper.keeps, keeper.floor, keeper.cut), (None, False, 0.45, 0.45))
+        self.assertEqual((both.keeps, both.floor, both.cut), (True, 0.45, 0.7))
+        self.assertEqual((plain.keeps, plain.floor, plain.cut), (True, None, 0.7))
+
+    def test_a_store_that_cannot_be_read_gives_no_keeper_when_only_the_floor_is_set(self):
+        with mock.patch.object(agenttopics, "listing", side_effect=OSError("disk")):
+            self.assertEqual(topickeep.load("/index", None, NOW, floor=0.45), (None, topickeep.UNREADABLE))
+
     def test_every_topic_of_the_store_is_an_agent_topic_whether_live_expired_or_removed(self):
         rows = [row("Cribbage", ["Q1"]), row("Old topic", status="expired"), row("Gone topic", status="removed")]
         with mock.patch.object(agenttopics, "listing", return_value=rows) as listing:
@@ -68,6 +83,16 @@ class TheKeeper(unittest.TestCase):
                 topickeep.Keeper(bad, {})
         for good in (0, 1, 0.5):
             self.assertEqual(topickeep.Keeper(good, {}).cut, float(good))
+
+    def test_the_floor_is_a_number_from_0_to_1_or_none(self):
+        for bad in (-0.1, 1.1, "0.5", True, float("nan"), float("inf")):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                topickeep.Keeper(0.5, {}, floor=bad)
+        for good in (None, 0, 1, 0.45):
+            keeper = topickeep.Keeper(0.5, {}, floor=good)
+            self.assertEqual(keeper.floor, None if good is None else float(good))
+        self.assertTrue(topickeep.Keeper(0.5, {}).keeps)
+        self.assertFalse(topickeep.Keeper(0.5, {}, keeps=False).keeps)
 
     def test_the_key_of_a_topic_is_found_by_case_and_spacing_and_only_for_a_topic_of_the_store(self):
         keeper = self.keeper()
