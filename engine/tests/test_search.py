@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import sqlite3
 import subprocess
 import sys
@@ -635,6 +636,52 @@ class CopyTextTest(GroupingCase):
     def test_the_constants_are_the_ones_the_documents_state(self):
         self.assertEqual(search.MAX_COMPARE_CHARS, 5_000_000)
         self.assertEqual(search.COMPARE_BUDGET_CHARS, 20_000_000)
+
+
+class HeadingRuleCostTest(unittest.TestCase):
+    """The rule that ranks a heading was made cheaper (plan 2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing, increment C) and must give the
+    same answer for every block. The rule as it was before, commit 83ac17f, is kept here as the SQL it made; both run over a bare FTS5 table of edge cases and of random blocks."""
+
+    OLD = r'''(CASE WHEN (length(trim(blocks_fts.text, char(32, 9, 10, 13))) - length(replace(trim(blocks_fts.text, char(32, 9, 10, 13)), ' ', ''))) < 12 AND length(trim(blocks_fts.text, char(32, 9, 10, 13))) <= 120 AND substr(rtrim(trim(blocks_fts.text, char(32, 9, 10, 13)), '"'')]}”’»›」』）］｝｠｣】〕〗〙〛〉》'), -1) NOT IN ('.', '!', ';', '…', '。', '！', '；') THEN 1 WHEN instr(blocks_fts.text, '. . . .') > 0 OR instr(blocks_fts.text, '.....') > 0 THEN 1 WHEN CASE WHEN (blocks_fts.text LIKE 'fig%' OR blocks_fts.text LIKE 'tab%' OR substr(blocks_fts.text, 1, 1) IN ('|', '[', '↑', char(32), char(9), char(10), char(13))) THEN (((substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40) LIKE 'figure %' AND instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 8, 9), char(10), ' '), char(13), ' ') || ' ', ' ') BETWEEN 2 AND 9 AND substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 8, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 8, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1) GLOB '*[0-9]*' AND (substr(substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 8, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 8, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1), -1) IN (':', '.') OR length(trim(blocks_fts.text, char(32, 9, 10, 13))) = 7 + instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 8, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1)) OR (substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40) LIKE 'fig. %' AND instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') BETWEEN 2 AND 9 AND substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1) GLOB '*[0-9]*' AND (substr(substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1), -1) IN (':', '.') OR length(trim(blocks_fts.text, char(32, 9, 10, 13))) = 5 + instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1)) OR (substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40) LIKE 'fig %' AND instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 5, 9), char(10), ' '), char(13), ' ') || ' ', ' ') BETWEEN 2 AND 9 AND substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 5, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 5, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1) GLOB '*[0-9]*' AND (substr(substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 5, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 5, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1), -1) IN (':', '.') OR length(trim(blocks_fts.text, char(32, 9, 10, 13))) = 4 + instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 5, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1)) OR (substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40) LIKE 'table %' AND instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 7, 9), char(10), ' '), char(13), ' ') || ' ', ' ') BETWEEN 2 AND 9 AND substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 7, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 7, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1) GLOB '*[0-9]*' AND (substr(substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 7, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 7, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1), -1) IN (':', '.') OR length(trim(blocks_fts.text, char(32, 9, 10, 13))) = 6 + instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 7, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1)) OR (substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40) LIKE 'tab. %' AND instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') BETWEEN 2 AND 9 AND substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1) GLOB '*[0-9]*' AND (substr(substr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' '), 1, instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1), -1) IN (':', '.') OR length(trim(blocks_fts.text, char(32, 9, 10, 13))) = 5 + instr(replace(replace(substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 6, 9), char(10), ' '), char(13), ' ') || ' ', ' ') - 1))) AND (length(trim(blocks_fts.text, char(32, 9, 10, 13))) - length(replace(trim(blocks_fts.text, char(32, 9, 10, 13)), ' ', ''))) < 60) OR (substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 1, 1) = '|' AND (length(trim(blocks_fts.text, char(32, 9, 10, 13))) - length(replace(trim(blocks_fts.text, char(32, 9, 10, 13)), ' ', ''))) < 100) OR ((substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 1, 1) = '↑' OR (substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40) GLOB '[[][0-9]*' AND instr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), ']') > 2 AND substr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), 2, instr(substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, 40), ']') - 2) NOT GLOB '*[^0-9, ]*')) AND (length(trim(blocks_fts.text, char(32, 9, 10, 13))) - length(replace(trim(blocks_fts.text, char(32, 9, 10, 13)), ' ', ''))) < 100) ELSE 0 END THEN 1 WHEN CASE WHEN instr(blocks_fts.text, '(19') + instr(blocks_fts.text, '(20') > 0 THEN ((instr(blocks_fts.text, '(19') + instr(blocks_fts.text, '(20') > 0 AND (blocks_fts.text GLOB '*(19[0-9][0-9])*' OR blocks_fts.text GLOB '*(20[0-9][0-9])*')) AND (blocks_fts.text LIKE '% pp.%' OR blocks_fts.text LIKE '%doi:%' OR blocks_fts.text LIKE '%arxiv:%' OR blocks_fts.text LIKE '%http://%' OR blocks_fts.text LIKE '%https://%' OR blocks_fts.text LIKE '%www.%') AND (length(trim(blocks_fts.text, char(32, 9, 10, 13))) - length(replace(trim(blocks_fts.text, char(32, 9, 10, 13)), ' ', ''))) < 100) ELSE 0 END THEN 1 ELSE 0 END)'''
+
+    def rows(self):
+        base = lambda n, sep=" ": sep.join(["word"] * n)
+        texts = [""]
+        for white in ("", " ", "\t", "\n", "\r", "\r\n", "\f", "\u00a0", "\v", "\u2003", "  \n\t "):
+            for core in ("x", "word", base(3), base(11), base(12), base(13), "y" * 119, "y" * 120, "y" * 121, "y" * 900, "word " * 59 + "word", "quokka. ", "quokka.",
+                         "quokka\x00 and more " + "z" * 200, "z" * 200 + "\x00", "\x00", "quokka .\"", "a" + "b" * 118 + ".", "a" + "b" * 119 + ".", "a" + "b" * 120 + "."):
+                for before, after in ((white, ""), ("", white), (white, white)):
+                    texts.append(before + core + after)
+        for white in (" ", "\t", "\n", "\r"):  # 900 of one trimmable character around a core of about 50 characters, on either side or both
+            core = base(8)
+            texts += [white * 900 + core, core + white * 900, white * 900 + core + white * 900, white * 450 + "." + white * 450, white * 900 + base(8) + "."]
+        texts += ["Figure %d: %s" % (n, base(k)) for n in (1, 12, 123456789) for k in (3, 58, 59, 60, 61)]
+        texts += ["Fig. 3.6 " + base(k) for k in (5, 59, 60)] + ["Table 4", "table 4.", "Tab. 2", "FIG 7:", "Figure 3", "Figure x:", "Figure 1 is great", "\n Figure 2.\n", "figure\t1:"]
+        texts += ["| " + base(k) for k in (5, 98, 99, 100, 101)] + ["  | a | b |", "\n|", "|"]
+        texts += ["[12] " + base(k) for k in (5, 98, 99, 100, 101)] + ["[1, 2] x", "[a] x", "[] x", "[1", "\u2191 note " + base(60), " \u2191 " + base(150)]
+        texts += ["Smith (1999) " + base(k) + " pp. 3" for k in (5, 98, 99, 100)] + ["Smith (2005) doi:10.1000/x", "Smith (1999) no mark " + base(40), "x (19999) pp. 2", "(2020) www.x.org " + base(30),
+                  "Some (1850) http://x " + base(200)]
+        texts += [base(60) + " . . . . " + base(60), base(300) + "......", base(300) + ". . . . ", base(300) + "....", "contents ........ 12", base(50) + "\n" + base(50)]
+        texts += ["\u4e2d\u6587" * 70, "\u4e2d\u6587" * 50 + "\u3002", "\u00e9" * 130, "caf\u00e9 " * 30 + " ", "\U0001f600" * 125, "\U0001f600" * 125 + "\n"]
+        pieces = ["a", "b", " ", " ", "\t", "\n", "\r", ".", ",", "(", ")", "19", "20", "1", "|", "[", "]", "\u2191", "Fig", "Table", "figure ", "pp.", "doi:", "...", ". . . .", "\"", "\u201d", "\x00", ":", "!"]
+        rng = random.Random(7)
+        for _ in range(4000):
+            texts.append("".join(rng.choice(pieces) for _ in range(rng.choice((2, 5, 12, 30, 80, 200)))))
+        return texts
+
+    def test_every_block_is_a_heading_or_not_as_it_was_before_the_cost_was_cut(self):
+        new = search._HEADING.replace("{{", "{").replace("}}", "}")
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE VIRTUAL TABLE blocks_fts USING fts5(text)")
+        texts = self.rows()
+        db.executemany("INSERT INTO blocks_fts(text) VALUES (?)", [(t,) for t in texts])
+        got = db.execute(f"SELECT rowid, {self.OLD}, {new} FROM blocks_fts ORDER BY rowid").fetchall()
+        self.assertEqual(len(got), len(texts))
+        different = [(texts[row - 1], old, now) for row, old, now in got if old != now]
+        self.assertEqual(different[:5], [])
+        kinds = {old for _, old, _ in got}
+        self.assertEqual(kinds, {0, 1})
+        self.assertGreater(sum(old for _, old, _ in got), 300)  # a good share of the cases are headings of one kind or another, so that the test can tell
 
 
 class CapTimeLimitTest(GroupingCase):

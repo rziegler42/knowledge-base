@@ -65,36 +65,55 @@ REFERENCE_MARKS = (" pp.", "doi:", "arxiv:", "http://", "https://", "www.")  # w
 _TEXT = "trim(blocks_fts.text, char(32, 9, 10, 13))"
 _SPACES = f"(length({_TEXT}) - length(replace({_TEXT}, ' ', '')))"
 START_CHARS = 40  # the kinds below are told from this many characters at the start of a block, after its white space, not from all of it, because a very common word asks the rule of every block
-_START = f"substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, {START_CHARS})"
+_FIRST_WHITE = "substr(blocks_fts.text, 1, 1) IN (char(32), char(9), char(10), char(13))"
+_BLOB = "CAST(blocks_fts.text AS BLOB)"  # the same text as bytes: a search for a pattern that is found or not is the same in bytes, and quicker
+_LAST_WHITE = f"substr({_BLOB}, -1, 1) IN (x'20', x'09', x'0a', x'0d')"  # a byte test: the four are one byte each and never part of a longer character
+# The start of a block after its white space. A block that does not begin with white space (nearly every one) needs no copy of its text to find it; one that does is stripped first
+_START_PLAIN = f"substr(blocks_fts.text, 1, {START_CHARS})"
+_START_TRIMMED = f"substr(ltrim(blocks_fts.text, char(32, 9, 10, 13)), 1, {START_CHARS})"
 
 
-def _caption(label):
-    """SQL: the block starts with `label`, a space and a number token (at most `CAPTION_TOKEN` characters up to a space or a line break, holding a digit)
-    that ends the block or ends in a colon or a full stop."""
-    flat = f"replace(replace(substr({_START}, {len(label) + 2}, {CAPTION_TOKEN + 1}), char(10), ' '), char(13), ' ')"
+def _caption(label, start):
+    """SQL: the block starts (`start`) with `label`, a space and a number token (at most `CAPTION_TOKEN` characters up to a space or a line break, holding a digit)
+    that ends the block or ends in a colon or a full stop. The label is tested first and alone, and the rest only for a block that has it."""
+    flat = f"replace(replace(substr({start}, {len(label) + 2}, {CAPTION_TOKEN + 1}), char(10), ' '), char(13), ' ')"
     end = f"instr({flat} || ' ', ' ')"  # the token is the first end - 1 characters of the flat text
     token = f"substr({flat}, 1, {end} - 1)"
-    return (f"({_START} LIKE {_literal(label + ' %')} AND {end} BETWEEN 2 AND {CAPTION_TOKEN + 1} AND {token} GLOB '*[0-9]*' "
-            f"AND (substr({token}, -1) IN (':', '.') OR length({_TEXT}) = {len(label) + 1} + {end} - 1))")
+    return (f"CASE WHEN {start} LIKE {_literal(label + ' %')} THEN ({end} BETWEEN 2 AND {CAPTION_TOKEN + 1} AND {token} GLOB '*[0-9]*' "
+            f"AND (substr({token}, -1) IN (':', '.') OR length({_TEXT}) = {len(label) + 1} + {end} - 1)) ELSE 0 END")
 
 
-_REFERENCE_START = (f"(substr({_START}, 1, 1) = {_literal(ARROW)} OR ({_START} GLOB '[[][0-9]*' AND instr({_START}, ']') > 2 "
-                    f"AND substr({_START}, 2, instr({_START}, ']') - 2) NOT GLOB '*[^0-9, ]*'))")
+def _reference_start(start):
+    return (f"(substr({start}, 1, 1) = {_literal(ARROW)} OR ({start} GLOB '[[][0-9]*' AND instr({start}, ']') > 2 "
+            f"AND substr({start}, 2, instr({start}, ']') - 2) NOT GLOB '*[^0-9, ]*'))")
+
+
 _YEAR = "(instr(blocks_fts.text, '(19') + instr(blocks_fts.text, '(20') > 0 AND (blocks_fts.text GLOB '*(19[0-9][0-9])*' OR blocks_fts.text GLOB '*(20[0-9][0-9])*'))"
 # The kinds below are looked for only in a block that starts like one (a cheap test of its first characters, with no copy of the text) or starts with white space,
 # because a search of a very common word asks the rule of every block that holds it
 _GATE = (f"(blocks_fts.text LIKE 'fig%' OR blocks_fts.text LIKE 'tab%' OR substr(blocks_fts.text, 1, 1) IN ('|', '[', {_literal(ARROW)}, char(32), char(9), char(10), char(13)))")
-_CAPTION = f"(({' OR '.join(_caption(label) for label in CAPTION_LABELS)}) AND {_SPACES} < {CAPTION_WORDS})"
-_TABLE_ROW = f"(substr({_START}, 1, 1) = '|' AND {_SPACES} < {TABLE_ROW_WORDS})"
-_REFERENCE = f"({_REFERENCE_START} AND {_SPACES} < {REFERENCE_WORDS})"
-_MARKED_YEAR = f"({_YEAR} AND ({' OR '.join(f'blocks_fts.text LIKE {_literal(chr(37) + m + chr(37))}' for m in REFERENCE_MARKS)}) AND {_SPACES} < {REFERENCE_WORDS})"
+
+
+def _kinds(start):
+    """SQL: the block is a caption, a table row or a reference entry that starts with `start`. The count of its spaces (a copy of the whole text) is asked last, of a block that has the start of a kind."""
+    caption = f"CASE WHEN ({' OR '.join(_caption(label, start) for label in CAPTION_LABELS)}) THEN {_SPACES} < {CAPTION_WORDS} ELSE 0 END"
+    table = f"CASE WHEN substr({start}, 1, 1) = '|' THEN {_SPACES} < {TABLE_ROW_WORDS} ELSE 0 END"
+    reference = f"CASE WHEN {_reference_start(start)} THEN {_SPACES} < {REFERENCE_WORDS} ELSE 0 END"
+    return f"(({caption}) OR ({table}) OR ({reference}))"
+
+
+_MARKED_YEAR = (f"CASE WHEN {_YEAR} THEN CASE WHEN ({' OR '.join(f'blocks_fts.text LIKE {_literal(chr(37) + m + chr(37))}' for m in REFERENCE_MARKS)}) "
+                f"THEN {_SPACES} < {REFERENCE_WORDS} ELSE 0 END ELSE 0 END")
+# The short block, which is asked in the order of what it costs: the length first, then the spaces
+_SHORT = (f"CASE WHEN length({_TEXT}) <= {HEADING_CHARS} THEN CASE WHEN {_SPACES} < {HEADING_WORDS} "
+          f"THEN substr(rtrim({_TEXT}, {_literal(_CLOSERS)}), -1) NOT IN ({', '.join(_literal(m) for m in SENTENCE_MARKS)}) ELSE 0 END ELSE 0 END")
 # SQLite does not stop at the first true or false operand of AND and OR in an expression that is a value, as it does in a WHERE: each step that is dear is behind a
-# CASE, which does, so that a block that is plainly a passage costs the first few tests only
-_HEADING = (f"(CASE WHEN {_SPACES} < {HEADING_WORDS} AND length({_TEXT}) <= {HEADING_CHARS} "
-            f"AND substr(rtrim({_TEXT}, {_literal(_CLOSERS)}), -1) NOT IN ({', '.join(_literal(m) for m in SENTENCE_MARKS)}) THEN 1 "
-            f"WHEN {' OR '.join(f'instr(blocks_fts.text, {_literal(d)}) > 0' for d in LEADERS)} THEN 1 "
-            f"WHEN CASE WHEN {_GATE} THEN {_CAPTION} OR {_TABLE_ROW} OR {_REFERENCE} ELSE 0 END THEN 1 "
-            f"WHEN CASE WHEN instr(blocks_fts.text, '(19') + instr(blocks_fts.text, '(20') > 0 THEN {_MARKED_YEAR} ELSE 0 END THEN 1 "
+# CASE, which does, so that a block that is plainly a passage costs the first few tests only. A block of more than `HEADING_CHARS` characters that neither begins nor
+# ends in white space is plainly not a short block (its trimmed text is itself): it is told from its first and last byte and its length, with no copy
+_HEADING = (f"(CASE WHEN CASE WHEN {_LAST_WHITE} THEN {_SHORT} WHEN {_FIRST_WHITE} THEN {_SHORT} WHEN length(blocks_fts.text) > {HEADING_CHARS} THEN 0 ELSE {_SHORT} END THEN 1 "
+            f"WHEN {' OR '.join(f'instr({_BLOB}, CAST({_literal(d)} AS BLOB)) > 0' for d in LEADERS)} THEN 1 "
+            f"WHEN CASE WHEN {_GATE} THEN CASE WHEN {_FIRST_WHITE} THEN {_kinds(_START_TRIMMED)} ELSE {_kinds(_START_PLAIN)} END ELSE 0 END THEN 1 "
+            f"WHEN CASE WHEN instr({_BLOB}, x'283139') + instr({_BLOB}, x'283230') > 0 THEN {_MARKED_YEAR} ELSE 0 END THEN 1 "
             f"ELSE 0 END)").replace("{", "{{").replace("}", "}}")  # the statements are filled in with str.format
 _SQL = (
     "SELECT b.id, b.book_id, b.version_id, b.locator, bm25(blocks_fts), "

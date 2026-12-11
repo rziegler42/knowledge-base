@@ -100,7 +100,8 @@ Each increment's recorded verification stands unless a later change altered its 
 - Codex (`gpt-5.6-terra`), 2 rounds of 3, converged: R1-F1 applied (the parser is `LocatorCodeTests.body`, not `HelperCase.body`); round 2 had one minor finding, applied (the command that runs the helper for the live check).
 - Increment A: the reviewer agent found nothing blocking (applied: the sentence after the new one now says "The reply" and not "It", so that it does not read as the timing line); codex (`gpt-5.6-terra`) converged in round 1 of 3 with no finding.
 - Increment B: the reviewer agent found nothing blocking (applied: the docstring and the spec now say that a limit outside the loop of larger windows, including the reads after it, is an error; the reads after the loop became a todo item). Codex (`gpt-5.6-terra`) converged in round 3 of 3: R1-F1 applied (the README paragraph of the search says both behaviours), R1-F2 applied (a partial-search test of matched and missing words), R2-F1 applied (a test with three copies of one work that checks the copies of the interrupted result against the uninterrupted one).
-- Left for the owner: nothing open.
+- Increment C: the reviewer agent found no difference between the old and the new rule, and one blocking finding about the Result (cuts b and c called not needed without being tried, no profile): the Result now says they were not tried, gives the profile, and the departure is stated. Codex (`gpt-5.6-terra`) converged in round 2 of 3: R1-F1 applied in part (cut a alone measured and recorded; b and c still not measured as the plan defines them, which is the owner's to decide), R1-F2 applied (900 trimmable characters around a short core in the test).
+- Left for the owner: the cost target of criterion 3 (b) is recorded, not met in every pair, and cuts (b) and (c) of the plan were not measured; whether to measure them or to accept the cuts as made.
 
 ## Deferred work
 
@@ -123,3 +124,40 @@ Built in the main checkout (stop file in place, no `kb` process). `engine/kb/sea
 Tests (the first two failed before the code): a new `CapTimeLimitTest` of 6 tests (the four below, a partial search that keeps its matched and missing words, and three copies of one work that keep their copies): an interrupt on the second call of `_cap` gives the results of the first window (the same two books as the uninterrupted search starts with, no copies of another window) and one note; an interrupt on the first call with `SEARCH_SECONDS` 0 is `took too long`; a database error that is not an interrupt is the `cannot be read` refusal; the progress handler is set once and cleared once (a wrapper of the connection records it).
 
 Verification as run: `python3 -m unittest engine.tests.test_search` 196 OK before the two tests that the review added (the class `CapTimeLimitTest`, 6 tests, OK after them; the rest of the module was not rerun, nothing else changed but a docstring, the spec and the README); `engine.tests.test_package`, `test_trial` and `test_problemtrial` with `KB_WORKBENCH_CHECKOUT` set 322 OK on three runs, and one run of four had one failure that I did not capture (the known intermittent failure of `test_problemtrial`, which is on the owner's todo list, fits it; the next three runs were clean). No search of the real library: the case needs a slow read that the real library does not give on demand.
+
+### Increment C
+
+Built in the main checkout (stop file in place, no `kb` process). `engine/kb/search.py`, the rule `_HEADING`, with the same answer for every block and four cuts of cost:
+
+- (a) The exact gate before the short-block test: a block that neither begins nor ends in one of the four trimmed characters (the last one told from its last byte) and is longer than `HEADING_CHARS` is not a short block, with no copy of its text; the others go to the test as before. It is exact for a block with a NUL too, because the test and the gate both use `length()` of the same text.
+- The short-block test asks the length before the spaces, each behind a CASE.
+- The kinds (caption, table row, reference) no longer copy the whole text for every block that passes the first-character gate: the start is taken with `substr(text, 1, 40)` when the block does not begin with white space (only a block that does is `ltrim`med), each label is tested alone and the rest of a caption only after it, and the count of spaces (a copy) is asked last, of a block that has the start of a kind.
+- The scans for a leader and for a year in parentheses are made over the bytes (`CAST(text AS BLOB)`), which is the same yes or no for a pattern and quicker.
+- Cuts (b) and (c) of the plan were **not tried**: after the copies were gone the ratio was near 1.25 and the spread of the baseline between runs (1.4 to 2.4 s) was larger than any effect that one more scan could show, so I stopped and recorded the figures. The cuts above were applied together, not one at a time as the plan asked, so the gain of each is not measured; only the profile before them is.
+
+Profile before the cuts (`SELECT count(*), sum(<piece>)` over the 244,775 blocks that hold `the`, best of two, seconds; the whole search then took 3.8 s): the short-block test 1.35, the first-character gate 0.35, the kinds behind the gate 1.43 (1.1 beyond the gate, on 23,266 blocks, because each of three kinds copied the whole text), the two leaders 0.62, the year gate 0.95 and the year test behind it 0.79, the whole rule 3.99. The copies (`trim`, `ltrim`, `replace`), not the scans, were the cost: a bare scan with `instr` costs 0.3 to 0.5 over the 0.2 s of reading the text.
+
+Tests: a new `HeadingRuleCostTest` keeps the rule as it was at `83ac17f` as literal SQL and runs it and the new rule over a bare FTS5 table of about 4,900 blocks (leading and trailing space, tab, line feed, carriage return, form feed, vertical tab, no-break space and em space, around 0, 1, 3, 11, 12, 13, 59, 119, 120, 121 and 900 characters; empty, one character, NULs, each kind at its limit and one beyond, two leaders, CJK and astral characters, and 4,000 random blocks of those pieces); every row has the same value. It catches three planted differences (a gate of 119, no carriage return in the last-byte test, no first-character test), tried by hand. The tests of the heading rule that were there pass unchanged.
+
+Verification as run: `python3 -m unittest engine.tests.test_search` 199 OK; `engine.tests.test_package`, `test_trial` and `test_problemtrial` with `KB_WORKBENCH_CHECKOUT` set 322 OK. The ten results of `the`, `of`, `a` and `cribbage` (limit 10) on the real index (read only) are the same as those of the code before this increment.
+
+Cost, on the real index read only, best of three of each query, the code of `72bf537` and the new code run one after the other in the same shell, four pairs (the time of the code of `83ac17f` before this increment was 3.8 s for `the` and `of` and 3.1 s for `a`):
+
+| pair | `the` old / new | `of` old / new | `a` old / new |
+| --- | --- | --- | --- |
+| 1 | 2.39 / 1.84 | 1.56 / 1.82 | 1.39 / 1.75 |
+| 2 | 1.81 / 1.86 | 1.63 / 2.21 | 1.76 / 2.02 |
+| 3 | 1.79 / 1.86 | 1.73 / 1.76 | 1.55 / 1.80 |
+| 4 | 1.64 / 1.98 | 1.99 / 2.05 | 1.48 / 1.99 |
+
+Cut (a) alone, measured after the review (the rule of `83ac17f` with only the gate of (a) added, three runs of the four codes one after the other, best of three each, seconds, `the` / `of` / `a`):
+
+| run | `72bf537` | `83ac17f` | (a) alone | all cuts |
+| --- | --- | --- | --- | --- |
+| 1 | 2.11 / 1.87 / 1.48 | 3.31 / 3.21 / 2.72 | 2.92 / 2.79 / 2.57 | 1.76 / 1.77 / 1.81 |
+| 2 | 1.78 / 1.67 / 1.62 | 3.22 / 3.46 / 3.03 | 2.80 / 3.21 / 2.24 | 1.93 / 1.88 / 1.52 |
+| 3 | 1.57 / 1.44 / 1.55 | 3.84 / 3.55 / 3.21 | 3.33 / 2.92 / 2.52 | 1.79 / 1.85 / 1.99 |
+
+The gate of (a) alone saves about 0.4 s of the 1.5 s to 2 s that the rule added, and leaves the ratio at 1.5 to 2.1; the rest of the gain comes from the cuts that the plan does not list (the kinds no longer copy the text for every block behind the gate, the spaces are counted last, the scans run over bytes). **That is a departure from Increment C's steps** (the plan names (a), (b) and (c) and asks for the first set that reaches 1.25 times): I followed the profile, which showed the copies in the kinds as the larger cost, and did not measure (b) and (c) as the plan defines them. The owner may want those measured, or may accept the cuts as made. These three runs give nine more ratios of all cuts to `72bf537`, of which two are above 1.25 (`of` 1.28 in run 3, `a` 1.28 in run 3).
+
+Criterion 3 (b), at most 1.25 times: **recorded, not met in every pair**. Nine of the twelve ratios are within 1.25 (the median is 1.16); the three above are 1.26 and 1.34 for `a` and 1.36 for `of`, on a machine whose baseline alone ranges from 1.4 to 2.4 s between runs, so the threshold is inside the noise. `cribbage` takes 0.0 s in both and has no ratio. The absolute time of the worst query is now 1.8 to 2.2 s, under 3 s in every run, against 2.8 to 3.8 s before the increment. The remaining cost is the reading of every matched block's text and two to four scans of it; a cheaper rule needs the heading kind stored in the index, which changes its format and is not in this plan.
