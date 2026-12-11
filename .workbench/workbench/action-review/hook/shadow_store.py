@@ -36,6 +36,9 @@ MAX_FILE_BYTES = 128 * 1024 * 1024
 DIR_MODE = 0o700
 FILE_MODE = 0o600
 LOCK_SECONDS = 5.0
+# macOS can answer "no such file" to a create that another writer is making at the same moment, so a create is tried again.
+CREATE_TRIES = 20
+CREATE_PAUSE = 0.005
 
 OUTCOMES = ("reviewed", "no_rule", "unreviewable", "refused", "failed", "timeout", "malformed_input", "not_bash")
 VERDICTS = ("approve", "decline")
@@ -249,14 +252,19 @@ def _open_file(directory_fd, name, writing):
     # O_NONBLOCK so that a FIFO planted in place of a file cannot hold the opener; the checks below refuse it. It does nothing
     # for a regular file. The write opens for reading too, to look at the last byte before a row is added.
     flags = os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_RDWR | os.O_APPEND | os.O_CREAT if writing else os.O_RDONLY)
-    try:
-        fd = os.open(name, flags, FILE_MODE, dir_fd=directory_fd)
-    except FileNotFoundError:
-        if writing:
-            raise StoreError("cannot make %s" % name) from None
-        return None
-    except OSError as exc:
-        raise StoreError("cannot open %s without following a link: %s" % (name, exc.strerror or exc)) from None
+    tries = CREATE_TRIES if writing else 1
+    for attempt in range(tries):
+        try:
+            fd = os.open(name, flags, FILE_MODE, dir_fd=directory_fd)
+            break
+        except FileNotFoundError:
+            if not writing:
+                return None
+            if attempt + 1 == tries:
+                raise StoreError("cannot make %s" % name) from None
+            time.sleep(CREATE_PAUSE)
+        except OSError as exc:
+            raise StoreError("cannot open %s without following a link: %s" % (name, exc.strerror or exc)) from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1:

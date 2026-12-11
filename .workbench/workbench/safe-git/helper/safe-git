@@ -15,6 +15,8 @@ anything that would make git run a program, and a commit is refused when there i
 global and system Git configuration is trusted. It never reads or writes the guarded store.
 """
 
+import bisect
+import collections
 import difflib
 import errno
 import hashlib
@@ -1648,9 +1650,13 @@ def describe_remove(argv, cwd):
     return errors, [(name, facts[name]) for name in _REMOVE_FACTS]
 
 
-MAX_MIDDLE = 500          # lines of one side that differ once the shared first and last lines are set aside; more is
-#                           not compared, because the cost grows with the product of the two sides (about 0.6 s for
-#                           the worst 500 lines); the budget below is checked between files, not inside one comparison
+MAX_COST = 200000         # the sum, over the regions compared, of the product of their two sides; the cost of `difflib`
+#                           grows with that product, and more is not compared. It replaces a bound of 500 lines a side
+#                           (plan `2026-10-25-safe-git-describe`, finding M2), whose worst, 500 lines of `a` against 500
+#                           of `abab...`, took 0.85 s on 2026-12-08; a lopsided pair costs more than a square one of the
+#                           same product, so this is under 500 × 500, and its worst found took 0.66 s (plan
+#                           `2026-12-08-describe-bounds-the-lines-that-differ`). The budget below is checked between
+#                           files, not inside one comparison
 DIFF_BUDGET = 20.0        # seconds in all for the diffs of one `describe`; the diff is left out once they are spent
 MAX_SIDE = 262144         # bytes of one side of a diff that are read (the approver's whole-diff bound); more is not read
 _CHANGE_LISTS = ("new_paths", "modified_paths", "deleted_paths", "unchanged_paths", "binary_paths", "not_regular_paths")
@@ -1776,10 +1782,62 @@ def _range(start, stop):
     return "%d,%d" % (first - 1 if not length else first, length)
 
 
+def _anchors(first, second):
+    """The pairs ``(i, j)`` of lines that occur exactly once in `first` and once in `second`, equal, and in the same order on
+    both sides: the longest such chain, found in time near linear in the lines (the patience method)."""
+    once_first, once_second = collections.Counter(first), collections.Counter(second)
+    where = {line: j for j, line in enumerate(second) if once_second[line] == 1}
+    pairs = [(i, where[line]) for i, line in enumerate(first) if once_first[line] == 1 and line in where]
+    tails, ends, before = [], [], [-1] * len(pairs)
+    for k, (_, j) in enumerate(pairs):
+        place = bisect.bisect_left(tails, j)
+        if place == len(tails):
+            tails.append(j)
+            ends.append(k)
+        else:
+            tails[place], ends[place] = j, k
+        before[k] = ends[place - 1] if place else -1
+    chain, k = [], ends[-1] if ends else -1
+    while k != -1:
+        chain.append(pairs[k])
+        k = before[k]
+    return chain[::-1]
+
+
+def _middle_codes(first, second):
+    """The opcodes of `first` against `second`, two sides that share no first and no last line, or ``None`` when comparing
+    them would cost more than `MAX_COST`. A side that is empty costs nothing. Sides whose product is within the bound are
+    compared whole, as `difflib` compares them; larger ones are split on `_anchors` and only the regions between the
+    anchors are compared, after the sum of their products is found within the bound."""
+    if not first or not second:
+        return [("delete", 0, len(first), 0, 0)] if first else [("insert", 0, 0, 0, len(second))]
+    if len(first) * len(second) <= MAX_COST:
+        return difflib.SequenceMatcher(None, first, second, autojunk=False).get_opcodes()
+    bounds, start = [], (0, 0)
+    for i, j in _anchors(first, second) + [(len(first), len(second))]:
+        bounds.append((start[0], i, start[1], j))
+        start = (i + 1, j + 1)
+    if sum((b - a) * (d - c) for a, b, c, d in bounds) > MAX_COST:
+        return None
+    codes = []
+    for index, (a, b, c, d) in enumerate(bounds):
+        if a < b and c < d:
+            codes += [(tag, x + a, y + a, z + c, w + c) for tag, x, y, z, w in
+                      difflib.SequenceMatcher(None, first[a:b], second[c:d], autojunk=False).get_opcodes()]
+        elif a < b:
+            codes.append(("delete", a, b, c, c))
+        elif c < d:
+            codes.append(("insert", a, a, c, d))
+        if index < len(bounds) - 1:
+            codes.append(("equal", b, b + 1, d, d + 1))
+    return codes
+
+
 def _text_diff(path, old, new):
     """The unified diff of `old` against `new`, named ``HEAD/<path>`` and ``work/<path>``; empty when they are equal;
-    ``None`` when more than `MAX_MIDDLE` lines differ. The lines both sides share at the start and the end are set
-    aside before they are compared, so a long file with a small change costs little."""
+    ``None`` when comparing the regions that differ would cost more than `MAX_COST` (`_middle_codes`). The lines both
+    sides share at the start and the end are set aside before they are compared, so a long file with a small change costs
+    little, and so does a change whose parts are far apart."""
     first, second = _lines(old), _lines(new)
     if first == second:
         return ""
@@ -1789,14 +1847,19 @@ def _text_diff(path, old, new):
     tail = 0
     while tail < min(len(first), len(second)) - head and first[-1 - tail] == second[-1 - tail]:
         tail += 1
-    middle = (first[head:len(first) - tail], second[head:len(second) - tail])
-    if max(len(middle[0]), len(middle[1])) > MAX_MIDDLE:
+    middle = _middle_codes(first[head:len(first) - tail], second[head:len(second) - tail])
+    if middle is None:
         return None
-    codes = [("equal", 0, head, 0, head)] if head else []
-    codes += [(tag, a + head, b + head, c + head, d + head)
-              for tag, a, b, c, d in difflib.SequenceMatcher(None, *middle, autojunk=False).get_opcodes()]
+    pieces = [("equal", 0, head, 0, head)] if head else []
+    pieces += [(tag, a + head, b + head, c + head, d + head) for tag, a, b, c, d in middle]
     if tail:
-        codes.append(("equal", len(first) - tail, len(first), len(second) - tail, len(second)))
+        pieces.append(("equal", len(first) - tail, len(first), len(second) - tail, len(second)))
+    codes = []
+    for code in pieces:              # one run of equal lines is one opcode, so the hunks are grouped as `difflib` groups them
+        if code[0] == "equal" and codes and codes[-1][0] == "equal":
+            codes[-1] = ("equal", codes[-1][1], code[2], codes[-1][3], code[4])
+        else:
+            codes.append(code)
     matcher = difflib.SequenceMatcher(None, [], [])
     matcher.opcodes = codes
     lines = ["--- HEAD/%s\n" % path, "+++ work/%s\n" % path]

@@ -48,7 +48,7 @@ PINS = {
     "reply-schema.json": "ead8d9b7c80e962ad890685ef6c0c054bf10bb5b0796374c02cc59e336d3570a",
     # Not read by the review: the owner's shadow hook, which is copied out of the project, and the owner compares the copy's
     # hash with this one (plan `2026-10-29-action-review-shadow-hook`).
-    "hook/shadow_store.py": "6462423fd35e57ee9fd4d95add8b8f749e2eb6669694993ea79514549b9f2b62",
+    "hook/shadow_store.py": "7292a93516ea785844cb6d02cd504d551a31f9a8b4bb663944aae1c72d62c68a",
     "hook/shadow_hook.py": "4393bcde20073b496732848f0a578df929f23774705c4a4e9fdc41befc2181ad",
 }
 MAX_RULE = 16384
@@ -581,6 +581,11 @@ JOB_ID_RE = re.compile(r"[a-z0-9]+(?:--[a-z0-9]+)*--\d{8}-\d{6}--[0-9a-f]{8}")
 WORDY_SEGMENT_RE = re.compile(r"[A-Za-z_.-]{3,}")
 COMPOUND_PART_RE = re.compile(r"[a-z]{1,24}|[A-Z]{1,24}|[A-Z][a-z]{1,23}|\d{1,6}")
 SEGMENT_MIN = 16
+# The name of a review directory or key: exact form, so a look-alike is judged as before (plan
+# `2026-12-08-describe-bounds-the-lines-that-differ`, increment B, shape #4).
+REVIEW_KEY_RE = re.compile(r"(?:plan|spec|roadmap|adr|increment)-[0-9a-f]{16}")
+ALPHABET_RUN_MIN = 4
+PLAIN_NUMBER_RE = re.compile(r"\d{1,6}")
 LOCKFILES = frozenset((
     "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "go.sum", "poetry.lock",
     "uv.lock", "Pipfile.lock", "composer.lock", "Gemfile.lock", "flake.lock"))
@@ -638,11 +643,33 @@ def _path_segments(token):
     return segments if wordy * 2 >= len(segments) else None
 
 
+def _alphabet_runs(token):
+    """A character-set literal: only runs of consecutive characters (`ABC…`, `abc…`, `012…`), each of at least
+    `ALPHABET_RUN_MIN` (plan `2026-12-08-describe-bounds-the-lines-that-differ`, increment B, shape #2)."""
+    run = 1
+    for previous, char in zip(token, token[1:]):
+        if ord(char) == ord(previous) + 1:
+            run += 1
+            continue
+        if run < ALPHABET_RUN_MIN:
+            return False
+        run = 1
+    return run >= ALPHABET_RUN_MIN
+
+
 def _token_kind(token):
-    if JOB_ID_RE.fullmatch(token):
+    if JOB_ID_RE.fullmatch(token) or REVIEW_KEY_RE.fullmatch(token) or _alphabet_runs(token):
+        return None
+    # A name of plain words, then `=`, then nothing or a number of up to 6 digits (`NAME_OF_IT=1`): not a secret. Any
+    # other value, a path or a word included, is judged with its name as one token, as before: a short value is never
+    # suspect on its own, and a random word cannot be told from a plain one (plan
+    # `2026-12-08-describe-bounds-the-lines-that-differ`, increment B, shape #1). The patterns read the whole line.
+    name, equals, value = token.partition("=")
+    if equals and _word_compound(name) and (not value or PLAIN_NUMBER_RE.fullmatch(value)):
         return None
     segments = _path_segments(token)
     if segments is not None:
+        segments = [part for part in segments if not REVIEW_KEY_RE.fullmatch(part)]
         if any(len(part) >= SEGMENT_MIN and _suspect(part) for part in segments):
             return "long_hex" if any(HEX_RE.fullmatch(p) and len(p) >= 32 for p in segments) else "high_entropy"
         return None
