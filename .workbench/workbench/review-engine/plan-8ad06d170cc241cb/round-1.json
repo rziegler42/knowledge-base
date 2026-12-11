@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Completion criteria 2; Increment B steps 1–2",
+      "problem": "The plan treats the stale reasons as “two stale texts,” but `stalled; gave up after <n> tries` is parameterized by the crawl plan’s retry count. The listed tests cover only `3`; an engine accepting only that literal would replace valid stale rows from other retry configurations with `another reason`, contrary to the stated goal of preserving stored reasons.",
+      "severity": "major",
+      "suggestion": "Define an exact stale-reason pattern (including permitted numeric form and bounds), apply it identically in engine and helper validation, and add tests for at least multiple retry counts."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Completion criteria 1 and 3; Increment A step 3; Increment C step 1",
+      "problem": "The authoritative reason set is contradictory. `REASONS` is defined as all texts `classify` returns, while the helper must accept `another reason`, which is emitted by `agenttopics._fetch_reason` and cannot be returned by `classify`. The proposed equality test therefore cannot compare one unambiguously defined engine set with the helper’s accepted set.",
+      "severity": "major",
+      "suggestion": "Specify separate, named sets/predicates: classifier outcomes and all reasons the books list may emit. Include `another reason`, blocked/list reasons, stale forms, and final-failure forms in the latter; make the helper agreement test compare that list-output predicate."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs precise, shared definitions for parameterized stale reasons and for the engine/helper list-output reason set.",
+  "verdict": "changes_needed"
+}
