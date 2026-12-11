@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/README.md:392",
+      "problem": "Increment B step 3 requires the README to say that a timeout while capping a larger window returns the last completed window with a note, while a timeout before the first cap remains an error. The README still says only that search is stopped after 10 seconds, so this required documentation change is absent.",
+      "severity": "major",
+      "suggestion": "Extend the keyword-search README paragraph with the two timeout behaviors described in Increment B."
+    },
+    {
+      "id": "R1-F2",
+      "location": "engine/tests/test_search.py:657",
+      "problem": "The new interrupted-cap test exercises only an all-words match, where `fallback`/`held` is `None`. Increment B specifically requires proving that the copies and `held` values returned after an interrupted larger-window cap belong to the prior window; the `held` half is not tested.",
+      "severity": "major",
+      "suggestion": "Add an interrupted-cap test using a partial query and assert the returned results' `matched`/`missing` data corresponds to the first completed window."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The window-loop implementation is aligned with the intended temporary-state handling, but the required README update and partial-result regression coverage are missing.",
+  "verdict": "changes_needed"
+}

@@ -637,6 +637,111 @@ class CopyTextTest(GroupingCase):
         self.assertEqual(search.COMPARE_BUDGET_CHARS, 20_000_000)
 
 
+class CapTimeLimitTest(GroupingCase):
+    """The time limit that comes while a larger window is capped gives the results of the last window that was finished, with a note, as the limit that comes
+    while it is fetched does (plan 2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing, increment B)."""
+
+    def library_of(self, n):
+        for k in range(n):
+            self.book(f"Work {k}", sha=str(k))
+        process.process(self.store)
+
+    def interrupting_on(self, call, error="interrupted"):
+        """`search._cap` as it is, except that its `call`th call raises an error of the database."""
+        real, calls = search._cap, []
+
+        def cap(*args):
+            calls.append(1)
+            if len(calls) == call:
+                raise sqlite3.OperationalError(error)
+            return real(*args)
+        return cap
+
+    def test_an_interrupt_in_the_cap_of_a_larger_window_gives_the_results_of_the_window_before_with_a_note(self):
+        self.library_of(6)
+        with mock.patch.object(search, "FIRST_WINDOW", 2):
+            first = self.search("quokka", limit=5)
+        self.assertEqual(len(first), 5)  # without the interrupt the larger windows fill the limit
+        notes = []
+        with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "_cap", self.interrupting_on(2)):
+            got = self.search("quokka", limit=5, notes=notes)
+        self.assertEqual(len(got), 2)
+        self.assertEqual([r["book_id"] for r in got], [r["book_id"] for r in first[:2]])
+        self.assertEqual(len(notes), 1)
+        self.assertIn(f"time limit ({search.SEARCH_SECONDS} seconds)", notes[0])
+        self.assertTrue(all(r["copies"] == [] for r in got))  # the copies are those of the window that was finished
+
+    def test_an_interrupt_in_the_cap_of_a_larger_window_keeps_the_copies_of_the_window_before(self):
+        crowd = [self.book(f"Crowd {n}", sha="c", text=page(p("quokka quokka quokka quokka quokka quokka quokka quokka."))) for n in range(3)]
+        for n in range(1, 4):
+            self.book(f"Distinct work {n}", sha=str(n), text=page(p(f"one quokka among a great many other words in sentence number {n} of the long text")))
+        process.process(self.store)
+        with mock.patch.object(search, "FIRST_WINDOW", 3):
+            first = self.search("quokka", limit=5)
+        self.assertEqual(len(first), 4)  # the crowd as one work, and the three others, from the larger window
+        self.assertEqual(len(first[0]["copies"]), 2)
+        notes = []
+        with mock.patch.object(search, "FIRST_WINDOW", 3), mock.patch.object(search, "_cap", self.interrupting_on(2)):
+            got = self.search("quokka", limit=5, notes=notes)
+        self.assertEqual(len(got), 1)  # the three rows of the first window are the crowd
+        self.assertIn(got[0]["book_id"], crowd)
+        self.assertEqual(sorted(c["book_id"] for c in got[0]["copies"]), sorted(c["book_id"] for c in first[0]["copies"]))
+        self.assertEqual(sum("time limit" in n for n in notes), 1)
+
+    def test_an_interrupt_in_the_cap_of_a_partial_search_keeps_the_words_held_by_the_window_before(self):
+        for k in range(6):
+            self.book(f"Partial {k}", sha=str(k), text=page(p(f"quokka and ocelot together in passage {k} of the book.")))
+        process.process(self.store)
+        query = "quokka ocelot harbour"  # no book holds all three words: a partial search
+        with mock.patch.object(search, "FIRST_WINDOW", 2):
+            first = self.search(query, limit=5)
+        self.assertEqual({r["match"] for r in first}, {"partial"})
+        notes = []
+        with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "_cap", self.interrupting_on(2)):
+            got = self.search(query, limit=5, notes=notes)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(sum("time limit" in n for n in notes), 1)  # beside the note that no result holds all the words
+        self.assertTrue(any(n.startswith("no result holds all 3 words; the best holds 2") for n in notes))
+        self.assertEqual([(r["match"], r["matched"], r["missing"]) for r in got], [("partial", ["quokka", "ocelot"], ["harbour"])] * 2)
+        self.assertEqual([(r["matched"], r["missing"]) for r in got], [(r["matched"], r["missing"]) for r in first[:2]])
+
+    def test_an_interrupt_in_the_cap_of_the_first_window_is_the_error_it_was(self):
+        self.library_of(3)
+        with mock.patch.object(search, "SEARCH_SECONDS", 0), mock.patch.object(search, "_cap", self.interrupting_on(1)):
+            with self.assertRaises(KbError) as cm:
+                self.search("quokka")
+        self.assertIn("took too long", str(cm.exception))
+
+    def test_an_error_of_the_database_in_the_cap_that_is_not_an_interrupt_is_still_a_refusal_about_the_index(self):
+        self.library_of(6)
+        with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "_cap", self.interrupting_on(2, "database disk image is malformed")):
+            with self.assertRaises(KbError) as cm:
+                self.search("quokka", limit=5)
+        self.assertIn("cannot be read", str(cm.exception))
+
+    def test_the_progress_handler_is_cleared_after_the_interrupt_so_that_what_follows_is_not_stopped(self):
+        self.library_of(6)
+        handlers, real = [], index.connect
+
+        def connect(*args, **kw):
+            conn = real(*args, **kw)
+
+            class Watched:
+                def __getattr__(self, name):
+                    return getattr(conn, name)
+
+                def set_progress_handler(self, handler, steps):
+                    handlers.append(handler)
+                    return conn.set_progress_handler(handler, steps)
+            return Watched()
+        with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "_cap", self.interrupting_on(2)), mock.patch.object(index, "connect", connect):
+            got = self.search("quokka", limit=5)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(len(handlers), 2)
+        self.assertIsNotNone(handlers[0])
+        self.assertIsNone(handlers[1])  # cleared, once
+
+
 class CapPerBookTest(GroupingCase):
     """At most `search.MAX_BLOCKS_PER_BOOK` blocks of one leading book are results, and a block that repeats a better block of the same book is
     left out (plan 2026-12-11-tune-the-keyword-search-after-its-first-real-use, increment B). It uses the library of the grouping tests."""

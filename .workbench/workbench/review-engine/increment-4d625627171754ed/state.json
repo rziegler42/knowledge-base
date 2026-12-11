@@ -1,0 +1,176 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T18:18:54Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The keyword-search paragraph of the README now says both behaviours of the time limit."
+    },
+    {
+      "at": "2026-12-11T18:18:54Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "A new test runs a partial search with an interrupted cap and checks the matched and missing words against the first window."
+    },
+    {
+      "at": "2026-12-11T18:20:46Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "A new test uses three copies of one work and checks that the copies of the interrupted result equal those of the uninterrupted one."
+    }
+  ],
+  "format": 1,
+  "generation": 7,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing.md#B",
+  "rounds": [
+    {
+      "at": "2026-12-11T18:18:15Z",
+      "bridge": "ask-codex",
+      "document_sha256": "84a59fb4ab3d1c17fc39d30b06e00a68bbe84711b8367a57f6d7ab979a35e7ca",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        }
+      ],
+      "head": "9176281ab646ca82163110a95d64f19fe843bf52",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "37cf08942be924c2649c8ea7e8c4e2107e485534bd81076ae06c4b0d45b64bab"
+        ],
+        [
+          "engine/kb/search.py",
+          "c7c16ddf0d699d07cd705c007e9bd2e16cf9d94d7fc4c72e0ead0669cd19ed81"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "99b02b93701292d959df29311be211a86116aeda020b231192e0bee290369371"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "e91e1b3448acc26987e310e4840be0fd2ddc015cf1ae84a559ea328f41d75355",
+      "usage": {
+        "input_tokens": 207006,
+        "output_tokens": 2418,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T18:20:25Z",
+      "bridge": "ask-codex",
+      "document_sha256": "84a59fb4ab3d1c17fc39d30b06e00a68bbe84711b8367a57f6d7ab979a35e7ca",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "head": "9176281ab646ca82163110a95d64f19fe843bf52",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "37cf08942be924c2649c8ea7e8c4e2107e485534bd81076ae06c4b0d45b64bab"
+        ],
+        [
+          "engine/README.md",
+          "24c554d87688b9141f271b7e65260dc6595429a70dbc10057040956be0c627d5"
+        ],
+        [
+          "engine/kb/search.py",
+          "c7c16ddf0d699d07cd705c007e9bd2e16cf9d94d7fc4c72e0ead0669cd19ed81"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "a3335731e22248baa7d91fea12c6aae7549e5a822e5a3e2c0ff54a77adaa90d3"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "4f1b76d33e5f82f589da681550f94008c37f406c7e8528dfc0cd645af64e4c0c",
+      "usage": {
+        "input_tokens": 87355,
+        "output_tokens": 2537,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T18:22:04Z",
+      "bridge": "ask-codex",
+      "document_sha256": "84a59fb4ab3d1c17fc39d30b06e00a68bbe84711b8367a57f6d7ab979a35e7ca",
+      "file": "round-3.json",
+      "findings": [],
+      "head": "9176281ab646ca82163110a95d64f19fe843bf52",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 3,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "37cf08942be924c2649c8ea7e8c4e2107e485534bd81076ae06c4b0d45b64bab"
+        ],
+        [
+          "engine/README.md",
+          "24c554d87688b9141f271b7e65260dc6595429a70dbc10057040956be0c627d5"
+        ],
+        [
+          "engine/kb/search.py",
+          "c7c16ddf0d699d07cd705c007e9bd2e16cf9d94d7fc4c72e0ead0669cd19ed81"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "fea1e23c6f5255781eee086863bff87b1f0a5f4977895dba94161eb18bb9258c"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "a72b85b4e65ce6a45ba1a0ce553fbfa9c84fafc97fe064395c5933c3f643e924",
+      "usage": {
+        "input_tokens": 137507,
+        "output_tokens": 2498,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "e1e7f3da0a9c2c9bdcf7af1e7d3ca92b150c8a40e9d13791e99b0aaf60f83846",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

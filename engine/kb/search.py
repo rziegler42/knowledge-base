@@ -339,7 +339,8 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
     """Ranked results for a query, at most `limit` (1 to 50) blocks, at most `MAX_BLOCKS_PER_BOOK` of any one book and none that repeats another of its book (`_cap`). The blocks of the books that are copies of a work (`_group`) are left out, and those books
     are listed in `copies` of the results of the leading book. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
     after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
-    the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit)."""
+    the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit: the limit that comes while a larger window is
+    fetched or capped gives the results of the window before; one that comes before the first window is capped, or in the reads after the loop of windows, is an error)."""
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise KbError(f"the limit must be a whole number from 1 to {MAX_LIMIT}")
     words = words_of(query)
@@ -355,8 +356,10 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             kept = _cap(conn, kept)
             while len(kept) < limit and len(rows) >= window and window < MAX_WINDOW:  # more rows to look at: four times as many
                 window *= 4
-                try:
-                    more, fallback = _fetch(conn, words, expression, where, values, partial, window)
+                try:  # the fetch and the cap (the grouping reads nothing, so it cannot be stopped) of the larger window, kept apart until both are done
+                    more, more_fallback = _fetch(conn, words, expression, where, values, partial, window)
+                    more_kept, more_copies = _group(more)
+                    more_kept = _cap(conn, more_kept)
                 except sqlite3.OperationalError as e:
                     if "interrupt" not in str(e):
                         raise
@@ -364,9 +367,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                     if notes is not None:
                         notes.append(f"the search reached its time limit ({SEARCH_SECONDS} seconds) while it looked for more results, so it shows fewer than the limit")
                     break
-                rows = more
-                kept, copies = _group(more)
-                kept = _cap(conn, kept)
+                rows, fallback, kept, copies = more, more_fallback, more_kept, more_copies  # together, so that the leads, their copies and the words held are those of one window
             leads = kept[:limit]
             texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0] for row in leads}
             if not leads and notes is not None:  # nothing found: a kind or shelf that no book has is the reason to name, not the words
