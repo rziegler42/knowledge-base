@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/crawlfetch.py:254",
+      "problem": "Increment A step 3 requires every fixed reason returned by `classify` to be collected as constants and `REASONS` built from those constants. The new set instead duplicates numerous string literals that remain embedded in classifier branches (for example, `\"timed out\"`, `\"the fetch failed\"`, redirect/address-check, size, web-page, and blocked reasons). The added test samples outcomes but cannot prevent a later edit from changing a branch without updating the separately maintained set.",
+      "severity": "minor",
+      "suggestion": "Define constants for all fixed classifier reasons, use them in every `classify`/`_blocked` outcome, and compose `REASONS` from those constants (with the two status patterns remaining separate)."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The new failure-cause mappings, retry behavior, closed-set entries, and updated crawl-chain expectation otherwise match Increment A.",
+  "verdict": "no_meaningful_changes"
+}

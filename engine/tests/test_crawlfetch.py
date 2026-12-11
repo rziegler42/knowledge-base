@@ -495,10 +495,11 @@ class Classify(Case):
             self.assertEqual((got.kind, got.reason), ("failed", "the fetch failed"), text)
 
     def test_a_server_cannot_choose_its_class_by_what_it_puts_into_a_message(self):
-        for text in ("the server sent the page encoded (x larger than y) although none was asked for", "the server sent the page encoded (timed out) although none was asked for",
-                     "network error while reading: HTTP 429", "cannot connect to larger than.example: timed out"):
+        for text, reason in (("the server sent the page encoded (x larger than y) although none was asked for", crawlfetch.BAD_RESPONSE),
+                             ("the server sent the page encoded (timed out) although none was asked for", crawlfetch.BAD_RESPONSE),
+                             ("network error while reading: HTTP 429", crawlfetch.BROKEN), ("cannot connect to larger than.example: timed out", crawlfetch.CONNECT)):
             got = crawlfetch.classify(FetchError(text))
-            self.assertEqual((got.kind, got.reason, got.retry), ("failed", "the fetch failed", True), text)
+            self.assertEqual((got.kind, got.reason, got.retry), ("failed", reason, True), text)
         for ctype in ("text/x-pdf", "application/x-pdf", "pdf/application", "application/pdf-not"):
             with self.subTest(ctype):
                 got = crawlfetch.classify(webclient.Refused(f"not an expected type: its content type is {ctype}"))
@@ -537,6 +538,98 @@ class Classify(Case):
         for text, kind in (("HTTP 429", "refused"), ("HTTP 500", "failed"), ("timed out", "failed"), ("the response is larger than 5 bytes", "rejected"),
                            ("the response is larger than 5 bytes (it says 9)", "rejected")):
             self.assertEqual(crawlfetch.classify(FetchError(text)).kind, kind, text)
+
+
+class ClassifyCauses(Case):
+    """The causes of a fetch that failed have their own fixed reasons, from the closed set `crawlfetch.REASONS`, and the kind and the retry of each message are what
+    they were (plan 2026-12-11-name-why-a-fetch-failed-in-the-crawl-topic-books-list, increment A). A text that a host or a server put into a message never reaches a reason."""
+
+    FAILED = "failed"
+    TABLE = (
+        # the new causes: the reason is told from the fixed start of the message
+        ("cannot resolve nowhere.example", crawlfetch.RESOLVE),
+        ("cannot resolve nowhere.example: Name or service not known", crawlfetch.RESOLVE),
+        ("cannot resolve https://x.example/?token=s3cret: nope", crawlfetch.RESOLVE),
+        ("cannot connect to a.example: Connection refused", crawlfetch.CONNECT),
+        ("cannot connect to a.example: no address answered", crawlfetch.CONNECT),
+        ("cannot connect: [Errno 61] Connection refused", crawlfetch.CONNECT),
+        ("cannot connect to larger than.example: timed out", crawlfetch.CONNECT),
+        ("the server's certificate was not accepted", crawlfetch.CERTIFICATE),
+        ("network error: ConnectionResetError", crawlfetch.BROKEN),
+        ("network error: <urlopen error x>", crawlfetch.BROKEN),
+        ("network error while reading: IncompleteRead", crawlfetch.BROKEN),
+        ("network error while reading: HTTP 429", crawlfetch.BROKEN),
+        ("the page ended early: 10 of 20 bytes arrived", crawlfetch.BROKEN),
+        ("the response ended early: 10 of 20 bytes arrived", crawlfetch.BROKEN),
+        ("the server sent conflicting Content-Length headers", crawlfetch.BAD_RESPONSE),
+        ("the server sent a Content-Length that is not a number", crawlfetch.BAD_RESPONSE),
+        ("the server sent the page encoded (gzip) although none was asked for", crawlfetch.BAD_RESPONSE),
+        ("the server sent the page encoded (x larger than y) although none was asked for", crawlfetch.BAD_RESPONSE),
+        ("a redirect to a ftp address was refused", "a redirect was refused"),
+        ("a redirect to a relative address was refused", "a redirect was refused"),
+        ("a redirect carrying a user name or password was refused", "a redirect was refused"),
+        ("a redirect to a host written with percent escapes was refused", "a redirect was refused"),
+        # what they were, and still are
+        ("timed out", "timed out"),
+        ("timed out reading the page", "timed out"),
+        ("timed out reading the response", "timed out"),
+        ("HTTP 404", "HTTP 404"),
+        ("HTTP 12345", "the fetch failed"),
+        ("too many redirects, or a redirect loop", "the fetch failed"),                       # a plain FetchError of the legacy path; the client's `Refused` is told apart
+        ("a redirect with no usable Location was refused", "a redirect was refused"),
+        ("the address check failed, so the request was not made", "the fetch failed"),            # as a plain FetchError; as a `Refused` it has its own reason
+        ("the final address is not usable: x", "the fetch failed"),
+        ("paper not found at arXiv", "the fetch failed"),
+        ("arXiv reports an error: <b>token=s3cret</b>", "the fetch failed"),
+        ("not a PDF: its content type is text/html", "the fetch failed"),
+        ("", "the fetch failed"),
+    )
+
+    def test_each_message_gives_its_reason_with_the_kind_failed_and_a_retry(self):
+        for text, reason in self.TABLE:
+            with self.subTest(text):
+                got = crawlfetch.classify(FetchError(text))
+                self.assertEqual((got.kind, got.reason), ("failed", reason), text)
+                self.assertTrue(got.retry, text)
+
+    def test_the_variable_part_of_a_message_never_reaches_a_reason(self):
+        for text, _ in self.TABLE:
+            got = crawlfetch.classify(FetchError(text))
+            for secret in ("s3cret", "nowhere.example", "a.example", "x.example", "gzip", "Errno", "Connection refused"):
+                self.assertNotIn(secret, got.reason, text)
+
+    def test_every_reason_that_classify_gives_is_in_the_closed_set_or_a_status_pattern(self):
+        refusals = [webclient.Refused(t) for t in ("refused: owner", "refused: list:x", "refused: unusable", "refused: the site is stopped for the day", "refused: the site is at its limit for the day",
+                                                    "refused: the stop file", "refused: other", "a hop off the shapes", "the address check failed, so the request was not made",
+                                                    "the response says it is a PDF but does not start like one", "not an expected type: its content type is application/pdf",
+                                                    "not an expected type: its content type is image/png", "10.0.0.1 is a private or local address (10.0.0.1)")]
+        errors = [FetchError(t) for t, _ in self.TABLE] + refusals + [FetchError(t) for t in ("HTTP 403", "HTTP 429", "HTTP 451", "HTTP 401", "HTTP 500", "the page is larger than 5 bytes",
+                                                                                              "the text is larger than 5 bytes", "the response is larger than 5 bytes",
+                                                                                              crawlfetch.capture_url.NOT_TEXT, crawlfetch.capture_url.TEXT_AS_PAGE,
+                                                                                              "the response looks like binary or compressed data, not a web page",
+                                                                                              "the response says it is a PDF but does not begin with %PDF-")]
+        errors += [webclient.Refused("refused: the site is stopped for the day"), webclient.Refused("refused: pinned"), webclient.Refused(crawlfetch.capture_repo.NOT_PINNED),
+                   webclient.Refused(crawlfetch.capture_repo.NOT_ARCHIVE)]
+        seen = set()
+        for error in errors:
+            reason = crawlfetch.classify(error).reason
+            seen.add(reason)
+            self.assertTrue(reason in crawlfetch.REASONS or crawlfetch.HTTP_REASON.fullmatch(reason) or crawlfetch.REFUSED_REASON.fullmatch(reason), (str(error), reason))
+        for reason in (crawlfetch.RESOLVE, crawlfetch.CONNECT, crawlfetch.CERTIFICATE, crawlfetch.BROKEN, crawlfetch.BAD_RESPONSE):
+            self.assertIn(reason, seen)
+
+    def test_the_closed_set_holds_only_fixed_texts_with_no_address_and_no_number_with_a_fraction(self):
+        self.assertGreater(len(crawlfetch.REASONS), 20)
+        for reason in crawlfetch.REASONS:
+            self.assertIsInstance(reason, str)
+            self.assertTrue(0 < len(reason) <= 200, reason)
+            for bad in ("://", "@", "\n", "\x00"):
+                self.assertNotIn(bad, reason)
+        self.assertIn("the fetch failed", crawlfetch.REASONS)
+        self.assertIn("timed out", crawlfetch.REASONS)
+        self.assertFalse(crawlfetch.HTTP_REASON.fullmatch("HTTP 12345"))
+        self.assertTrue(crawlfetch.HTTP_REASON.fullmatch("HTTP 404"))
+        self.assertTrue(crawlfetch.REFUSED_REASON.fullmatch("the site refused (HTTP 429)"))
 
 
 class StopFile(Case):

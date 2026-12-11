@@ -813,7 +813,7 @@ class TheBreaker(Chain):
         self.assertEqual(self.go(), 4)
         self.assertEqual(self.lines()[-1]["outcome"], "tripped")
         self.assertEqual(self.requests(), [])                                           # the dead addresses never answered, and the good one was not tried in that run
-        self.assertEqual([(r["status"], r["reason"], r["tries"]) for r in self.rows()][:3], [("queued", "the fetch failed", 1)] * 3)
+        self.assertEqual([(r["status"], r["reason"], r["tries"]) for r in self.rows()][:3], [("queued", "the host name could not be resolved", 1)] * 3)
         self.assertEqual(self.row(good)["tries"], 0)
         self.assert_tripped_then_refused_then_clear_goes_again("consecutive_failures")
         self.assertEqual(self.requests(), [])                                           # the refused run made no request either

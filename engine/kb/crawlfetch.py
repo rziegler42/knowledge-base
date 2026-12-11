@@ -31,6 +31,7 @@ The module itself makes no request, reads no file and no environment variable; t
 import copy
 import math
 import os
+import re
 from collections import namedtuple
 from urllib.parse import urlsplit
 
@@ -50,6 +51,21 @@ PDFS_OFF = "PDF files are off for this run: the memory of a tool cannot be read 
 REPOS_OFF = "repositories are off for this run: the memory of a tool cannot be read here, so their addresses are fetched as pages"
 NO_COMMIT = "no commit in the final address"               # a repository whose archive was not at a commit of it (`capture_repo.NOT_PINNED`)
 NOT_ARCHIVE = "not a repository archive"                    # (`capture_repo.NOT_ARCHIVE`)
+RESOLVE = "the host name could not be resolved"                       # the causes of a failed fetch that `classify` names: each from the fixed start of the client's message, never from the host or the text a server put in it
+CONNECT = "the connection was refused or did not answer"
+CERTIFICATE = "the server's certificate was not accepted"
+BROKEN = "the connection broke while the page was read"
+BAD_RESPONSE = "the server sent a response that could not be used"
+TIMED_OUT = "timed out"                                                  # the fixed reasons that `classify` gives besides the causes above, one name each so that `REASONS` is built from the same names
+FETCH_FAILED = "the fetch failed"
+REDIRECT_REFUSED = "a redirect was refused"
+ADDRESS_CHECK = "the address check failed"
+NOT_A_PAGE = "not a web page"
+TOO_LARGE = "over the size limit"
+OWNER_BLOCK = "blocked by the owner's blacklist"
+LIST_BLOCK = "blocked by a public list"
+UNUSABLE = "the address is not usable"
+NOT_ALLOWED = "the address is not allowed"
 MIB = 1024 * 1024
 
 Outcome = namedtuple("Outcome", "kind reason retry")
@@ -170,14 +186,14 @@ def _blocked(text):
         if text == "refused: " + said:
             return Outcome("deferred", reason, True)
     if "the stop file" in text:
-        return Outcome("stopped", "the stop file is present", True)
+        return Outcome("stopped", STOPPED, True)
     if "owner" in text:
-        return Outcome("blocked", "blocked by the owner's blacklist", False)
+        return Outcome("blocked", OWNER_BLOCK, False)
     if "list:" in text:
-        return Outcome("blocked", "blocked by a public list", False)
+        return Outcome("blocked", LIST_BLOCK, False)
     if "unusable" in text:
-        return Outcome("blocked", "the address is not usable", False)
-    return Outcome("blocked", "the address is not allowed", False)
+        return Outcome("blocked", UNUSABLE, False)
+    return Outcome("blocked", NOT_ALLOWED, False)
 
 
 def classify(error):
@@ -201,12 +217,12 @@ def classify(error):
         if any(text.startswith(f"the response says it is {t} but ") for t in capture_url.TEXT_TYPES):    # the type is one the policy took, so a fixed text
             return Outcome("rejected", NOT_TEXT, False)
         if text.startswith("not an expected type: ") or text == "the response has no Content-Type" or text.startswith("the response says it is "):
-            return Outcome("rejected", "not a web page", False)
+            return Outcome("rejected", NOT_A_PAGE, False)
         if text.startswith("too many redirects") or text == "a redirect with no usable Location was refused":
-            return Outcome("failed", "a redirect was refused", True)
+            return Outcome("failed", REDIRECT_REFUSED, True)
         if text == "the address check failed, so the request was not made":
-            return Outcome("failed", "the address check failed", True)
-        return Outcome("blocked", "the address is not allowed", False)
+            return Outcome("failed", ADDRESS_CHECK, True)
+        return Outcome("blocked", NOT_ALLOWED, False)
     if text.startswith("HTTP "):
         digits = text[5:]
         if digits.isdigit() and len(digits) == 3:
@@ -217,14 +233,29 @@ def classify(error):
     if text == "the response says it is a PDF but does not begin with %PDF-":
         return Outcome("rejected", NOT_A_PDF, False)
     if text.startswith("the response is larger than ") or text.startswith("the page is larger than ") or text.startswith("the text is larger than "):
-        return Outcome("rejected", "over the size limit", False)
+        return Outcome("rejected", TOO_LARGE, False)
     if text == capture_url.NOT_TEXT:
         return Outcome("rejected", NOT_TEXT, False)
     if text == capture_url.TEXT_AS_PAGE:
-        return Outcome("rejected", "not a web page", False)
+        return Outcome("rejected", NOT_A_PAGE, False)
     if text == "the response looks like binary or compressed data, not a web page":
-        return Outcome("rejected", "not a web page", False)
-    return Outcome("failed", "timed out" if text.startswith("timed out") else "the fetch failed", True)
+        return Outcome("rejected", NOT_A_PAGE, False)
+    if text.startswith(TIMED_OUT):
+        return Outcome("failed", TIMED_OUT, True)
+    if text.startswith("cannot resolve "):
+        return Outcome("failed", RESOLVE, True)
+    if text.startswith("cannot connect"):                                                  # "cannot connect to <host>: <why>" and "cannot connect: <why>"
+        return Outcome("failed", CONNECT, True)
+    if text == "the server's certificate was not accepted":
+        return Outcome("failed", CERTIFICATE, True)
+    if text.startswith("network error") or text.startswith("the page ended early: ") or text.startswith("the response ended early: "):
+        return Outcome("failed", BROKEN, True)
+    if (text in ("the server sent conflicting Content-Length headers", "the server sent a Content-Length that is not a number")
+            or (text.startswith("the server sent the page encoded (") and text.endswith(" although none was asked for"))):
+        return Outcome("failed", BAD_RESPONSE, True)
+    if text.startswith("a redirect ") and text.endswith(" was refused"):                    # the start and the end are fixed and the middle is not read (it can hold a scheme a server chose): a redirect to an address of another kind, one with a login or percent escapes, or none usable
+        return Outcome("failed", REDIRECT_REFUSED, True)
+    return Outcome("failed", FETCH_FAILED, True)
 
 
 # ---- the `fetch` step
@@ -233,6 +264,12 @@ STOPPED = "the stop file is present"
 WHY_ENDED = {"fetches_per_day": "fetches_per_day reached: no new candidates today", "filed_total": "filed_total reached: no new books", "batch": "the batch of this run is taken",
              "nothing_queued": "nothing is queued that can be taken now"}
 ALREADY_HELD = "already held"
+HTTP_REASON = re.compile(r"HTTP [0-9]{3}")
+REFUSED_REASON = re.compile(r"the site refused \(HTTP [0-9]{3}\)")
+# Every fixed text that `classify` gives as a reason, except the two with a status (`HTTP_REASON`, `REFUSED_REASON`): the closed set. The list of an agent topic's fetches (`agenttopics.listed_reason`) shows only these
+REASONS = frozenset({
+    RESOLVE, CONNECT, CERTIFICATE, BROKEN, BAD_RESPONSE, TIMED_OUT, FETCH_FAILED, REDIRECT_REFUSED, ADDRESS_CHECK, NOT_A_PAGE, TOO_LARGE, NOT_A_PDF, NOT_TEXT, PDF_REASON,
+    NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED})
 
 
 def _arxiv_id(address):
