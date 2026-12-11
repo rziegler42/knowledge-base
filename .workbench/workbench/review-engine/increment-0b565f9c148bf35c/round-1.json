@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "README.md:182",
+      "problem": "The root README only says that `withdraw-kept` lists named books and moves on a digest. It omits the required operating sequence: stop the crawl or wait for its lock, run and read the listing, then rerun with that digest. Increment C explicitly requires both READMEs to describe how to run it.",
+      "severity": "major",
+      "suggestion": "Add the command form and concise list/read/digest workflow, including the crawl-lock requirement, to this root README entry."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The spec and engine README describe the command consistently with its implementation, but the root README lacks the required run procedure.",
+  "verdict": "changes_needed"
+}

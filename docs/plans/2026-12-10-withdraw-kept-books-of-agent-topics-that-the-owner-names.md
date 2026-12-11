@@ -1,6 +1,6 @@
 # Withdraw kept books of agent topics that the owner names
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-10
 Candidate: none (a correction that follows from a finding: the floor on closeness to the topic weeds only the books judged from now on, and the sample of 2026-12-10 found kept books of agent topics that are off topic)
 Specs: crawl-topics, population
@@ -128,4 +128,14 @@ Each increment's recorded verification stands. After C, the tests of Increments 
 
 **Review.** `reviewer` agent (one exchange): no blocking finding. Applied: the stranded to-finish book above, and the cut-list notice now names the withdrawn list (a test each). Codex (review engine, kind increment, key `increment-2a77cf0071bfb2f9`, 3 of 3 rounds): round 1 found that `apply` ignored a queue row that was no longer `kept` and removed the book anyway, applied with two tests; round 2 found that a book rescued by `rejudge-rejected` keeps a `rejected` row and would be skipped, applied with a test (its second claim, that `record_withdrawn` reads historical rejections, is wrong: it reads the live events through `_names`, and a rescued book passes); round 3 found nothing meaningful and converged. Not applied, noted: `record_withdrawn` checks a rejection, a repeat and a book the crawl filed, and relies on `apply` for the state, the shelf and the verdict (it has one caller); a book with the event that is still `active` already shows as withdrawn in the report.
 
-### Increment C — not started.
+### Increment C — The spec and the READMEs (committed with the trailer `Plan: …#C`)
+
+**Done.** `docs/specs/crawl-topics.md` (an `[agreed]` bullet for the command and a `[builder]` bullet with the listing rules, the order of the three writes, recovery, the readers and the accepted limit that the report keeps the judge line of the day the book was kept; the floor bullet now points to the command for the books kept earlier), `docs/specs/population.md` (one sentence), `engine/README.md` (the bullet "Kept books the owner puts away") and `README.md` (the command form and the list, read, digest sequence).
+
+**Verification as run:** `wb run code-work check` (115 plans, no problems), after each edit. No engine test was needed because no code changed; the tests of Increments A and B stand.
+
+**Review.** `reviewer` agent (one exchange): no blocking finding; three not blocking, applied: the listing rules now name every rule of the code (the crawl filed the book, its text can be read), the how-to sentence became a description, and `crawl-topic books` is said to show a removed book. Codex (review engine, kind increment, key `increment-0b565f9c148bf35c`, 2 of 3 rounds): round 1 asked the root README to give the operating sequence, applied; round 2 found nothing meaningful and converged.
+
+### Whole plan
+
+All three increments are committed, and every completion criterion holds with the evidence above: 1 and 2 by the listing and move tests (`test_crawlwithdraw`, 28 tests), including a move refused for a bad or changed digest, an empty list, a held run lock and no terminal; 3 by the two stop-point tests; 4 by the tests of `crawl-topic books`, `topic-sample` and the report (the report's two failing `BuildTest` tests were failing on the main checkout before this plan and are on the owner's todo list); 5 by the documents and the plan check. **Not done, left to the owner:** approving the crawl again at a terminal (the engine changed, so its approval is void), removing the stop file, and the listing and the move themselves, with the ids the owner names. No real listing or move was run on `ned`.
