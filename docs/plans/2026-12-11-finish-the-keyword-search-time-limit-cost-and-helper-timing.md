@@ -1,6 +1,6 @@
 # Finish the keyword search's time limit and cost, and let the helper report how long a call took
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-11
 Candidate: none (corrections that follow from findings: three todo items that the plans of 2026-12-11 on the keyword search left, found when the cap step was written, when the heading rule was timed, and when the cribbage session could not time a theme walk)
 Specs: reading
