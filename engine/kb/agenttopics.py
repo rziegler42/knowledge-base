@@ -773,7 +773,6 @@ MAX_BOOK_REASON = 200
 BOOK_STATES = ("active", "weeded", "removed", "duplicate")
 BOOK_COUNTS = ("queued", "fetching", "failed", "blocked", "already_held")
 MAX_FETCHES = 50           # the queued, fetching, failed and blocked rows `books` lists, newest first; the rest are counted in `fetches_left_out`
-_REASON_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://\S*")
 _FETCH_HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # A reason that holds a number with a fraction is the judge's (its score, the threshold and the best shelf, `crawljudge`): those are the
@@ -792,18 +791,57 @@ def _shown_reason(reason):
     return NO_SHELF_NEAR if text and (_FRACTION.search(_normal(reason)) or _FRACTION.search(text)) else text
 
 
-def _fetch_reason(reason):
-    """The reason of a row whose fetch did not finish, as `books` shows it: any address in it taken out (it can hold a token), then the rule of a
-    book's reason (no judge's number), and no text that holds the words of an untrusted-text marker."""
-    if not isinstance(reason, str):
+OTHER_REASON = "another reason"           # what a fetch shows when its reason is not one of the listed ones (a row written by other means, or by a later version of the engine)
+_FINAL_FAILURE = re.compile(r"failed ([0-9]{1,3}) times(?:: (.+))?", re.DOTALL)   # `crawlstate.finish` at the last try of a row: the count, and the reason of that try
+_GAVE_UP = re.compile(r"stalled; gave up after [0-9]{1,3} tries")                  # `crawlstate.requeue_stale`
+STALLED = "stalled for over 30 minutes"                                           # `crawlstate.requeue_stale`
+
+
+def _classified(reason):
+    """True for a reason that `crawlfetch.classify` can give: a member of `crawlfetch.REASONS`, or a status text (`HTTP 404`, `the site refused (HTTP 429)`)."""
+    from . import crawlfetch
+    return reason in crawlfetch.REASONS or bool(crawlfetch.HTTP_REASON.fullmatch(reason) or crawlfetch.REFUSED_REASON.fullmatch(reason))
+
+
+def listed_reason(reason):
+    """The reason of a row whose fetch did not finish, as `books` shows it: **the text itself when it is one of the listed reasons, and `OTHER_REASON` otherwise**, so that no text that a
+    host, a server or a link chose can be shown; `None` for no reason. The listed reasons are the closed set `crawlfetch.REASONS` and the status texts of `crawlfetch.classify`, `owner`
+    and `list:<name>` (`crawlqueue.insert_blocked`; a name that holds a number with a fraction is `OTHER_REASON`), the two texts of a stale row, `failed <n> times` of a row at its last try (`<n>` of one to three digits) alone or with `: ` and one
+    reason of `classify`, and `OTHER_REASON`. The tail of `failed <n> times: ` is never shown unless it is such a reason. The helper keeps a copy of these rules."""
+    if not isinstance(reason, str) or not reason:
         return None
-    shown = _shown_reason(_REASON_ADDRESS.sub("<address>", _normal(reason)))
-    return textutil.title(shown, MAX_BOOK_REASON) or None if shown else None
+    from . import crawlqueue
+    if crawlqueue._LIST_REASON.fullmatch(reason):
+        return OTHER_REASON if _FRACTION.search(reason) else reason         # a list name with a number with a fraction (`list:v1.2`) is not shown, as no reason is
+    if reason in (OTHER_REASON, "owner", STALLED) or _GAVE_UP.fullmatch(reason) or _classified(reason):
+        return reason
+    final = _FINAL_FAILURE.fullmatch(reason)
+    if final and (final.group(2) is None or _classified(final.group(2))):
+        return reason
+    return OTHER_REASON
+
+
+# A host is shown only when it is a plain host name that no one could use to name a machine of the owner's or to carry a token: not an address (every label all digits, or a number
+# written `0x…`), not `localhost` nor a name that ends in a local suffix, and no label of `TOKEN_LABEL` characters or more that holds a letter and a digit (an `xn--` label is a name)
+LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
+TOKEN_LABEL = 20
+_NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")
+_NAME_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")       # a label starts and ends with a letter or a digit
 
 
 def _fetch_host(domain):
-    """The domain the queue recorded for a row, when it is a plain host name, and None otherwise."""
-    return domain if isinstance(domain, str) and _FETCH_HOST.fullmatch(domain) else None
+    """The domain the queue recorded for a row, when it is a plain host name by the rules above, and None otherwise."""
+    if not isinstance(domain, str) or not _FETCH_HOST.fullmatch(domain):
+        return None
+    labels = domain.split(".")
+    if not all(_NAME_LABEL.fullmatch(label) for label in labels) or all(_NUMBER_LABEL.fullmatch(label) for label in labels):
+        return None
+    if domain == "localhost" or domain.endswith(LOCAL_SUFFIXES):
+        return None
+    for label in labels:
+        if len(label) >= TOKEN_LABEL and not label.startswith("xn--") and any(c.isdigit() for c in label) and any(c.isalpha() for c in label):
+            return None
+    return domain
 
 
 def _book_added(value):
@@ -888,7 +926,7 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
             if status in ("queued", "fetching", "failed", "blocked"):
                 counts[status] += 1
                 fetches.append((updated if isinstance(updated, str) else "", len(fetches), {
-                    "status": status, "host": _fetch_host(domain), "reason": _fetch_reason(reason),
+                    "status": status, "host": _fetch_host(domain), "reason": listed_reason(reason),
                     "tries": tries if type(tries) is int and tries >= 0 else 0}))
             elif status == "rejected" and reason == crawlfetch.ALREADY_HELD:
                 counts["already_held"] += 1

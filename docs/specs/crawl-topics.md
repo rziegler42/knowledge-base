@@ -85,8 +85,10 @@ fixed share ("The bound", "Serving a request").
 - **[builder]** `crawl-topic books` also lists the topic's rows that are `queued`, `fetching`, `failed` or `blocked` (plan
   `2026-12-11-improve-the-keyword-search-results`, increment E), as `fetches`, the row updated last first, at most 50, with the rest counted in
   `fetches_left_out`. A fetch shows its status, the host the queue recorded for it (a plain host name, or none), its reason and how many tries were made.
-  The reason has every address taken out (it can hold a token), follows the rule of a book's reason about a number with a fraction, and is none when it
-  would imitate the marker of an untrusted text. The address itself is never shown. The agents' helper checks these fields one by one, as it does the books,
+  The reason is shown only when it is a listed one: a fixed text that the fetch step gives (the cause of a failed fetch, a status such as `HTTP 404`, a block by the owner or a
+  public list (a list name that holds a number with a fraction is `another reason`), a stalled row, or a final failure that begins `failed <n> times`), or `another reason` for any other text, so that no text a host or a server chose can be shown
+  (plan `2026-12-11-name-why-a-fetch-failed-in-the-crawl-topic-books-list`; the choice of `another reason`, and not no reason, is the builder's). The host must also not be an address,
+  `localhost`, a local name (`.local`, `.internal`, `.localhost`) or carry a label that looks like a token (20 characters or more with a letter and a digit). The address itself is never shown. The agents' helper checks these fields one by one, as it does the books,
   and fails the whole reply on any other.
 - **[builder]** `--reason` and `--project` are checked too: a length limit, cleaned, no line break or control character. Everything
   the store holds is printed as literal text.

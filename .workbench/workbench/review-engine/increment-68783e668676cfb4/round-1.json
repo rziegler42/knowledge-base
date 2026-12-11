@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/agenttopics.py:827",
+      "problem": "`_FETCH_HOST` still accepts labels that begin or end with a hyphen, such as `a.-b` and `a-.b`. `_fetch_host` then returns them because it only rejects empty labels. These are not plain host names, so they violate the new documented output rule.",
+      "severity": "minor",
+      "suggestion": "Validate each label's start and end characters (and add these malformed-label cases to the host table) before returning the host."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The increment implements the closed reason set and the specified host exclusions; one malformed hostname form remains displayable.",
+  "verdict": "no_meaningful_changes"
+}

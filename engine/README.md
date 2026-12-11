@@ -1606,6 +1606,13 @@ plan (the `[agents]` keys).
   fixed text, and a book that cannot be read is listed as `unreadable` whatever `--since` says. The topic is found in any spelling; a
   topic not in the store, or removed, is refused. No address, project, reason, question or number with a fraction is shown. The store
   is read as it is (an old one is not upgraded) and the queue as `crawl-status` opens it; a busy queue is a refusal.
+  It also lists the topic's `fetches`, up to 50 rows that are `queued`, `fetching`, `failed` or `blocked`, newest first, each with its status, host, reason and tries (plan
+  `2026-12-11-name-why-a-fetch-failed-in-the-crawl-topic-books-list`, Increment B). A fetch's **reason** is shown only when it is a listed one (`agenttopics.listed_reason`):
+  a fixed text that `crawlfetch.classify` gives (`crawlfetch.REASONS`: the host name could not be resolved, the connection was refused or did not answer, the server's
+  certificate was not accepted, the connection broke while the page was read, the server sent a response that could not be used, timed out, `HTTP 404`, the site refused,
+  and the rest), `owner` or `list:<name>` for a block (a name that holds a number with a fraction is `another reason`), the two texts of a stale row, `failed <n> times` with or without a colon and such a reason, or `another reason`, which
+  is what any other text is shown as. A **host** is shown only when it is a plain host name that is not an address (all numbers or `0x…`), not `localhost` or a name that
+  ends `.localhost`, `.local` or `.internal`, and has no label of 20 characters or more that holds a letter and a digit (an `xn--` label does not count as one).
 - *In the crawl* (`agenttopics.for_refill`, read by the refill at each run and by the fetch). The crawl reads the topics live now: the
   outstanding ones, at most `max_outstanding` and `max_per_project` from one project, the oldest added first, then the finished ones,
   the most recently finished first, up to `max_live` live in all. It leaves out, with a log line that gives its number and the reason
