@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "docs/plans/2026-12-11-improve-the-keyword-search-results.md, Increment A, step 2",
+      "problem": "Using `spells` to populate `matched` produces false matches because it searches substrings rather than indexed words. For query `art dog`, a row containing `cart dog` qualifies only for `dog`, but the planned display reports both words matched and no words missing. This contradicts completion criterion 1 independently of the previously rejected scan-length concern.",
+      "severity": "major",
+      "suggestion": "Derive `matched` and `missing` from the per-word FTS membership already computed for ranking. Add a regression case where a missing query word occurs only inside a longer word."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One remaining defect: partial-match explanations can claim that missing words matched.",
+  "verdict": "changes_needed"
+}

@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, step 2",
+      "problem": "The fallback applies its fixed/capped SQL limit before it counts matched words in Python. A block matching more query words can therefore be excluded while lower-cardinality matches occupy the fetched rows, so the plan cannot guarantee its completion criterion that partial results rank by number of matched words.",
+      "severity": "major",
+      "suggestion": "Determine match cardinality before truncation (for example in SQL), or page candidates until enough rows from the highest available cardinality tiers have been considered within the time bound; test a corpus where high-BM25 one-word hits would otherwise hide a multi-word hit."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment C, steps 1–2",
+      "problem": "Grouping only a fixed multiple of the requested rows cannot ensure that the command returns up to `limit` distinct works. Enough duplicate block hits can consume the candidate window, leaving fewer distinct works even though qualifying distinct works exist below it.",
+      "severity": "major",
+      "suggestion": "Fetch/page until `limit` distinct groups are found or the result set is exhausted, subject to the search deadline; add a test with more than the candidate multiple of duplicate hits ahead of distinct works."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment C, Outcome and steps 1–2",
+      "problem": "Grouping different-content books solely by normalised title treats identical titles as proof that two books are the same work. This drifts from `docs/specs/book.md`, which requires linkable evidence such as title and authors for a preprint/published pair, otherwise retaining separate books with a `same work` note; unrelated works can share a title.",
+      "severity": "major",
+      "suggestion": "Group distinct-content books only through the recorded same-work relationship (or a separately specified, conservative identity rule), and use title normalisation only as a candidate signal rather than as the grouping key."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has three ranking/grouping gaps, including a duplicate-grouping rule that conflicts with the book spec.",
+  "verdict": "changes_needed"
+}

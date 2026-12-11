@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, steps 1 and 3",
+      "problem": "The plan contradicts itself about the `match` field for all-word hits: step 1 requires “no `match` change,” while step 3 and completion criterion 1 require `match: \"all\"`. The test and implementation cannot both follow the plan.",
+      "severity": "major",
+      "suggestion": "Make the intended compatibility behavior explicit and align the test and outcome. If completion criterion 1 is intended, require `match: \"all\"` for full hits."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment A, step 2",
+      "problem": "`matched` is derived with `spells`, which deliberately scans only the first `SCAN_CHARS` of a block, while the FTS fallback and SQL word count search the entire indexed row. A valid match occurring only later in a long block can therefore be reported as missing, contradicting the completion criterion that partial results state the words they matched and lack.",
+      "severity": "major",
+      "suggestion": "Derive matched/missing from the exact SQL per-word match calculation, or make the display scan cover all indexed text; add a long-block test with a matching word beyond `SCAN_CHARS`."
+    },
+    {
+      "id": "R2-F3",
+      "location": "Increment C, steps 1–2; docs/specs/reading.md, “What a result holds”",
+      "problem": "The plan changes a result from a book-grouped result to a cross-book same-work group with `copies`, but it does not include a step to update the reading spec’s current requirement that results are grouped from one book. C lists the spec as affected but only B updates specs, leaving the documented interface divergent from the implemented one.",
+      "severity": "major",
+      "suggestion": "Add a C step that updates the reading spec to define same-work grouping, the `copies` shape, and its relation to ordinary per-book grouping and same-work-link visibility."
+    },
+    {
+      "id": "R2-F4",
+      "location": "Increment C, step 2",
+      "problem": "“Group rows by content hash and by the `same_work` links” does not specify transitive, combined grouping. For example, A and B may share a hash while B and C have a same-work link; separate per-key grouping can emit overlapping groups or show the work twice. The same applies to chains of same-work links.",
+      "severity": "major",
+      "suggestion": "Require connected-component grouping over the union of content-hash equivalence and recorded same-work edges, with a test covering an overlapping hash/link chain and asserting exactly one work result."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has contradictory full-match behavior, an inaccurate partial-match display path, and incomplete definition/documentation of same-work grouping.",
+  "verdict": "changes_needed"
+}

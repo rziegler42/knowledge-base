@@ -1,0 +1,203 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T11:45:32Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Count of matched words is now made exactly in SQL before any cut, with a test of a high-rank one-word hit hiding a two-word hit."
+    },
+    {
+      "at": "2026-12-11T11:45:32Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Grouping now pages through ranked rows until the limit of distinct groups is found or rows run out, within the time bound, with a test of many duplicates ahead."
+    },
+    {
+      "at": "2026-12-11T11:45:33Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "Title is no longer a grouping key; copies are grouped by content hash and recorded same-work links, as the book spec keeps same-title books apart. Step 1 checks the real duplicates and stops if neither rule groups them."
+    },
+    {
+      "at": "2026-12-11T11:47:41Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The all-words test now requires match all on every result, in line with the outcome and criterion 1."
+    },
+    {
+      "at": "2026-12-11T11:47:41Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "A row is at most the piece size of 2000 characters, as the index cuts longer blocks into pieces, so the scan limit of 100000 never cuts a row; the display needs no change."
+    },
+    {
+      "at": "2026-12-11T11:47:41Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F3",
+      "reason": "Increment C gains a step that updates the reading spec line on grouping by book to the grouping of copies of a work."
+    },
+    {
+      "at": "2026-12-11T11:47:42Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F4",
+      "reason": "Grouping is now the connected components of hash equality joined with same-work links, with a test of a hash and link chain that must give one result."
+    },
+    {
+      "at": "2026-12-11T11:48:22Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "Matched and missing words now come from the per-word membership used for the count, not from a substring test, with a test of a word found only inside a longer word."
+    }
+  ],
+  "format": 1,
+  "generation": 14,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-11-improve-the-keyword-search-results.md",
+  "rounds": [
+    {
+      "at": "2026-12-11T11:44:57Z",
+      "bridge": "ask-codex",
+      "document_sha256": "25585a73ebe8ae60acaaf83c74c4b873ad0a71ebe90b6603639d9461b89fb961",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "cc7e64282791bbd68df6fcb6cb55caee5153f23557d5c7d1969d6f66f8f589dd",
+      "usage": {
+        "input_tokens": 425844,
+        "output_tokens": 3701,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T11:47:22Z",
+      "bridge": "ask-codex",
+      "document_sha256": "79c6e0b086cc9d2f6de9b8ea89d20cca23032e3542fb27d16dfe2fbeffbb74a8",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F3",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F4",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "c81e7deea26d2887f3fc991cd5092df0c6afa12e13cbff949ef56f6b8bfae50e",
+      "usage": {
+        "input_tokens": 292028,
+        "output_tokens": 3284,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T11:48:13Z",
+      "bridge": "ask-codex",
+      "document_sha256": "2467adb46b8ce5b7ec9e65933d1efb84721e5dd04a5fa62543bb53867dcb03de",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "2d9b0a9d864f5e406141d6fe947fb051397aa2c27b793a11f4d87a69482e38ec",
+      "usage": {
+        "input_tokens": 171465,
+        "output_tokens": 499,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T11:50:45Z",
+      "bridge": "ask-codex",
+      "document_sha256": "0f31bb6440a30e1714db0c28869783baeff22ca6b4727a1343e21c2a265fa916",
+      "file": "round-4.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "5669e7b5af8798af04940672b3977d7fb1ea22b35ee41ac5e07878d851500705",
+      "usage": {
+        "input_tokens": 170676,
+        "output_tokens": 318,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "7859530d10def9becb778759dcf512e187be4c386859cf46dcd2cd96b2d92bbe",
+  "window": {
+    "bound": 4,
+    "first": 1
+  }
+}
