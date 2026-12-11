@@ -12,6 +12,7 @@ The excerpt is cut here from the stored text, not by the index: it is at most EX
 first place a word of the query is spelled in the text (or from the start, if none is), so a block of any size gives a short
 result at a cost that does not grow with the block, and a block cannot put a line of its own after the marker."""
 import datetime
+import hashlib
 import json
 import re
 import sqlite3
@@ -38,7 +39,9 @@ HEADING_WORDS = 12     # a block of this many words or fewer with no sentence en
 FIRST_WINDOW = 100     # the rows the first look takes; when they make fewer works than the limit, the next look takes four times as many
 MAX_WINDOW = 100_000
 MAX_BLOCKS_PER_BOOK = 2  # the most blocks of one leading book that are results: the owner's choice, so that one book does not fill the page
-NOT_IN_LIBRARY = "is not in the library"  # what a note says of a kind or shelf that no book has: the command line prints it in place of its hint about the words
+MAX_COMPARE_CHARS = 5_000_000       # the most of one book's text that is read to say whether a copy is the same text; a larger book is not compared
+COMPARE_BUDGET_CHARS = 20_000_000   # the most text that one search reads for that, in all; the books after it are not compared
+NOT_IN_LIBRARY ="is not in the library"  # what a note says of a kind or shelf that no book has: the command line prints it in place of its hint about the words
 FOLD_CHARS = 2000        # how much of a block is compared with the blocks of its book to find a repeat
 HEADING_CHARS = 120    # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
 SENTENCE_MARKS = ".!;\u2026\u3002\uff01\uff1b"  # the last character that makes a block a sentence: the full stop, the exclamation and semicolon, the ellipsis and the CJK and fullwidth forms. Not "?" and ":" (nor their fullwidth forms): a short block that ends in one is a question put as a heading or the lead-in of a list
@@ -247,6 +250,52 @@ def _cap(conn, rows):
     return kept
 
 
+def _read_text(conn, book_id, version_id, allowance):
+    """The text of one version of a book: its blocks in order (the pieces of a long block in order), every run of white space folded to one space, joined
+    by one space, as (the sha256 of it, its length) and the characters read. The digest is None when the text is longer than `allowance` characters, which
+    is then not read further. The query is bound to the ids of a row of the index."""
+    digest, length, read, first = hashlib.sha256(), 0, 0, True
+    cursor = conn.execute("SELECT f.text FROM blocks b JOIN blocks_fts f ON f.rowid = b.id WHERE b.book_id = ? AND b.version_id = ? ORDER BY b.block, b.id",
+                          (book_id, version_id))
+    for (text,) in cursor:  # one row at a time, so that a text over the allowance has read at most one row (at most `index.CHUNK_CHARS` characters) more than it
+        read += len(text)
+        if read > allowance:
+            return None, read
+        folded = " ".join(text.split())
+        if folded:
+            piece = folded if first else " " + folded
+            digest.update(piece.encode("utf-8", "surrogatepass"))
+            length += len(piece)
+            first = False
+    return (digest.hexdigest(), length), read
+
+
+def _compare_texts(conn, leads, copies, notes):
+    """{(book id, version id): (digest, length) or None} for each leading book that has copies and for its copies: None when the text is over `MAX_COMPARE_CHARS`,
+    when the budget of the search (`COMPARE_BUDGET_CHARS`) is spent, or when the time limit stopped the reading, which a note says."""
+    texts, budget = {}, COMPARE_BUDGET_CHARS
+    try:
+        for lead in (lead for lead in leads if copies[lead[1]]):
+            for row in [lead] + [row for _b, row, _how in copies[lead[1]]]:
+                key = (row[1], row[2])
+                if key in texts:
+                    continue
+                if budget <= 0:
+                    texts[key] = None
+                    continue
+                texts[key], read = _read_text(conn, row[1], row[2], min(MAX_COMPARE_CHARS, budget))
+                budget -= read
+    except sqlite3.OperationalError as e:
+        if "interrupt" not in str(e):
+            raise
+        conn.set_progress_handler(None, 0)
+        for key in [(lead[1], lead[2]) for lead in leads if copies[lead[1]]] + [(row[1], row[2]) for lead in leads for _b, row, _how in copies[lead[1]]]:
+            texts.setdefault(key, None)
+        if notes is not None:
+            notes.append("the text of some copies was not read before the time limit, so whether they are the same text is not known")
+    return texts
+
+
 def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None):
     """Ranked results for a query, at most `limit` (1 to 50) blocks, at most `MAX_BLOCKS_PER_BOOK` of any one book and none that repeats another of its book (`_cap`). The blocks of the books that are copies of a work (`_group`) are left out, and those books
     are listed in `copies` of the results of the leading book. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
@@ -285,6 +334,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                 for name, value in (("kind", kind), ("shelf", shelf)):
                     if value is not None and conn.execute(f"SELECT 1 FROM versions WHERE {name} = ? LIMIT 1", (value,)).fetchone() is None:
                         notes.append(f"the {name} {textutil.literal(value, 80)} {NOT_IN_LIBRARY}")
+            same = _compare_texts(conn, leads, copies, notes)
             held = None
             if fallback is not None:
                 distinct, each = fallback
@@ -296,16 +346,24 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None
         raise KbError(f"the search index cannot be read ({e}): run `python3 -m kb index` to build it again") from None
     try:
-        return _results(leads, copies, texts, words, held)
+        return _results(leads, copies, texts, words, held, same)
     except (ValueError, TypeError, KeyError, StopIteration):
         raise KbError("the search index holds rows of a form this engine does not write: run `python3 -m kb index`") from None
 
 
-def _results(leads, copies, texts, words, held=None):
+def _copy(book_id, row, how, lead_text, text):
+    """One entry of `copies`: `same_text` is whether the folded text is the same as the leading book's (None when either was not read) and `characters` its length."""
+    return {"book_id": book_id, "title": textutil.title(row[5], 300), "added": row[6], "joined_by": how, "content_hash": row[18],
+            "same_text": None if lead_text is None or text is None else lead_text[0] == text[0], "characters": text[1] if text else None}
+
+
+def _results(leads, copies, texts, words, held=None, read=None):
+    read = read or {}
     results = []
     for lead in leads:
         (row_id, book_id, version_id, loc, rank, title, added, current, caveats, structure, incomplete, compared, reasons,
          tool, tool_version, generation, kind, source_id, content_hash, shelf, _same_work, _host) = lead
+        mine = read.get((book_id, version_id))
         results.append({
             "book_id": book_id, "title": textutil.title(title, 300), "version_id": version_id, "is_current": bool(current),
             "locator": locator.shown(json.loads(loc)), "untrusted": True, "excerpt": f"{MARKER}\n{excerpt_of(texts[row_id], words)}",
@@ -315,7 +373,8 @@ def _results(leads, copies, texts, words, held=None):
             "conversion": {"tool": tool, "version": tool_version, "generation": generation},
             "match": "all" if held is None else "partial",
             "kind": kind, "source_id": source_id, "content_hash": content_hash, "shelf": shelf,
-            "copies": [{"book_id": b, "title": textutil.title(row[5], 300), "added": row[6], "joined_by": how, "content_hash": row[18]} for b, row, how in copies[book_id]],
+            "characters": mine[1] if mine else None,
+            "copies": [_copy(b, row, how, mine, read.get((row[1], row[2]))) for b, row, how in copies[book_id]],
         })
         if held is not None:
             distinct, by_row = held

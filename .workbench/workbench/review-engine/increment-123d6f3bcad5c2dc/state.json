@@ -1,0 +1,130 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T16:49:08Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The text is now read one row at a time so a text over its allowance reads at most one row more, and a test pins the bound"
+    }
+  ],
+  "format": 1,
+  "generation": 3,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-treat-contents-lines-captions-and-references-as-headings.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-11T16:48:51Z",
+      "bridge": "ask-codex",
+      "document_sha256": "8f9cc887ebde43ba207d12ed455d18a37e6cbd2408af98aa8be1d41e2d46f2b2",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "head": "feaef4155f610c865b900271184d2b512513192d",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "15af64115a179ae2e001a5b116ee50a32b2aa49373dc4aa8cd43af39961459f4"
+        ],
+        [
+          "engine/README.md",
+          "5ca6b5a4e8ea00b5524ccef3dd67b2f0e1284385f2e1620941c290ed74c1fc55"
+        ],
+        [
+          "engine/kb/search.py",
+          "b9748a60377610fe1399c64b2fb9602196565fca00d77117907a49f95d8bca73"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "010add218315a13fab97139167040d521ffd454fb658ba74540edc0db54c17f7"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "611c483b29cffd2fcec71ca75096f4291af3b2164119a47f7a19c2305fcc5951"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "f53b637dbd44fa11c9958cd665fc27e33144873c0e77e49589d09eccc76d435f"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "da78e415791d5f5982cf84b4561a4c21bca3571ad98d1f5a98fa0b70935dcd4b",
+      "usage": {
+        "input_tokens": 352919,
+        "output_tokens": 3932,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T16:50:42Z",
+      "bridge": "ask-codex",
+      "document_sha256": "8f9cc887ebde43ba207d12ed455d18a37e6cbd2408af98aa8be1d41e2d46f2b2",
+      "file": "round-2.json",
+      "findings": [],
+      "head": "feaef4155f610c865b900271184d2b512513192d",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "15af64115a179ae2e001a5b116ee50a32b2aa49373dc4aa8cd43af39961459f4"
+        ],
+        [
+          "engine/README.md",
+          "5ca6b5a4e8ea00b5524ccef3dd67b2f0e1284385f2e1620941c290ed74c1fc55"
+        ],
+        [
+          "engine/kb/search.py",
+          "1443998f00c2c343b3b4e5a77b832e5a25a67cfcbb54c908522206c410a723c8"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "010add218315a13fab97139167040d521ffd454fb658ba74540edc0db54c17f7"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "cdee373e4f0cc2a15d13c1e09f568937c98c1057418abf040de76c103d13f7f9"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "f53b637dbd44fa11c9958cd665fc27e33144873c0e77e49589d09eccc76d435f"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "ff0b5bca6cb9d14239155571bea3b24d10f6ab67ee116ff10c284f02f1f7b1d1",
+      "usage": {
+        "input_tokens": 270026,
+        "output_tokens": 2732,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "1e79bd983276114f2692fa735c5a629066ad567638fbe55ecff1f56e2bd6bab8",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

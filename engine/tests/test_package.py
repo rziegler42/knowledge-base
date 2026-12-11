@@ -2158,7 +2158,11 @@ class FindPassageSkillTests(unittest.TestCase):
         self.assertIn("read-start", self.lower)
 
     def test_it_says_what_a_result_with_copies_holds_and_what_the_search_prints_on_standard_error(self):
-        self.assertIn("`joined_by` and `content_hash`", self.lower)
+        self.assertIn("`joined_by`, `content_hash`, `same_text` and `characters`", self.lower)
+        self.assertIn("hash of the original file that was fetched, not of its text", self.lower)
+        self.assertIn("never read a different hash as a different text", self.lower)
+        self.assertNotIn("compare it with the result's own", self.lower)
+        self.assertIn("the longer of two different texts is the fuller", self.lower)
         self.assertIn("how many of the words the best result holds", self.lower)
         self.assertIn("a `--kind` or `--shelf` that no book has is named on standard error", self.lower)
 

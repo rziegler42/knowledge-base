@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/search.py:261-290",
+      "problem": "The comparison budget is not a hard bound: `fetchmany(200)` materializes a batch before any per-row allowance check, and the row that crosses the allowance is fully loaded and counted after it has exceeded the remaining budget. A search can therefore read substantially more than `COMPARE_BUDGET_CHARS`, contrary to Increment A's requirement that all comparison reading stay within that total budget.",
+      "severity": "major",
+      "suggestion": "Limit reads before materializing text beyond the remaining allowance (or otherwise account and cap the fetched data), and add a test that proves the total loaded comparison text cannot exceed the patched budget."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The increment otherwise implements and documents the copy-text fields, but its stated per-search comparison-read budget can be exceeded.",
+  "verdict": "changes_needed"
+}

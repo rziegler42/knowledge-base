@@ -438,7 +438,7 @@ class WorkGroupingTest(GroupingCase):
         work = next(r for r in got if r["book_id"] in (one, two))
         copy = {one, two} - {work["book_id"]}
         self.assertEqual([c["book_id"] for c in work["copies"]], list(copy))
-        self.assertEqual(set(work["copies"][0]), {"book_id", "title", "added", "joined_by", "content_hash"})
+        self.assertEqual(set(work["copies"][0]), {"book_id", "title", "added", "joined_by", "content_hash", "same_text", "characters"})
         self.assertEqual(work["copies"][0]["content_hash"], work["content_hash"])  # joined by the hash, so it is the same
         self.assertEqual(work["copies"][0]["joined_by"], "hash")
         self.assertEqual(next(r for r in got if r["book_id"] == other)["copies"], [])
@@ -536,6 +536,105 @@ class WorkGroupingTest(GroupingCase):
         got = self.search("quokka")
         self.assertEqual([r["book_id"] for r in got], [passage[0], heading[0]])
         self.assertLess(got[1]["rank"], got[0]["rank"])  # the heading matches better by the index's own measure and still comes last
+
+
+class CopyTextTest(GroupingCase):
+    """A copy says whether its text is the same as that of the leading book, and how long it is: the hash of the original file says nothing of that
+    (plan 2026-12-11-treat-contents-lines-captions-and-references-as-headings, increment A)."""
+
+    WORDS = "quokka one two three four five six seven eight nine ten."
+    PROSE = "The quokka is a small marsupial and the quokka smiles at every visitor to the island."  # the text of GroupingCase.TEXT
+
+    def pair(self, one_text, two_text):
+        one = self.book("First of the work", text=one_text, sha="a")
+        two = self.book("Second of the work", text=two_text, sha="b", links=[one])  # the original files differ
+        work = self.found()
+        self.assertEqual(len(work), 1)
+        return work[0]
+
+    def test_the_same_text_from_different_files_is_the_same_text_with_one_length_on_both(self):
+        work = self.pair(page(p(self.WORDS)), page(p(self.WORDS)))
+        copy = work["copies"][0]
+        self.assertNotEqual(copy["content_hash"], work["content_hash"])
+        self.assertIs(copy["same_text"], True)
+        self.assertEqual(copy["characters"], len(self.WORDS))
+        self.assertEqual(work["characters"], len(self.WORDS))
+
+    def test_a_different_split_into_blocks_or_a_different_white_space_is_still_the_same_text(self):
+        work = self.pair(page(p("quokka ab cd"), p("ef")), page(p("quokka ab"), p("cd   ef")))
+        self.assertIs(work["copies"][0]["same_text"], True)
+        self.assertEqual(work["characters"], len("quokka ab cd ef"))
+        self.assertEqual(work["copies"][0]["characters"], work["characters"])
+
+    def test_different_words_are_a_different_text_and_the_longer_is_the_fuller(self):
+        work = self.pair(page(p(self.WORDS)), page(p(self.WORDS + " eleven twelve thirteen.")))
+        copy = work["copies"][0]
+        self.assertIs(copy["same_text"], False)
+        self.assertNotEqual(copy["characters"], work["characters"])
+        self.assertEqual(sorted([copy["characters"], work["characters"]])[0], len(self.WORDS))
+
+    def test_the_pieces_of_a_long_block_are_read_in_order_and_joined_at_a_word(self):
+        long_text = "quokka " + "filler " * 700 + "ends here."
+        work = self.pair(page(p(long_text)), page(p(long_text)))
+        self.assertIs(work["copies"][0]["same_text"], True)
+        self.assertEqual(work["characters"], len(long_text))
+
+    def test_a_result_with_no_copies_has_no_length_and_its_text_is_not_read(self):
+        self.book("Alone", sha="a")
+        process.process(self.store)
+        with mock.patch.object(search, "_read_text", side_effect=AssertionError("read")):
+            got = self.search("quokka")
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["copies"], [])
+        self.assertIsNone(got[0]["characters"])
+
+    def test_a_book_over_the_comparison_size_is_not_compared_and_has_no_length(self):
+        one = self.book("First of the work", sha="a")
+        self.book("Second of the work", sha="b", links=[one])
+        process.process(self.store)
+        with mock.patch.object(search, "MAX_COMPARE_CHARS", 10):
+            work = self.search("quokka")[0]
+        self.assertIsNone(work["copies"][0]["same_text"])
+        self.assertIsNone(work["copies"][0]["characters"])
+        self.assertIsNone(work["characters"])
+
+    def test_after_the_budget_of_a_search_the_books_not_read_give_null_and_the_results_stay(self):
+        one = self.book("First of the work", sha="a")
+        self.book("Second of the work", sha="b", links=[one])
+        process.process(self.store)
+        with mock.patch.object(search, "COMPARE_BUDGET_CHARS", len(self.PROSE) + 15):  # the leading book fits, the copy does not
+            work = self.search("quokka")[0]
+        self.assertIsNotNone(work["characters"])
+        self.assertIsNone(work["copies"][0]["same_text"])
+        self.assertIsNone(work["copies"][0]["characters"])
+
+    def test_an_interrupt_of_the_time_limit_during_the_reading_gives_null_a_note_and_the_results(self):
+        one = self.book("First of the work", sha="a")
+        self.book("Second of the work", sha="b", links=[one])
+        process.process(self.store)
+        notes = []
+        with mock.patch.object(search, "_read_text", side_effect=sqlite3.OperationalError("interrupted")):
+            work = search.search(self.store.cfg["index_root"], "quokka", notes=notes)[0]
+        self.assertIsNone(work["characters"])
+        self.assertIsNone(work["copies"][0]["same_text"])
+        self.assertEqual(len([n for n in notes if "not read" in n]), 1)
+
+    def test_a_text_over_the_allowance_stops_within_one_row_of_it(self):
+        text = page(*[p(f"quokka {k} " + "filler " * 200) for k in range(30)])  # 30 blocks of about 1,400 characters
+        self.book("Long", text=text)
+        process.process(self.store)
+        with closing(index.connect(index.path_of(self.store.cfg["index_root"]), readonly=True)) as conn:
+            book, version = conn.execute("SELECT book_id, version_id FROM versions").fetchone()
+            got, read = search._read_text(conn, book, version, 3000)
+            whole, total = search._read_text(conn, book, version, 10_000_000)
+        self.assertIsNone(got)
+        self.assertLessEqual(read, 3000 + index.CHUNK_CHARS)
+        self.assertIsNotNone(whole)
+        self.assertGreater(total, 30_000)
+
+    def test_the_constants_are_the_ones_the_documents_state(self):
+        self.assertEqual(search.MAX_COMPARE_CHARS, 5_000_000)
+        self.assertEqual(search.COMPARE_BUDGET_CHARS, 20_000_000)
 
 
 class CapPerBookTest(GroupingCase):
