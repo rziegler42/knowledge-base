@@ -4,13 +4,14 @@ A query is text, never syntax. It is cut into its words (letters and digits, in 
 the index's own query language, and the result is passed as a bound parameter, so an operator, a column name, a quote or SQL in
 a query is only a word to look for. Every word must match, in one row: in a block longer than a piece, in one piece of it. Results are ranked by the index's measure of how well a block
 matches (smaller is better), and ties are broken in a fixed order, so the same library gives the same results each time and
-after a rebuild. The index is opened read-only, and a search that runs longer than SEARCH_SECONDS is stopped.
+after a rebuild. When no row holds every word, the search falls back to the rows that hold some of them, the most words first, and marks each result `match: "partial"` with the words it holds (`matched`) and lacks (`missing`); a result that holds every word is marked `match: "all"`. The index is opened read-only, and a search that runs longer than SEARCH_SECONDS is stopped.
 
 Each result is one block, or one piece of a block longer than a piece (the pieces of a block come in their order), with the book it is in, the locator to find it again, a short excerpt that carries the untrusted
 marker, the scan caveats of the version, and how complete its conversion was, so a partial extraction never looks complete.
 The excerpt is cut here from the stored text, not by the index: it is at most EXCERPT_CHARS characters on one line, around the
 first place a word of the query is spelled in the text (or from the start, if none is), so a block of any size gives a short
 result at a cost that does not grow with the block, and a block cannot put a line of its own after the marker."""
+import datetime
 import json
 import re
 import sqlite3
@@ -31,14 +32,33 @@ SCAN_CHARS = 100_000  # how much of a block is looked through for the first matc
 SEARCH_SECONDS = 10
 PROGRESS_STEPS = 1000  # the index is asked every this many steps whether the time is up
 _WORD = re.compile(r"\w+")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
+HEADING_WORDS = 4      # a block of this many words or fewer is a heading, a name or a label, not a passage: it ranks below every passage that matches
+FIRST_WINDOW = 100     # the rows the first look takes; when they make fewer works than the limit, the next look takes four times as many
+MAX_WINDOW = 100_000
+HEADING_CHARS = 60     # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
+# 1 for a block of `HEADING_WORDS` words or fewer (the blocks are cut at spaces: n words hold n - 1 of them), which puts it after the passages. The index's own
+# measure ranks a short block best (a one-word heading of the real library scores about -15 for a word that its passages score -2 to -10 for), so no small amount
+# added to the measure would move it: the heading is a tier of its own, ordered inside by the measure
+_HEADING = f"(length(trim(blocks_fts.text)) - length(replace(trim(blocks_fts.text), ' ', '')) < {HEADING_WORDS} AND length(trim(blocks_fts.text)) <= {HEADING_CHARS})"
 _SQL = (
     "SELECT b.id, b.book_id, b.version_id, b.locator, bm25(blocks_fts), "
     "v.title, v.added, v.is_current, v.caveats, v.structure, v.partial, v.compared, v.reasons, "
-    "v.conv_tool, v.conv_version, v.conv_generation "
+    "v.conv_tool, v.conv_version, v.conv_generation, v.kind, v.source_id, v.content_hash, v.shelf, v.same_work, v.host "
     "FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid "
     "JOIN versions v ON v.book_id = b.book_id AND v.version_id = b.version_id "
-    "WHERE blocks_fts MATCH ? ORDER BY bm25(blocks_fts), b.book_id, b.version_id, b.block, b.id LIMIT ?")
+    "WHERE blocks_fts MATCH ?{filters} ORDER BY " + _HEADING + ", bm25(blocks_fts), b.book_id, b.version_id, b.block, b.id LIMIT ?")
+
+_PARTIAL_SQL = (
+    "SELECT b.id, b.book_id, b.version_id, b.locator, bm25(blocks_fts), "
+    "v.title, v.added, v.is_current, v.caveats, v.structure, v.partial, v.compared, v.reasons, "
+    "v.conv_tool, v.conv_version, v.conv_generation, v.kind, v.source_id, v.content_hash, v.shelf, v.same_work, v.host "
+    "FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid "
+    "JOIN versions v ON v.book_id = b.book_id AND v.version_id = b.version_id "
+    "JOIN (SELECT rowid AS id, count(*) AS n FROM ({union}) GROUP BY rowid) g ON g.id = blocks_fts.rowid "
+    "WHERE blocks_fts MATCH ?{filters} ORDER BY g.n DESC, " + _HEADING + ", bm25(blocks_fts), b.book_id, b.version_id, b.block, b.id LIMIT ?")
+_HOLDS_SQL = "SELECT 1 FROM blocks_fts WHERE rowid = ? AND blocks_fts MATCH ?"
 
 
 def words_of(query):
@@ -94,39 +114,172 @@ def excerpt_of(text, words):
     return ("…" if start else "") + flat[start:end] + ("…" if end < len(flat) else "")
 
 
-def search(index_root, query, limit=DEFAULT_LIMIT):
-    """Ranked results for a query, at most `limit` (1 to 50)."""
+def _filters(kind, since, shelf):
+    """The `AND` clauses of the filters asked for and their values, in the order the clauses come: a value is only ever a bound parameter."""
+    clauses, values = [], []
+    for name, value, limit in (("kind", kind, 40), ("shelf", shelf, 120)):
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value or len(value) > limit:
+            raise KbError(f"the {name} to filter by is a short text")
+        clauses.append(f" AND v.{name} = ?")
+        values.append(value)
+    if since is not None:
+        if not isinstance(since, str) or not _DAY.fullmatch(since):
+            raise KbError("since is a day, YYYY-MM-DD")
+        try:
+            datetime.date.fromisoformat(since)
+        except ValueError:
+            raise KbError("since is a day, YYYY-MM-DD") from None
+        clauses.append(" AND v.added_day >= ? AND v.added_day != ''")
+        values.append(since)
+    return "".join(clauses), values
+
+
+def _fetch(conn, words, expression, where, values, partial, window):
+    """One look at the index: up to `window` rows, best first (and the rows of one work are together only after `_group`). `(rows, fallback)`, `fallback` None when
+    the rows hold every word, else the distinct words and the quoted form of each, for the rows that hold some of them."""
+    rows = conn.execute(_SQL.format(filters=where), (expression, *values, window)).fetchall()
+    if rows or not partial:  # no block holds every word: the blocks that hold some of them, the most words first
+        return rows, None
+    distinct = list(dict.fromkeys(w.casefold() for w in words))
+    each = [quote_words([w]) for w in distinct]
+    union = " UNION ALL ".join("SELECT rowid FROM blocks_fts WHERE blocks_fts MATCH ?" for _ in each)
+    rows = conn.execute(_PARTIAL_SQL.format(union=union, filters=where), (*each, " OR ".join(each), *values, window)).fetchall()
+    return rows, (distinct, each)
+
+
+def _title_key(title):
+    """A title as a key of a work: its words in lower case, accents and punctuation taken out, or None when it cannot show a work by itself (fewer than
+    3 words or 20 letters and digits: "Introduction", "README", "Overview")."""
+    folded = unicodedata.normalize("NFKD", title if isinstance(title, str) else "").casefold()
+    words = re.findall(r"[^\W_]+", "".join(c for c in folded if not unicodedata.combining(c)))
+    return " ".join(words) if len(words) >= 3 and sum(map(len, words)) >= 20 else None
+
+
+def _group(rows):
+    """`(kept, copies)`: the rows of the book that leads each work, in their order, and, for each leading book, the other books of its work as
+    `[(book id, the best row of the book, joined_by)]`. A work is the connected component of the books that share a content hash, are joined by a
+    recorded same-work link (either one names the other), or share a title that can show a work and a host. The leading book is the one whose block
+    ranks best; its blocks stay results as they were and the blocks of the books that are copies of it are left out, so a work is not shown again under
+    another book. Nothing is merged: this is a way to show results. `joined_by` of a copy is how it is related to the best-ranked member it is related to."""
+    books, order = {}, []
+    for row in rows:
+        if row[1] not in books:
+            books[row[1]] = row
+            order.append(row[1])
+    parent = {b: b for b in order}
+
+    def find(b):
+        while parent[b] != b:
+            parent[b] = parent[parent[b]]
+            b = parent[b]
+        return b
+
+    def related(a, b):
+        ra, rb = books[a], books[b]
+        if ra[18] and ra[18] == rb[18]:
+            return "hash"
+        if b in json.loads(ra[20]) or a in json.loads(rb[20]):
+            return "link"
+        key = _title_key(ra[5])
+        if key and key == _title_key(rb[5]) and ra[21] and ra[21] == rb[21]:
+            return "title and host"
+        return None
+
+    keyed = {}
+    for b in order:  # connect through the three kinds of key, without comparing every pair of books
+        row = books[b]
+        keys = [("h", row[18])] if row[18] else []
+        keys += [("t", _title_key(row[5]), row[21])] if _title_key(row[5]) and row[21] else []
+        for key in keys:
+            keyed.setdefault(key, []).append(b)
+    for members in keyed.values():
+        for other in members[1:]:
+            parent[find(other)] = find(members[0])
+    for b in order:  # a link names a book by its id: connect to it when it is among the rows
+        for named in json.loads(books[b][20]):
+            if named in parent:
+                parent[find(named)] = find(b)
+    groups = {}
+    for b in order:
+        groups.setdefault(find(b), []).append(b)
+    copies, lead_of = {}, {}
+    for members in groups.values():  # each list is in the order of the best rows
+        lead = members[0]
+        copies[lead] = []
+        for i, b in enumerate(members):
+            lead_of[b] = lead
+            if i:
+                how = next((r for r in (related(m, b) for m in members[:i]) if r), None) or next(r for r in (related(m, b) for m in members if m != b) if r)
+                copies[lead].append((b, books[b], how))
+    return [row for row in rows if lead_of[row[1]] == row[1]], copies
+
+
+def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None):
+    """Ranked results for a query, at most `limit` (1 to 50) blocks. The blocks of the books that are copies of a work (`_group`) are left out, and those books
+    are listed in `copies` of the results of the leading book. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
+    after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
+    the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit)."""
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise KbError(f"the limit must be a whole number from 1 to {MAX_LIMIT}")
     words = words_of(query)
     expression = quote_words(words)
+    where, values = _filters(kind, since, shelf)
     end = time.monotonic() + SEARCH_SECONDS
     try:
         with closing(index.connect(index.path_of(index_root), readonly=True)) as conn:
             conn.set_progress_handler(lambda: 1 if time.monotonic() > end else 0, PROGRESS_STEPS)
-            rows = conn.execute(_SQL, (expression, limit)).fetchall()
-            texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0]
-                     for row in rows}
+            window = FIRST_WINDOW
+            rows, fallback = _fetch(conn, words, expression, where, values, partial, window)
+            kept, copies = _group(rows)
+            while len(kept) < limit and len(rows) >= window and window < MAX_WINDOW:  # more rows to look at: four times as many
+                window *= 4
+                try:
+                    more, fallback = _fetch(conn, words, expression, where, values, partial, window)
+                except sqlite3.OperationalError as e:
+                    if "interrupt" not in str(e):
+                        raise
+                    conn.set_progress_handler(None, 0)   # what follows reads a few rows and must not be stopped by the limit that has passed
+                    if notes is not None:
+                        notes.append(f"the search reached its time limit ({SEARCH_SECONDS} seconds) while it looked for more results, so it shows fewer than the limit")
+                    break
+                rows = more
+                kept, copies = _group(more)
+            leads = kept[:limit]
+            texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0] for row in leads}
+            held = None
+            if fallback is not None:
+                distinct, each = fallback
+                held = (distinct, {row[0]: [w for w, e in zip(distinct, each) if conn.execute(_HOLDS_SQL, (row[0], e)).fetchone()] for row in leads})
     except sqlite3.Error as e:
         if time.monotonic() > end:
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None
         raise KbError(f"the search index cannot be read ({e}): run `python3 -m kb index` to build it again") from None
     try:
-        return _results(rows, texts, words)
-    except (ValueError, TypeError, KeyError):
+        return _results(leads, copies, texts, words, held)
+    except (ValueError, TypeError, KeyError, StopIteration):
         raise KbError("the search index holds rows of a form this engine does not write: run `python3 -m kb index`") from None
 
 
-def _results(rows, texts, words):
+def _results(leads, copies, texts, words, held=None):
     results = []
-    for (row_id, book_id, version_id, loc, rank, title, added, current, caveats, structure, partial, compared, reasons,
-         tool, tool_version, generation) in rows:
+    for lead in leads:
+        (row_id, book_id, version_id, loc, rank, title, added, current, caveats, structure, incomplete, compared, reasons,
+         tool, tool_version, generation, kind, source_id, content_hash, shelf, _same_work, _host) = lead
         results.append({
             "book_id": book_id, "title": textutil.title(title, 300), "version_id": version_id, "is_current": bool(current),
             "locator": locator.shown(json.loads(loc)), "untrusted": True, "excerpt": f"{MARKER}\n{excerpt_of(texts[row_id], words)}",
             "rank": float(rank), "added": added, "caveats": json.loads(caveats),
-            "completeness": {"structure": structure, "partial": bool(partial), "compared": bool(compared),
+            "completeness": {"structure": structure, "partial": bool(incomplete), "compared": bool(compared),
                              "reasons": json.loads(reasons)},
             "conversion": {"tool": tool, "version": tool_version, "generation": generation},
+            "match": "all" if held is None else "partial",
+            "kind": kind, "source_id": source_id, "content_hash": content_hash, "shelf": shelf,
+            "copies": [{"book_id": b, "title": textutil.title(row[5], 300), "added": row[6], "joined_by": how} for b, row, how in copies[book_id]],
         })
+        if held is not None:
+            distinct, by_row = held
+            results[-1]["matched"] = by_row[row_id]
+            results[-1]["missing"] = [w for w in distinct if w not in by_row[row_id]]
     return results

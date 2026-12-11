@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "package/kb/helper/kb:481",
+      "problem": "The new search filters accept only an ASCII identifier-like character set. Increment F requires kind and shelf values to accept up to their caps of any plain text (while separately refusing paths, addresses, and flags). A valid plain shelf such as `café` is indexed and accepted by the engine but is refused by the helper.",
+      "severity": "major",
+      "suggestion": "Validate plain text and the length cap as specified, then explicitly reject path/address/flag forms without restricting legitimate plain Unicode shelf or kind names."
+    },
+    {
+      "id": "R1-F2",
+      "location": "engine/README.md:1661",
+      "problem": "The helper documentation still says `crawl-topic books` keeps exactly the old fields, omitting `fetches` and `fetches_left_out`. That is now false and leaves this named file out of step with the helper and the crawl-topic spec.",
+      "severity": "minor",
+      "suggestion": "Document the two fetch fields and their checked status, host, reason, and tries entries alongside the existing reply-field list."
+    },
+    {
+      "id": "R1-F3",
+      "location": "docs/plans/2026-12-11-improve-the-keyword-search-results.md:173",
+      "problem": "Increment F explicitly requires its Result to record the unchecked-search-reply limitation and that installed projects retain the old helper until the owner rerenders, but the Result remains empty.",
+      "severity": "minor",
+      "suggestion": "Record the required known limit, deployment state, verification actually performed, and increment evidence in the plan Result."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The helper does not meet the specified acceptance rule for plain-text search filters; two required documentation records are also missing.",
+  "verdict": "changes_needed"
+}

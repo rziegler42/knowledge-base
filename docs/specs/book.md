@@ -101,7 +101,9 @@ they have their own specs.
 - **[proposed]** Near-duplicates, such as one paper from two sites, are found by comparing text fingerprints and cards.
 - **[agreed]** A preprint and the published paper are one book with two versions when the tooling can link them, for example by an
   explicit link in the metadata such as arXiv's published-version DOI, or by a very close match of title and authors. Otherwise
-  they are two books with a "same work" note, which the owner can merge.
+  they are two books with a "same work" note, which the owner can merge. The keyword search shows books of one title (at least 3 words) on one host
+  together, with the same content hash, or with a recorded same-work link, as one work with its `copies`; that is a way to show results (`reading.md`)
+  and merges nothing.
 - **[proposed]** A "same work" note shown in a card or a result is redacted for a token that cannot see the other book: the link,
   and the fact that it exists, are left out.
 

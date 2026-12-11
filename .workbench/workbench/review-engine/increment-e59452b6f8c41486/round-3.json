@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "package/kb/helper/kb:728",
+      "problem": "The fetch-reason length cap is checked before NFKC folding. A 200-character compatibility-form reason can expand beyond 200 characters after folding, although the engine normalizes before it applies its cap and Increment F requires the helper's check after NFKC folding.",
+      "severity": "minor",
+      "suggestion": "Validate the folded value's length (and plain-text property) before accepting it."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One minor mismatch remains in fetch-reason validation after Unicode normalization.",
+  "verdict": "no_meaningful_changes"
+}

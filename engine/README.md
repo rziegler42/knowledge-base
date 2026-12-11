@@ -334,10 +334,11 @@ position or by colour.
 ```sh
 cd engine
 python3 -m kb process                 # every version of every active book through scan, convert and index (or --book ID)
-python3 -m kb search 'ocelot habits'  # keyword search; every word must match; --limit 1 to 50
+python3 -m kb search 'ocelot habits'  # keyword search; all words first, else the passages that hold some; --limit 1 to 50; --kind K --shelf S --since YYYY-MM-DD
 python3 -m kb index                   # build the whole search index again from the books
 python3 -m kb reconvert [--book ID] [--scan]   # make the conversion (and the index) of books again at the next `process`
 python3 -m kb read BOOK_ID 'LOCATOR_JSON' --version V1 --chars 2000   # the text at a locator a search returned
+python3 -m kb read-start BOOK_ID [--version V1] [--chars 2000]   # the start of a book's text, with no locator
 ```
 
 `process` (`kb/process.py`) takes each version through the stages it has not finished, in order, and prints what it did. A
@@ -1661,7 +1662,10 @@ plan (the `[agents]` keys).
   `2026-12-08-list-the-books-each-agent-topic-brought-in`, Increment B). The helper checks the topic as `renew` does, the date as a real
   day and the limit as a whole number from 1 to 200, before it starts the engine, and passes each as one argument. Of the reply it
   keeps exactly the topic's text and state, each book's id, outcome, reason, state, date, title, kind and shelf, the five counts and
-  `left_out`; any other field, a number with a fraction, a true/false value or a negative count fails the whole reply, and so does
+  `left_out`, and the topic's `fetches` (up to 50 rows of `status` queued, fetching, failed or blocked, `host`, `reason` and `tries`) with
+  `fetches_left_out` (plan `2026-12-11-improve-the-keyword-search-results`, Increment F): a fetch's host must be a plain host name, its
+  reason at most 200 characters with no `://`, no `@` and no number with a fraction, and its tries a whole number; a reply without the two
+  fetch fields (an old engine) is refused. Any other field, a number with a fraction, a true/false value or a negative count fails the whole reply, and so does
   content the engine never gives (an outcome or state it does not use, a book id of the wrong form, a title, kind or shelf on a book that
   is not active, a reason holding a number with a fraction), so the helper itself holds the engine to what it promises. The text inside
   a title is not checked: it is a page's, framed as data. The skill `suggest-topics` tells an

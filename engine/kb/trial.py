@@ -334,7 +334,7 @@ def run(store, corpus_path, report_path, replace=False):
             entry = {"query": query, "books": {}, "text_limit_reached": False}
             for name, within in (("cards", "all"), ("summary", "summary"), ("neutral", "neutral")):
                 entry["books"][name] = _books(catalog.search(root, query, limit=CARD_LIMIT, within=within))
-            blocks = search.search(root, query, limit=FULL_TEXT_LIMIT)
+            blocks = search.search(root, query, limit=FULL_TEXT_LIMIT, partial=False)
             entry["books"]["text"] = _books(blocks)
             entry["text_limit_reached"] = len(blocks) >= FULL_TEXT_LIMIT
             per_query.append(entry)

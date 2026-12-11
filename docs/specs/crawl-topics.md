@@ -82,6 +82,12 @@ fixed share ("The bound", "Serving a request").
   address (the address asked can hold a token), no project, reason or question of the topic, and no number with a fraction. Rows found
   by following citation links carry no topic and are not counted. It needs no approval, as `list`. A seed topic that the owner later gives the same key as an agent topic would have its
   rows listed under the agent topic, as the queue does not say which kind of topic a row came from.
+- **[builder]** `crawl-topic books` also lists the topic's rows that are `queued`, `fetching`, `failed` or `blocked` (plan
+  `2026-12-11-improve-the-keyword-search-results`, increment E), as `fetches`, the row updated last first, at most 50, with the rest counted in
+  `fetches_left_out`. A fetch shows its status, the host the queue recorded for it (a plain host name, or none), its reason and how many tries were made.
+  The reason has every address taken out (it can hold a token), follows the rule of a book's reason about a number with a fraction, and is none when it
+  would imitate the marker of an untrusted text. The address itself is never shown. The agents' helper checks these fields one by one, as it does the books,
+  and fails the whole reply on any other.
 - **[builder]** `--reason` and `--project` are checked too: a length limit, cleaned, no line break or control character. Everything
   the store holds is printed as literal text.
 - **[builder]** The command checks the text before storing it:

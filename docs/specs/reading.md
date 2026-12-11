@@ -112,6 +112,22 @@ cover, or the module declaration's exact form, which is designed in the module's
   hash. The title is shown between quotation marks that it cannot close (a quotation mark in it becomes an apostrophe), so the fields
   after it are always the engine's own and a title cannot imitate them; a quotation mark or a space in the address is written as `%22` or
   `%20` for the same reason.
+- **[agreed]** A result of the keyword search (`python3 -m kb search`; the owner's todo items of 2026-12-10, plan `2026-12-11-improve-the-keyword-search-results`)
+  also holds `kind`, `source_id`, `content_hash`, `shelf` and `added`, copied into the index when the version is indexed and null when the book has none.
+  The source id is `arxiv:<id>` or `url:<host>` and nothing else of the address, because a login, a path, a query or a fragment can hold a token (the security review of the plan found a secret in a path). The content hash
+  is the first sha256 of the original file that the book's root file records. The shelf is the shelf at the last index, so a book moved since then keeps
+  its old shelf in a search until `index` is run again. The search takes `--kind`, `--shelf` and `--since YYYY-MM-DD` (the UTC day the book was added),
+  which combine, and each result says `match: "all"`, or, when no block holds every word of the query, `match: "partial"` with the words it holds
+  (`matched`) and lacks (`missing`): the blocks that hold the most words come first. An empty result prints a hint on standard error and an empty list on
+  standard output.
+- **[agreed]** The keyword search shows a work once (plan `2026-12-11-improve-the-keyword-search-results`, increment C). Books are copies of one work when they share a
+  content hash, when a recorded same-work link joins them, or when they have the same title (at least 3 words and 20 letters, so "Introduction" never
+  joins two books) on the same host of the address they came from; a chain of these is one work. The book whose block ranks best leads: its blocks stay
+  results, the blocks of the other books of the work are left out, and the results of the leading book list those books in `copies`, each with its title, its
+  date added and what joined it (`hash`, `link` or `title and host`). This is a way to show results: no book is merged or changed, and `book.md` still
+  keeps books of one title as two books with a "same work" note. A block of four words or fewer (a heading, a name, a label) ranks after every passage that
+  matches. The search looks at a window of rows and a larger one until it has the limit of results, and at its time limit it shows what it has and says so
+  on standard error.
 - **[proposed]** A result also says which pipeline stages its book has finished (for example, a card but no themes yet), so the agent
   and the owner can tell a thin result from a book that is still being processed (`pipeline.md`, "Real-time latency").
 - **[agreed]** Quality hints and a retraction flag are shown to the agent and never remove a result. By default they do not change
@@ -121,7 +137,7 @@ cover, or the module declaration's exact form, which is designed in the module's
   does not know shows the raw value and does not guess, and a result for a book with several parts names the part.
 - **[proposed]** A search says how complete its source was, for example "this shelf is being seeded: 120 of about 250 filed, 80
   with cards", so that a missing result is not mistaken for missing knowledge (`pipeline.md`).
-- **[proposed]** Results from one book are grouped, and a book that matches for many unrelated queries (a hub) is shown with its
+- **[proposed]** Results from one book are grouped (the copies of one work are shown once, as the bullet on the keyword search says), and a book that matches for many unrelated queries (a hub) is shown with its
   score reduced, because the early experiments found a hub paper crowding out better answers. How much reduction is a setting tuned on real shelves. A hub is partly an effect of ranking a book by its best item. In a follow-up on the experiment's saved embeddings, reducing an item's score by how near it is to many queries (a correction that needs only the log of recent queries) cut the number of hub papers from 11 to 3 across the ten test cells, but its effect on ranking was mixed: it helped the weaker variants and slightly lowered the neutral-description variants, which were the best. Scoring a book by the mean of its three best items did not help and produced more hubs. A hub correction is therefore a setting to test on real shelves and not a default.
 - **[idea]** Diversifying the adjacent and improves-on tiers across shelves or buckets, by showing the best paper of each of the top five shelves, did not beat the plain top five in the follow-up (better in 3 of 10 cells, and worse for the neutral-description variants), so it is not recommended as a default. In the experiment the home field's own version of an idea usually outranked the source field's, and that problem is still open.
 

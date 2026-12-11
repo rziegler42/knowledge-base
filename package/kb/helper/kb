@@ -5,8 +5,9 @@ meaning, walking from themes along the links of the weave, and adding a topic fo
 It is one file that imports the standard library and the workbench kit (``wbkit``); the launcher runs a
 private copy of it through the kit runner with nothing beside it.
 
-    kb search [--limit <1-20>] [--] <query>
+    kb search [--limit <1-20>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--] <query>
     kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json>
+    kb read-start [--version v<N>] [--chars <100-20000>] <book>
     kb card [--version v<N>] <book>
     kb problem-search [--limit <1-10>] [--] <sub-problem> ... (one to five)
     kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
@@ -74,7 +75,15 @@ MAX_QUERY = 1000
 TOPIC_TEXTS = (("--topic", 300), ("--reason", 500), ("--project", 80))   # the engine's limits (`agenttopics.MAX_TOPIC`, `MAX_REASON`, `MAX_PROJECT`)
 LISTED_FIELDS = ("topic", "status", "state", "added", "expires", "removed", "renewals")   # what `crawl-topic list` shows of a topic: its text, state and dates
 # what `crawl-topic books` shows (the engine's `agenttopics.books`): no address, project, reason of the topic, question or score
-BOOKS_FIELDS = ("topic", "state", "books", "counts", "left_out")
+BOOKS_FIELDS = ("topic", "state", "books", "counts", "left_out", "fetches", "fetches_left_out")
+FETCH_FIELDS = ("status", "host", "reason", "tries")             # one queued, fetching, failed or blocked row of the topic: no address, only the host the queue recorded
+FETCH_STATUSES = ("queued", "fetching", "failed", "blocked")
+MAX_FETCHES = 50                                                  # the engine's `agenttopics.MAX_FETCHES`
+MAX_FETCH_REASON = 200                                            # the engine's `agenttopics.MAX_BOOK_REASON`
+FETCH_HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?")   # the engine's host pattern: a plain host name, never an address, a path or a login
+SEARCH_FILTER_BAD = re.compile(r"^[\s-]|[/\\@]|://|\s$")        # a kind or a shelf is plain text; never a leading dash (a flag), a path, an address, a login or an edge space
+SEARCH_KIND_MAX = 40                                              # the engine's caps (`search._filters`)
+SEARCH_SHELF_MAX = 120
 BOOK_FIELDS = ("book", "outcome", "reason", "state", "added", "title", "kind", "shelf")
 BOOK_COUNTS = ("queued", "fetching", "failed", "blocked", "already_held")
 BOOK_STATES = ("active", "weeded", "removed", "duplicate")
@@ -105,8 +114,9 @@ BOOK = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 VERSION = re.compile(r"^v[1-9][0-9]{0,5}$")
 NUMBER = re.compile(r"^[1-9][0-9]{0,4}$")
 REF = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}/v[1-9][0-9]{0,5}/[a-z0-9][a-z0-9_-]{0,31}")   # book / version / theme id, as the engine's ids are, matched whole
-USAGE = ("usage: wb run kb search [--limit <1-%d>] [--] <query> | wb run kb read [--version v<N>] [--chars <100-20000>] "
-         "<book> <locator-json> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
+USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--] <query> | "
+         "wb run kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json> | "
+         "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--] <sub-problem> ... (1 to %d) | "
          "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
          "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic list | "
@@ -468,15 +478,45 @@ def options(command, args, names):
     return found, args[position:]
 
 
+def search_filter(value, name, limit):
+    """The kind or the shelf to search in: a short plain name, not a flag, a path or an address."""
+    if not value.strip() or SEARCH_FILTER_BAD.search(value) or len(value) > limit or plain(value) != value:
+        raise Refused("%s is a plain name of 1 to %d characters, as the result of a search shows it, with no leading dash, slash, backslash, @ or address" % (name, limit))
+    return value
+
+
 def search(args, cwd):
-    values, rest = options("search", args, ("--limit",))
+    values, rest = options("search", args, ("--limit", "--kind", "--shelf", "--since"))
     limit = whole_number(values["--limit"], 1, CEILING_LIMIT, "--limit") if "--limit" in values else DEFAULT_LIMIT
     if len(rest) != 1:
         raise Refused("search takes exactly one query; %s" % USAGE)
     query = rest[0]
     if not query.strip() or len(query) > MAX_QUERY or plain(query) != query:
         raise Refused("the query is one line of text of 1 to %d characters, with no control character" % MAX_QUERY)
-    return query_engine("search", ["--limit", str(limit), "--", query], cwd)
+    tail = ["--limit", str(limit)]
+    if "--kind" in values:
+        tail.append("--kind=%s" % search_filter(values["--kind"], "--kind", SEARCH_KIND_MAX))      # one argument, so that no value is taken for an option
+    if "--shelf" in values:
+        tail.append("--shelf=%s" % search_filter(values["--shelf"], "--shelf", SEARCH_SHELF_MAX))
+    if "--since" in values:
+        tail.append("--since=%s" % since_date(values["--since"]))
+    return query_engine("search", tail + ["--", query], cwd)
+
+
+def read_start(args, cwd):
+    """The start of one book's text, as the engine's ``read-start`` gives it: the same reply as ``read``, with no locator to give. It reads only and
+    sends nothing out."""
+    values, rest = options("read-start", args, ("--version", "--chars"))
+    if len(rest) != 1:
+        raise Refused("read-start takes one book; %s" % USAGE)
+    book = rest[0]
+    if not BOOK.fullmatch(book):
+        raise Refused("the book is its 26-character identifier from a search result, and never a path or an address")
+    if "--version" in values and not VERSION.fullmatch(values["--version"]):
+        raise Refused("--version is v and a number from 1 to 999999, as in v2")
+    chars = whole_number(values["--chars"], 100, 20000, "--chars") if "--chars" in values else DEFAULT_CHARS
+    tail = ["--chars", str(chars)] + (["--version", values["--version"]] if "--version" in values else [])
+    return query_engine("read-start", tail + [book], cwd)
 
 
 def problem_search(args, cwd):
@@ -674,8 +714,22 @@ def booklist(data):
         # second look at the security fixes, Low C: the date in the engine's one form, and no reason on a kept book
         if not (book.get("added") is None or STAMP.fullmatch(book["added"])) or (book["outcome"] == "kept" and book.get("reason") is not None):
             raise wrong
+    fetches, fetches_left_out = parsed["fetches"], parsed["fetches_left_out"]
+    if not isinstance(fetches, list) or len(fetches) > MAX_FETCHES or not _whole(fetches_left_out):
+        raise wrong
+    for fetch in fetches:
+        if not isinstance(fetch, dict) or set(fetch) != set(FETCH_FIELDS) or fetch["status"] not in FETCH_STATUSES or not _whole(fetch["tries"]):
+            raise wrong
+        host, reason = fetch["host"], fetch["reason"]
+        if not (host is None or (isinstance(host, str) and FETCH_HOST.fullmatch(host))):
+            raise wrong
+        if reason is not None:       # text from outside: no address, no login, no judge's number, one plain line
+            folded = unicodedata.normalize("NFKC", reason) if isinstance(reason, str) else None
+            if (folded is None or len(reason) > MAX_FETCH_REASON or len(folded) > MAX_FETCH_REASON or plain(reason) != reason or "://" in folded or "@" in folded or FRACTION.search(folded)):
+                raise wrong
     kept = {"topic": parsed["topic"], "state": parsed["state"], "books": [{k: b[k] for k in BOOK_FIELDS if k in b} for b in books],
-            "counts": {k: counts[k] for k in BOOK_COUNTS}, "left_out": left_out}
+            "counts": {k: counts[k] for k in BOOK_COUNTS}, "left_out": left_out,
+            "fetches": [{k: f[k] for k in FETCH_FIELDS} for f in fetches], "fetches_left_out": fetches_left_out}
     return json.dumps(kept, indent=1, ensure_ascii=False).encode("utf-8")
 
 
@@ -748,7 +802,7 @@ def emit(out, err, text):
 def main(argv, stdin, out, err, cwd):
     """Run one command from `cwd`. Returns the exit code. A refusal means nothing was started."""
     try:
-        commands = {"search": search, "read": read, "card": card, "problem-search": problem_search, "theme-walk": theme_walk,
+        commands = {"search": search, "read": read, "read-start": read_start, "card": card, "problem-search": problem_search, "theme-walk": theme_walk,
                     "crawl-topic": crawl_topic}
         if not argv or argv[0] not in commands:
             raise Refused(USAGE)

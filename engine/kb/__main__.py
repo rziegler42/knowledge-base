@@ -71,9 +71,16 @@ def main(argv=None):
     rd.add_argument("locator", help="the locator, as JSON")
     rd.add_argument("--version", help="the version the result came from (default: the book's current version)")
     rd.add_argument("--chars", type=int, default=read.DEFAULT_CHARS, help=f"at most this many characters ({read.MIN_CHARS} to {read.MAX_CHARS})")
-    se = sub.add_parser("search", help="keyword search; every word of the query must match")
+    rs = sub.add_parser("read-start", help="the start of a book's text, in a bounded piece, by its book id (the abstract and the introduction are usually in it)")
+    rs.add_argument("book_id")
+    rs.add_argument("--version", help="the version to read (default: the book's current version)")
+    rs.add_argument("--chars", type=int, default=read.DEFAULT_CHARS, help=f"at most this many characters ({read.MIN_CHARS} to {read.MAX_CHARS})")
+    se = sub.add_parser("search", help="keyword search; every word of the query must match, or, when no block holds them all, the blocks that hold most of them")
     se.add_argument("query")
     se.add_argument("--limit", type=int, default=search.DEFAULT_LIMIT, help=f"at most this many results (1 to {search.MAX_LIMIT})")
+    se.add_argument("--kind", help="only books of this kind (for example preprint, paper, web page, repository)")
+    se.add_argument("--since", metavar="YYYY-MM-DD", help="only books added on or after this UTC day")
+    se.add_argument("--shelf", help="only books on this shelf, as of the last index")
     sub.add_parser("models", help="list the models in the config and whether model work is on; it makes no call and prints no server")
     mt = sub.add_parser("model-try", help="send the prompt on standard input to one listed model and print its answer, marked as "
                                           "untrusted, with the record of how it was made")
@@ -684,8 +691,21 @@ def main(argv=None):
                 print(f"{out['status']}: the passage was not read", file=sys.stderr)
                 return 1
             return 0
+        if args.command == "read-start":
+            out = read.start(Store.open(write=False), args.book_id, version_id=args.version, chars=args.chars)
+            print(json.dumps(out, indent=1))
+            if out["status"] not in ("found", "found_by_text"):
+                print(f"{out['status']}: the text was not read", file=sys.stderr)
+                return 1
+            return 0
         if args.command == "search":
-            print(json.dumps(search.search(config.load()["index_root"], args.query, limit=args.limit), indent=1))
+            notes = []
+            found = search.search(config.load()["index_root"], args.query, limit=args.limit, kind=args.kind, since=args.since, shelf=args.shelf, notes=notes)
+            print(json.dumps(found, indent=1))
+            for note in notes:
+                print(note, file=sys.stderr)
+            if not found:  # on standard error, so the list a reader parses is unchanged
+                print("no results: none of the words is in the library; try fewer words or other words, or `problem-search` to search by meaning", file=sys.stderr)
             return 0
         if args.command == "tools":
             cfg = config.load()

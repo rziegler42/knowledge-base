@@ -772,6 +772,9 @@ MAX_BOOK_TITLE = 300
 MAX_BOOK_REASON = 200
 BOOK_STATES = ("active", "weeded", "removed", "duplicate")
 BOOK_COUNTS = ("queued", "fetching", "failed", "blocked", "already_held")
+MAX_FETCHES = 50           # the queued, fetching, failed and blocked rows `books` lists, newest first; the rest are counted in `fetches_left_out`
+_REASON_ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://\S*")
+_FETCH_HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?")
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 # A reason that holds a number with a fraction is the judge's (its score, the threshold and the best shelf, `crawljudge`): those are the
 # owner's, as the shelf of a book that is not active is, so the agent is told only what they mean (review of increment A, F2)
@@ -787,6 +790,20 @@ def _shown_reason(reason):
         return NOT_NEAR_TOPIC
     # checked on what is shown as well, so that a hidden character between the digits cannot carry a score past it (second look, Low B)
     return NO_SHELF_NEAR if text and (_FRACTION.search(_normal(reason)) or _FRACTION.search(text)) else text
+
+
+def _fetch_reason(reason):
+    """The reason of a row whose fetch did not finish, as `books` shows it: any address in it taken out (it can hold a token), then the rule of a
+    book's reason (no judge's number), and no text that holds the words of an untrusted-text marker."""
+    if not isinstance(reason, str):
+        return None
+    shown = _shown_reason(_REASON_ADDRESS.sub("<address>", _normal(reason)))
+    return textutil.title(shown, MAX_BOOK_REASON) or None if shown else None
+
+
+def _fetch_host(domain):
+    """The domain the queue recorded for a row, when it is a plain host name, and None otherwise."""
+    return domain if isinstance(domain, str) and _FETCH_HOST.fullmatch(domain) else None
 
 
 def _book_added(value):
@@ -848,7 +865,7 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
     from . import crawlfetch, crawlstatus
     from .store import Store
     counts = dict.fromkeys(BOOK_COUNTS, 0)
-    picked = []
+    picked, fetches = [], []
     opened = crawlstatus.open_queue(index_root)
     if opened.status == "busy":
         raise KbError("the crawl queue is busy: try again in a minute")
@@ -857,11 +874,11 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
     if opened.conn is not None:
         with closing(opened.conn) as conn:
             try:
-                data = conn.execute("SELECT topic, status, reason, book_id FROM candidates WHERE topic IS NOT NULL ORDER BY id").fetchall()
+                data = conn.execute("SELECT topic, status, reason, book_id, domain, tries, updated FROM candidates WHERE topic IS NOT NULL ORDER BY id").fetchall()
             except sqlite3.Error:
                 raise KbError("the crawl queue cannot be read") from None
         keys = {}
-        for text, status, reason, book_id in data:
+        for text, status, reason, book_id, domain, tries, updated in data:
             if not isinstance(text, str):
                 continue
             if text not in keys:
@@ -870,6 +887,9 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
                 continue
             if status in ("queued", "fetching", "failed", "blocked"):
                 counts[status] += 1
+                fetches.append((updated if isinstance(updated, str) else "", len(fetches), {
+                    "status": status, "host": _fetch_host(domain), "reason": _fetch_reason(reason),
+                    "tries": tries if type(tries) is int and tries >= 0 else 0}))
             elif status == "rejected" and reason == crawlfetch.ALREADY_HELD:
                 counts["already_held"] += 1
             elif status in ("kept", "rejected") and isinstance(book_id, str) and book_id:
@@ -881,11 +901,17 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
         # a book with no usable date (one that cannot be read included) is listed whatever the date asked (review of increment A, F3, round 2)
         entries = [e for e in entries if not e.get("added") or e["added"] >= since]
     entries.sort(key=lambda e: (e.get("added") or "", e.get("book") or ""), reverse=True)
+    fetches.sort(key=lambda f: (f[0], f[1]), reverse=True)           # the row updated last first, and of equal times the row made last
     out = {"topic": listed["topic"], "state": listed["state"], "books": entries[:limit], "counts": counts,
-           "left_out": max(len(entries) - limit, 0)}
-    while out["books"] and len(json.dumps(out, indent=1)) > MAX_BOOKS_REPLY:   # measured as `__main__` prints it
-        out["books"].pop()
-        out["left_out"] += 1
+           "left_out": max(len(entries) - limit, 0), "fetches": [f[2] for f in fetches[:MAX_FETCHES]],
+           "fetches_left_out": max(len(fetches) - MAX_FETCHES, 0)}
+    while (out["fetches"] or out["books"]) and len(json.dumps(out, indent=1)) > MAX_BOOKS_REPLY:   # measured as `__main__` prints it
+        if out["fetches"]:
+            out["fetches"].pop()
+            out["fetches_left_out"] += 1
+        else:
+            out["books"].pop()
+            out["left_out"] += 1
     return out
 
 

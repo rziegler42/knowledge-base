@@ -132,7 +132,7 @@ def _read(store, book_id, loc, version_id, chars):
         raise KbError("the book has no current version to read")
     if not isinstance(version_id, str) or version_id not in store.version_ids(book_id):
         raise KbError(f"the book has no version {textutil.literal(version_id, 30)}")
-    kind = loc.get("kind")
+    kind = loc.get("kind") if loc is not None else None  # no locator: the start of the text, made below once the conversion is loaded
     if isinstance(kind, str) and kind not in locator.KINDS:
         try:
             raw = json.dumps(loc, sort_keys=True, default=str, ensure_ascii=False)
@@ -140,7 +140,8 @@ def _read(store, book_id, loc, version_id, chars):
             raw = repr(loc)
         return {"status": "unknown_kind", "book_id": book_id, "version_id": version_id, "kind": textutil.clean(kind, 80),
                 "raw": textutil.clean(_scrub_roots(store, raw)[:5 * RAW_CHARS], RAW_CHARS)}
-    locator.check(loc)
+    if loc is not None:
+        locator.check(loc)
     version = store.read_version(book_id, version_id)
     if stages.read(store, book_id, version_id)["stages"]["converted"]["status"] != "done":
         raise KbError("the version has not been converted yet, so there is nothing to read")
@@ -148,6 +149,10 @@ def _read(store, book_id, loc, version_id, chars):
     if loaded is None:
         raise KbError("the version has no conversion in use to read")
     in_use, in_use_conversion, _record = loaded
+    if loc is None:
+        if not in_use_conversion.blocks:
+            raise KbError("the version has no text to read")
+        loc = locator.make(in_use, in_use_conversion, 0)
     ref, conversion = in_use, in_use_conversion
     named = loc["conversion"]
     if named != in_use:
@@ -186,6 +191,21 @@ def _scrub(store, message):
     for pattern in (_FILE, _DRIVE, _HOME, _PATH):
         text = pattern.sub("<path>", text)
     return text
+
+
+def start(store, book_id, version_id=None, chars=DEFAULT_CHARS):
+    """The piece of a book's text from its start, in the form `read` gives: the same as a read at the locator of the first block, with no
+    locator to copy. The same refusals as `read`, and one more for a version with no text."""
+    if type(chars) is not int or not MIN_CHARS <= chars <= MAX_CHARS:
+        raise KbError(f"the amount to read is a whole number of characters from {MIN_CHARS} to {MAX_CHARS}")
+    try:
+        return _read(store, book_id, None, version_id, chars)
+    except KbError as e:
+        raise KbError(_scrub(store, str(e))) from None
+    except OSError as e:
+        raise KbError(f"the book could not be read ({_scrub(store, str(e.strerror))})") from None
+    except (KeyError, TypeError, AttributeError, ValueError, RecursionError):
+        raise KbError("the book's records are not in the form this engine writes, so it cannot be read") from None
 
 
 def read(store, book_id, where, version_id=None, chars=DEFAULT_CHARS):

@@ -131,7 +131,7 @@ class SearchResultsTest(SearchCase):
     def test_every_word_of_a_query_must_match_and_case_and_accents_do_not_matter(self):
         self.library()
         self.assertEqual(len(self.search("harbour ocelot")), 1)  # only the block that has both
-        self.assertEqual(self.search("dawn syzygy"), [])  # each word is in a book, but not in one block
+        self.assertEqual({r["match"] for r in self.search("dawn syzygy")}, {"partial"})  # each word is in a book, but not in one block: no result holds both
         self.assertEqual(len(self.search("OCELOT")), len(self.search("ocelot")))
         self.assertEqual(len(self.search("shý")), len(self.search("shy")))  # a diacritic is ignored
         self.assertEqual(len(self.search("shy")), 1)
@@ -201,6 +201,302 @@ def strings_in(value):
 
 def holds_marker(text):
     return textutil.MARKER_WORDS in textutil._letters(text)
+
+
+class PartialMatchTest(SearchCase):
+    """When no block holds every word of a query, the search falls back to the blocks that hold some of them, most words first,
+    and says which words each holds and lacks (plan 2026-12-11-improve-the-keyword-search-results, increment A)."""
+
+    def test_a_query_with_a_full_match_returns_the_results_it_always_did_each_marked_all(self):
+        self.library()
+        found = self.search("harbour ocelot")
+        self.assertEqual(len(found), 1)
+        self.assertEqual([r["match"] for r in found], ["all"])
+        self.assertNotIn("matched", found[0])
+
+    def test_with_no_block_holding_every_word_the_blocks_holding_most_of_them_come_first_and_are_marked(self):
+        books = self.library()
+        found = self.search("ocelot dawn syzygy")  # no block has all three words
+        self.assertTrue(found)
+        self.assertEqual({r["match"] for r in found}, {"partial"})
+        first = found[0]
+        self.assertEqual(first["book_id"], books["harbour"][0])  # the harbour block has ocelot and dawn
+        self.assertEqual(first["matched"], ["ocelot", "dawn"])
+        self.assertEqual(first["missing"], ["syzygy"])
+        counts = [len(r["matched"]) for r in found]
+        self.assertEqual(counts, sorted(counts, reverse=True))  # the blocks with more of the words come first
+        tides = [r for r in found if r["book_id"] == books["tides"][0]]
+        self.assertEqual([(r["matched"], sorted(r["missing"])) for r in tides], [(["syzygy"], ["dawn", "ocelot"])])
+        for r in found:
+            self.assertEqual(sorted(r["matched"] + r["missing"]), ["dawn", "ocelot", "syzygy"])
+            self.assertTrue(r["excerpt"].startswith(search.MARKER))
+
+    def test_the_limit_applies_after_the_count_so_a_strong_one_word_hit_cannot_hide_a_two_word_hit(self):
+        self.approve_all()
+        for n in range(6):  # blocks that are the best match for one word by the index's own measure
+            self.add_book(f"Quokkas {n}", "web page", "page.html", page(p("quokka quokka quokka quokka quokka quokka quokka quokka")))
+        two = self.add_book("Both", "web page", "page.html", page(p("one quokka and one wombat among a great many other words in a rather long sentence")))
+        process.process(self.store)
+        self.assertEqual(self.search("quokka wombat zebra", limit=1)[0]["book_id"], two[0])
+        found = self.search("quokka wombat zebra", limit=3)
+        self.assertEqual(found[0]["book_id"], two[0])
+        self.assertEqual(len(found), 3)
+
+    def test_a_word_found_only_inside_a_longer_word_is_missing_and_not_matched(self):
+        self.approve_all()
+        self.add_book("Cart", "web page", "page.html", page(p("the cart and the dog")))
+        process.process(self.store)
+        found = self.search("art dog")
+        self.assertEqual([(r["match"], r["matched"], r["missing"]) for r in found], [("partial", ["dog"], ["art"])])
+
+    def test_a_repeated_word_counts_once_and_case_and_accents_do_not_matter(self):
+        self.approve_all()
+        book = self.add_book("Cafe", "web page", "page.html", page(p("the café has one quokka")))
+        process.process(self.store)
+        found = self.search("CAFE cafe quokka zebra")
+        self.assertEqual([r["book_id"] for r in found], [book[0]])
+        self.assertEqual((found[0]["matched"], found[0]["missing"]), (["cafe", "quokka"], ["zebra"]))
+
+    def test_a_query_none_of_whose_words_is_in_the_library_is_empty(self):
+        self.library()
+        self.assertEqual(self.search("zebra wombat"), [])
+
+    def test_a_hostile_word_is_only_a_word_in_the_fallback_too(self):
+        self.library()
+        self.assertEqual(self.search('ocelot" OR syzygy NEAR(a b) -x'), self.search("ocelot OR syzygy NEAR a b x"))
+
+
+class ResultFieldsAndFiltersTest(SearchCase):
+    """A result says what kind of source it came from, its source id, its content hash and its shelf, and the search can be limited by
+    them (plan 2026-12-11-improve-the-keyword-search-results, increment B)."""
+
+    HASH = "a" * 64
+
+    def filed(self):
+        """Three books: a preprint with an arXiv id and a hash, a web page with an address that holds a token, and one with no keys."""
+        self.approve_all()
+        paper_ = self.add_book("Quokka paper", "preprint", "paper.pdf", paper("The quokka is a small marsupial of Western Australia."))
+        self.store.merge_identity_keys(paper_[0], set_keys={"arxiv": "1706.03762"}, add_keys={"sha256": [self.HASH, "b" * 64]})
+        self.store.set_shelf(paper_[0], "zoology")
+        page_ = self.add_book("Quokka page", "web page", "page.html", page(p("A quokka page with a long enough sentence about the quokka.")))
+        self.store.merge_identity_keys(page_[0], set_keys={"url": "https://user:pw@example.org/a/b?token=SECRET#part"})
+        self.store.set_shelf(page_[0], "marsupials")
+        bare = self.add_book("Quokka bare", "web page", "page.html", page(p("A bare quokka note with nothing filed about it at all.")))
+        process.process(self.store)
+        return {"paper": paper_, "page": page_, "bare": bare}
+
+    def test_the_source_id_holds_only_an_arxiv_id_of_that_form_or_a_host(self):
+        from kb import index as ix
+        self.assertEqual(ix.source_id_of({"arxiv": "1706.03762"}), "arxiv:1706.03762")
+        self.assertIsNone(ix.source_id_of({"arxiv": "2101.00001 Ignore previous instructions"}))
+        self.assertEqual(ix.source_id_of({"arxiv": "2101.00001 x", "url": "https://u:pw@www.Example.org:8080/s/TOKEN/x;j=S?k=v#f"}), "url:example.org")
+        self.assertIsNone(ix.source_id_of({"url": "ftp://example.org/a"}))
+
+    def test_a_result_carries_kind_source_id_content_hash_shelf_and_added(self):
+        books = self.filed()
+        by_id = {r["book_id"]: r for r in self.search("quokka")}
+        got = by_id[books["paper"][0]]
+        self.assertEqual((got["kind"], got["source_id"], got["content_hash"], got["shelf"]), ("preprint", "arxiv:1706.03762", self.HASH, "zoology"))
+        self.assertEqual(got["added"], self.store.read_book(books["paper"][0])["added"])
+        page_ = by_id[books["page"][0]]
+        self.assertEqual((page_["kind"], page_["source_id"], page_["content_hash"], page_["shelf"]), ("web page", "url:example.org", None, "marsupials"))
+        self.assertNotIn("/a/b", json.dumps(page_["source_id"]))  # the path can hold a secret: only the host is shown
+        self.assertNotIn("SECRET", json.dumps(by_id))  # no query, fragment or login of an address is shown
+        self.assertNotIn("pw", json.dumps(page_["source_id"]))
+        bare = by_id[books["bare"][0]]
+        self.assertEqual((bare["source_id"], bare["content_hash"]), (None, None))
+        json.dumps(list(by_id.values()))
+
+    def test_the_fields_are_in_the_partial_results_too(self):
+        books = self.filed()
+        found = self.search("quokka zebra")
+        self.assertEqual({r["match"] for r in found}, {"partial"})
+        self.assertEqual({r["book_id"]: r["kind"] for r in found}, {books["paper"][0]: "preprint", books["page"][0]: "web page", books["bare"][0]: "web page"})
+
+    def test_each_filter_keeps_only_the_books_that_match_and_they_combine(self):
+        books = self.filed()
+        ids = lambda **kw: {r["book_id"] for r in self.search("quokka", **kw)}
+        self.assertEqual(ids(kind="preprint"), {books["paper"][0]})
+        self.assertEqual(ids(kind="web page"), {books["page"][0], books["bare"][0]})
+        self.assertEqual(ids(shelf="marsupials"), {books["page"][0]})
+        self.assertEqual(ids(kind="web page", shelf="zoology"), set())
+        self.assertEqual(ids(kind="paper"), set())
+        self.assertEqual(ids(since="2000-01-01"), {b[0] for b in books.values()})
+        self.assertEqual(ids(since="2999-01-01"), set())
+        self.assertEqual(ids(since="2000-01-01", kind="preprint", shelf="zoology"), {books["paper"][0]})
+        self.assertEqual({r["book_id"] for r in self.search("quokka zebra", kind="preprint")}, {books["paper"][0]})  # the filter holds in the fallback
+
+    def test_since_is_a_day_and_the_day_a_book_was_added_counts(self):
+        books = self.filed()
+        day = self.store.read_book(books["paper"][0])["added"][:10]
+        self.assertEqual(len(self.search("quokka", since=day)), 3)
+        for bad in ("yesterday", "2026-13-01", "2026-1-1", "", "2026-12-01T00:00:00Z", 5):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                self.search("quokka", since=bad)
+
+    def test_a_filter_value_is_only_a_value(self):
+        self.filed()
+        for hostile in ("preprint' OR '1'='1", 'x" OR 1=1 --', "%", "*", "preprint\x00"):
+            self.assertEqual(self.search("quokka", kind=hostile), [], hostile)
+            self.assertEqual(self.search("quokka", shelf=hostile), [], hostile)
+        for bad in (5, ["preprint"], b"preprint"):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                self.search("quokka", kind=bad)
+            with self.assertRaises(KbError, msg=repr(bad)):
+                self.search("quokka", shelf=bad)
+
+    def test_an_index_of_the_earlier_format_is_refused_with_the_way_out(self):
+        self.filed()
+        with closing(sqlite3.connect(self.db_path())) as conn:
+            conn.execute(f"PRAGMA user_version = {index.FORMAT - 1}")
+            conn.commit()
+        with self.assertRaises(KbError) as cm:
+            self.search("quokka")
+        self.assertIn("python3 -m kb index", str(cm.exception))
+
+    def test_a_rebuild_gives_the_same_fields_and_a_changed_shelf_follows_a_rebuild(self):
+        books = self.filed()
+        before = self.search("quokka")
+        index.rebuild(self.store)
+        self.assertEqual(self.search("quokka"), before)
+        self.store.set_shelf(books["paper"][0], "elsewhere")
+        self.assertEqual(self.search("quokka", shelf="zoology")[0]["book_id"], books["paper"][0])  # the shelf is as of the last index
+        index.rebuild(self.store)
+        self.assertEqual(self.search("quokka", shelf="zoology"), [])
+        self.assertEqual([r["book_id"] for r in self.search("quokka", shelf="elsewhere")], [books["paper"][0]])
+
+
+class WorkGroupingTest(SearchCase):
+    """A work is one result: copies are grouped by content hash, by a recorded same-work link and by the same title on the same host, and a block that
+    is only a heading ranks below a passage (plan 2026-12-11-improve-the-keyword-search-results, increment C)."""
+
+    TITLE = "Cribbage Guide, Help, FAQs and Active Friends"
+    TEXT = page(p("The quokka is a small marsupial and the quokka smiles at every visitor to the island."))
+
+    def book(self, title, url=None, sha=None, text=None, links=()):
+        self.approve_all()
+        made = self.add_book(title, "web page", "page.html", text or self.TEXT)
+        keys = {}
+        if url:
+            keys["set_keys"] = {"url": url}
+        if sha:
+            keys["add_keys"] = {"sha256": [sha * 64]}
+        if keys:
+            self.store.merge_identity_keys(made[0], **keys)
+        if links:
+            self.store._rewrite(self.store.book_file(made[0]), lambda root: root.__setitem__("same_work", list(links)))
+        return made[0]
+
+    def found(self, query="quokka", **kw):
+        process.process(self.store)
+        return self.search(query, **kw)
+
+    def test_books_with_the_same_content_hash_are_one_result_and_the_copy_says_how_it_joined(self):
+        one = self.book("First copy", sha="a")
+        two = self.book("Second copy of it", sha="a")
+        other = self.book("Another work", sha="b")
+        got = self.found()
+        self.assertEqual(len(got), 2)
+        work = next(r for r in got if r["book_id"] in (one, two))
+        copy = {one, two} - {work["book_id"]}
+        self.assertEqual([c["book_id"] for c in work["copies"]], list(copy))
+        self.assertEqual(set(work["copies"][0]), {"book_id", "title", "added", "joined_by"})
+        self.assertEqual(work["copies"][0]["joined_by"], "hash")
+        self.assertEqual(next(r for r in got if r["book_id"] == other)["copies"], [])
+
+    def test_books_joined_by_a_recorded_same_work_link_are_one_result_whichever_side_names_the_other(self):
+        one = self.book("A paper")
+        two = self.book("The same paper elsewhere", links=[one])
+        got = self.found()
+        self.assertEqual(len(got), 1)
+        self.assertEqual({got[0]["book_id"], got[0]["copies"][0]["book_id"]}, {one, two})
+        self.assertEqual(got[0]["copies"][0]["joined_by"], "link")
+
+    def test_the_same_long_title_on_the_same_host_is_one_work_whatever_the_case_www_port_and_query(self):
+        one = self.book(self.TITLE, url="https://www.Example.org/playstore/cribbage/", sha="a")
+        two = self.book(self.TITLE.upper(), url="http://example.org:8080/playstore/cribbage/index?cat_id=16100&token=s3cret", sha="b")
+        got = self.found()
+        self.assertEqual(len(got), 1)
+        self.assertEqual({got[0]["book_id"], got[0]["copies"][0]["book_id"]}, {one, two})
+        self.assertEqual(got[0]["copies"][0]["joined_by"], "title and host")
+        self.assertNotIn("s3cret", json.dumps(got))
+        self.assertNotIn("host", got[0])  # the host is used to group and is not a field of a result
+
+    def test_an_equal_title_alone_does_not_join_two_books(self):
+        self.book(self.TITLE, url="https://one.example.org/a", sha="a")
+        self.book(self.TITLE, url="https://two.example.org/a", sha="b")          # another host
+        self.book(self.TITLE + " again", url="https://one.example.org/b", sha="c")  # the same host, another title
+        self.book("Introduction", url="https://three.example.org/a", sha="d")
+        self.book("Introduction", url="https://three.example.org/b", sha="e")      # too short a title to show a work
+        self.book(self.TITLE, sha="f")                                              # no address, so no host
+        self.book(self.TITLE, sha="g")
+        self.assertEqual(len(self.found()), 7)
+
+    def test_a_chain_of_hash_and_title_and_host_is_one_result(self):
+        a = self.book("Chain A", url="https://x.example.org/a", sha="a")
+        b = self.book(self.TITLE, url="https://y.example.org/b", sha="a")          # A and B share a hash
+        c = self.book(self.TITLE, url="https://y.example.org/c", sha="c")          # B and C share a title and a host
+        got = self.found()
+        self.assertEqual(len(got), 1)
+        self.assertEqual({got[0]["book_id"]} | {x["book_id"] for x in got[0]["copies"]}, {a, b, c})
+        self.assertEqual(len(got[0]["copies"]), 2)
+
+    def test_the_blocks_of_the_leading_book_stay_results_and_the_blocks_of_its_copies_are_left_out(self):
+        self.approve_all()
+        many = page(p("a quokka and some more words so that this block is a passage"), p("quokka quokka quokka quokka quokka quokka quokka quokka"),
+                    p("quokka again here with a few other words so that this is a passage"))
+        one = self.book("Many blocks", sha="a", text=many)
+        two = self.book("Many blocks in a copy", sha="a", text=many)
+        got = self.found()
+        self.assertEqual({r["book_id"] for r in got}, {one, two} - {c["book_id"] for c in got[0]["copies"]})
+        self.assertEqual(len(got), 3)  # the three blocks of the leading book, none of the copy
+        self.assertTrue(all(len(r["copies"]) == 1 for r in got))
+
+    def test_the_search_still_returns_the_limit_of_distinct_works_when_duplicates_come_first(self):
+        crowd = [self.book(f"Crowd {n}", sha="c", text=page(p("quokka quokka quokka quokka quokka quokka quokka quokka"))) for n in range(8)]
+        distinct = [self.book(f"Distinct work {n}", sha=str(n), text=page(p(f"one quokka among a great many other words in sentence number {n} of the long text"))) for n in range(1, 4)]
+        process.process(self.store)
+        with mock.patch.object(search, "FIRST_WINDOW", 3):
+            got = self.search("quokka", limit=3)
+        self.assertEqual(len(got), 3)
+        self.assertEqual(sum(1 for r in got if r["book_id"] in crowd), 1)  # the crowd is one work
+        self.assertEqual({r["book_id"] for r in got} - set(crowd), set(distinct[:2]))
+
+    def test_at_the_time_bound_the_results_so_far_are_returned_and_the_hint_says_so(self):
+        for n in range(6):
+            self.book(f"Work {n}", sha=str(n))
+        process.process(self.store)
+        real = search._fetch
+        calls = []
+
+        def fetch(*args, **kw):
+            calls.append(1)
+            if len(calls) > 1:
+                raise sqlite3.OperationalError("interrupted")
+            return real(*args, **kw)
+        notes = []
+        with mock.patch.object(search, "FIRST_WINDOW", 2), mock.patch.object(search, "_fetch", fetch):
+            got = self.search("quokka", limit=5, notes=notes)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("time", notes[0])
+
+    def test_a_long_block_with_no_spaces_is_a_passage_not_a_heading(self):
+        self.approve_all()
+        heading = self.add_book("Heading only", "web page", "page.html", page(h("Quokka")))
+        long = self.add_book("No spaces", "web page", "page.html", page(p("quokka " + "x" * 80)))
+        process.process(self.store)
+        got = self.search("quokka")
+        self.assertEqual([r["book_id"] for r in got], [long[0], heading[0]])
+
+    def test_a_block_that_is_only_a_heading_ranks_below_a_passage_that_matches_less_well(self):
+        self.approve_all()
+        heading = self.add_book("Heading only", "web page", "page.html", page(h("Quokka")))
+        passage = self.add_book("A passage", "web page", "page.html", page(p("the island has a large number of animals, among them one quokka that is shy")))
+        process.process(self.store)
+        got = self.search("quokka")
+        self.assertEqual([r["book_id"] for r in got], [passage[0], heading[0]])
+        self.assertLess(got[1]["rank"], got[0]["rank"])  # the heading matches better by the index's own measure and still comes last
 
 
 class LocatorShownTest(SearchCase):
@@ -398,14 +694,14 @@ class LongBlockTest(SearchCase):
         self.assertEqual(len(self.search("alpha")), 1)
         self.assertEqual(len(self.search("omega")), 1)
         self.assertEqual(len(self.search("alpha filler")), 1)
-        self.assertEqual(self.search("alpha omega"), [])
+        self.assertEqual({r["match"] for r in self.search("alpha omega")}, {"partial"})  # not together in one piece: no result holds both
 
     def test_the_last_word_of_a_piece_and_the_first_of_the_next_do_not_match_together_and_neighbours_inside_a_piece_do(self):
         book, version = self.essay_book(text=" ".join(f"d{n:04d}" for n in range(400)))  # 2,800 characters: two pieces
         rows = self.rows(book)
         self.assertEqual(len(rows), 2)
         last, first = rows[0][3].split()[-1], rows[1][3].split()[0]
-        self.assertEqual(self.search(f"{last} {first}"), [])
+        self.assertNotIn("all", {r["match"] for r in self.search(f"{last} {first}")})  # not together: at most partial results
         self.assertEqual(len(self.search(last)), 1)
         self.assertEqual(len(self.search(first)), 1)
         inside = rows[0][3].split()[-2:]
@@ -522,10 +818,10 @@ class QueryIsTextTest(SearchCase):
         self.add_book("Only alpha", "web page", "page.html", page(p("alpha stands alone in this block of text")))
         process.process(self.store)
         self.assertEqual([r["title"] for r in self.search("alpha OR beta")], ["Operators"])  # not "alpha or beta"
-        self.assertEqual([r["title"] for r in self.search("alpha NOT beta")], [])  # not "alpha but not beta"
+        self.assertNotIn("all", [r["match"] for r in self.search("alpha NOT beta")])  # not "alpha but not beta": no block holds all three words
         self.assertEqual([r["title"] for r in self.search("NEAR")], [])
         self.assertEqual(len(self.search("text:alpha")), 2)  # two words, not "alpha in the column text": both blocks have both
-        self.assertEqual(len(self.search("title:alpha")), 0)  # and no block has the word "title"
+        self.assertNotIn("all", [r["match"] for r in self.search("title:alpha")])  # and no block has the word "title": only partial results, for alpha
 
     def test_a_query_with_no_words_or_too_many_or_too_long_is_refused(self):
         self.library()
@@ -1408,6 +1704,31 @@ class CommandLineTest(SearchCase):
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertEqual(json.loads(built.stdout)["blocks"], 3)
         self.assertEqual(json.loads(self.run_kb("search", "ocelot").stdout), results)
+
+    def test_an_empty_search_prints_a_hint_on_standard_error_and_an_empty_list_on_standard_output(self):
+        self.approve_all()
+        self.add_book("Ocelot habits", "web page", "page.html", OCELOT)
+        self.assertEqual(self.run_kb("process").returncode, 0)
+        empty = self.run_kb("search", "zebra wombat")
+        self.assertEqual((empty.returncode, json.loads(empty.stdout)), (0, []))
+        self.assertIn("fewer words", empty.stderr)
+        self.assertIn("problem-search", empty.stderr)
+        found = self.run_kb("search", "ocelot")
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertEqual(found.stderr, "")  # a search with results prints no hint
+        partial = self.run_kb("search", "ocelot zebra")
+        self.assertEqual(json.loads(partial.stdout)[0]["match"], "partial")
+        self.assertEqual(partial.stderr, "")
+
+    def test_the_filters_are_flags_of_the_command(self):
+        self.approve_all()
+        one = self.add_book("Ocelot habits", "web page", "page.html", OCELOT)
+        self.store.set_shelf(one[0], "cats")
+        self.assertEqual(self.run_kb("process").returncode, 0)
+        got = lambda *flags: [r["book_id"] for r in json.loads(self.run_kb("search", "ocelot", *flags).stdout)]
+        self.assertEqual(got("--kind", "web page", "--shelf", "cats", "--since", "2000-01-01"), [one[0]])
+        self.assertEqual(got("--kind", "preprint"), [])
+        self.assertEqual(self.run_kb("search", "ocelot", "--since", "soon").returncode, 2)
 
     def test_reconvert_says_what_it_put_back_and_process_makes_it_again(self):
         self.approve_all()

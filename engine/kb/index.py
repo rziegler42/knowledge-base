@@ -21,12 +21,15 @@ root and wait for each other; a search is not a writer and does not wait.
 
 `index_version` is the stage `indexed`. A stop after the rows are written and before the stage is marked is resumed by a
 signature: rows that match the book as it is now are adopted, and anything else is written again."""
+import datetime
 import fcntl
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
+import urllib.parse
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -35,7 +38,7 @@ from . import KbError, __version__, convert, locator, stages, textutil
 INDEX_FILE = "search.sqlite"
 LOCK_FILE = "search.lock"
 LOCK_WAIT = 120  # seconds a writer waits for another before it gives up
-FORMAT = 2  # 2: a long block is in pieces (1 had one row for each block)
+FORMAT = 3  # 3: a version also holds its book's kind, source id, content hash, shelf, day added and same-work links (2: a long block is in pieces; 1 had one row for each block)
 CHUNK_CHARS = 2000  # a block longer than this is indexed in pieces of at most this many characters, cut at a word
 TOOL = f"kb-index {__version__}"
 INACTIVE = ("weeded", "removed", "duplicate")  # the book states that keep a book out of the search
@@ -45,6 +48,7 @@ _SCHEMA = (
     "is_current INTEGER NOT NULL, caveats TEXT NOT NULL, structure TEXT NOT NULL, partial INTEGER NOT NULL, "
     "compared INTEGER NOT NULL, reasons TEXT NOT NULL, conv_tool TEXT NOT NULL, conv_version TEXT NOT NULL, "
     "conv_generation INTEGER NOT NULL, blocks INTEGER NOT NULL, skipped INTEGER NOT NULL, signature TEXT NOT NULL, "
+    "kind TEXT NOT NULL, source_id TEXT, content_hash TEXT, shelf TEXT, added_day TEXT NOT NULL, same_work TEXT NOT NULL, host TEXT, "
     "PRIMARY KEY (book_id, version_id))",
     "CREATE TABLE blocks (id INTEGER PRIMARY KEY, book_id TEXT NOT NULL, version_id TEXT NOT NULL, block INTEGER NOT NULL, "
     "locator TEXT NOT NULL)",
@@ -115,6 +119,67 @@ def connect(path, create=False, readonly=False):
         raise KbError(f"the search index cannot be opened ({e}): run `python3 -m kb index` to build it again") from None
 
 
+def _text(value, limit):
+    """A short plain text from a root file, or None: cleaned of control characters and cut."""
+    return textutil.clean(value, limit) or None if isinstance(value, str) else None
+
+
+_ARXIV_ID = re.compile(r"(?:[A-Za-z][A-Za-z.-]{0,30}/[0-9]{7}|[0-9]{4}\.[0-9]{4,5})(?:v[0-9]{1,3})?")
+
+
+def source_id_of(keys):
+    """Where a book came from, as a short id that holds no secret: `arxiv:<id>` for a preprint with an arXiv id (only one of the form of an id), otherwise
+    `url:<host>` of its address, with no login, port, path, query or fragment (any of them can hold a token), otherwise None."""
+    if not isinstance(keys, dict):
+        return None
+    arxiv = keys.get("arxiv")
+    if isinstance(arxiv, str) and _ARXIV_ID.fullmatch(arxiv):
+        return f"arxiv:{arxiv}"
+    address = keys.get("url")
+    host = host_of(keys) if isinstance(address, str) and address.lower().startswith(("http://", "https://")) else None
+    return f"url:{host}" if host else None
+
+
+def host_of(keys):
+    """The host of the address a book was retrieved from, in lower case, with a leading `www.` and the port taken off, or None. Search groups copies by it."""
+    address = keys.get("url") if isinstance(keys, dict) else None
+    if not isinstance(address, str):
+        return None
+    try:
+        host = urllib.parse.urlsplit(address).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    host = host.lower().rstrip(".")
+    host = host[4:] if host.startswith("www.") else host
+    return host if re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?", host) else None
+
+
+def content_hash_of(keys):
+    """The sha256 of the book's original file as the root file records it (the first, where it records several), or None."""
+    hashes = keys.get("sha256") if isinstance(keys, dict) else None
+    first = hashes[0] if isinstance(hashes, list) and hashes else None
+    return first if isinstance(first, str) and re.fullmatch(r"[0-9a-f]{64}", first) else None
+
+
+def added_day_of(value):
+    """The UTC day a book was added, `YYYY-MM-DD`, or an empty text when `added` is not a time with a zone."""
+    try:
+        when = datetime.datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return ""
+    if when is None or when.tzinfo is None:
+        return ""
+    return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def _same_work(value):
+    """The book ids a book is linked to as the same work, as a JSON list."""
+    ids = [v for v in value if isinstance(v, str) and re.fullmatch(r"[0-9A-Za-z]{1,40}", v)] if isinstance(value, list) else []
+    return json.dumps(sorted(set(ids)))
+
+
 def _indexable(store, book_id, version_id):
     """What would be indexed for a version now: the facts about the version and the rows for its blocks. Raises KbError if the
     version has no finished conversion."""
@@ -149,6 +214,9 @@ def _indexable(store, book_id, version_id):
         "caveats": version.get("caveats", []), "structure": record["quality"], "partial": bool(check.get("partial")),
         "compared": bool(check.get("compared")), "reasons": check.get("reasons", []), "conversion": ref,
         "blocks": blocks, "rows": len(rows), "skipped": skipped, "chunk": CHUNK_CHARS,  # the size of a piece is part of what the rows are
+        "kind": _text(root.get("kind"), 40) or "", "source_id": source_id_of(root.get("identity_keys")),
+        "content_hash": content_hash_of(root.get("identity_keys")), "shelf": _text(root.get("shelf"), 120) or None,
+        "added_day": added_day_of(root.get("added")), "same_work": _same_work(root.get("same_work")), "host": host_of(root.get("identity_keys")),
     }
     facts["signature"] = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     return root.get("state"), root.get("current_version"), facts, rows
@@ -178,11 +246,14 @@ def _write(store, book_id, version_id, path):
                 for number, loc, text in rows:
                     _insert_block(conn, book_id, version_id, number, loc, text)
                 ref = facts["conversion"]
-                conn.execute("INSERT INTO versions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+                conn.execute("INSERT INTO versions (book_id, version_id, title, added, is_current, caveats, structure, partial, compared, "
+                             "reasons, conv_tool, conv_version, conv_generation, blocks, skipped, signature, kind, source_id, content_hash, "
+                             "shelf, added_day, same_work, host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
                     book_id, version_id, facts["title"], facts["added"], int(current == version_id),
                     json.dumps(facts["caveats"], sort_keys=True), facts["structure"], int(facts["partial"]),
                     int(facts["compared"]), json.dumps(facts["reasons"]), ref["tool"], ref["version"], ref["generation"],
-                    facts["blocks"], facts["skipped"], facts["signature"]))
+                    facts["blocks"], facts["skipped"], facts["signature"], facts["kind"], facts["source_id"], facts["content_hash"],
+                    facts["shelf"], facts["added_day"], facts["same_work"], facts["host"]))
                 # which version is the current one is a fact about the book: the rows of its other versions follow it
                 conn.execute("UPDATE versions SET is_current = CASE WHEN version_id = ? THEN 1 ELSE 0 END WHERE book_id = ?",
                              (current, book_id))

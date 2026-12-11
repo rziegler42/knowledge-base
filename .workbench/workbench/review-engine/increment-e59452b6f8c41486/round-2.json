@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "package/kb/helper/kb:481",
+      "problem": "`search_filter` still restricts kind and shelf values to an identifier-like regex. Increment F requires any plain text within the cap (while rejecting flags, paths, addresses, and logins), matching what the engine accepts. Valid indexed values such as `C++` or `research & development` are refused by the helper.",
+      "severity": "major",
+      "suggestion": "Validate plain, nonempty text and the length cap, then separately reject leading dashes and path/address/login forms; add tests for ordinary punctuation in kind and shelf values."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The helper's filter validation remains narrower than Increment F requires.",
+  "verdict": "changes_needed"
+}

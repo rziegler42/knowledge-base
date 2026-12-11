@@ -17,6 +17,7 @@
       "arguments": [
         "search",
         "read",
+        "read-start",
         "problem-search",
         "theme-walk",
         "card",

@@ -402,6 +402,80 @@ class ReadTest(ReadCase):
         self.assertIn("hash not recorded", c)
 
 
+class ReadStartTest(ReadCase):
+    """`read.start` reads the start of a book's text without a locator copied by hand (plan 2026-12-11-improve-the-keyword-search-results, increment D)."""
+
+    def at_block_zero(self, book, version, **kw):
+        ref, conversion, _ = convert.load_in_use(self.store, book, version)
+        return read.read(self.store, book, locator.make(ref, conversion, 0), version_id=version, **kw)
+
+    def test_the_start_of_a_page_a_paper_and_a_text_with_no_headings_is_what_a_read_at_block_zero_gives(self):
+        self.approve_all()
+        books = {"page": self.add_book("Page", "web page", "page.html", OCELOT),
+                 "paper": self.add_book("Paper", "preprint", "paper.pdf", TIDES),
+                 "flat": self.add_book("Flat", "web page", "page.html", page(p("one flat paragraph with no heading at all, only words")))}
+        process.process(self.store)
+        for name, (book, version) in books.items():
+            got = read.start(self.store, book)
+            self.assertEqual(got, self.at_block_zero(book, version), name)
+            self.assertEqual(got["status"], "found", name)
+            self.assertEqual((got["text"].split("\n")[0], got["text"].split("\n")[-1]), (read.MARKER, read.END_MARKER), name)
+            self.assertEqual(got["offset"], 0, name)
+
+    def test_the_amount_is_bounded_as_a_read_is_and_a_longer_book_has_a_next_piece(self):
+        self.approve_all()
+        book, version = self.add_book("Long", "web page", "page.html", LONG)
+        process.process(self.store)
+        small = read.start(self.store, book, chars=300)
+        self.assertLessEqual(len("\n".join(small["text"].split("\n")[1:-1])), 300)
+        self.assertIsNotNone(small["next"])
+        self.assertEqual(small, self.at_block_zero(book, version, chars=300))
+        for bad in (True, "500", None, 99, read.MAX_CHARS + 1, 2.5, -1):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                read.start(self.store, book, chars=bad)
+
+    def test_what_a_read_refuses_the_start_refuses_in_the_same_words(self):
+        books = self.library()
+        book = books["tides"][0]
+        for bad in ("01NOSUCHBOOK0000000000000", "nonsense", "", "../x"):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                read.start(self.store, bad)
+        with self.assertRaises(KbError):
+            read.start(self.store, book, version_id="v99")
+        self.store._rewrite(self.store.version_file(book, "v1"), lambda v: v.__setitem__("conversion_in_use", None))
+        with self.assertRaises(KbError) as cm:
+            read.start(self.store, book)
+        self.assertIn("no conversion in use", str(cm.exception))
+        self.store.set_state(books["ocelot"][0], "removed")
+        with self.assertRaises(KbError) as cm:
+            read.start(self.store, books["ocelot"][0])
+        self.assertIn("not active", str(cm.exception))
+        self.approve_all()
+        new, version = self.add_book("New", "web page", "page.html", OCELOT)
+        with self.assertRaises(KbError) as cm:
+            read.start(self.store, new, version_id=version)
+        self.assertIn("not been converted", str(cm.exception))
+
+    def test_a_version_with_no_text_is_refused_and_is_no_crash(self):
+        self.approve_all()
+        book, version = self.add_book("Empty", "web page", "page.html", page())
+        process.process(self.store)
+        with self.assertRaises(KbError) as cm:
+            read.start(self.store, book)
+        self.assertIn("no text", str(cm.exception))
+
+    def test_the_version_can_be_named(self):
+        self.approve_all()
+        book, first = self.add_book("Two", "web page", "page.html", page(p("the first version says quokka and nothing else here")))
+        process.process(self.store)
+        second = self.store.add_version(book, label="v2")
+        self.store.file_payload(book, second, "original", {"page.html": page(p("the second says wombat and also other things"))}, primary="page.html")
+        stages.mark(self.store, book, second, "fetched", "done")
+        process.process(self.store)
+        self.assertIn("wombat", read.start(self.store, book)["text"])
+        self.assertIn("quokka", read.start(self.store, book, version_id=first)["text"])
+
+
 class LocatorShownReadTest(ReadCase):
     """The headings in the locators a read gives are text of a book: they are shown as a title is shown."""
 
@@ -824,6 +898,15 @@ class CommandLineTest(ReadCase):
         self.assertEqual((r["status"], r["book_id"]), ("found", books["tides"][0]))
         self.assertIn("syzygy", r["text"])
         self.assertLessEqual(len(" ".join(r["text"].split("\n")[1:-1])), 300)
+
+    def test_read_start_reads_the_start_of_a_book_by_its_id(self):
+        books = self.library()
+        done = self.run_kb("read-start", books["tides"][0], "--chars", "300")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        r = json.loads(done.stdout)
+        self.assertEqual((r["status"], r["book_id"], r["offset"]), ("found", books["tides"][0], 0))
+        self.assertIn("Tidal forces", r["text"])
+        self.assertEqual(self.run_kb("read-start", "nonsense").returncode, 2)
 
     def test_the_amount_and_the_version_of_the_command_are_used(self):
         self.approve_all()

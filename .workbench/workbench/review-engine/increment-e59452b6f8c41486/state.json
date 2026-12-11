@@ -1,0 +1,283 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T12:59:19Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "the helper now takes plain text of any script for a kind or shelf, refuses a leading dash, a path, an address and a login, with a test for an accented shelf"
+    },
+    {
+      "at": "2026-12-11T12:59:19Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "the engine README now lists the fetches fields and their checks beside the other reply fields"
+    },
+    {
+      "at": "2026-12-11T12:59:39Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "the Result now records the limits, the deployment state, the verification run and the deviations"
+    },
+    {
+      "at": "2026-12-11T13:06:29Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "the helper now takes any plain text within the caps and refuses only a leading dash, a slash, a backslash, an at sign, an address and edge spaces, with tests for punctuation"
+    },
+    {
+      "at": "2026-12-11T13:09:56Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "the helper now also checks the length of the reason after folding, with a test"
+    }
+  ],
+  "format": 1,
+  "generation": 8,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-improve-the-keyword-search-results.md#F",
+  "rounds": [
+    {
+      "at": "2026-12-11T12:58:48Z",
+      "bridge": "ask-codex",
+      "document_sha256": "6e5aedcf6e8f401044c2635a499266be4dcb17aa94e2cb2ad67d0d09b8d94657",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "minor"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "minor"
+        }
+      ],
+      "head": "61db39e4861b5487579746e4cfbb52b2025fe3cd",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/book.md",
+          "9c19ba90411125561f33c07d0c876c27cf2fe0c7e92fe85f4de1ddc716a73108"
+        ],
+        [
+          "docs/specs/crawl-topics.md",
+          "0d21b57a615be503435cbda20ed014ed6d53322f3a9506eb427f94840d8e090b"
+        ],
+        [
+          "docs/specs/reading.md",
+          "de455b7f9f8d0eef11bfffe3dd20dff70750c2bc2951a0762aca924dbaf153a6"
+        ],
+        [
+          "engine/README.md",
+          "9b43455f2c4bb91912caa35842cb455b1588a8ee959dfa16818f00e3fc36c26d"
+        ],
+        [
+          "engine/kb/__main__.py",
+          "c7b3935de06aefaab45f61b84d47725ed44d06c973ea042ea501a73d6583c5f7"
+        ],
+        [
+          "engine/kb/agenttopics.py",
+          "e27df64fc48c2910ce82f390c1fce39d1156b6e30617106124aeb445488b5fe3"
+        ],
+        [
+          "engine/kb/index.py",
+          "7e84c08e4d9226e11dffd438469031e23081e4547a9971ebe200d692837da5e0"
+        ],
+        [
+          "engine/kb/problemtrial.py",
+          "070b59d6dc1b3c98ee547d5fc264c6bb51b68170edec0fd0fb28fbfa423118ce"
+        ],
+        [
+          "engine/kb/read.py",
+          "6c19a0da7e1d97ed72963fa3b812edd83f6d4d64ec5683cb7b64668f25fb2ce0"
+        ],
+        [
+          "engine/kb/search.py",
+          "81fb0df1f0fd062c13edaa4229efb8cdd013cab3d6d7ab29acfa144fa0968fd3"
+        ],
+        [
+          "engine/kb/trial.py",
+          "813272cb52a396ffd8c39b6e9c74e16926fc2f4af49ce3be9ad65f73454dbb46"
+        ],
+        [
+          "engine/tests/test_agenttopics.py",
+          "42a86fe6127416283bd7c30dc70c26731ffc8b136846ae2b4e48a49b8903d0b8"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "57979bbcba8d32a48a5ab2f5230b081cfe99da6f903ff82e8ebdfb4cbf03e03a"
+        ],
+        [
+          "engine/tests/test_read.py",
+          "96731493b96c04d43b579b20723a3f742c32e058508466f0a8d78b2c55632dc3"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "e0c09775bd7b2df74035e33047a86381c1bf8768cd977eea28ee42d139027329"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "d3a6018a50275641d95ef49a48a8b614d28ab6309bb313da524648b970db7fab"
+        ],
+        [
+          "package/kb/helper/kb",
+          "f14eaa524ad491a2f09443990fcc4f514a04d29e588166a4e1b985e493757267"
+        ],
+        [
+          "package/kb/module.json",
+          "e0a74309ed0a9bda25d8350fd424316acd487225d4b7984f9d01aba31d20d4b7"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "fd7ec7922c6022bf7ca2e73df6d811eea42b11c7889a92419e64c986e8c10776",
+      "usage": {
+        "input_tokens": 1143546,
+        "output_tokens": 5705,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T13:05:51Z",
+      "bridge": "ask-codex",
+      "document_sha256": "41f903b544ac4ad93e40e356b8753e01b254f06182862089a902b2aff58102b6",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "head": "61db39e4861b5487579746e4cfbb52b2025fe3cd",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "paths": [
+        [
+          "engine/kb/__main__.py",
+          "c7b3935de06aefaab45f61b84d47725ed44d06c973ea042ea501a73d6583c5f7"
+        ],
+        [
+          "engine/kb/agenttopics.py",
+          "e27df64fc48c2910ce82f390c1fce39d1156b6e30617106124aeb445488b5fe3"
+        ],
+        [
+          "engine/kb/index.py",
+          "7e84c08e4d9226e11dffd438469031e23081e4547a9971ebe200d692837da5e0"
+        ],
+        [
+          "engine/kb/read.py",
+          "6c19a0da7e1d97ed72963fa3b812edd83f6d4d64ec5683cb7b64668f25fb2ce0"
+        ],
+        [
+          "engine/kb/search.py",
+          "81fb0df1f0fd062c13edaa4229efb8cdd013cab3d6d7ab29acfa144fa0968fd3"
+        ],
+        [
+          "package/kb/helper/kb",
+          "d3f1257f5467d1291d6a64fae28386d89ea2e1deacfb544c135021b7f75ee690"
+        ],
+        [
+          "package/kb/module.json",
+          "e0a74309ed0a9bda25d8350fd424316acd487225d4b7984f9d01aba31d20d4b7"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "bd65adf92edc9ffc2adf79ff25e32b71ba1e449dd0e313c40e389f2f8e11123b",
+      "usage": {
+        "input_tokens": 539356,
+        "output_tokens": 4618,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T13:09:37Z",
+      "bridge": "ask-codex",
+      "document_sha256": "41f903b544ac4ad93e40e356b8753e01b254f06182862089a902b2aff58102b6",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "minor"
+        }
+      ],
+      "head": "61db39e4861b5487579746e4cfbb52b2025fe3cd",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 3,
+      "paths": [
+        [
+          "engine/kb/__main__.py",
+          "c7b3935de06aefaab45f61b84d47725ed44d06c973ea042ea501a73d6583c5f7"
+        ],
+        [
+          "engine/kb/agenttopics.py",
+          "e27df64fc48c2910ce82f390c1fce39d1156b6e30617106124aeb445488b5fe3"
+        ],
+        [
+          "engine/kb/index.py",
+          "7e84c08e4d9226e11dffd438469031e23081e4547a9971ebe200d692837da5e0"
+        ],
+        [
+          "engine/kb/read.py",
+          "6c19a0da7e1d97ed72963fa3b812edd83f6d4d64ec5683cb7b64668f25fb2ce0"
+        ],
+        [
+          "engine/kb/search.py",
+          "81fb0df1f0fd062c13edaa4229efb8cdd013cab3d6d7ab29acfa144fa0968fd3"
+        ],
+        [
+          "package/kb/helper/kb",
+          "687f4a437d19a89dd885b111aa8212786ad294027252744a196f52afa9366119"
+        ],
+        [
+          "package/kb/module.json",
+          "e0a74309ed0a9bda25d8350fd424316acd487225d4b7984f9d01aba31d20d4b7"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "9500aa996b7469f9a646348805058d39d638d4c95226a6655f5f5969117cef6a",
+      "usage": {
+        "input_tokens": 1147275,
+        "output_tokens": 6047,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "a4427f376e0bf200f958b493e1001cec81f020e4dba2c1e7730f185a00fcbe75",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

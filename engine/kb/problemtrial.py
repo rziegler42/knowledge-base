@@ -297,7 +297,7 @@ def run(store, cfg, corpus_path, report_path, replace=False, check=False, launch
         ids = resolved[p["id"]]
         expected, home = list(ids["expected"].values()), list(ids["home"].values())
         searches = {}
-        for label, run_query in (("T", lambda q: search.search(root, q, limit=LIST_LIMIT)),
+        for label, run_query in (("T", lambda q: search.search(root, q, limit=LIST_LIMIT, partial=False)),
                                  ("K", lambda q: catalog.search(root, q, limit=LIST_LIMIT, within="all"))):
             lists = [_distinct(run_query(q)) for q in p["keyword_queries"]]
             searches[label] = _record(lists, None, titles, expected, home, p["control"])

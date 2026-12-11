@@ -158,6 +158,19 @@ class SearchTests(HelperCase):
             self.refused("search", name, "value", "--", "x", words="not an option")
         self.refused("search", "--limit", "5", "--limit", "6", "--", "x", words="twice")
 
+    def test_the_filters_are_passed_as_one_argument_each_and_checked_first(self):
+        """The plan 2026-12-11-improve-the-keyword-search-results, increment F."""
+        self.run_helper("search", "--kind", "web page", "--shelf", "game-theory", "--since", "2026-12-01", "--", "x")
+        self.assertEqual(self.calls()[0]["argv"], ["search", "--limit", "5", "--kind=web page", "--shelf=game-theory", "--since=2026-12-01", "--", "x"])
+        self.run_helper("search", "--kind", "C++ & research", "--shelf", "caf\u00e9 studies", "--", "x")
+        self.assertEqual(self.calls()[-1]["argv"][3], "--kind=C++ & research")
+        self.run_helper("search", "--shelf", "caf\u00e9 studies", "--", "x")
+        self.assertEqual(self.calls()[-1]["argv"][3], "--shelf=caf\u00e9 studies")      # plain text of any script, as the engine holds it
+        for name, bad in (("--kind", "--path"), ("--kind", ""), ("--kind", "a/b"), ("--kind", "a\\b"), ("--kind", "user@host"), ("--kind", "http://x"), ("--kind", " x"), ("--kind", "x "), ("--kind", "x" * 41), ("--shelf", "../x"), ("--shelf", "https://example.org"),
+                          ("--shelf", "a\nb"), ("--shelf", "-x"), ("--shelf", "x" * 121), ("--since", "yesterday"), ("--since", "2026-13-01"), ("--since", "2026-12-1")):
+            with self.subTest(name=name, bad=bad[:12]):
+                self.refused("search", name, bad, "--", "x", words=name)
+
     def test_a_command_that_is_not_search_or_read_is_refused(self):
         for name in ("index", "process", "cards", "capture-url", "setup", "models", ""):
             self.refused(name, "x", words="usage")
@@ -609,6 +622,29 @@ class ReadTests(HelperCase):
     def test_options_that_would_name_a_path_an_address_or_a_token_are_refused(self):
         for name in ("--path", "--root", "--url", "--token", "--config", "--library", "--output"):
             self.refused("read", name, "value", BOOK, LOCATOR, words="not an option")
+
+
+class ReadStartTests(HelperCase):
+    """The plan 2026-12-11-improve-the-keyword-search-results, increment F: `read-start` is `read` with no locator."""
+
+    def test_read_start_calls_the_engine_with_a_fixed_argument_list(self):
+        self.control({"stdout": '{"text": "the start"}'})
+        code, out, err = self.run_helper("read-start", "--version", "v2", "--chars", "800", BOOK)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls()[0]["argv"], ["read-start", "--chars", "800", "--version", "v2", BOOK])
+        self.assertIn("the start", out)
+        self.assertIn("<<library-data", out)
+        self.run_helper("read-start", BOOK)
+        self.assertEqual(self.calls()[1]["argv"], ["read-start", "--chars", "4000", BOOK])
+
+    def test_it_is_checked_before_the_engine_is_started(self):
+        for bad in ("../x", "https://example.org/a", BOOK.lower(), BOOK[:-1], ""):
+            self.refused("read-start", bad, words="book")
+        self.refused("read-start", words="one book")
+        self.refused("read-start", BOOK, LOCATOR, words="one book")
+        self.refused("read-start", "--chars", "99", BOOK, words="--chars")
+        self.refused("read-start", "--version", "2", BOOK, words="--version")
+        self.refused("read-start", "--path", "x", BOOK, words="not an option")
 
 
 class CardTests(LauncherCase):
@@ -1298,7 +1334,10 @@ BOOKS_REPLY = {"topic": "Belief-state search for games with hidden information",
                          {"book": "01M954AVRQZCV2YCTN96DS3Z9Y", "outcome": "rejected", "reason": "the page is a menu or a list of links", "state": "weeded",
                           "added": "2026-12-06T07:33:14Z"},
                          {"outcome": "kept", "state": "unreadable"}],
-               "counts": {"queued": 24, "fetching": 0, "failed": 1, "blocked": 0, "already_held": 2}, "left_out": 3}
+               "counts": {"queued": 24, "fetching": 0, "failed": 1, "blocked": 0, "already_held": 2}, "left_out": 3,
+               "fetches": [{"status": "failed", "host": "example.org", "reason": "the server refused the request (403)", "tries": 2},
+                           {"status": "queued", "host": None, "reason": None, "tries": 0}],
+               "fetches_left_out": 4}
 
 
 class CrawlTopicBooksTests(HelperCase):
@@ -1319,7 +1358,8 @@ class CrawlTopicBooksTests(HelperCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("<<library-data", out)
         for shown in ("Belief-state search in practice", "artificial-intelligence-in-games", "the page is a menu or a list of links", '"unreadable"',
-                      '"already_held": 2', '"left_out": 3', '"queued": 24', "01M954PT45ZHB8JXMXPMBKWH7M"):
+                      '"already_held": 2', '"left_out": 3', '"queued": 24', "01M954PT45ZHB8JXMXPMBKWH7M",
+                      "example.org", "the server refused the request (403)", '"fetches_left_out": 4'):
             self.assertIn(shown, out)
 
     def test_a_reply_with_anything_else_fails_whole_and_shows_none_of_it(self):
@@ -1357,6 +1397,24 @@ class CrawlTopicBooksTests(HelperCase):
             "a date with a score": lambda r: r["books"][0].update(added="0.412"),
             "a topic state the engine never gives": lambda r: r.update(state="secret-project-name"),
             "a reason on a kept book": lambda r: r["books"][0].update(reason="private reason"),
+            # the plan 2026-12-11-improve-the-keyword-search-results, increment F: the fetches
+            "an address in a fetch": lambda r: r["fetches"][0].update(address="https://example.org/?token=s3cret"),
+            "an address as the host of a fetch": lambda r: r["fetches"][0].update(host="https://example.org/a?token=s3cret"),
+            "a login as the host of a fetch": lambda r: r["fetches"][0].update(host="user:s3cret@example.org"),
+            "a path as the host of a fetch": lambda r: r["fetches"][0].update(host="example.org/s3cret"),
+            "an address in the reason of a fetch": lambda r: r["fetches"][0].update(reason="could not fetch https://example.org/?token=s3cret"),
+            "a login in the reason of a fetch": lambda r: r["fetches"][0].update(reason="could not fetch user:s3cret@example.org/a"),
+            "a score in the reason of a fetch": lambda r: r["fetches"][0].update(reason="the best shelf is Physics at 0.412"),
+            "a long reason of a fetch": lambda r: r["fetches"][0].update(reason="x" * 201),
+            "a reason that folds to more than 200 characters": lambda r: r["fetches"][0].update(reason="\ufb03" * 100),
+            "a status the engine never gives": lambda r: r["fetches"][0].update(status="rejected"),
+            "tries as text": lambda r: r["fetches"][0].update(tries="2"),
+            "a fetch with a missing field": lambda r: r["fetches"][1].pop("tries"),
+            "an extra field of a fetch": lambda r: r["fetches"][1].update(project="secret-project-name"),
+            "fetches not a list": lambda r: r.update(fetches="none"),
+            "more fetches than the engine lists": lambda r: r.update(fetches=[r["fetches"][1]] * 51),
+            "no fetches field": lambda r: r.pop("fetches"),
+            "fetches_left_out as text": lambda r: r.update(fetches_left_out="4"),
         }
         for name, edit in bad.items():
             with self.subTest(name):
@@ -1454,7 +1512,7 @@ class CrawlTopicThroughTheRealEngineTests(HelperCase):
 
 
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_six_commands(self):
+    def test_the_package_declares_one_module_with_the_seven_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1463,7 +1521,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "problem-search", "theme-walk", "card", "crawl-topic"])
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "problem-search", "theme-walk", "card", "crawl-topic"])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
@@ -1920,7 +1978,7 @@ class FindPassageSkillTests(unittest.TestCase):
     def test_it_says_to_write_few_plain_words_and_which_characters_to_leave_out_because_they_go_into_a_shell_command(self):
         """The rule of the plan `2026-11-14-plain-words-in-the-search-of-pose-a-problem`, in the same words."""
         step1 = self.lower.split("## 1.", 1)[1].split("## 2.", 1)[0]
-        for phrase in ("few words, plain and distinctive", "the search needs every word in one passage", "use only plain words (letters, digits and spaces)",
+        for phrase in ("few words, plain and distinctive", "the search looks first for a passage that holds every word", "use only plain words (letters, digits and spaces)",
                        "leave out every apostrophe and quotation mark, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`, `)`, `\\` and any other character that a shell reads",
                        "the words go into a shell command", "even if the title or the text you took them from has it", "at most %d characters" % self.number("MAX_QUERY")):
             self.assertIn(phrase, step1)
