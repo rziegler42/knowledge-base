@@ -1677,7 +1677,9 @@ plan (the `[agents]` keys).
   keeps exactly the topic's text and state, each book's id, outcome, reason, state, date, title, kind and shelf, the five counts and
   `left_out`, and the topic's `fetches` (up to 50 rows of `status` queued, fetching, failed or blocked, `host`, `reason` and `tries`) with
   `fetches_left_out` (plan `2026-12-11-improve-the-keyword-search-results`, Increment F): a fetch's host must be a plain host name, its
-  reason at most 200 characters with no `://`, no `@` and no number with a fraction, and its tries a whole number; a reply without the two
+  reason one of the listed reasons (the copy of `agenttopics.listed_reason` that the helper holds: the texts of `crawlfetch.REASONS`, `HTTP ddd`, `the site refused (HTTP ddd)`,
+  `owner`, `list:<name>` without a fraction, the stale texts, `failed <n> times` with or without such a text, and `another reason`; at most 200 characters, with no `://`, no `@` and
+  no number with a fraction, as before) and its host a plain name by the engine's rule (not an address, `localhost` or a local name, no token-like or malformed label), and its tries a whole number; a test loads the helper and the engine and compares the two over a table and random texts (plan `2026-12-11-name-why-a-fetch-failed-in-the-crawl-topic-books-list`, Increment C); a reply without the two
   fetch fields (an old engine) is refused. Any other field, a number with a fraction, a true/false value or a negative count fails the whole reply, and so does
   content the engine never gives (an outcome or state it does not use, a book id of the wrong form, a title, kind or shelf on a book that
   is not active, a reason holding a number with a fraction), so the helper itself holds the engine to what it promises. The text inside

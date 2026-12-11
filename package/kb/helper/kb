@@ -85,6 +85,22 @@ FETCH_STATUSES = ("queued", "fetching", "failed", "blocked")
 MAX_FETCHES = 50                                                  # the engine's `agenttopics.MAX_FETCHES`
 MAX_FETCH_REASON = 200                                            # the engine's `agenttopics.MAX_BOOK_REASON`
 FETCH_HOST = re.compile(r"[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?")   # the engine's host pattern: a plain host name, never an address, a path or a login
+# The rest of the host rule and the reasons of a fetch are copies of the engine's (`agenttopics._fetch_host`, `agenttopics.listed_reason`, `crawlfetch.REASONS`); a test loads both and compares them
+FETCH_NAME_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")      # a label starts and ends with a letter or a digit
+FETCH_NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")                # a host whose labels are all numbers is an address
+LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
+TOKEN_LABEL = 20                                                      # a label this long that holds a letter and a digit (not an `xn--` one) may be a token
+FETCH_REASONS = ("a redirect was refused", "blocked by a public list", "blocked by the owner's blacklist", "no commit in the final address", "not a PDF", "not a repository archive",
+                 "not a web page", "not text", "over the size limit", "pdf not safe to convert", "the address check failed", "the address is not allowed", "the address is not usable",
+                 "the connection broke while the page was read", "the connection was refused or did not answer", "the fetch failed", "the host name could not be resolved",
+                 "the server sent a response that could not be used", "the server's certificate was not accepted", "the site it leads to is at its limit for the day",
+                 "the site it leads to is stopped for the day", "the stop file is present", "timed out")
+FETCH_OTHER = "another reason"                                        # what the engine shows for a reason that is not a listed one
+FETCH_STALLED = "stalled for over 30 minutes"
+FETCH_STATUS_REASON = re.compile(r"HTTP [0-9]{3}|the site refused \(HTTP [0-9]{3}\)")
+FETCH_LIST_REASON = re.compile(r"list:[a-z0-9][a-z0-9_.-]{0,39}")
+FETCH_GAVE_UP = re.compile(r"stalled; gave up after [0-9]{1,3} tries")
+FETCH_FINAL_FAILURE = re.compile(r"failed [0-9]{1,3} times(?:: (.+))?", re.DOTALL)
 SEARCH_FILTER_BAD = re.compile(r"^[\s-]|[/\\@]|://|\s$")        # a kind or a shelf is plain text; never a leading dash (a flag), a path, an address, a login or an edge space
 SEARCH_KIND_MAX = 40                                              # the engine's caps (`search._filters`)
 SEARCH_SHELF_MAX = 120
@@ -733,9 +749,11 @@ def booklist(data):
         if not isinstance(fetch, dict) or set(fetch) != set(FETCH_FIELDS) or fetch["status"] not in FETCH_STATUSES or not _whole(fetch["tries"]):
             raise wrong
         host, reason = fetch["host"], fetch["reason"]
-        if not (host is None or (isinstance(host, str) and FETCH_HOST.fullmatch(host))):
+        if not (host is None or plain_fetch_host(host)):
             raise wrong
-        if reason is not None:       # text from outside: no address, no login, no judge's number, one plain line
+        if reason is not None:       # one of the listed reasons (the engine shows no other), and still no address, no login, no judge's number, one plain line
+            if not listed_fetch_reason(reason):
+                raise wrong
             folded = unicodedata.normalize("NFKC", reason) if isinstance(reason, str) else None
             if (folded is None or len(reason) > MAX_FETCH_REASON or len(folded) > MAX_FETCH_REASON or plain(reason) != reason or "://" in folded or "@" in folded or FRACTION.search(folded)):
                 raise wrong
@@ -743,6 +761,35 @@ def booklist(data):
             "counts": {k: counts[k] for k in BOOK_COUNTS}, "left_out": left_out,
             "fetches": [{k: f[k] for k in FETCH_FIELDS} for f in fetches], "fetches_left_out": fetches_left_out}
     return json.dumps(kept, indent=1, ensure_ascii=False).encode("utf-8")
+
+
+def _classified_fetch_reason(reason):
+    return reason in FETCH_REASONS or bool(FETCH_STATUS_REASON.fullmatch(reason))
+
+
+def listed_fetch_reason(reason):
+    """True when a fetch's reason is one the engine can show as it is: a text that the fetch step gives, `owner` or `list:<name>` (no number with a fraction in the name), the two
+    texts of a stale row, `failed <n> times` alone or with one such text after `: `, or `another reason`. Anything else, as any text a page or a host could choose, is refused."""
+    if not isinstance(reason, str):
+        return False
+    if FETCH_LIST_REASON.fullmatch(reason):
+        return not FRACTION.search(reason)
+    if reason in (FETCH_OTHER, "owner", FETCH_STALLED) or FETCH_GAVE_UP.fullmatch(reason) or _classified_fetch_reason(reason):
+        return True
+    final = FETCH_FINAL_FAILURE.fullmatch(reason)
+    return bool(final) and (final.group(1) is None or _classified_fetch_reason(final.group(1)))
+
+
+def plain_fetch_host(host):
+    """True when a fetch's host is a plain host name: not an address, not `localhost` or a local name, no empty or malformed label, no label that looks like a token."""
+    if not isinstance(host, str) or not FETCH_HOST.fullmatch(host):
+        return False
+    labels = host.split(".")
+    if not all(FETCH_NAME_LABEL.fullmatch(label) for label in labels) or all(FETCH_NUMBER_LABEL.fullmatch(label) for label in labels):
+        return False
+    if host == "localhost" or host.endswith(LOCAL_SUFFIXES):
+        return False
+    return not any(len(label) >= TOKEN_LABEL and not label.startswith("xn--") and any(c.isdigit() for c in label) and any(c.isalpha() for c in label) for label in labels)
 
 
 def since_date(value):

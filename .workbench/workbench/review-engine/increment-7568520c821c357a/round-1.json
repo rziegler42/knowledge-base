@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/tests/test_package.py:1601",
+      "problem": "The dictionary repeats the key `an address as the host of a fetch` at line 1615. Python retains only the later IP-address case, silently removing the existing URL-host rejection case.",
+      "severity": "minor",
+      "suggestion": "Give the cases distinct keys (for example, URL host and IP-address host) so both hostile host forms remain covered."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The helper implementation and agreement tests match Increment C; one duplicate test key drops prior coverage.",
+  "verdict": "no_meaningful_changes"
+}

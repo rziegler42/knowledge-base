@@ -882,6 +882,78 @@ def locator_of(heading, paragraph=1):
             "excerpt": {"sha256": "ab" * 32, "words": 3}, "kind": "section", "v": 1}
 
 
+class FetchListAgreementTests(HelperCase):
+    """The plan `2026-12-11-name-why-a-fetch-failed-in-the-crawl-topic-books-list`, increment C: the helper accepts of a fetch exactly the reasons and the hosts that the engine
+    can show (`agenttopics.listed_reason`, `agenttopics._fetch_host`). The helper cannot import the engine, so its rules are copies, and this test is what keeps them one."""
+
+    def engine_modules(self):
+        from kb import agenttopics, crawlfetch
+        return agenttopics, crawlfetch
+
+    REASON_TABLE = ("HTTP 404", "HTTP 40", "HTTP 4040", "the site refused (HTTP 429)", "the site refused (HTTP 4290)", "owner", "Owner", "owner ", "list:badhosts", "list:a.b-c_1", "list:v1.2",
+                    "list:", "list:Bad", "list:" + "a" * 40, "list:" + "a" * 41, "stalled for over 30 minutes", "stalled; gave up after 3 tries", "stalled; gave up after 123 tries",
+                    "stalled; gave up after 1234 tries", "stalled; gave up after tries", "failed 3 times", "failed 12 times", "failed 123 times", "failed 1234 times", "failed times",
+                    "failed 3 times:", "failed 3 times: ", "failed 3 times: HTTP 404", "failed 3 times: the fetch failed", "failed 3 times: the site refused (HTTP 403)",
+                    "failed 3 times: gone", "failed 3 times: another reason", "failed 3 times: owner", "failed 3 times: list:x", "failed 3 times: failed 3 times",
+                    "failed 3 times: https://example.org/?token=s3cret", "failed 3 times: the fetch failed\n", "another reason", "Another reason", "gone", "the fetch failed.", " the fetch failed",
+                    "the fetch failed\n", "score 0.392 under 0.45", "a@b", "http://x.example", "a\x00", "\u2460", "\u0661\u0662\u0663", "x" * 300)
+    HOST_TABLE = ("doi.org", "arxiv.org", "a-b.example.co.uk", "10x.example", "example2.org", "localhostel.example", "a" * 18 + "1.example", "a" * 25 + ".example", "xn--" + "a1" * 15 + ".example",
+                  ("a" * 60 + ".") * 4 + "org", "10.0.0.1", "10.0.0", "1", "0x7f.1", "0x7f000001", "0xyz.example", "localhost", "a.localhost", "printer.local", "db.internal", "a..b", ".a", "a.", "-a.example",
+                  "a.-b.example", "a-.b.example", "a.b-", "ab12" * 5 + ".example", "x" * 10 + "9" * 10 + ".org", "A.example", "a b.example", "a/b", "a:80", "[::1]", "", "x" * 300)
+
+    def test_the_helper_lists_exactly_the_texts_that_classify_can_give(self):
+        agenttopics, crawlfetch = self.engine_modules()
+        self.assertEqual(sorted(self.helper.FETCH_REASONS), sorted(crawlfetch.REASONS))
+        self.assertEqual(len(self.helper.FETCH_REASONS), len(set(self.helper.FETCH_REASONS)))
+        self.assertEqual(self.helper.FETCH_OTHER, agenttopics.OTHER_REASON)
+        self.assertEqual(self.helper.FETCH_STALLED, agenttopics.STALLED)
+        self.assertEqual((self.helper.TOKEN_LABEL, self.helper.LOCAL_SUFFIXES), (agenttopics.TOKEN_LABEL, agenttopics.LOCAL_SUFFIXES))
+        from kb import crawlqueue
+        h = self.helper       # the patterns that are written the same on both sides (the final-failure one numbers its groups differently, so the tests below compare it)
+        for mine, theirs in ((h.FETCH_LIST_REASON, crawlqueue._LIST_REASON), (h.FETCH_GAVE_UP, agenttopics._GAVE_UP), (h.FETCH_NAME_LABEL, agenttopics._NAME_LABEL),
+                             (h.FETCH_NUMBER_LABEL, agenttopics._NUMBER_LABEL), (h.FETCH_HOST, agenttopics._FETCH_HOST)):
+            self.assertEqual(mine.pattern, theirs.pattern)
+        self.assertEqual(h.FETCH_STATUS_REASON.pattern, crawlfetch.HTTP_REASON.pattern + "|" + crawlfetch.REFUSED_REASON.pattern)
+        self.assertEqual(h.FETCH_FINAL_FAILURE.pattern, agenttopics._FINAL_FAILURE.pattern.replace("([0-9]{1,3})", "[0-9]{1,3}"))
+        self.assertEqual(h.FETCH_FINAL_FAILURE.flags, agenttopics._FINAL_FAILURE.flags)
+
+    def test_the_helper_accepts_a_reason_exactly_when_the_engine_can_show_it_as_it_is(self):
+        agenttopics, crawlfetch = self.engine_modules()
+        for reason in sorted(crawlfetch.REASONS) + list(self.REASON_TABLE):
+            with self.subTest(reason):
+                self.assertEqual(self.helper.listed_fetch_reason(reason), agenttopics.listed_reason(reason) == reason, reason)
+
+    def test_the_helper_accepts_a_host_exactly_when_the_engine_can_show_it(self):
+        agenttopics, _ = self.engine_modules()
+        for host in self.HOST_TABLE:
+            with self.subTest(host):
+                self.assertEqual(self.helper.plain_fetch_host(host), agenttopics._fetch_host(host) == host, host)
+
+    def test_the_two_agree_on_random_reasons_and_hosts(self):
+        import random
+        agenttopics, crawlfetch = self.engine_modules()
+        rng = random.Random(11)
+        reason_pieces = ["failed ", "3", "12", "1234", " times", ": ", "HTTP ", "404", "list:", "a", "v1.2", "owner", "stalled", "; gave up after ", " tries", " ", "\n", "the fetch failed",
+                         "failed 3 times: the fetch failed", "failed 12 times: HTTP 404", "stalled; gave up after 3 tries", "list:badhosts", "the site refused (HTTP 403)", "timed out", "another reason", "(", ")", "the site refused ", "\u0661"]
+        for _ in range(3000):
+            reason = "".join(rng.choice(reason_pieces) for _ in range(rng.choice((1, 2, 3, 5, 8))))
+            self.assertEqual(self.helper.listed_fetch_reason(reason), agenttopics.listed_reason(reason) == reason, repr(reason))
+        host_pieces = ["a", "b", "1", "0x", "7f", ".", ".", "-", "xn--", "local", "internal", "localhost", "x" * 10, "9" * 10, "A", "_", "com", "org"]
+        for _ in range(3000):
+            host = "".join(rng.choice(host_pieces) for _ in range(rng.choice((1, 2, 3, 5, 8))))
+            self.assertEqual(self.helper.plain_fetch_host(host), agenttopics._fetch_host(host) == host, repr(host))
+
+    def test_a_reply_with_listed_reasons_and_plain_hosts_is_shown_and_one_with_another_reason_too(self):
+        reply = json.loads(json.dumps(BOOKS_REPLY))
+        reply["fetches"] = [{"status": "failed", "host": "doi.org", "reason": reason, "tries": 3} for reason in
+                            ("failed 3 times: the host name could not be resolved", "stalled for over 30 minutes", "another reason", "owner", "list:badhosts", "HTTP 404")]
+        self.control({"stdout": json.dumps(reply)})
+        code, out, err = self.run_helper("crawl-topic", "books", "--topic", "Belief-state search")
+        self.assertEqual((code, err), (0, ""))
+        for shown in ("the host name could not be resolved", "stalled for over 30 minutes", "another reason", "list:badhosts"):
+            self.assertIn(shown, out)
+
+
 class CallTimeTests(HelperCase):
     """A reply says how long the call took and the limit it ran under, in a line of the helper's own under the begin marker, before the engine's text
     (plan 2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing, increment A)."""
@@ -1462,7 +1534,7 @@ BOOKS_REPLY = {"topic": "Belief-state search for games with hidden information",
                           "added": "2026-12-06T07:33:14Z"},
                          {"outcome": "kept", "state": "unreadable"}],
                "counts": {"queued": 24, "fetching": 0, "failed": 1, "blocked": 0, "already_held": 2}, "left_out": 3,
-               "fetches": [{"status": "failed", "host": "example.org", "reason": "the server refused the request (403)", "tries": 2},
+               "fetches": [{"status": "failed", "host": "example.org", "reason": "failed 3 times: the site refused (HTTP 403)", "tries": 2},
                            {"status": "queued", "host": None, "reason": None, "tries": 0}],
                "fetches_left_out": 4}
 
@@ -1486,7 +1558,7 @@ class CrawlTopicBooksTests(HelperCase):
         self.assertIn("<<library-data", out)
         for shown in ("Belief-state search in practice", "artificial-intelligence-in-games", "the page is a menu or a list of links", '"unreadable"',
                       '"already_held": 2', '"left_out": 3', '"queued": 24', "01M954PT45ZHB8JXMXPMBKWH7M",
-                      "example.org", "the server refused the request (403)", '"fetches_left_out": 4'):
+                      "example.org", "failed 3 times: the site refused (HTTP 403)", '"fetches_left_out": 4'):
             self.assertIn(shown, out)
 
     def test_a_reply_with_anything_else_fails_whole_and_shows_none_of_it(self):
@@ -1533,6 +1605,19 @@ class CrawlTopicBooksTests(HelperCase):
             "a login in the reason of a fetch": lambda r: r["fetches"][0].update(reason="could not fetch user:s3cret@example.org/a"),
             "a score in the reason of a fetch": lambda r: r["fetches"][0].update(reason="the best shelf is Physics at 0.412"),
             "a long reason of a fetch": lambda r: r["fetches"][0].update(reason="x" * 201),
+            "a reason that is not a listed one": lambda r: r["fetches"][0].update(reason="the server refused the request (403)"),
+            "a final failure with a tail that is not a listed reason": lambda r: r["fetches"][0].update(reason="failed 3 times: gone"),
+            "a final failure with an address in its tail": lambda r: r["fetches"][0].update(reason="failed 3 times: https://example.org/?token=s3cret"),
+            "a count of four digits": lambda r: r["fetches"][0].update(reason="failed 1234 times"),
+            "a list name with a number with a fraction": lambda r: r["fetches"][0].update(reason="list:v1.2"),
+            "a reason with a line break at its end": lambda r: r["fetches"][0].update(reason="the fetch failed\n"),
+            "a reason that is not text": lambda r: r["fetches"][0].update(reason=7),
+            "an address of numbers as the host of a fetch": lambda r: r["fetches"][0].update(host="10.0.0.1"),
+            "localhost as the host of a fetch": lambda r: r["fetches"][0].update(host="localhost"),
+            "a local name as the host of a fetch": lambda r: r["fetches"][0].update(host="printer.local"),
+            "a token-like label in the host of a fetch": lambda r: r["fetches"][0].update(host="ab12" * 5 + ".example"),
+            "a label that starts with a hyphen in the host of a fetch": lambda r: r["fetches"][0].update(host="a.-b.example"),
+            "an empty label in the host of a fetch": lambda r: r["fetches"][0].update(host="a..b"),
             "a reason that folds to more than 200 characters": lambda r: r["fetches"][0].update(reason="\ufb03" * 100),
             "a status the engine never gives": lambda r: r["fetches"][0].update(status="rejected"),
             "tries as text": lambda r: r["fetches"][0].update(tries="2"),
@@ -2350,6 +2435,13 @@ class SuggestTopicsSkillTests(unittest.TestCase):
         for phrase in ("wb run kb crawl-topic books --topic '", "before you add a topic or renew one", "read its card with `wb run kb card` before relying on it",
                        "a book whose card is missing is not ready yet", "no address", "already in the library",
                        "only an active book can be read", "unreadable", "left_out"):
+            self.assertIn(phrase, step3)
+
+    def test_it_says_what_a_failed_fetch_shows_and_that_its_book_will_not_appear(self):
+        # plan `2026-12-11-name-why-a-fetch-failed-in-the-crawl-topic-books-list`, increment C
+        step3 = " ".join(self.step(3).split())
+        for phrase in ("`fetches`", "up to 50", "its status, its host, a reason and its tries", "one of a fixed list of causes", "the host name could not be resolved",
+                       "the connection was refused or did not answer", "`another reason`", "a book whose fetch failed will not appear, so do not wait for it"):
             self.assertIn(phrase, step3)
 
     def test_it_says_how_to_add_within_the_bound_and_what_to_do_on_a_refusal(self):

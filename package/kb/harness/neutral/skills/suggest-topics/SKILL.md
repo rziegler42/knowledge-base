@@ -64,8 +64,11 @@ Before you add a topic or renew one, read what the topics near your gap already 
 It lists, newest first, each book the crawl fetched for that topic, whether it kept or rejected it, and the book's state. Only an active book
 can be read, and only an active book shows its title, kind and shelf; a book in any other state (weeded, removed, duplicate, or unreadable,
 when its record could not be read) cannot be opened, so do not wait for its card. It counts what is still waiting, what failed, and what it
-found already in the library (those books are not listed; search for them), and `left_out` says how many books did not fit. It shows no
-address. For an active book, read its card with `wb run kb card` before relying on it; a book whose card is missing is not ready yet, so wait
+found already in the library (those books are not listed; search for them), and `left_out` says how many books did not fit. It also lists
+`fetches`, up to 50 of the topic's fetches that are still queued or running, or that failed or were blocked, each with its status, its host, a reason and
+its tries; the reason of a failed fetch is one of a fixed list of causes (for example the host name could not be resolved, the connection was
+refused or did not answer, HTTP 404, the site refused (HTTP 403)) or `another reason`, and a book whose fetch failed will not appear, so do not wait for it.
+It shows no address. For an active book, read its card with `wb run kb card` before relying on it; a book whose card is missing is not ready yet, so wait
 for a later run of the crawl. A topic whose books answer your gap needs no renewal and no new topic.
 
 ## 4. Add the topic
