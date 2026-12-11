@@ -1,0 +1,112 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T14:03:38Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "the root README line that ties the numpy speed to the 60-second limit is now named in increment B, with its new wording"
+    },
+    {
+      "at": "2026-12-11T14:04:54Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "the ceiling is now 600 seconds, the engine per-call default, so a limit the researcher asks for is always the shorter one; a longer ceiling is deferred to a plan of its own"
+    }
+  ],
+  "format": 1,
+  "generation": 6,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-11-let-a-researcher-set-the-time-a-model-search-may-take.md",
+  "rounds": [
+    {
+      "at": "2026-12-11T14:03:29Z",
+      "bridge": "ask-codex",
+      "document_sha256": "212e9139e050ddc42b45ab2882e38ef55a47740f6d6621dbdd92477ba47eb1ab",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "8bdf3530bc9acf48785d162ca8013a7a46edddb73234c959f7ffe570316fc024",
+      "usage": {
+        "input_tokens": 457684,
+        "output_tokens": 2603,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T14:04:38Z",
+      "bridge": "ask-codex",
+      "document_sha256": "599486c9b15b90f300dacd36c309c7f80f84b0cbe5782fb583247236f8870016",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "ae1eb5102ba5f728119202023e23fa9ef3ebdd032ec822c142a619b1f53303fc",
+      "usage": {
+        "input_tokens": 266578,
+        "output_tokens": 1874,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T14:05:15Z",
+      "bridge": "ask-codex",
+      "document_sha256": "42c12882f3d4a1a9b6d63617a38e3cd0b606c8c4c639f5f86c2b243e382faa9c",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "c59088564a598b8f7511b1a28177d22f2cbcf2b6004703e48aab271cd80f317c",
+      "usage": {
+        "input_tokens": 131631,
+        "output_tokens": 326,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "67e7fbeed2462f0bc483575f7da522fe008b5633d44acee639845adfafdc5029",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

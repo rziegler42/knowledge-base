@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 3,
+  "summary": "No remaining substantive defects or drift from the named spec found. The Candidate line names no roadmap candidate.",
+  "verdict": "no_meaningful_changes"
+}
