@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment A, step 2",
+      "problem": "The statement that block boundaries are not part of the comparison contradicts hashing texts joined with a line break. Joining [\"ab\", \"cd\"] produces a different hash from [\"abcd\"], while [\"ab\\ncd\"] produces the same hash as the first list. The planned test requiring different block counts to give false is therefore not generally satisfied either.",
+      "severity": "major",
+      "suggestion": "Define one consistent comparison representation and align the implementation, tests and spec wording with it. If newline-joined indexed text is intended, explicitly describe its boundary sensitivity and remove the unconditional different-block-count expectation."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The copy-text comparison has an unresolved contradiction between its serialization, promised boundary behavior and tests. No roadmap candidate is named; the reading spec was reviewed.",
+  "verdict": "changes_needed"
+}

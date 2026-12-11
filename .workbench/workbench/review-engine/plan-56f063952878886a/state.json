@@ -1,0 +1,159 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T16:34:54Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The partial order puts the matched-word count first by an earlier design; criterion 6 and the tests now say so and keep it"
+    },
+    {
+      "at": "2026-12-11T16:34:54Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "The cross-reference now names criterion 5"
+    },
+    {
+      "at": "2026-12-11T16:36:14Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The real contents lines hold runs of 13 or more spaced dots, which the four-dot rule matches; the plan now names the real line instead of a shortened one"
+    },
+    {
+      "at": "2026-12-11T16:36:52Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "The comparison is now the white-space-folded text with block boundaries ignored, and criterion 1, the tests and the steps use that one rule"
+    }
+  ],
+  "format": 1,
+  "generation": 10,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-11-treat-contents-lines-captions-and-references-as-headings.md",
+  "rounds": [
+    {
+      "at": "2026-12-11T16:34:42Z",
+      "bridge": "ask-codex",
+      "document_sha256": "0254e2885313c6cdf92dbf1e592ff825633b45a8dc57cea85f74b3c166c67c40",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "2e995367af87a2f7f5249c0095cd4827d10f9e5ba9b3c0edfbd127091a4a4814",
+      "usage": {
+        "input_tokens": 298087,
+        "output_tokens": 1934,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T16:36:07Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5156082a1d8a5737966ec1a84eddf60cfde575d891be5630b4a0f0d8733182fd",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "e3b88d642707a7942bb3fa7e83d1876a2e5efcb038482cf7ff83dd26d8bf62aa",
+      "usage": {
+        "input_tokens": 353546,
+        "output_tokens": 2399,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T16:36:39Z",
+      "bridge": "ask-codex",
+      "document_sha256": "1942dba29a794c56da665a12700a5dca98337733b2bf380759154137456f3df1",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "4730b94d58ee595d26ca89ac7a5b5379715d8c81ee9f1babeb49c5cf68384477",
+      "usage": {
+        "input_tokens": 122728,
+        "output_tokens": 516,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-11T16:39:52Z",
+      "bridge": "ask-codex",
+      "document_sha256": "992c5fa7f5fd580b0cfdaeebffe199734f5392abb1101d04cb91ec98aa0f2db0",
+      "file": "round-4.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "811b3ec06cf95dea0cc76ca64f01eaaad74f975deed240eedb62377a2e56e08b",
+      "usage": {
+        "input_tokens": 122160,
+        "output_tokens": 242,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "7270e554b5d912dc53b0eaa1187902698bb75016eb7dfc8dd073ff6156e95cc8",
+  "window": {
+    "bound": 4,
+    "first": 1
+  }
+}

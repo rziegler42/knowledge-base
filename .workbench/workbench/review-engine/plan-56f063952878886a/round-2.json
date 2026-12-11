@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Completion criteria 4–5; Increment B, step 2",
+      "problem": "The contents-line rule requires four spaced dots or five consecutive dots, but the named real-library target `Cribbage . . . 126` has only three spaced dots. It therefore will not be classified as a heading, leaving criterion 5's promised demotion unsupported.",
+      "severity": "major",
+      "suggestion": "Define and test a three-spaced-dot leader (or otherwise explicitly match this target line), then use that same rule in the SQL and documentation."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has one unresolved mismatch between its contents-line definition and its required real-library result.",
+  "verdict": "changes_needed"
+}

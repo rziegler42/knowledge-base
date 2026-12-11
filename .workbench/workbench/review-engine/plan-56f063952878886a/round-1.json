@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment B, step 3; Completion criterion 6",
+      "problem": "The planned implementation only adds signals to `_HEADING`, but partial-search SQL currently orders by matched-word count (`g.n DESC`) before `_HEADING`. Therefore a heading that matches more query words will still rank above a passage that matches fewer, contradicting criterion 6.",
+      "severity": "major",
+      "suggestion": "Explicitly change `_PARTIAL_SQL` to order the heading tier before `g.n DESC` (and document/test the resulting partial-search behavior), or revise criterion 6 if matched-word count is intended to take precedence."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Goal, parenthetical reference to “Increment B, criterion 3”",
+      "problem": "The five cribbage leftovers are specified in completion criterion 5, not criterion 3.",
+      "severity": "minor",
+      "suggestion": "Change the cross-reference to “Increment B, criterion 5.”"
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has one implementation gap that prevents its stated cross-book partial-search ranking guarantee.",
+  "verdict": "changes_needed"
+}
