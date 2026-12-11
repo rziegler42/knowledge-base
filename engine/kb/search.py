@@ -38,6 +38,7 @@ HEADING_WORDS = 12     # a block of this many words or fewer with no sentence en
 FIRST_WINDOW = 100     # the rows the first look takes; when they make fewer works than the limit, the next look takes four times as many
 MAX_WINDOW = 100_000
 MAX_BLOCKS_PER_BOOK = 2  # the most blocks of one leading book that are results: the owner's choice, so that one book does not fill the page
+NOT_IN_LIBRARY = "is not in the library"  # what a note says of a kind or shelf that no book has: the command line prints it in place of its hint about the words
 FOLD_CHARS = 2000        # how much of a block is compared with the blocks of its book to find a repeat
 HEADING_CHARS = 120    # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
 SENTENCE_MARKS = ".!;\u2026\u3002\uff01\uff1b"  # the last character that makes a block a sentence: the full stop, the exclamation and semicolon, the ellipsis and the CJK and fullwidth forms. Not "?" and ":" (nor their fullwidth forms): a short block that ends in one is a question put as a heading or the lead-in of a list
@@ -280,10 +281,16 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                 kept = _cap(conn, kept)
             leads = kept[:limit]
             texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0] for row in leads}
+            if not leads and notes is not None:  # nothing found: a kind or shelf that no book has is the reason to name, not the words
+                for name, value in (("kind", kind), ("shelf", shelf)):
+                    if value is not None and conn.execute(f"SELECT 1 FROM versions WHERE {name} = ? LIMIT 1", (value,)).fetchone() is None:
+                        notes.append(f"the {name} {textutil.literal(value, 80)} {NOT_IN_LIBRARY}")
             held = None
             if fallback is not None:
                 distinct, each = fallback
                 held = (distinct, {row[0]: [w for w, e in zip(distinct, each) if conn.execute(_HOLDS_SQL, (row[0], e)).fetchone()] for row in leads})
+                if leads and notes is not None:
+                    notes.append(f"no result holds all {len(distinct)} words; the best holds {max(len(held[1][row[0]]) for row in leads)}")
     except sqlite3.Error as e:
         if time.monotonic() > end:
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None
@@ -308,7 +315,7 @@ def _results(leads, copies, texts, words, held=None):
             "conversion": {"tool": tool, "version": tool_version, "generation": generation},
             "match": "all" if held is None else "partial",
             "kind": kind, "source_id": source_id, "content_hash": content_hash, "shelf": shelf,
-            "copies": [{"book_id": b, "title": textutil.title(row[5], 300), "added": row[6], "joined_by": how} for b, row, how in copies[book_id]],
+            "copies": [{"book_id": b, "title": textutil.title(row[5], 300), "added": row[6], "joined_by": how, "content_hash": row[18]} for b, row, how in copies[book_id]],
         })
         if held is not None:
             distinct, by_row = held

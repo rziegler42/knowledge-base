@@ -1,6 +1,6 @@
 # Tune the keyword search after its first real use
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-11
 Candidate: none (a correction that follows from a finding: the cribbage session's first use of the new search on 2026-12-11 showed that the heading demotion of the plan `2026-12-11-improve-the-keyword-search-results` does not work on real queries, and the owner chose a cap of two blocks per book)
 Specs: reading
@@ -147,3 +147,15 @@ A random sample of 30,000 blocks: of the blocks of fewer than 6, 8, 10, 12 and 1
 *Verification as run.* Worktree: `engine.tests.test_search` 163 tests OK (the ten tests of `CapPerBookTest` failed before `_cap` existed); `engine.tests.test_package`, `test_trial` and `test_problemtrial` 311 OK. Main checkout after the copy: `engine.tests.test_search` 164 OK; the other three, 313 OK on three of four runs, and the one failure was `test_with_a_query_prefix_the_queries_carry_it_and_the_report_says_so_without_showing_it` again (it failed once in four runs in the worktree too, passes alone, and does not touch the search; it is on the owner's todo list).
 
 *Review.* Reviewer agent: no blocking findings (not applied: a time-limit interrupt during `_cap` ends the search with "took too long" and the results found so far are lost, where an interrupt in the fetch returns them; the window of 100,000 rows is bounded by the 10 seconds, and the case needs a book of thousands of repeated rows). Codex round 1: one finding, applied (the engine README did not say the cap); round 2 of 3: converged with no findings.
+
+**Increment C.**
+
+*What was built.* `search()` appends a note when nothing was found and a `--kind` or `--shelf` was given that no row of `versions` holds (`the kind 'x' is not in the library`; the value written with `textutil.literal`, the column name from a fixed pair of names, the value a bound parameter), and the command line prints the old hint about the words only when no note says so (`search.NOT_IN_LIBRARY`). A partial result adds the note `no result holds all N words; the best holds K` (N the distinct words of the query, K the most any result holds). Each entry of `copies` carries the `content_hash` of that book, or null. The skill, the spec and the engine README say it, and two skill tests pin the wording (one reads the cap and the limit from the engine source).
+
+*Departures.* The existence check reads the `versions` table, which has no index on kind or shelf (the plan said one indexed read); the table is small and the search of `cribbage --shelf nonsense` took no longer to the eye. The old command-line test that pinned an empty standard error for a partial search now expects the one-line note.
+
+*Real library.* `--shelf nonsense cribbage` prints `the shelf 'nonsense' is not in the library`; `--kind nonsense --shelf nonsense` prints both lines; a real kind with absent words prints the old hint; `cribbage zxqvbn` prints `no result holds all 2 words; the best holds 1`; a kind written with a line break and an escape is shown as an escaped literal on one line. A copy in the results of `strategy poker` shows its `content_hash`.
+
+*Verification as run.* Worktree: `engine.tests.test_search` 167 OK (the new tests failed before the code), the other three modules 311 OK. Main checkout after the copy: `engine.tests.test_search` 168 OK; `engine.tests.test_package`, `test_trial` and `test_problemtrial` 314 OK. Reviewer agent: no blocking findings (not applied: an interrupt during the existence check gives the generic "took too long" error). Codex round 1 of 3: converged, one minor finding applied (a word in the README).
+
+**The plan as a whole.** Each increment's recorded verification stands; A's and B's tests were rerun in the final state (`engine.tests.test_search` 168 OK). The helper is unchanged, so no `wb rerender` is needed for it; the skill text reaches a project only by the owner's `wb rerender`. The engine change voids the crawl approval: the crawl was stopped by the owner for the copy and needs the owner's new approval. No security review was run (not asked for); the one new input is a filter value echoed in a note, written as an escaped literal and tested with a line break and an escape. Not done and left on the owner's todo list: the reason of a failed fetch in `crawl-topic books`, the time a helper call took, and a test of the search that fails now and then (`test_with_a_query_prefix_the_queries_carry_it_and_the_report_says_so_without_showing_it`, which does not touch the search).

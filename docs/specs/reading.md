@@ -119,7 +119,9 @@ cover, or the module declaration's exact form, which is designed in the module's
   its old shelf in a search until `index` is run again. The search takes `--kind`, `--shelf` and `--since YYYY-MM-DD` (the UTC day the book was added),
   which combine, and each result says `match: "all"`, or, when no block holds every word of the query, `match: "partial"` with the words it holds
   (`matched`) and lacks (`missing`): the blocks that hold the most words come first. An empty result prints a hint on standard error and an empty list on
-  standard output.
+  standard output; when the `--kind` or `--shelf` asked for is one that no book has, the line names it (`the kind 'x' is not in the library`) in place of the hint about
+  the words, and a partial result prints one line saying how many of the query's distinct words the best result holds. Each entry of `copies` also carries the
+  `content_hash` of that book, or null, so that the hash of a copy can be compared with the leading book's.
 - **[agreed]** The keyword search shows a work once (plan `2026-12-11-improve-the-keyword-search-results`, increment C). Books are copies of one work when they share a
   content hash, when a recorded same-work link joins them, or when they have the same title (at least 3 words and 20 letters, so "Introduction" never
   joins two books) on the same host of the address they came from; a chain of these is one work. The book whose block ranks best leads: its blocks stay

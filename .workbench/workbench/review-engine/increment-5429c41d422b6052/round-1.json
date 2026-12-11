@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/README.md:404",
+      "problem": "The README says an unknown-filter note is printed when no indexed book has the kind or shelf, but the implementation deliberately checks all rows in `versions`, including versions absent from the index. Thus a kind held only by an unindexed version produces the normal missing-words hint, contrary to this new README wording and the plan/spec/skill's “no book has” wording.",
+      "severity": "minor",
+      "suggestion": "Change “no indexed book has” to “no book has” (or explicitly describe the versions-table condition) to match the implemented and specified behavior."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The implementation meets Increment C; one new README sentence is out of step with the specified filter-existence check.",
+  "verdict": "no_meaningful_changes"
+}

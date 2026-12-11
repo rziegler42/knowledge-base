@@ -207,6 +207,18 @@ class PartialMatchTest(SearchCase):
     """When no block holds every word of a query, the search falls back to the blocks that hold some of them, most words first,
     and says which words each holds and lacks (plan 2026-12-11-improve-the-keyword-search-results, increment A)."""
 
+    def test_a_partial_result_says_how_many_of_the_words_the_best_result_holds_and_a_full_match_says_nothing(self):
+        self.library()
+        notes = []
+        self.search("ocelot dawn syzygy", notes=notes)
+        self.assertEqual(notes, ["no result holds all 3 words; the best holds 2"])
+        notes = []
+        self.search("harbour ocelot", notes=notes)
+        self.assertEqual(notes, [])
+        notes = []
+        self.search("ocelot ocelot dawn syzygy", notes=notes)  # a word said twice is one word
+        self.assertEqual(notes, ["no result holds all 3 words; the best holds 2"])
+
     def test_a_query_with_a_full_match_returns_the_results_it_always_did_each_marked_all(self):
         self.library()
         found = self.search("harbour ocelot")
@@ -284,6 +296,28 @@ class ResultFieldsAndFiltersTest(SearchCase):
         bare = self.add_book("Quokka bare", "web page", "page.html", page(p("A bare quokka note with nothing filed about it at all.")))
         process.process(self.store)
         return {"paper": paper_, "page": page_, "bare": bare}
+
+    def test_a_kind_or_shelf_that_no_book_has_is_named_in_a_note_and_a_real_one_is_not(self):
+        self.filed()
+        for name, value in (("kind", "nonsense"), ("shelf", "nonsense")):
+            notes = []
+            self.assertEqual(self.search("quokka", notes=notes, **{name: value}), [])
+            self.assertEqual(notes, [f"the {name} 'nonsense' {search.NOT_IN_LIBRARY}"])
+        for name, value in (("kind", "preprint"), ("shelf", "zoology")):
+            notes = []
+            self.assertEqual(self.search("zebra wombat", notes=notes, **{name: value}), [])  # the filter exists: the words are what is missing
+            self.assertEqual(notes, [])
+        notes = []
+        self.assertTrue(self.search("quokka", notes=notes, kind="preprint"))  # something was found: nothing to say
+        self.assertEqual(notes, [])
+
+    def test_a_filter_value_with_a_line_break_or_an_escape_is_shown_as_an_escaped_literal(self):
+        self.filed()
+        notes = []
+        self.search("quokka", notes=notes, kind="a\nb\x1b[31m\u202e")
+        self.assertEqual(len(notes), 1)
+        self.assertNotRegex(notes[0], "[\x00-\x1f\x7f\u202e]")
+        self.assertIn("\\x1b", notes[0])
 
     def test_the_source_id_holds_only_an_arxiv_id_of_that_form_or_a_host(self):
         from kb import index as ix
@@ -404,7 +438,8 @@ class WorkGroupingTest(GroupingCase):
         work = next(r for r in got if r["book_id"] in (one, two))
         copy = {one, two} - {work["book_id"]}
         self.assertEqual([c["book_id"] for c in work["copies"]], list(copy))
-        self.assertEqual(set(work["copies"][0]), {"book_id", "title", "added", "joined_by"})
+        self.assertEqual(set(work["copies"][0]), {"book_id", "title", "added", "joined_by", "content_hash"})
+        self.assertEqual(work["copies"][0]["content_hash"], work["content_hash"])  # joined by the hash, so it is the same
         self.assertEqual(work["copies"][0]["joined_by"], "hash")
         self.assertEqual(next(r for r in got if r["book_id"] == other)["copies"], [])
 
@@ -1854,6 +1889,23 @@ class CommandLineTest(SearchCase):
         self.assertEqual(json.loads(built.stdout)["blocks"], 3)
         self.assertEqual(json.loads(self.run_kb("search", "ocelot").stdout), results)
 
+    def test_an_unknown_kind_or_shelf_is_named_on_standard_error_in_place_of_the_hint_about_the_words(self):
+        self.approve_all()
+        self.add_book("Ocelot habits", "web page", "page.html", OCELOT)
+        self.assertEqual(self.run_kb("process").returncode, 0)
+        for flag in ("--kind", "--shelf"):
+            empty = self.run_kb("search", "ocelot", flag, "nonsense")
+            self.assertEqual((empty.returncode, json.loads(empty.stdout)), (0, []))
+            self.assertIn(search.NOT_IN_LIBRARY, empty.stderr)
+            self.assertNotIn("none of the words", empty.stderr)
+            self.assertNotIn("fewer words", empty.stderr)
+        words = self.run_kb("search", "zebra wombat", "--kind", "web page")  # the kind exists: the words are what is missing
+        self.assertIn("none of the words", words.stderr)
+        self.assertNotIn(search.NOT_IN_LIBRARY, words.stderr)
+        hostile = self.run_kb("search", "ocelot", "--kind", "a\nb\x1b[31m")
+        self.assertNotIn("\x1b", hostile.stderr)
+        self.assertEqual(len(hostile.stderr.strip().splitlines()), 1)
+
     def test_an_empty_search_prints_a_hint_on_standard_error_and_an_empty_list_on_standard_output(self):
         self.approve_all()
         self.add_book("Ocelot habits", "web page", "page.html", OCELOT)
@@ -1867,7 +1919,7 @@ class CommandLineTest(SearchCase):
         self.assertEqual(found.stderr, "")  # a search with results prints no hint
         partial = self.run_kb("search", "ocelot zebra")
         self.assertEqual(json.loads(partial.stdout)[0]["match"], "partial")
-        self.assertEqual(partial.stderr, "")
+        self.assertEqual(partial.stderr, "no result holds all 2 words; the best holds 1\n")  # a partial result says so, on one line
 
     def test_the_filters_are_flags_of_the_command(self):
         self.approve_all()

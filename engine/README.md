@@ -399,7 +399,10 @@ result; more of a book is reached with `read-start` or a search with other words
 block, with the book id, title, version, the locator to find it again, an excerpt that begins with the untrusted marker (and
 `untrusted: true`), the date the book was added, whether this is the book's current
 version, the scan caveats of the version, how complete its conversion was (`structure` full, partial or flat, and `partial`, `compared`
-and `reasons` from the extractor-size rule, so a partial extraction never looks complete), and the conversion it came from.
+and `reasons` from the extractor-size rule, so a partial extraction never looks complete), and the conversion it came from. When no block holds every
+word, the results are those that hold some (`match: partial`, with `matched` and `missing`) and the command prints on standard error how many of the query's
+distinct words the best result holds. Each entry of `copies` carries the `content_hash` of that book, or null. A `--kind` or `--shelf` that no book has is named
+on standard error (`the kind 'x' is not in the library`, the value written as an escaped literal) in place of the hint about the words.
 
 The excerpt is cut by the engine from the stored text: at most 400 characters on one line, around the first place a word of the
 query is spelled (or from the start of the block), so a block of any size gives a short result and cannot put a line of its own

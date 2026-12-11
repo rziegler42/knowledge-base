@@ -2157,6 +2157,11 @@ class FindPassageSkillTests(unittest.TestCase):
         self.assertIn("a passage that repeats another of its book", self.lower)
         self.assertIn("read-start", self.lower)
 
+    def test_it_says_what_a_result_with_copies_holds_and_what_the_search_prints_on_standard_error(self):
+        self.assertIn("`joined_by` and `content_hash`", self.lower)
+        self.assertIn("how many of the words the best result holds", self.lower)
+        self.assertIn("a `--kind` or `--shelf` that no book has is named on standard error", self.lower)
+
     def test_it_says_that_a_locator_holds_text_of_the_book_and_that_the_helper_writes_four_characters_of_it_as_codes_which_the_agent_copies_and_never_decodes(self):
         """From the first live test (2026-11-20): the harness turns a typed backslash-u escape into its character, so the agent cannot be asked to write one. The helper writes
         an apostrophe, a double quote, a backslash and a percent sign of a locator as %27, %22, %5C and %25 (`CODES` of the helper), and `read` takes them back."""

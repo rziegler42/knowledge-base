@@ -1,0 +1,83 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-11T16:11:28Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The README now says no book has the kind or shelf, as the check of the versions table, the spec and the skill do."
+    }
+  ],
+  "format": 1,
+  "generation": 2,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-11-tune-the-keyword-search-after-its-first-real-use.md#C",
+  "rounds": [
+    {
+      "at": "2026-12-11T16:11:23Z",
+      "bridge": "ask-codex",
+      "document_sha256": "d4f784975945fd455b08a54ddd746e1d0c815291fc0d11bffc5ba26cf17a10a8",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "minor"
+        }
+      ],
+      "head": "8a180db0330c84bcbe2693672aa9af61bd1dc9e6",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "28c15a93813053a1abaf6a0ffc0d6547244bdac222da5d652ff5f28ea51db1e3"
+        ],
+        [
+          "engine/README.md",
+          "cd7c9b58ae114a91216de93550a3f30f3992c678920452ab2b6c73ee38e9701f"
+        ],
+        [
+          "engine/kb/__main__.py",
+          "4c616055d7653579c52d1825e867ae093f889a0c48df72665cf2dcd64435dd83"
+        ],
+        [
+          "engine/kb/search.py",
+          "082d5b2c2950f6a57a96e5d25c49f0b056fd8401f74d702ffc5fd33ecf2e3a82"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "e675673b3791d1368766fcda8082b2eaad01c7db266095ce88151f69915cd1e4"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "aa606af03e4f05f71b465e1777c425610a60d0f353f34d14f7d6f27a89e12e6b"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "c19498f9afdedfaec1de4ce5120f820149099b51a9d9b2057addb24c3e0df127"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "4fbcb66b5eac82a24c69668b013dfc9252fa53bdd56839915cc4b9bbd89f5a20",
+      "usage": {
+        "input_tokens": 375832,
+        "output_tokens": 3304,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "172f2127816123dc40f5d92dbe7071a36e5ad12dedc05272d0c17bd41d1b1d75",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

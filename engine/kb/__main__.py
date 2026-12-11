@@ -704,7 +704,7 @@ def main(argv=None):
             print(json.dumps(found, indent=1))
             for note in notes:
                 print(note, file=sys.stderr)
-            if not found:  # on standard error, so the list a reader parses is unchanged
+            if not found and not any(search.NOT_IN_LIBRARY in note for note in notes):  # on standard error, so the list a reader parses is unchanged; a kind or shelf that no book has was named above
                 print("no results: none of the words is in the library; try fewer words or other words, or `problem-search` to search by meaning", file=sys.stderr)
             return 0
         if args.command == "tools":
