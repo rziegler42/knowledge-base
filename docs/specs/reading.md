@@ -111,7 +111,12 @@ cover, or the module declaration's exact form, which is designed in the module's
   read, a statement of how complete its source was, and a citation line made of the title, the source URL, the retrieval date and the content
   hash. The title is shown between quotation marks that it cannot close (a quotation mark in it becomes an apostrophe), so the fields
   after it are always the engine's own and a title cannot imitate them; a quotation mark or a space in the address is written as `%22` or
-  `%20` for the same reason.
+  `%20` for the same reason. The address is shown **without its query and its fragment** (cut at the first `?` or `#`), because either can hold a token (plan
+  `2026-12-11-keep-search-results-at-the-time-limit-and-cut-the-query-from-shown-addresses`, increment B; the builder's recommendation, which the owner's approval of the plan took): the scheme, the host and its port, the path and its `;params` are
+  kept, so a page that only its query names is cited by its path, and the title, the retrieval date, the content hash and the book id say which it is. The same cut is made for the source
+  address of a card as `card-show` prints it, for the citation line of a card search result and for the citation of a theme; a card made after it stores the address cut, and one
+  made before is shown cut. Other rules were considered: cutting only the fragment and the values of query names that look like a token (a token under a plain name defeats it), and keeping the query for a list of names
+  that the owner approves (a list to keep up). The path and its `;params` can still hold a token and are not cut.
 - **[agreed]** A result of the keyword search (`python3 -m kb search`; the owner's todo items of 2026-12-10, plan `2026-12-11-improve-the-keyword-search-results`)
   also holds `kind`, `source_id`, `content_hash`, `shelf` and `added`, copied into the index when the version is indexed and null when the book has none.
   The source id is `arxiv:<id>` or `url:<host>` and nothing else of the address, because a login, a path, a query or a fragment can hold a token (the security review of the plan found a secret in a path). The content hash

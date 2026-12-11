@@ -31,7 +31,7 @@ from . import search as fulltext  # the words of a query and the excerpt: the sa
 INDEX_FILE = "cards.sqlite"
 LOCK_FILE = "cards.lock"
 LOCK_WAIT = 120  # seconds a writer waits for another before it gives up
-FORMAT = 1
+FORMAT = 2   # 1 stored citation lines that kept the query and the fragment of an address
 COMMAND = "python3 -m kb card-index"
 SEARCH_SECONDS = fulltext.SEARCH_SECONDS
 PROGRESS_STEPS = fulltext.PROGRESS_STEPS
@@ -122,7 +122,7 @@ def citation_of(made):
     if "arxiv_id" in source:
         where = f"arXiv:{source['arxiv_id']}{source.get('label', '')}"
     elif source.get("address_final") or source.get("address_asked"):
-        where = (source.get("address_final") or source.get("address_asked")).replace('"', "%22").replace(" ", "%20")  # as a read does
+        where = citation.cut_address(source.get("address_final") or source.get("address_asked")).replace('"', "%22").replace(" ", "%20")  # as a read does: no query, no fragment
     else:
         where = "no source address recorded"
     retrieved = source.get("retrieved")

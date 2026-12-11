@@ -252,6 +252,32 @@ class BuildTest(VectorsCase):
         with self.assertRaises(KbError):
             self.build(again="yes")
 
+    def test_the_citation_of_a_theme_has_no_query_or_fragment_even_when_the_card_holds_them(self):
+        book, version = self.themed(rows_of(1))
+        real = card.read
+
+        def read(store, b, v, **kw):
+            number, made = real(store, b, v, **kw)
+            made["source"]["address_final"] = "https://example.org/p?token=abc#frag"     # a card made before the cut
+            return number, made
+        with unittest.mock.patch.object(card, "read", read):
+            self.build()
+        [t] = self.themes_read()
+        self.assertIn("https://example.org/p.", t["citation"])
+        for hidden in ("token", "frag", "?"):
+            self.assertNotIn(hidden, t["citation"])
+
+    def test_a_file_of_the_format_before_the_cut_of_addresses_is_refused_with_the_command_to_build_it_again(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.assertGreater(themevectors.FORMAT, 1)      # format 1 stored citation lines that kept the query and the fragment of an address
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("PRAGMA user_version = 1")
+            conn.commit()
+        with self.assertRaises(KbError) as cm:
+            themevectors.connect(self.path(), readonly=True)
+        self.assertIn("theme-vectors", str(cm.exception))
+
     def test_a_file_that_is_not_this_engines_is_damaged_or_of_another_format_is_replaced_by_a_build(self):
         self.themed(rows_of(1))
         index_root = self.store.cfg["index_root"]
@@ -822,6 +848,22 @@ class SearchCase(VectorsCase):
 
 
 class SearchTest(SearchCase):
+    def test_the_citation_of_a_result_has_no_query_or_fragment_when_the_cards_hold_them(self):
+        real = card.read
+
+        def read(store, b, v, **kw):
+            number, made = real(store, b, v, **kw)
+            made["source"]["address_final"] = "https://example.org/p?token=abc#frag"     # a card made before the cut
+            return number, made
+        with unittest.mock.patch.object(card, "read", read):
+            self.built()
+        got = self.search()
+        self.assertEqual(len(got["results"]), 2)
+        for r in got["results"]:
+            self.assertIn("https://example.org/p.", r["citation"])
+            for hidden in ("token", "frag", "?"):
+                self.assertNotIn(hidden, r["citation"])
+
     def test_themes_are_ranked_by_the_closest_of_their_vectors_one_result_for_each_theme(self):
         away = [0, 0, 1, 0]   # every text that is not named below is made orthogonal to the query, so that the scores are the ones named
         self.built(**{self.QUERY: [1, 0, 0, 0], "problem 1": [1, 0, 0, 0], "provides 1": [1, 0.1, 0, 0], "p other": [0.6, 0.8, 0, 0], SUMMARIES[0]: away,

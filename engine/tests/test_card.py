@@ -75,6 +75,42 @@ class MechanicalTest(CardCase):
         book, version = self.book(source=dict(good))
         self.assertEqual(card.mechanical(self.store, book, version)["source"], good)
 
+    def test_a_card_made_holds_the_address_without_its_query_and_its_fragment(self):
+        book, version = self.book(source={"address_final": "https://example.org/p?token=abc#frag", "address_asked": "https://example.org/q#f",
+                                          "retrieved": "2026-11-01T00:00:00+00:00", "sha256": "ab" * 32})
+        source = card.mechanical(self.store, book, version)["source"]
+        self.assertEqual((source["address_final"], source["address_asked"]), ("https://example.org/p", "https://example.org/q"))
+
+    def test_a_filed_card_that_holds_an_address_with_a_query_is_read_back_valid_and_is_shown_without_it(self):
+        from kb import read
+        book, version = self.book(source={"address_final": "https://example.org/p?token=abc#frag", "address_asked": "https://example.org/q?x=1",
+                                          "retrieved": "2026-11-01T00:00:00+00:00", "sha256": "ab" * 32})
+        self.converted(book, version)
+        with unittest.mock.patch.object(read, "cut_address", lambda text: text):     # a card as it was made before the cut
+            old = self.good(book, version)
+        self.assertEqual(old["source"]["address_final"], "https://example.org/p?token=abc#frag")
+        card.file(self.store, old)
+        number, got = card.read(self.store, book, version)       # read back through its hashes and `validate`: still accepted
+        self.assertEqual((number, got["source"]["address_final"]), (1, "https://example.org/p?token=abc#frag"))
+        text = card.render(got)
+        self.assertIn("source address_final: https://example.org/p\n", text)
+        self.assertIn("source address_asked: https://example.org/q\n", text)
+        for hidden in ("token", "frag", "x=1", "?"):
+            self.assertNotIn(hidden, text)
+
+    def test_a_card_that_holds_an_address_with_a_query_is_valid_and_is_shown_without_it(self):
+        book, version = self.book(source={"address_final": "https://example.org/p", "retrieved": "2026-11-01T00:00:00+00:00", "sha256": "ab" * 32})
+        self.converted(book, version)
+        made = self.good(book, version)
+        made["source"]["address_final"] = "https://example.org/p?token=abc#frag"     # a card made before the cut
+        made["source"]["address_asked"] = "https://example.org/q?x=1"
+        self.assertTrue(card._source_ok("address_final", made["source"]["address_final"]))   # still accepted, so no stored card is refused
+        text = card.render(made)
+        self.assertIn("source address_final: https://example.org/p", text)
+        self.assertIn("source address_asked: https://example.org/q", text)
+        for hidden in ("token", "frag", "x=1", "?"):
+            self.assertNotIn(hidden, text)
+
     def test_the_title_is_taken_clean_of_the_library_folders_after_it_is_cleaned(self):
         book, version = self.book()
         split = self.bulk[:6] + "​" + self.bulk[6:]

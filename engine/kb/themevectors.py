@@ -51,7 +51,7 @@ from . import search as fulltext  # the limits of a result and the marker of unt
 INDEX_FILE = "theme-vectors.sqlite"
 LOCK_FILE = "theme-vectors.lock"
 BUILD_PREFIX = ".theme-vectors-build-"   # the folders in which a build is made; a killed build leaves one, and the next removes it
-FORMAT = 1
+FORMAT = 2   # 1 stored citation lines that kept the query and the fragment of an address (they are the card's, `catalog.citation_of`)
 COMMAND = "python3 -m kb theme-vectors"
 FIELDS = ("summary", "description", "problem", "method", "needs", "provides", "limits")
 DEFAULT_PER_BOOK = 2   # the most themes of one book that a page of a search holds, unless the caller says another number (0: no limit)

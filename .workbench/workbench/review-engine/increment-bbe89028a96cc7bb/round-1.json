@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/tests/test_walk.py:1071; engine/tests/test_themevectors.py:255",
+      "problem": "Increment B requires cases proving that the citations emitted by both theme-search and theme-walk omit a query and fragment. The added theme-vector test only inspects a newly built SQLite row; test_walk.py has no change and therefore no walk-output case. The theme-search result path likewise has no such assertion.",
+      "severity": "major",
+      "suggestion": "Add a stored-card address containing both a query and fragment, then assert their absence from a theme-search result and from a theme-walk lead citation."
+    },
+    {
+      "id": "R1-F2",
+      "location": "engine/tests/test_card.py:75",
+      "problem": "The required regression for a pre-existing card that stores a query is not a read-back test: it mutates an in-memory card and calls render directly. It does not prove card.read still validates and displays an actually stored legacy card with a query.",
+      "severity": "major",
+      "suggestion": "Persist a valid legacy card whose source address contains a query, read it through card.read, and assert card.render/card-show omits the query while the card remains accepted."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The implementation appears to apply the address-cut rule, but required end-to-end regression coverage for legacy cards and theme outputs is missing.",
+  "verdict": "changes_needed"
+}

@@ -359,7 +359,10 @@ class ReadTest(ReadCase):
         self.assertEqual((c.count("Retrieved "), c.count("sha256 "), c.count('"')), (1, 1, 2), c)
         self.store.set_version_source(book, version, {"address_final": "https://example.org/a%20b?x=1&y=2", "sha256": digest,
                                                        "retrieved": "2026-11-04T10:00:00+00:00"})
-        self.assertIn("https://example.org/a%20b?x=1&y=2", self.read_hit("dawn")["citation"])  # an ordinary address is left alone
+        c = self.read_hit("dawn")["citation"]
+        self.assertIn("https://example.org/a%20b.", c)  # an ordinary address is shown without its query: what follows the path is cut
+        self.assertNotIn("?", c)
+        self.assertNotIn("x=1", c)
 
     def test_a_citation_shows_a_missing_title_as_untitled_in_quotation_marks_and_keeps_an_ordinary_title_whole(self):
         books = self.library()
@@ -388,7 +391,10 @@ class ReadTest(ReadCase):
         self.assertIn("non-web address", c)
         self.store.set_version_source(book, version, {"address_final": "https://example.org/a/b.html?x=/y", "sha256": "ab" * 32,
                                                        "retrieved": "2026-11-04T10:00:00+00:00"})
-        self.assertIn("https://example.org/a/b.html?x=/y", self.read_hit("dawn")["citation"])  # a web address is left alone
+        c = self.read_hit("dawn")["citation"]
+        self.assertIn("https://example.org/a/b.html.", c)  # a web address is shown without its query
+        self.assertNotIn("?", c)
+        self.assertNotIn("x=/y", c)
 
     def test_a_citation_with_nothing_recorded_says_so_and_hostile_fields_are_cleaned(self):
         books = self.library()
@@ -642,13 +648,51 @@ class SecurityReviewTest(ReadCase):
             ({"arxiv_id": "/Users/me/q/Users/me", "label": "v1"}, "no source address recorded", "Users"),
             ({"arxiv_id": "2101.00001", "label": "/Users/me"}, "arXiv:2101.00001", "Users"),
             ({"address_final": "https://user:secret@example.org/p"}, "non-web address", "secret"),
-            ({"address_final": "https://example.org/p?token=abc"}, "https://example.org/p?token=abc", None),
+            ({"address_final": "https://example.org/p?token=abc"}, "https://example.org/p.", "token"),
+            ({"address_final": "https://example.org/p#section?token=abc"}, "https://example.org/p.", "token"),
+            ({"address_final": "https://example.org/p?token=abc#frag"}, "https://example.org/p.", "abc"),
+            ({"address_final": "https://example.org/p?"}, "https://example.org/p.", "?"),
+            ({"address_final": "https://example.org:8443/p;jsessionid=1?x=2"}, "https://example.org:8443/p;jsessionid=1.", "x=2"),
+            ({"address_final": "https://[2001:db8::1]:8080/p?x=2#y"}, "https://[2001:db8::1]:8080/p.", "x=2"),
+            ({"address_final": "https://example.org/a b\"c?token=abc"}, "https://example.org/a%20b%22c.", "token"),
+            ({"address_final": "https://user:secret@example.org/p?token=abc"}, "non-web address", "token"),
+            ({"address_final": "ftp://example.org/p?token=abc"}, "non-web address", "token"),
         ):
             self.store.set_version_source(book, version, {**base, **source})
             c = self.read_hit("dawn")["citation"]
             self.assertIn(shown, c, source)
             if hidden:
                 self.assertNotIn(hidden, c, source)
+
+    def test_a_read_start_shows_the_address_without_its_query_and_the_record_keeps_it(self):
+        books = self.library()
+        book, version = books["harbour"]
+        asked = "https://example.org/p?token=abc#frag"
+        self.store.set_version_source(book, version, {"address_final": asked, "sha256": "ab" * 32, "retrieved": "2026-11-04T10:00:00+00:00"})
+        shown = read.start(self.store, book, version)["citation"]
+        self.assertIn("https://example.org/p.", shown)
+        self.assertNotIn("token", shown)
+        self.assertNotIn("frag", shown)
+        self.assertEqual(self.store.read_version(book, version)["source"]["address_final"], asked)   # what is stored is not changed
+
+    def test_two_books_whose_addresses_differ_only_in_the_query_have_the_same_address_shown_and_stay_two_books(self):
+        books = self.library()
+        (one, v1), (two, v2) = books["harbour"], books["tides"]
+        for book, version, query in ((one, v1, "a=1"), (two, v2, "a=2")):
+            self.store.set_version_source(book, version, {"address_final": f"https://example.org/p?{query}", "sha256": "ab" * 32, "retrieved": "2026-11-04T10:00:00+00:00"})
+        cites = [read.start(self.store, b, v)["citation"] for b, v in ((one, v1), (two, v2))]
+        for c in cites:
+            self.assertIn("https://example.org/p.", c)
+        self.assertNotEqual(one, two)
+        self.assertEqual(self.store.read_version(one, v1)["source"]["address_final"], "https://example.org/p?a=1")
+        self.assertEqual(self.store.read_version(two, v2)["source"]["address_final"], "https://example.org/p?a=2")
+
+    def test_the_cut_of_an_address_is_one_function_that_cuts_at_the_first_query_or_fragment_mark(self):
+        for text, cut in (("https://example.org/p?a=1", "https://example.org/p"), ("https://example.org/p#a", "https://example.org/p"),
+                          ("https://example.org/p#a?b", "https://example.org/p"), ("https://example.org/p?a#b", "https://example.org/p"),
+                          ("https://example.org/p?", "https://example.org/p"), ("https://example.org/p", "https://example.org/p"),
+                          ("HTTPS://Example.org/P;x=1?y", "HTTPS://Example.org/P;x=1"), ("https://[::1]:80/p?y", "https://[::1]:80/p")):
+            self.assertEqual(read.cut_address(text), cut, text)
 
     def test_a_title_whose_library_folder_is_split_by_a_hidden_character_is_scrubbed_after_it_is_cleaned(self):
         books = self.library()

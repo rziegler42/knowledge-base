@@ -60,9 +60,16 @@ def _scrub_roots(store, text):
     return textutil.scrub_roots(store, text)
 
 
+def cut_address(text):
+    """An address as text, cut at its first `?` or `#`: what follows the path (the query and the fragment) can hold a token, so it is never shown to an agent. The path, its `;params`,
+    the port and the brackets of an IPv6 host are kept as they are, and nothing else of the text is rewritten. The one rule of the citation of a read, a read-start, a card and a card
+    search result (plan 2026-12-11-keep-search-results-at-the-time-limit-and-cut-the-query-from-shown-addresses, increment B)."""
+    return re.split(r"[?#]", text, maxsplit=1)[0]
+
+
 def _address(store, value):
     """An address from a record, for a citation: the library's folders taken out first (before whitespace is collapsed, so a
-    folder with odd spacing still matches), then cleaned; and only a web address is shown, anything else is not."""
+    folder with odd spacing still matches), then cleaned; and only a web address is shown, anything else is not. The query and the fragment are cut (`cut_address`)."""
     text = textutil.clean(_scrub_roots(store, str(value)), 500)
     if not _WEB.match(text):
         return "non-web address"
@@ -72,7 +79,7 @@ def _address(store, value):
         return "non-web address"
     if userinfo:
         return "non-web address"  # an address with a user name in it is not shown
-    return text.replace('"', "%22").replace(" ", "%20")  # a quotation mark or a space could end the address and start fields of its own
+    return cut_address(text).replace('"', "%22").replace(" ", "%20")  # a quotation mark or a space could end the address and start fields of its own
 
 
 def _citation(store, root, version):

@@ -1068,6 +1068,23 @@ class WalkOutputTest(WalkCase):
                 self.assertIn(step["band_name"], weave.BAND_NAMES)
                 self.assertIsInstance(step["closeness"], float)
 
+    def test_the_citation_of_a_lead_has_no_query_or_fragment_when_the_cards_hold_them(self):
+        real = card.read
+
+        def read(store, b, v, **kw):
+            number, made = real(store, b, v, **kw)
+            made["source"]["address_final"] = "https://example.org/p?token=abc#frag"     # a card made before the cut
+            return number, made
+        with unittest.mock.patch.object(card, "read", read):
+            self.build(again=True)
+        self.build_weave()
+        leads = self.leads(self.walk(limit=20))
+        self.assertGreater(len(leads), 0)
+        for lead in leads:
+            self.assertIn("https://example.org/p.", lead["citation"])
+            for hidden in ("token", "frag", "?"):
+                self.assertNotIn(hidden, lead["citation"])
+
     def test_a_text_carries_the_marks_and_the_citation_of_the_theme_from_the_file(self):
         out = self.walk(limit=20)
         rows = {walk.ref_of((r["book_id"], r["version_id"], r["theme_id"])): r for r in self.themes_read()}

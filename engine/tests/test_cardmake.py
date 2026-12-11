@@ -2381,14 +2381,17 @@ class CommandTest(LibraryCase):
         self.assertNotIn("secret123", agent)
         self.assertNotIn("address_asked", agent)
         owner = json.loads(self.kb("card-show", redirected).stdout)["text"]
-        self.assertIn("secret123", owner)
+        self.assertNotIn("secret123", owner)      # a card is made with the address cut at its query (plan 2026-12-11-keep-search-results-at-the-time-limit-and-cut-the-query-from-shown-addresses, increment B), so the owner's view has none either
+        self.assertIn("source address_asked: https://example.org/share\n", owner)   # but the owner still sees the address that was asked, as far as the path
         self.assertIn(final, owner)
         self.assertIn("https://example.net/page", json.loads(self.kb("card-show", "--agent", direct).stdout)["text"])
         # a final address that the card does not keep (not a web address) still hides the address asked, as the citation does
         odd, _ = self.converted_book(title="Odd", source={"address_asked": asked, "address_final": "ftp://example.com/paper"})
         self.kb("cards", "--book", odd)
-        self.assertIn("secret123", json.loads(self.kb("card-show", odd).stdout)["text"])
-        self.assertNotIn("secret123", json.loads(self.kb("card-show", "--agent", odd).stdout)["text"])
+        self.assertIn("source address_asked: https://example.org/share\n", json.loads(self.kb("card-show", odd).stdout)["text"])
+        agent_odd = json.loads(self.kb("card-show", "--agent", odd).stdout)["text"]
+        self.assertNotIn("secret123", agent_odd)
+        self.assertNotIn("address_asked", agent_odd)
 
     def test_card_show_refuses_what_is_not_there(self):
         book, _ = self.converted_book()

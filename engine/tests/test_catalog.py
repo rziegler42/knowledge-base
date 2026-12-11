@@ -480,6 +480,15 @@ class ConnectTest(CatalogCase):
             catalog.connect(self.path(), readonly=True)
         self.assertIn("card-index", str(cm.exception))
 
+    def test_a_catalog_of_the_format_before_the_cut_of_addresses_is_refused_with_the_command_to_run(self):
+        self.assertGreater(catalog.FORMAT, 1)      # format 1 stored citation lines that kept the query and the fragment of an address
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("PRAGMA user_version = 1")
+            conn.commit()
+        with self.assertRaises(KbError) as cm:
+            catalog.connect(self.path(), readonly=True)
+        self.assertIn("card-index", str(cm.exception))
+
     def test_a_catalog_with_a_trigger_or_a_view_is_refused(self):
         for statement in ("CREATE TRIGGER t AFTER INSERT ON cards BEGIN SELECT 1; END", "CREATE VIEW v AS SELECT 1"):
             with closing(sqlite3.connect(self.path())) as conn:
@@ -558,6 +567,31 @@ class CitationTest(CatalogCase):
         self.assertEqual(mine, theirs)
         self.assertNotIn('"hello"', mine)
         self.assertTrue(mine.startswith('"Say '))
+
+    def test_an_address_is_shown_without_its_query_and_its_fragment_as_a_read_shows_it(self):
+        mine, theirs = self.citation(address_final="https://example.org/a?token=abc#frag", retrieved="2026-11-01T00:00:00+00:00", sha256="ab" * 32)
+        self.assertEqual(mine, theirs)
+        self.assertIn("https://example.org/a.", mine)
+        for hidden in ("token", "frag", "?"):
+            self.assertNotIn(hidden, mine)
+
+    def test_a_stored_card_that_holds_a_query_gets_a_citation_without_it(self):
+        book, version = self.carded(source={"address_final": "https://example.org/a"})
+        made = card.read(self.store, book, version)[1]
+        made["source"]["address_final"] = "https://example.org/a b?token=abc#frag"       # a card made before the cut
+        line = catalog.citation_of(made)
+        self.assertIn("https://example.org/a%20b.", line)
+        for hidden in ("token", "frag", "?"):
+            self.assertNotIn(hidden, line)
+
+    def test_the_cut_keeps_the_port_the_brackets_of_a_host_and_the_params_of_the_path(self):
+        book, version = self.carded(source={"address_final": "https://example.org/a"})
+        made = card.read(self.store, book, version)[1]
+        for stored, shown in (("https://example.org:8443/a;jsessionid=1?x=2", "https://example.org:8443/a;jsessionid=1"),
+                              ("https://[2001:db8::1]:8080/a?x=2#y", "https://[2001:db8::1]:8080/a"), ("http://example.org/a?", "http://example.org/a"),
+                              ("https://example.org/a%3Fb%23c", "https://example.org/a%3Fb%23c")):
+            made["source"]["address_final"] = stored
+            self.assertIn(f"{shown}. Retrieved", catalog.citation_of(made), stored)
 
     def test_where_the_citation_differs_from_a_reads_in_odd_cases(self):
         """A card keeps only a web address with no user name and cuts it at 300 characters, so in these cases the line differs."""

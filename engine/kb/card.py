@@ -429,7 +429,7 @@ def render(card):
     add("kind", card["kind"])
     add("type of the original", card["primary_type"] or "")
     for key, value in card["source"].items():
-        add(f"source {key}", value)
+        add(f"source {key}", citation.cut_address(value) if key in _ADDRESS_KEYS else value)   # a card made before the cut still holds the query: it is not shown
     for c in card["scan"]["caveats"]:
         add("scan finding", f"{c['kind']} (found {c['count']} times): {c['detail']} [{c['tool']}]")
     add("conversion", card["conversion"]["structure"] or "none")
