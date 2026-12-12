@@ -1,6 +1,6 @@
 # Store the heading mark of a block in the index, and rank tables, captions and boilerplate lower in the keyword search
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-11
 Candidate: none (corrections that follow from findings: the retest of the keyword search by the cribbage session on 2026-12-11 found two table rows with captions and two pieces of sales copy among the top ten passages of `cribbage`, and the todo items that earlier plans left on the heading rule)
 Specs: reading
@@ -152,3 +152,7 @@ Tests (written first, four failing for the missing set): `HeadingRuleSetThreeTes
 Verification as run on the final code: `engine.tests.test_search engine.tests.test_trial engine.tests.test_problemtrial engine.tests.test_crawlcards` 399 tests OK; `engine.tests.test_package` with `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench` 239 OK. Step 4, scratch build (3,071 versions, 984,971 blocks, 73 s, format 6) against format 5: 241 rows more are headings. The top ten of 15 queries differs in three: `cribbage` loses the `Completely Free to Play` line, `download` the six `Download research papers for free!` lines and `free` the four `Free Updates. DRM Free.` lines, and passages moved up; no passage moved down. The lines are listed by query and not book by book, and the comparison is with format 5 (B), which was compared with A. Search of `the` 0.234 s (0.225 s at format 5, within the noise of the machine).
 
 Not run: the whole suite, a build of the real index, a search through the helper.
+
+### The plan as a whole
+
+The owner asked for the real index to be built again, and it was (`python -m kb index`: 3,076 books, 3,071 versions, 1,002,508 rows, none skipped or failed). Read only afterwards, on 2026-12-12: the ten results of `the`, `of`, `a`, `cribbage`, `quantile`, `agent`, `strategy` and `poker` on the real index are those of the scratch build of the final code. Against the build of increment A (criterion 2) seven of the eight queries are identical; in `cribbage` the two number tables of one thesis and the `Completely Free to Play` line of one page left the top ten and three passages of the same two books entered. Search of `the`, `of` and `a` took 0.24, 0.23 and 0.20 s (the median of five), no more than before. The owner approved the crawl again and it runs.
