@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Assumptions and constraints — rule-set staleness; Increment A, step 4",
+      "problem": "Adding `headingrule.RULES` to the indexed facts does not make `process` rewrite existing rows. `process.advance` skips an `indexed` stage already marked `done`, and `index.index_version` also returns before calculating facts or calling `_current` when that stage is done. Thus a B or C rule-set change leaves a format-4 live index with old marks if the owner runs `process`, contrary to the plan's claim that `index` and `process` rewrite it.",
+      "severity": "major",
+      "suggestion": "Specify and test a mechanism that reaches already-indexed versions when `RULES` changes (for example, check `_current` before the done short-circuit and rewrite/reset stale versions), including the crawl path; or explicitly make a full `kb index` rebuild the only supported update path and remove the claim about `process`."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan's rule-set staleness mechanism cannot work through process as described.",
+  "verdict": "changes_needed"
+}

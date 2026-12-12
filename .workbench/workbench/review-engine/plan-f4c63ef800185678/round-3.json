@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Assumptions and constraints — SQLite NUL semantics",
+      "problem": "The claim that SQLite instr stops at a NUL is incorrect. A local SQLite check of instr('a\\0.....', '.....') returns 3. Following this instruction could break the required parity with the existing SQL.",
+      "severity": "minor",
+      "suggestion": "Describe NUL behavior separately for each operation; preserve instr searches beyond NUL and add an explicit parity case for a dot leader after NUL."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Completion criteria, item 5",
+      "problem": "This requires the final documentation to describe format 4, although the revised rule-set scheme produces format 5 or 6 when B or C adds rules.",
+      "severity": "minor",
+      "suggestion": "Require documentation of the final active format, calculated as 3 + headingrule.RULES, and reserve format 4 for increment A."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The earlier major findings are addressed. Two minor inconsistencies remain; no roadmap candidate is named and no additional drift from the reading spec was found.",
+  "verdict": "no_meaningful_changes"
+}

@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, step 3; Increment B, step 3; Increment C, step 4",
+      "problem": "The proposed `heading(text, rules=RULES)` API freezes `RULES` when the function is defined. Changing the module constant from 1 to 2 or 3 later will not change calls that omit `rules`, so indexing can continue storing the old rule set.",
+      "severity": "major",
+      "suggestion": "Specify a dynamic API, such as `rules=None` followed by `rules = RULES`, or require every production caller to pass the current rule-set value explicitly and test that a rebuilt index uses it."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment B dependencies and step 3; Increment C dependencies and step 4",
+      "problem": "The plan permits C before B, but assigns C `RULES = 3` and then directs B to build and set `RULES = 2`. Executing in that permitted order would make the active rule set omit C's boilerplate rule and invalidate its result.",
+      "severity": "major",
+      "suggestion": "Make B precede C, or define composable/versioned rule transitions for both execution orders and add verification that the final active set includes every accepted B and C rule."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two rule-versioning defects that can leave newly indexed marks based on the wrong rule set.",
+  "verdict": "changes_needed"
+}
