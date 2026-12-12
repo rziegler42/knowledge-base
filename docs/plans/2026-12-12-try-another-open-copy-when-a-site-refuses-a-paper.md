@@ -1,6 +1,6 @@
 # Try another open copy when a site refuses a paper
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (builds a rule that `docs/specs/shelf.md` already agrees and `docs/specs/population.md` lists as designed and built later)
 Specs: population, shelf
