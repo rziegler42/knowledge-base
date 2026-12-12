@@ -782,10 +782,63 @@ class HeadingRuleSetTwoTest(unittest.TestCase):
         self.assertEqual(two("Figure 6-10 Jackson's circuit ends here."), 1)
 
     def test_the_default_rule_set_is_the_latest_and_a_set_above_it_is_refused(self):
-        self.assertEqual(headingrule.RULES, 2)
         self.assertEqual(headingrule.heading(self.HEADINGS[0]), 1)
         with self.assertRaises(ValueError):
             headingrule.heading("x", rules=headingrule.RULES + 1)
+
+
+class HeadingRuleSetThreeTest(unittest.TestCase):
+    """The third rule set of the heading mark (the same plan, increment C): a short block that holds a phrase of a cookie notice, a sign-up line, a preview wall, sales copy or a copyright line.
+    The boilerplate is blocks of the real library (read on 2026-12-12); the passages share its words."""
+
+    BOILERPLATE = [
+        "Download research papers for free!",
+        "Free Updates. DRM Free.",
+        "Loading Free eBooks...",
+        "Sorry, preview is currently unavailable. You can download the paper by clicking the button above.",
+        "You have full access to this open access chapter, Download conference paper PDF",
+        "This website uses cookies to ensure you get the best experience on our website.",
+        "Completely Free to Play: Dive into the full Cribbage experience without any cost.",
+        "Copyright \u00a9 2002, 1997, 1993 by The McGraw-Hill Companies. Click here for terms of use.",
+        "This site is protected by reCAPTCHA and the Google Privacy\nPolicy and Terms of Service apply.",
+        "Version 1.0 - \u00a91998 Paul Henry Dietz - All rights reserved.",
+    ]
+    PASSAGES = [
+        "A free-to-play game earns its money from purchases inside the game, which shapes how it is designed.",
+        "The club lets you download the rules of cribbage, which are short and easy to learn in an evening.",
+        "He wrote that a click hereafter is counted as consent by the site owner for all of the pages there.",
+        "The survey asked in terms of use cases how often a player shares this mechanism with a friend today.",
+        "The counter of the shop prints a receipt that says click hereby on the back of each of the pages.",
+        "Those who go to the hall late on a Friday are unclick here and there, the old notes of the club say.",
+        "A newsletter of the society lists the coming contests, and covers technical topics and new products.",
+        "The privacy policy of a site says what it keeps about a visitor. " + "The reader learns more from it. " * 10,
+    ]
+
+    def test_boilerplate_is_a_heading_in_set_three_and_a_passage_in_set_two(self):
+        for text in self.BOILERPLATE:
+            self.assertEqual(headingrule.heading(text, rules=3), 1, text)
+            self.assertEqual(headingrule.heading(text, rules=2), 0, text)
+
+    def test_a_passage_that_shares_the_words_stays_a_passage(self):
+        for text in self.PASSAGES:
+            self.assertEqual(headingrule.heading(text, rules=3), 0, text)
+
+    def test_a_phrase_after_a_rejected_one_still_counts_and_a_short_sentence_that_holds_one_is_taken(self):
+        self.assertEqual(headingrule.heading("We saw unclick here first and then the line that says click here for the rest of it.", rules=3), 1)
+        # known: the rule knows the phrase and not the intent, so a short sentence about a privacy policy is taken for a notice. Within the sampled limit.
+        self.assertEqual(headingrule.heading("The privacy policy of a site says what it keeps about each of the visitors who come to it.", rules=3), 1)
+
+    def test_set_three_keeps_every_heading_of_set_two(self):
+        for text in HeadingRuleSetTwoTest.HEADINGS + HeadingRuleCostTest().rows():
+            if headingrule.heading(text, rules=2):
+                self.assertEqual(headingrule.heading(text, rules=3), 1, text)
+
+    def test_the_limit_of_length_and_the_default_rule_set(self):
+        phrase = "Click here for the terms of the offer. "
+        self.assertEqual(headingrule.heading(phrase + "x" * (300 - len(phrase) - 1) + ".", rules=3), 1)
+        self.assertEqual(headingrule.heading(phrase + "x" * (300 - len(phrase)) + ".", rules=3), 0)
+        self.assertEqual(headingrule.RULES, 3)
+        self.assertEqual(headingrule.heading(self.BOILERPLATE[0]), 1)
 
 
 class CapTimeLimitTest(GroupingCase):

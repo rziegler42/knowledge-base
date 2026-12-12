@@ -22,9 +22,13 @@ was sampled on the real library (100 blocks flagged, taken at random; at most 5 
   a label, a number and a colon, then a capital letter, that does not follow a sentence end or a word like `in` or `see`;
 - a caption with its text: a label, a number and then text, of fewer than `CAPTION_WORDS` spaces and at most `CAPTION_CHARS` characters, where the first word of the text is not a verb (`Table 2.4 shows ...` is a passage);
 - a note that starts with a caret and a space, of fewer than `REFERENCE_WORDS` spaces: the note of a web encyclopedia that has lost its link.
+
+Set 3 (increment C) adds one rule for the boilerplate of a page: a block of at most `BOILER_CHARS` characters that holds one of `BOILER_PHRASES` (a cookie notice, a sign-up line, a preview wall, sales copy or
+a copyright line), in any case, with white space run together and no letter right before or after. It knows only the block's own text, so a line that a site repeats is named only if a phrase of the list is in it.
+Sampled: 241 passages flagged of the library, 100 taken at random, about 3 of them real content.
 """
 
-RULES = 2
+RULES = 3
 
 HEADING_WORDS = 12     # a block of this many words or fewer with no sentence end is a heading, a name, a caption or a label, not a passage: it ranks below every passage that matches
 HEADING_CHARS = 120    # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
@@ -51,6 +55,10 @@ summarizes summarises presents present illustrates illustrate depicts depict des
 display demonstrates demonstrate indicates indicate plots plot reveals reveal specifies specify evaluates evaluate defines define identifies identify and or but of in to for
 with from at on by as that which where when while if see compare also gives reads read refers refer represents represent lists""".split())  # the first word of a text that follows a label and a number in a sentence, not in a caption
 FUNCTION_BEFORE = frozenset("in of to see and from by with for at on the shown given as that than or are is its this these those per a an".split())  # a word before an inner label that makes it part of a sentence
+BOILER_CHARS = 300       # set 3: boilerplate is at most this many characters
+BOILER_PHRASES = ("we use cookies", "uses cookies", "accept cookies", "accept all cookies", "cookie policy", "cookie preferences", "cookie settings", "subscribe to our", "sign up for free", "sign up to",
+                  "create a free account", "you have full access", "preview is currently unavailable", "download the app", "download today", "free to play", "all rights reserved", "all right reserved", "drm free",
+                  "loading free ebooks", "download research papers for free", "privacy policy", "click here", "add to cart", "buy now", "free shipping", "follow us on")
 START_CHARS = 40          # the kinds are told from this many characters at the start of a block, after its white space
 WHITE = " \t\n\r"
 
@@ -176,6 +184,20 @@ def _set_two(text, trimmed):
     return False
 
 
+def _boilerplate(trimmed):
+    """Set 3: a short block that holds a phrase of `BOILER_PHRASES` that no letter touches."""
+    if len(trimmed) > BOILER_CHARS:
+        return False
+    low = " ".join(_lower(trimmed).split())
+    for phrase in BOILER_PHRASES:
+        at = low.find(phrase)
+        while at >= 0:
+            if (at == 0 or not low[at - 1].isalpha()) and not low[at + len(phrase):at + len(phrase) + 1].isalpha():
+                return True
+            at = low.find(phrase, at + 1)
+    return False
+
+
 def heading(text, rules=None):
     """1 when the block of text is a heading, a caption, a table row, a line of a contents list or a reference entry, which ranks after the passages, and 0 for a passage.
     `rules` is the number of the rule set (from 1) and is `RULES` when it is none: the default is read when the function is called, and is not fixed when it is defined."""
@@ -204,5 +226,7 @@ def heading(text, rules=None):
     if ("(19" in text or "(20" in text) and _has_year(text) and any(mark in _lower(seen) for mark in REFERENCE_MARKS) and _spaces(trimmed) < REFERENCE_WORDS:
         return 1
     if rules >= 2 and _set_two(text, trimmed):
+        return 1
+    if rules >= 3 and _boilerplate(trimmed):
         return 1
     return 0

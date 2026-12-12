@@ -40,7 +40,7 @@ from . import KbError, __version__, convert, headingrule, locator, stages, textu
 INDEX_FILE = "search.sqlite"
 LOCK_FILE = "search.lock"
 LOCK_WAIT = 120  # seconds a writer waits for another before it gives up
-FORMAT = 3 + headingrule.RULES  # 5: rule set 2 of the heading mark (a row of numbers, a caption with text, a caret note). 4: a block also holds its heading mark, and the rule set is part of the format, so an index built under other rules is built again (3: a version also holds its book's kind, source id, content hash, shelf, day added and same-work links; 2: a long block is in pieces; 1 had one row for each block)
+FORMAT = 3 + headingrule.RULES  # 6: rule set 3 (a short block of boilerplate: a cookie notice, sales copy, a copyright line). 5: rule set 2 of the heading mark (a row of numbers, a caption with text, a caret note). 4: a block also holds its heading mark, and the rule set is part of the format, so an index built under other rules is built again (3: a version also holds its book's kind, source id, content hash, shelf, day added and same-work links; 2: a long block is in pieces; 1 had one row for each block)
 CHUNK_CHARS = 2000  # a block longer than this is indexed in pieces of at most this many characters, cut at a word
 TOOL = f"kb-index {__version__}"
 INACTIVE = ("weeded", "removed", "duplicate")  # the book states that keep a book out of the search
