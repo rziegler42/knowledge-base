@@ -56,6 +56,7 @@ BATCH = 100  # the OR limit of one filter and the largest page
 INCOMING_MARGIN = 10  # works asked for beyond `per_work` when asking who cites a work, so that works already seen do not use up the places
 _WORK_ID = re.compile(r"https://openalex\.org/(W[0-9]{1,12})")
 _SOURCE_ID = re.compile(r"openalex:(W[0-9]{1,12})")
+RESOLVERS = ("doi.org", "dx.doi.org", "hdl.handle.net")  # an address of one of these says where to ask, and is no copy
 _CONTROL = ("Cc",)
 _PLAIN_NUMBER = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,15})?")  # ASCII digits and at most one point: no sign, no exponent, no `NaN`
 # A host written as numbers in a form that a browser or a resolver may read as an address (`2130706433`, `127.1`, `0x7f.1`): no real host
@@ -303,6 +304,56 @@ def search(query, get, limit, page=1):
                           ("select", SELECT, ",")] + ([("page", str(page), "")] if page > 1 else []))
     found = {"candidates": [], "rejected": []}
     _keep(_resolved(_results(_fetch(get, url), limit), set()), found, set(), text, 0)
+    return found
+
+
+def work_number(source_id):
+    """`W123` of a source id `openalex:W123`, or None."""
+    found = _SOURCE_ID.fullmatch(source_id) if isinstance(source_id, str) else None
+    return found.group(1) if found else None
+
+
+def is_pmc_article(url):
+    """Whether `url` is the article page of a paper on PubMed Central, in either of its two forms."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".")
+    return not _pdf_like(url) and not parts.path.rstrip("/").endswith("/pdf") and (
+        (host == "pmc.ncbi.nlm.nih.gov" and parts.path.startswith("/articles/")) or (host == "www.ncbi.nlm.nih.gov" and parts.path.startswith("/pmc/articles/")))
+
+
+def _copies(work):
+    """`(kind, address, identity_key or None)` for the open copies of a work, in the order they are wanted: an arXiv paper, the article page on PubMed Central, then the PDF of a repository (never a
+    repository's record page, which holds an abstract and not the work, and never a resolver's address)."""
+    listed = work.get("locations")
+    open_ones = [w for w in listed if isinstance(w, dict) and w.get("is_oa") is True] if isinstance(listed, list) else []
+    arxiv, pmc, pdfs = [], [], []
+    for place in open_ones:
+        landing, pdf = _web(place.get("landing_page_url")), _web(place.get("pdf_url"))
+        for url in (landing, pdf):
+            ident = _arxiv_id(url)
+            if ident:
+                arxiv.append(("arxiv", f"https://arxiv.org/abs/{ident}", f"arxiv:{ident}"))
+            elif url and is_pmc_article(url):
+                pmc.append(("pmc", url, None))
+        source = place.get("source")
+        if pdf and not _arxiv_id(pdf) and isinstance(source, dict) and source.get("type") == "repository" and (urlsplit(pdf).hostname or "").rstrip(".").removeprefix("www.") not in RESOLVERS:
+            pdfs.append(("pdf", pdf, None))
+    return list(dict.fromkeys(arxiv + pmc + pdfs))
+
+
+def copies(numbers, get):
+    """The open copies of the works `numbers` (`W123`, at most 100), as `{number: [(kind, address, identity_key or None), ...]}`, from one request that sends the numbers and nothing else of
+    ours. A work that the answer does not hold (merged or gone) is not a key. A refusal of the source is a `SourceRefused`."""
+    if not isinstance(numbers, list) or not 1 <= len(numbers) <= BATCH or not all(work_number(f"openalex:{n}") for n in numbers):
+        raise _refuse(f"copies takes 1 to {BATCH} work numbers")
+    url = _url("/works", [("filter", "openalex:" + "|".join(numbers), ":,|"), ("per_page", str(len(numbers)), ""), ("select", "id,locations", ",")])
+    found = {}
+    for work in _results(_fetch(_get(get), url), len(numbers)):
+        source_id = _source_id(work)
+        if source_id is not None and source_id[len("openalex:"):] in numbers:
+            if not isinstance(work.get("locations"), list):
+                raise SourceRefused("the locations of a work are not a list")  # not "no copy": nothing is marked
+            found[source_id[len("openalex:"):]] = _copies(work)
     return found
 
 

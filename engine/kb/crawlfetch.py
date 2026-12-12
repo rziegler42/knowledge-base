@@ -36,7 +36,7 @@ from collections import namedtuple
 from urllib.parse import urlsplit
 
 from . import (KbError, agenttopics, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
-               identity, stages, webaddr, webclient)
+               identity, srcopenalex, stages, webaddr, webclient)
 from . import store as library_store
 
 # a common browser's string; the plan's `user_agent = browser` sends it. It names no project, tool or contact (the owner chose a browser's, as `shelf.md` agreed).
@@ -306,6 +306,7 @@ class _Run:
         self.state, _restarted = crawlguard.load_state(ctx.index_root)
         self.counts = {}
         self.hop = None
+        self.pdf_only = False      # set for each row: a repository copy, which must arrive as a PDF
 
     def now(self):
         return self.ctx.clock()
@@ -353,6 +354,8 @@ class _Run:
 
     def outcome(self, row, out, book=None):
         """The end of a try that failed, was refused or was rejected, from `classify`: the row and the log. (A stop leaves the next turn of the loop to end the batch: it looks at the stop file first.)"""
+        if self.pdf_only and out.reason == NOT_A_PAGE:
+            out = Outcome("rejected", NOT_A_PDF, False)      # what came back was not the PDF that was listed
         if out.kind in ("blocked", "rejected"):
             self.finish(row, "rejected", out.reason, book)
             self.say(out.kind, row, out.reason, book)
@@ -374,8 +377,10 @@ class _Run:
             self.note(False)
 
     def one(self, row):
-        """Take one candidate through the capture."""
-        if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or _path_is_pdf(row["address"])):
+        """Take one candidate through the capture. A copy from a repository (`found_from` of a copy, an address that is not an article page of PubMed Central or a paper of arXiv) is taken as a PDF only:
+        the page that may stand behind a PDF address holds an abstract and not the work."""
+        self.pdf_only = (str(row["found_from"]).startswith("copy:") and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
+        if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or self.pdf_only or _path_is_pdf(row["address"])):
             return self.outcome(row, Outcome("rejected", PDF_REASON, False))
         try:
             address = webaddr.canon_address(row["address"])
@@ -386,7 +391,7 @@ class _Run:
             self.finish(row, "rejected", ALREADY_HELD, owner)
             self.say("rejected", row, ALREADY_HELD, owner)
             return
-        repository = capture_repo.root(address) if self.fp.repo_bytes else None
+        repository = capture_repo.root(address) if self.fp.repo_bytes and not self.pdf_only else None
         if repository is not None:
             return self._repository(row, address, repository)
         paper = _arxiv_id(address)
@@ -408,7 +413,10 @@ class _Run:
                 more = {"pdf_max_bytes": self.fp.pdf_bytes, "page_max_bytes": PAGE_MAX_BYTES} if self.fp.pdf_bytes else {}       # with no PDF limit the capture is called exactly as before
                 if self.fp.text_bytes:
                     more["text_max_bytes"] = self.fp.text_bytes
-                result = self.capture(self.library, self.ident, address, policy=self._policy(), types=self.fp.policy.types, auto_filed=True, max_bytes=self.fp.max_bytes,
+                policy = self._policy()
+                if self.pdf_only:
+                    policy.types = ("application/pdf",)
+                result = self.capture(self.library, self.ident, address, policy=policy, types=policy.types, auto_filed=True, max_bytes=self.fp.max_bytes,
                                       timeout=self.fp.timeout, total_timeout=self.fp.total_timeout, **more)
         except webclient.Refused as e:
             return self.outcome(row, classify(e))

@@ -433,7 +433,8 @@ The schema is fixed, so shelves are not split or merged. The library may still s
   it backs off, records the refusal, and looks for another openly available copy of the same work (a preprint, an institutional
   repository, an archive, or the author's own page). The work's identity (a DOI, an arXiv id, or title and authors) is what is
   matched, and the manifest records which source the copy came from. If no other copy is found, that is recorded in the seen list
-  and the crawler moves on.
+  and the crawler moves on. (Built for the unattended crawl in part, `population.md`, "Another copy after a refusal": works of
+  OpenAlex only, matched by their id, one copy, and no search by title.)
 - **[proposed]** The crawler accepts only the schemes `http` and `https` and only public destinations: it resolves the host of every hop, including
   every redirect, and refuses any address that is private, loopback, link-local, unspecified, multicast or otherwise reserved, in any
   encoding of it, whatever text supplied the URL (a citation, a DOI, an alternate copy, a direct submission). It checks the resolved address

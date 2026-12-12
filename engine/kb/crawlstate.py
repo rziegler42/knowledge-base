@@ -11,6 +11,7 @@ The transitions it makes, by the spec's statuses (`queued`, `fetching`, `kept`, 
   when it is `failed` and final. (The spec words that last step as `rejected: failed 3 times`; the approved plan says `failed`, and the reason says how many times.)
 - `requeue_stale`: a `fetching` row not touched for over 30 minutes goes back to `queued` as a try (its day's count stays), or, at `retries` tries, to `failed`.
 - `block`: `queued` to `blocked`.
+- `give_up`: `queued` to `failed`, when another copy of the row's work is being fetched; `mark_copy` writes the counter `copy:<work>` (`crawlcopies`).
 - `reject_kept`: `kept` to `rejected` (a candidate whose book was made and was then judged out).
 - Counters: `fetch`, `fetch:<site>`, `card`, `refusal:<site>`, each by the plan's `timezone` day (`crawlplan.day_of`). `reserve_card` and `note_refusal` write the last two, `charge_hop` counts a redirect's hop to another site in `hop:<site>`, apart from the units of `fetch:<site>` that candidates take; `ceilings` reads.
 
@@ -294,6 +295,37 @@ def block(conn, ident, reason, now):
         moved = conn.execute("UPDATE candidates SET status = 'blocked', reason = ?, updated = ? WHERE id = ? AND status = 'queued'", (text, stamp, ident))
         if moved.rowcount != 1:
             raise KbError("only a queued candidate can be blocked")
+
+
+def give_up(conn, ident):
+    """`queued` to `failed` with no further try, for a row whose work is being fetched from another copy. Its reason stays, and so does its `updated`: the row then counts as failed on the day of
+    its refusal, not on the day of this change (a report of that day made again shows one more failed)."""
+    ident = _id(ident)
+    with _transaction(conn):
+        moved = conn.execute("UPDATE candidates SET status = 'failed', next_try = NULL WHERE id = ? AND status = 'queued'", (ident,))
+        if moved.rowcount != 1:
+            raise KbError("only a queued candidate can be given up")
+
+
+def copy_looked_up(conn, work, today):
+    """Whether another copy of `work` (`W123`) is not to be asked about: it was looked up for good, or today."""
+    return bool(_count(conn, "permanent", f"copy:{work}") or _count(conn, today, f"copy:{work}"))
+
+
+def mark_copy(conn, work, day=None):
+    """Record that another copy of `work` was looked for: for good, or for `day` only."""
+    with _transaction(conn):
+        _bump(conn, day or "permanent", f"copy:{work}")
+
+
+def source_off(conn, day, key):
+    """Whether the source whose counter is `key` refused on `day`."""
+    return bool(_count(conn, day, key))
+
+
+def note_source_off(conn, day, key):
+    with _transaction(conn):
+        _bump(conn, day, key)
 
 
 def reserve_card(conn, plan, now):

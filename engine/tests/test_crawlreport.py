@@ -78,6 +78,18 @@ class ReportBase(QueueBase):
 
 
 class BuildTest(ReportBase):
+    def test_the_copies_queued_on_the_day_for_refused_papers_are_counted_and_said(self):
+        self.put_day_log()
+        conn = self.make_queue()
+        self.day_rows(conn)
+        for key, added in (("c1", "2026-11-18T03:00:00Z"), ("c2", "2026-11-18T23:59:59Z"), ("c3", "2026-11-17T12:00:00Z")):
+            self.row(conn, key, "queued", "2026-11-18T23:59:59Z")
+            conn.execute("UPDATE candidates SET found_from = 'copy:openalex:W1', added = ? WHERE identity_key = ?", (added, key))
+        self.good_breaker()
+        got = self.build()
+        self.assertEqual(got["copies"], 2)
+        self.assertIn("- Copies queued for papers that a site refused: 2", cr.render(got))
+
     def test_the_fixture_has_every_step_and_outcome_of_the_spec(self):
         steps, outcomes = set(), set()
         for line in (FIX / "report" / "crawl-2026-11-18.jsonl").read_text().splitlines():

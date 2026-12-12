@@ -22,12 +22,13 @@ import json
 import os
 import re
 import stat
+import time
 import unicodedata
 from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import (KbError, agenttopics, config, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, discover, models,
+from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, discover, models,
                srcopenalex,
                topiccursor, topicdecay, topicloaded, textutil, urlhaus, webaddr, webclient)
 
@@ -548,10 +549,28 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
             raise KbError("the model's reply is not text")
         return text
 
+    def copies():
+        """Another open copy of the papers that a site refused, before the refill and the measure of the topics (`crawlcopies`); it is asked through OpenAlex's own `get`, and the gap of its
+        requests is kept after it."""
+        said = crawlcopies.run(ctx.conn, plan, (gets or {}).get("openalex") or get, now, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
+                               is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes))
+        if said is None:
+            return
+        if said["refused"]:
+            log.write("discover", "refused", reason=log.safe(f"openalex: {said['refused']}"), now=now)
+        else:
+            log.write("discover", "ok", reason=log.safe(f"open copies: {said['asked']} works looked up, {said['queued']} queued"), n=said["queued"], now=now)
+        time.sleep(plan["gap_openalex_s"])
+
     cache = QueryCache(os.path.join(ctx.index_root, "crawl", CACHE_FILE))
     notes = _Notes(log, now, held)
     cursors = topiccursor.open_cursors(ctx.index_root, queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     try:
+        if plan["openalex"]:
+            try:
+                copies()
+            except KbError:
+                log.write("discover", "failed", reason="the lookup of open copies failed", now=now)
         try:
             result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                    cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),

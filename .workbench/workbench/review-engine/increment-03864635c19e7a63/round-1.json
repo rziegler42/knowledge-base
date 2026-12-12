@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/crawlcopies.py:89-93",
+      "problem": "The temporary copy-lookup marker uses the UTC date (`stamp[:10]`) rather than the crawl plan's configured timezone. Consequently, a capped/PDF-disabled work can be retried twice within one plan day, or be held into the next plan day, violating the specified “again another day, not the same day” behavior. The tests only exercise a UTC plan.",
+      "severity": "major",
+      "suggestion": "Keep UTC only for the OpenAlex `source_off` counter, but derive the copy marker/eligibility day with `crawlplan.day_of(now, plan[\"timezone\"])`; add a non-UTC boundary test."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The increment is broadly aligned, but its day-scoped retry marker does not honor the configured crawl timezone.",
+  "verdict": "changes_needed"
+}

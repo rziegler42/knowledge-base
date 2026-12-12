@@ -354,7 +354,8 @@ def _queue_facts(conn, low, high):
     failed = cs.guarded(lambda: conn.execute(
         "SELECT reason, COUNT(*) AS c FROM candidates WHERE status = 'failed' AND updated >= ? AND updated < ? GROUP BY reason ORDER BY c DESC LIMIT 200",
         bounds).fetchall())
-    return {"counts": counts if counts is not None else (statuses if isinstance(statuses, dict) else typed), "rows": rows, "hosts": hosts, "failed": failed}
+    copies = cs.guarded(lambda: conn.execute("SELECT COUNT(*) FROM candidates WHERE substr(found_from, 1, 5) = 'copy:' AND added >= ? AND added < ?", bounds).fetchone()[0])
+    return {"counts": counts if counts is not None else (statuses if isinstance(statuses, dict) else typed), "copies": copies, "rows": rows, "hosts": hosts, "failed": failed}
 
 
 def _filed(lines, rows):
@@ -442,6 +443,7 @@ def build(index_root, day, zone, now, store=None):
             opened.conn.close()
     qcounts = facts["counts"] if facts else None
     data["queue"] = {"status": opened.status, "reason": opened.reason, "counts": qcounts}
+    data["copies"] = facts["copies"] if facts else None
     data["compare"] = _compare(data["counts"], qcounts)
     rows = facts["rows"] if facts and not isinstance(facts["rows"], dict) else []
     data["filed"] = cs.guarded(_filed, [] if broken else lines, rows)
@@ -542,6 +544,11 @@ def render(data):
                 f"- Failed: {number(counts['failed'])} candidates, {number(counts['fail_lines'])} fail lines"]
     runs = data["runs"]
     out += ["", "## Discovery by source", ""] + _render_discovery(data.get("discovery"))
+    copied = data.get("copies")
+    if isinstance(copied, int):
+        out.append(f"- Copies queued for papers that a site refused: {number(copied)}")
+    elif isinstance(copied, dict):
+        out.append(_unreadable(copied))
     out += ["", "## Runs", ""]
     if _broken(runs):
         out.append(_unreadable(runs))

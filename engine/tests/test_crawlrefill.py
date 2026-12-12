@@ -231,6 +231,37 @@ class Filling(Case):
             self.assertEqual(json.load(f), {"crawl-query-1|3|a topic": ["a query"]})
 
 
+class Copies(Case):
+    """The refill step asks for another open copy of a refused paper (`crawlcopies`, tested there), whether or not the queue needs a refill."""
+
+    URL = "https://api.openalex.org/works?filter=openalex:W1&per_page=1&select=id,locations"
+
+    def setUp(self):
+        super().setUp()
+        self.fill_queue(5)  # no refill is due
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, domain, status, reason, added, updated) VALUES "
+                          "('k', 'https://doi.org/10.1/x', 'openalex', 'openalex:W1', 'doi.org', 'failed', 'the site refused (HTTP 403)', '2026-11-10T10:00:00Z', '2026-11-10T10:00:00Z')")
+        answer = {"results": [{"id": "https://openalex.org/W1", "locations": [{"is_oa": True, "landing_page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/"}]}]}
+        self.fetch.replies[self.URL] = (200, {"content-type": "application/json"}, json.dumps(answer).encode())
+
+    def test_the_copy_is_queued_and_the_log_says_how_many_works_were_looked_up(self):
+        self.step()
+        self.assertEqual(self.fetch.urls(), [self.URL])
+        self.assertEqual(len(self.rows("WHERE found_from = 'copy:openalex:W1' AND status = 'queued'")), 1)
+        self.assertIn(("ok", "open copies: 1 works looked up, 1 queued"), [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"])
+
+    def test_with_openalex_off_nothing_is_asked(self):
+        self.plan.update(openalex=False)
+        self.step()
+        self.assertEqual(self.fetch.calls, [])
+
+    def test_a_refusal_of_openalex_is_said_as_its_refusal_and_does_not_end_the_step(self):
+        self.fetch.replies[self.URL] = (403, {}, b"")
+        ctx = self.step()
+        self.assertIsNotNone(ctx.refill_report)
+        self.assertIn(("refused", "openalex: status 403"), [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"])
+
+
 class Client(Case):
     def probe(self, **replies):
         """A source that asks the shared client for each address it is given, so that the policy and the hook are seen."""

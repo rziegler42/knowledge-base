@@ -1419,6 +1419,28 @@ class PdfsOn(StepCase):
         self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "not a web page"))
         self.assertEqual(self.active_books(), [])
 
+    def test_a_repository_copy_is_taken_as_a_pdf_only_and_a_page_behind_its_address_is_rejected_with_no_book(self):
+        page = self.pdf("/record.pdf", body=b"<html><head><title>r</title></head><body>an abstract of the paper</body></html>", ctype="text/html", found_from="copy:openalex:W1")
+        paper = self.pdf("/paper.pdf", found_from="copy:openalex:W2")
+        self.run_step(rss_reader=readable)
+        self.assertEqual((self.row(page)["status"], self.row(page)["reason"]), ("rejected", "not a PDF"))
+        self.assertEqual(self.row(paper)["status"], "kept")
+        self.assertEqual(self.active_books(), [self.row(paper)["book_id"]])
+
+    def test_the_pdf_only_rule_of_a_copy_does_not_reach_the_rows_after_it(self):
+        copied = self.pdf("/paper.pdf", found_from="copy:openalex:W1")
+        self.doc("/p")
+        page = self.add("/p")
+        self.run_step(rss_reader=readable)
+        self.assertEqual((self.row(copied)["status"], self.row(page)["status"]), ("kept", "kept"))
+
+    def test_a_copy_that_is_an_article_page_of_pubmed_central_is_taken_as_a_page(self):
+        self.doc("/p")
+        ident = self.add("/p", found_from="copy:openalex:W1")
+        with mock.patch.object(crawlfetch.srcopenalex, "is_pmc_article", lambda url: url.endswith("/p")):  # the fake network has no host of that name
+            self.run_step(rss_reader=readable)
+        self.assertEqual(self.row(ident)["status"], "kept")
+
     def test_a_page_is_still_a_page_with_pdfs_on(self):
         self.doc("/p")
         ident = self.add("/p")
@@ -1537,6 +1559,13 @@ class ArxivPapers(StepCase):
         self.assertEqual(self.counters()[("2026-11-16", "fetch")], 1)
         lines = [(x["step"], x["outcome"], x["candidate"], x["book"]) for x in self.lines() if x["step"] in ("fetch", "capture") and x["candidate"] is not None]
         self.assertEqual(lines, [("capture", "ok", ident, book), ("fetch", "ok", ident, book)])
+
+    def test_a_copy_at_an_arxiv_address_is_captured_as_a_paper(self):
+        ident = self.add("/abs/2101.00009", host="arxiv.org", source="openalex", found_from="copy:openalex:W1")
+        hits = len(self.srv.hits)
+        self.go()
+        self.assertEqual([c[0] for c in self.calls], ["2101.00009"])
+        self.assertEqual((self.row(ident)["status"], len(self.srv.hits)), ("kept", hits))
 
     def test_a_candidate_of_another_source_at_an_arxiv_address_is_captured_as_a_paper_and_not_as_a_page(self):
         ident = self.add("/abs/2101.00002", host="arxiv.org", source="openalex")

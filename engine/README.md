@@ -1643,6 +1643,10 @@ plan (the `[agents]` keys).
   searches in a row that queued nothing new, or when the rows of its life were all taken and none kept. An unserved topic's weight is
   the floor. An embedding model that is down, or card vectors of another model, change no state at that run; a failed call to the
   query model holds only the topics that wait for their questions, and each run starts asking at a different place.
+- *Another open copy of a refused paper* (`kb/crawlcopies.py`; `docs/specs/population.md`, "Another copy after a refusal"). At each run
+  the refill step asks OpenAlex, in one request, for the open copies of at most 20 of its works that a site refused and queues the best one
+  (arXiv, PubMed Central, then a repository's PDF, which must arrive as a PDF), never at a site that refused. The rows failed before this was built are worked through
+  in the same way, oldest first. `crawl-report` counts the copies queued on its day; `openalex = off` turns it off.
 - *The decay* (`kb/topicdecay.py`, Increment D). Once a UTC day, at the first refill, every topic's weight, seed or agent, is worked
   out from its novelty on the library: of its last `decay_window` (10) measured books, the share whose closeness to an earlier active
   book is at or under `decay_threshold` (0.85), never under `decay_floor` (0.25). The closeness is the highest cosine over the
