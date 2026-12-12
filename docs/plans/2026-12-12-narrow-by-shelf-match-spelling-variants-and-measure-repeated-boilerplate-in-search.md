@@ -1,6 +1,6 @@
 # Narrow a search by shelf, match spelling variants and measure repeated boilerplate
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (follow-ups to the measurements of the keyword search, which the owner asked to have planned together)
 Specs: reading
