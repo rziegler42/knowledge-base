@@ -32,6 +32,8 @@ To keep only some books, add `--kind <kind>` (for example `--kind 'web page'`), 
 that day) before the double dash. A kind and a shelf are plain names as a result shows them; they combine. `--book <book>` (the `book_id` of a result) keeps the current version of that one book and gives
 every passage of it that matches, up to the limit, without the limit of two a book; its results have no `copies`. A book that is not there is named on standard error, and an empty result says that the book has no such passage.
 
+When a word has another sense in the library (a `kernel` of an operating system and of a learning method), search once without a filter, find a result of the sense you want, and search again with `--shelf` set to the `shelf` that result shows. The shelf `holding` takes books that have no shelf of their own yet, on any subject, so do not narrow to it. If no result shown is of your sense, add a second word of that sense first. A shelf that you guess before you search may hold none of the passages you want.
+
 The reply is a list of results, best first. Each carries the `book_id` and the `version_id` (what you need to read it), the `title`, the
 `excerpt` (the passage that matched), the `locator` (where the passage is), `is_current` (whether the result is of the book's current
 version), `caveats` (what the scan found in the page the book came from) and `completeness` (whether the converted text is whole: `partial` says that text is known or likely to be missing, and `extractors_differ` that two converters of the page returned very different amounts, of which the longer was kept). A result also carries

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "package/kb/harness/neutral/skills/find-a-passage/SKILL.md:35",
+      "problem": "The new guidance also says not to narrow to `default`, although Increment A's outcome and scope require guidance only about `holding`. This expands the increment beyond its stated change.",
+      "severity": "major",
+      "suggestion": "Remove the `default` claim; retain the required explanation that `holding` is the catch-all shelf not to narrow to."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The required shelf-narrowing guidance is present, but it adds unsupported guidance about `default` beyond Increment A.",
+  "verdict": "changes_needed"
+}

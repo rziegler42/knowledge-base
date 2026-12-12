@@ -125,4 +125,9 @@ Each increment's recorded verification stands unless a later increment changed i
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- Done: the skill `find-a-passage` says to narrow a word with two senses by the shelf of a wanted result, not to narrow to `holding`, and to add a second word when no result shown is of the sense.
+- Trial on the real index of 2026-12-12, read only, engine at commit `1d50043`, limit 10: for `flush` the first search returned 10 results, 2 on `holding`, then 4 of cribbage books among others of batteries, DNA and sensors; the second, on the shelf of a cribbage result, returned 4 results, all of cribbage books. For `peg` the first returned 10, 6 of cribbage books; the second, on their shelf, returned 6, all of cribbage books.
+- Verification: `engine.tests.test_package` 242 OK; `wb run code-work check` no problems.
+- Review: reviewer agent, no blocking findings, four others: the wording on `holding` and the two on this Result applied; naming `default` as well was tried and taken out again, being past the outcome above, and is left for the owner. Codex (`gpt-5.6-terra`), 2 rounds: one finding on that naming, applied; then none.
