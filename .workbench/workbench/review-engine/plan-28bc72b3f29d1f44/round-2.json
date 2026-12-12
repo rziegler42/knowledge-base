@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment C — Outcome and Steps 1–2",
+      "problem": "The comparison permits a list and count whenever it reads the indexed rows within its size/time limits, but it does not exclude a current version whose conversion is already marked partial. The index records that condition (`versions.partial`), and such a version is not a whole book: absent blocks may be extraction omissions. Reporting them as differences violates the outcome’s promise that incomplete reads give no list or count.",
+      "severity": "major",
+      "suggestion": "Treat either current version’s partial-conversion flag as not read whole, return no list or count with that reason, and add a test covering a partial version."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "Increment C must account for known partial conversions before its difference results can be relied on.",
+  "verdict": "changes_needed"
+}
