@@ -41,7 +41,7 @@ MAX_WINDOW = 100_000
 MAX_BLOCKS_PER_BOOK = 2  # the most blocks of one leading book that are results: the owner's choice, so that one book does not fill the page
 MAX_COMPARE_CHARS = 5_000_000       # the most of one book's text that is read to say whether a copy is the same text; a larger book is not compared
 COMPARE_BUDGET_CHARS = 20_000_000   # the most text that one search reads for that, in all; the books after it are not compared
-NOT_IN_LIBRARY ="is not in the library"  # what a note says of a kind or shelf that no book has: the command line prints it in place of its hint about the words
+NOT_IN_LIBRARY ="is not in the library"  # what a note says of a kind or shelf that no book has, or of a book that is not there: the command line prints it in place of its hint about the words
 QUESTION_MARKS = ("?", "\uff1f")
 FOLD_CHARS = 2000        # how much of a block is compared with the blocks of its book to find a repeat
 # A block that is a heading ranks after every passage that matches: `b.heading` is its mark, worked out when the index was built (`headingrule.heading`) and stored with the block,
@@ -119,7 +119,7 @@ def excerpt_of(text, words):
     return ("…" if start else "") + flat[start:end] + ("…" if end < len(flat) else "")
 
 
-def _filters(kind, since, shelf):
+def _filters(kind, since, shelf, book=None):
     """The `AND` clauses of the filters asked for and their values, in the order the clauses come: a value is only ever a bound parameter."""
     clauses, values = [], []
     for name, value, limit in (("kind", kind, 40), ("shelf", shelf, 120)):
@@ -138,6 +138,11 @@ def _filters(kind, since, shelf):
             raise KbError("since is a day, YYYY-MM-DD") from None
         clauses.append(" AND v.added_day >= ? AND v.added_day != ''")
         values.append(since)
+    if book is not None:
+        if not isinstance(book, str) or not book or len(book) > 40:
+            raise KbError("the book to search is its identifier")
+        clauses.append(" AND v.book_id = ? AND v.is_current = 1")
+        values.append(book)
     return "".join(clauses), values
 
 
@@ -221,15 +226,15 @@ def _group(rows):
     return [row for row in rows if lead_of[row[1]] == row[1]], copies
 
 
-def _cap(conn, rows):
+def _cap(conn, rows, capped=True):
     """The rows of `_group` with at most `MAX_BLOCKS_PER_BOOK` of any one book, the best ones in the order of the rows, and with a row left out when its text,
     with the case and the white space folded (the first `FOLD_CHARS` characters of it), is that of a row of the same book that is kept: a running title
     on every page of a paper is one result. The text of a row is read only while its book has a place left, so that the reading is bounded by the
-    places and by the repeats that are dropped."""
+    places and by the repeats that are dropped. With `capped` false (a search held to one book) there is no limit of blocks, and only repeats are dropped."""
     seen, kept = {}, []
     for row in rows:
         mine = seen.setdefault(row[1], [])
-        if len(mine) >= MAX_BLOCKS_PER_BOOK:
+        if capped and len(mine) >= MAX_BLOCKS_PER_BOOK:
             continue
         text = conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (FOLD_CHARS, row[0])).fetchone()[0]
         folded = " ".join(text.split()).casefold()
@@ -305,9 +310,9 @@ def _followed_by(conn, row_id):
     return after[1], conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, after[0])).fetchone()[0]
 
 
-def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None):
+def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None, book=None):
     """Ranked results for a query, at most `limit` (1 to 50) blocks, at most `MAX_BLOCKS_PER_BOOK` of any one book and none that repeats another of its book (`_cap`). The blocks of the books that are copies of a work (`_group`) are left out, and those books
-    are listed in `copies` of the results of the leading book. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
+    are listed in `copies` of the results of the leading book. `book` keeps the current version of one book only, with no limit of blocks a book and no `copies`. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
     after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
     the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit: the limit that comes while a larger window is
     fetched or capped gives the results of the window before; one that comes after the last window, in the reads that follow the loop of windows, gives its results with a note when
@@ -316,7 +321,8 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
         raise KbError(f"the limit must be a whole number from 1 to {MAX_LIMIT}")
     words = words_of(query)
     expression = quote_words(words)
-    where, values = _filters(kind, since, shelf)
+    where, values = _filters(kind, since, shelf, book)
+    uncapped = {} if book is None else {"capped": False}
     end = time.monotonic() + SEARCH_SECONDS
     grace_end = end + GRACE_SECONDS
     in_loop = False   # whether the limit came while a larger window was fetched or capped, and a note says so
@@ -326,13 +332,13 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             window = FIRST_WINDOW
             rows, fallback = _fetch(conn, words, expression, where, values, partial, window)
             kept, copies = _group(rows)
-            kept = _cap(conn, kept)
+            kept = _cap(conn, kept, **uncapped)
             while len(kept) < limit and len(rows) >= window and window < MAX_WINDOW:  # more rows to look at: four times as many
                 window *= 4
                 try:  # the fetch and the cap (the grouping reads nothing, so it cannot be stopped) of the larger window, kept apart until both are done
                     more, more_fallback = _fetch(conn, words, expression, where, values, partial, window)
                     more_kept, more_copies = _group(more)
-                    more_kept = _cap(conn, more_kept)
+                    more_kept = _cap(conn, more_kept, **uncapped)
                 except sqlite3.OperationalError as e:
                     if "interrupt" not in str(e):
                         raise
@@ -349,6 +355,8 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                 for name, value in (("kind", kind), ("shelf", shelf)):
                     if value is not None and conn.execute(f"SELECT 1 FROM versions WHERE {name} = ? LIMIT 1", (value,)).fetchone() is None:
                         notes.append(f"the {name} {textutil.literal(value, 80)} {NOT_IN_LIBRARY}")
+                if book is not None and conn.execute("SELECT 1 FROM versions WHERE book_id = ? AND is_current = 1 LIMIT 1", (book,)).fetchone() is None:
+                    notes.append(f"the book {textutil.literal(book, 80)} {NOT_IN_LIBRARY}")
             same = _compare_texts(conn, leads, copies, notes, grace_end)
             follows = {row[0]: _followed_by(conn, row[0]) for row in leads}
             held = None
@@ -366,7 +374,11 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None
         raise KbError(f"the search index cannot be read ({e}): run `python3 -m kb index` to build it again") from None
     try:
-        return _results(leads, copies, texts, words, held, same, follows)
+        results = _results(leads, copies, texts, words, held, same, follows)
+        if book is not None:   # no other book was looked at, so nothing is said of copies
+            for result in results:
+                del result["copies"]
+        return results
     except (ValueError, TypeError, KeyError, StopIteration):
         raise KbError("the search index holds rows of a form this engine does not write: run `python3 -m kb index`") from None
 

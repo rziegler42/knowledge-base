@@ -5,7 +5,7 @@ meaning, walking from themes along the links of the weave, and adding a topic fo
 It is one file that imports the standard library and the workbench kit (``wbkit``); the launcher runs a
 private copy of it through the kit runner with nothing beside it.
 
-    kb search [--limit <1-20>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--] <query>
+    kb search [--limit <1-20>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--book <book>] [--] <query>
     kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json>
     kb read-start [--version v<N>] [--chars <100-20000>] <book>
     kb card [--version v<N>] <book>
@@ -134,7 +134,7 @@ BOOK = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 VERSION = re.compile(r"^v[1-9][0-9]{0,5}$")
 NUMBER = re.compile(r"^[1-9][0-9]{0,4}$")
 REF = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}/v[1-9][0-9]{0,5}/[a-z0-9][a-z0-9_-]{0,31}")   # book / version / theme id, as the engine's ids are, matched whole
-USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--] <query> | "
+USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--book <book>] [--] <query> | "
          "wb run kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json> | "
          "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--timeout <1-%d>] [--] <sub-problem> ... (1 to %d) | "
          "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--timeout <1-%d>] [--from <ref>]... [--seen <ref>]... "
@@ -512,7 +512,7 @@ def search_filter(value, name, limit):
 
 
 def search(args, cwd):
-    values, rest = options("search", args, ("--limit", "--kind", "--shelf", "--since"))
+    values, rest = options("search", args, ("--limit", "--kind", "--shelf", "--since", "--book"))
     limit = whole_number(values["--limit"], 1, CEILING_LIMIT, "--limit") if "--limit" in values else DEFAULT_LIMIT
     if len(rest) != 1:
         raise Refused("search takes exactly one query; %s" % USAGE)
@@ -526,6 +526,10 @@ def search(args, cwd):
         tail.append("--shelf=%s" % search_filter(values["--shelf"], "--shelf", SEARCH_SHELF_MAX))
     if "--since" in values:
         tail.append("--since=%s" % since_date(values["--since"]))
+    if "--book" in values:
+        if not BOOK.fullmatch(values["--book"]):
+            raise Refused("--book is the 26-character identifier of a book from a search result, and never a path or an address")
+        tail.append("--book=%s" % values["--book"])
     return query_engine("search", tail + ["--", query], cwd)
 
 

@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "Increment B implements the bound current-book filter, removes the per-book cap and copy data for that mode, validates it in the helper, documents it, and covers the specified cases. No substantive issues found by review.",
+  "verdict": "no_meaningful_changes"
+}

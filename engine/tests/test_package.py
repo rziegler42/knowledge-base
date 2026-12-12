@@ -159,6 +159,12 @@ class SearchTests(HelperCase):
             self.refused("search", name, "value", "--", "x", words="not an option")
         self.refused("search", "--limit", "5", "--limit", "6", "--", "x", words="twice")
 
+    def test_search_of_one_book_passes_the_id_as_one_argument_and_refuses_what_is_not_an_id(self):
+        self.run_helper("search", "--book", BOOK, "--", "x")
+        self.assertEqual(self.calls()[0]["argv"], ["search", "--limit", "5", "--book=%s" % BOOK, "--", "x"])
+        for bad in ("../x", "--limit", BOOK.lower(), BOOK + "A", ""):
+            self.refused("search", "--book", bad, "--", "x", words="book")
+
     def test_the_filters_are_passed_as_one_argument_each_and_checked_first(self):
         """The plan 2026-12-11-improve-the-keyword-search-results, increment F."""
         self.run_helper("search", "--kind", "web page", "--shelf", "game-theory", "--since", "2026-12-01", "--", "x")

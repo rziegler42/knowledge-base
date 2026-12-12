@@ -118,3 +118,9 @@ Each increment's recorded verification stands unless a later increment changed i
 - Verification: `engine.tests.test_search` 235 tests OK; `engine.tests.test_package` 240 OK; `wb run code-work check` no problems. Not run: a timing of the two new reads on the real index.
 - Built in a worktree while the crawl ran; copied into the main checkout after the crawl was stopped with the stop file.
 - Review: reviewer agent, one blocking finding (the time-limit test the step names was missing; added), one not blocking (README wording; applied), one question on the cost of the reads (the text is now read for the chosen row only). Codex (`gpt-5.6-terra`), 1 round, converged with no findings.
+
+### Increment B
+
+- Done: `search --book <book id>` searches the current version of one book, with no cap of two, through the engine and the helper. An empty result under `--kind`, `--shelf` or `--since` says "under these filters".
+- Verification: `engine.tests.test_search` 240 tests OK; `engine.tests.test_package` 241 OK; `wb run code-work check` no problems. Not run: a search of the real index with `--book`.
+- Review: reviewer agent, no blocking findings, four others applied (the message under filters, shelf and since shown excluding, the two documents and two comments). One question left: whether an indexed book can have no current version. Codex (`gpt-5.6-terra`), 1 round, converged with no findings.

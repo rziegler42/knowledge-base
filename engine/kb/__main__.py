@@ -81,6 +81,7 @@ def main(argv=None):
     se.add_argument("--kind", help="only books of this kind (for example preprint, paper, web page, repository)")
     se.add_argument("--since", metavar="YYYY-MM-DD", help="only books added on or after this UTC day")
     se.add_argument("--shelf", help="only books on this shelf, as of the last index")
+    se.add_argument("--book", metavar="BOOK_ID", help="only the current version of this book, with no limit of two blocks a book")
     sub.add_parser("models", help="list the models in the config and whether model work is on; it makes no call and prints no server")
     mt = sub.add_parser("model-try", help="send the prompt on standard input to one listed model and print its answer, marked as "
                                           "untrusted, with the record of how it was made")
@@ -700,12 +701,13 @@ def main(argv=None):
             return 0
         if args.command == "search":
             notes = []
-            found = search.search(config.load()["index_root"], args.query, limit=args.limit, kind=args.kind, since=args.since, shelf=args.shelf, notes=notes)
+            found = search.search(config.load()["index_root"], args.query, limit=args.limit, kind=args.kind, since=args.since, shelf=args.shelf, book=args.book, notes=notes)
             print(json.dumps(found, indent=1))
             for note in notes:
                 print(note, file=sys.stderr)
             if not found and not any(search.NOT_IN_LIBRARY in note for note in notes):  # on standard error, so the list a reader parses is unchanged; a kind or shelf that no book has was named above
-                print("no results: none of the words is in the library; try fewer words or other words, or `problem-search` to search by meaning", file=sys.stderr)
+                print(f"no results: the book has no passage with these words{' under these filters' if args.kind or args.shelf or args.since else ''}; try fewer words or other words" if args.book else
+                      "no results: none of the words is in the library; try fewer words or other words, or `problem-search` to search by meaning", file=sys.stderr)
             return 0
         if args.command == "tools":
             cfg = config.load()
