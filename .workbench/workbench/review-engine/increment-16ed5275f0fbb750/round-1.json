@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/search.py:123",
+      "problem": "The new excerpt matcher checks listed spellings with an ASCII regex only. FTS folds accents, so an indexed long block containing (for example) `modéling` can be returned for `modeling`, but `_marks()` cannot find that occurrence and `_cut()` falls back to the start of the block. This violates the required accent-folded matching and excerpt around the spelling found.",
+      "severity": "major",
+      "suggestion": "Make the listed-form excerpt search use the same accent-folding semantics as the index while retaining an offset into the original text, then add a test with an accented spelling in a long indexed block."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The accent-folded search can return a result whose excerpt does not show the matched spelling.",
+  "verdict": "changes_needed"
+}

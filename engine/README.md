@@ -389,6 +389,12 @@ piece of it: two words 3,000 characters apart in the same long block do not matc
 break; a run of text with none (a very long word or address, or Chinese or Japanese written without spaces) is cut at 2,000
 characters wherever that falls, so a query for a run that crosses the cut does not match.
 
+A word with a British and an American spelling is looked for in either (`kb/spelling.py` lists the pairs, form by form: -ise and -ize for
+the stems it names, -our and -or, -re and -er, the doubled `l`, -yse and -yze, -ogue and -og, and a few words by name). `modelling` finds
+`modeling` and the other way round; `behaviour` joins `behavior`, not `behaviors`, and no plural or other form is added. The two spellings are
+weighed as one word: the index's own measure weighs a word by how few blocks hold it, so the rarer spelling would otherwise rank first. A
+query of two spellings of one word asks for it once. The search of the cards keeps to the spelling typed.
+
 `search` (`kb/search.py`) treats a query as text, never as syntax: it takes the words (letters and digits in any script, at most
 20 of 100 characters each), puts each in quotes and passes the result as a bound parameter, so `OR`, `NEAR`, `col:word`, a quote
 or SQL in a query is only a word to look for. Case, accents and compatibility forms do not matter. Results are ranked best first
@@ -405,7 +411,7 @@ distinct words the best result holds. Each entry of `copies` carries the `conten
 on standard error (`the kind 'x' is not in the library`, the value written as an escaped literal) in place of the hint about the words.
 
 The excerpt is cut by the engine from the stored text: at most 400 characters on one line, around the first place a word of the
-query is spelled (or from the start of the block), so a block of any size gives a short result and cannot put a line of its own
+query is spelled, a word with two spellings in either and as a whole word (or from the start of the block), so a block of any size gives a short result and cannot put a line of its own
 after the marker. The title is made by the title rule (`textutil.title`) when it is indexed, with the library's folders taken out
 of it before and after cleaning, and again when a result is built, so a title already in an older index, or one in a book file that
 was edited by hand, shows empty if it holds the words of a marker; the folders are taken out of an indexed title when it is

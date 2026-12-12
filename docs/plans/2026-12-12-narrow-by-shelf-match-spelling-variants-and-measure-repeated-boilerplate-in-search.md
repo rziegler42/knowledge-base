@@ -131,3 +131,65 @@ Each increment's recorded verification stands unless a later increment changed i
 - Trial on the real index of 2026-12-12, read only, engine at commit `1d50043`, limit 10: for `flush` the first search returned 10 results, 2 on `holding`, then 4 of cribbage books among others of batteries, DNA and sensors; the second, on the shelf of a cribbage result, returned 4 results, all of cribbage books. For `peg` the first returned 10, 6 of cribbage books; the second, on their shelf, returned 6, all of cribbage books.
 - Verification: `engine.tests.test_package` 242 OK; `wb run code-work check` no problems.
 - Review: reviewer agent, no blocking findings, four others: the wording on `holding` and the two on this Result applied; naming `default` as well was tried and taken out again, being past the outcome above, and is left for the owner. Codex (`gpt-5.6-terra`), 2 rounds: one finding on that naming, applied; then none.
+
+### Increment B
+
+Baseline, before `search.py` changed: the index of 2026-12-12, 1,002,921 current blocks, engine at commit `ba74709`, read only, the crawl stopped. Counts by the query of step 1; the time is of one call of the search.
+
+| Query | As typed | As expanded | Share of the rarer spelling | Seconds |
+|---|---|---|---|---|
+| `optimization` | 7,891 | 8,414 | 6% | 0.03 |
+| `behavior` | 6,328 | 7,567 | 16% | 0.02 |
+| `modeling` | 4,366 | 5,701 | 23% | 0.01 |
+| `color` | 1,342 | 1,613 | 17% | 0.01 |
+| `center` | 3,032 | 3,425 | 11% | 0.01 |
+| `analyze` | 1,711 | 2,116 | 19% | 0.01 |
+| `normalized` | 1,347 | 1,469 | 8% | 0.01 |
+| `modelling cognitive` | 34 | 125 | 26% | under 0.01 |
+| `behaviour emergent` | 10 | 86 | 12% | under 0.01 |
+| `optimisation convex` | 16 | 910 | 1% | under 0.01 |
+
+Top ten of each, as book and place (the headings of the locators, text of the books, are left out):
+
+- `optimization`: 01M82YW0KQTMDXTW9K2MPKF62Q paragraph 4; 01M7TH20K9WY1EXBE472R91S2A page 9 block 26; 01M7W2CQQ9GH8CK8MCG9DG2Q0X paragraph 4; 01M7TPRF9F6RWRC1G7F9KRC3R5 page 8 block 56; 01M72RZAJ0KPX6DW0B2XJE9176 paragraph 3; 01M7VREAEHPFAET5J7VM6X122R paragraph 16; 01M7YCZHPVCH61VMPCETQPTWNJ paragraph 1; 01M8TN185SRA6GZ572ADW027SC paragraph 34; 01M8TV9AE0M9S69V1WQJXQGBCX paragraph 15; 01M7SY6136R78ZCMM3HRN6D41E page 1 block 9
+- `behavior`: 01M7TPRFBN00NNY64YKPXHX04Z page 17 block 1; 01M82QTWP35JZVC6EVYRSKN94F paragraph 20; 01M7TPRFBN00NNY64YKPXHX04Z page 10 block 2; 01M7TPRF886QZKJJ5HRZJKV0W3 page 11 block 11; 01M7WBHKANAJE805A8KVNBF8H3 paragraph 60; 01M7SY4P9NZMDFQJZ5ACXARA5J page 3 block 4; 01M8V6D1AMNAP9SB07XHBQJHR6 paragraph 1; 01M9F7S7A90KS6073YEMX654D4 page 6 block 37; 01M7SY4P9NZMDFQJZ5ACXARA5J page 4 block 38; 01M94BA7B38WPPV8QRYA2PGM26 page 22 block 14
+- `modeling`: 01M7TH1Z8SVFYTAC2ASDVGZKKP page 2252 block 1; 01M8JZZX01EKZ5WC9CGC9Q6WQS offset 29637; 01M8JZZX01EKZ5WC9CGC9Q6WQS offset 9426; 01M7TH1Z8SVFYTAC2ASDVGZKKP page 1189 block 8; 01M6Y386EV0QQG1AK3FM5MRWA7 paragraph 3; 01M8MMMXHCWCQFF094NBR5KEZX paragraph 95; 01M8C5E72S2NHRYPYB3T0DBH5A paragraph 14; 01M8CQPJJ32EEMGX3N18DMMB2T paragraph 3; 01M84SVPK1JVSSJRS6BP3Y030V paragraph 762; 01M8BAXNQE15DV9W734KK7QMAP paragraph 1
+- `color`: 01M7T6CY17NNN4Y0RKZBKP3CZ3 paragraph 10; 01M7TH1Z30K1V3XYNR37BN37S1 page 2386 block 4; 01M7TH222HMANTJX95JPK29321 page 143 block 13; 01M7TH1Z8SVFYTAC2ASDVGZKKP page 2018 block 13; 01M7TH222HMANTJX95JPK29321 offset 552117; 01M7TH1Z30K1V3XYNR37BN37S1 page 2417 block 8; 01M84X3NTQRVGYF6KY0M3QJGG6 paragraph 2; 01M6SST374G52470J579QK6WRQ page 39 block 9; 01M6Y39E7Z7GF7375YB2R1AY17 paragraph 11; 01M6Y39E7Z7GF7375YB2R1AY17 paragraph 19
+- `center`: 01M9FSCMP5GBTA7XFWX8V5VR7T page 5 block 3; 01M7TH222HMANTJX95JPK29321 page 122 block 6; 01M7TH222HMANTJX95JPK29321 page 121 block 16; 01M7WMCNJ7AR454D4N4KMW9MPM paragraph 2; 01M83TZN6XENSCQSWTF3E71HDE paragraph 9; 01M9FSZG1MY2YAQ1SYEZJSJYJP page 5 block 10; 01M89YCMM5RKVK9E16JH0GC1Q7 paragraph 55; 01M92H8HB81A753GJEE5SMCZDJ page 1 block 4; 01M8JZZX01EKZ5WC9CGC9Q6WQS offset 42808; 01M8TDD37D3QKWY1QA0VNA1M30 paragraph 2
+- `analyze`: 01M8HGYDKH0PEMRAF3XRTWNJH7 paragraph 2; 01M8HGYDKH0PEMRAF3XRTWNJH7 paragraph 10; 01M8V6D1AMNAP9SB07XHBQJHR6 paragraph 10; 01M8VD6ED4BP08RHDB28CFZ4X9 offset 1548; 01M8TDD3R16M0T3DGHEYJX3G9A paragraph 9; 01M8V6D1AMNAP9SB07XHBQJHR6 paragraph 3; 01M8VD6ED4BP08RHDB28CFZ4X9 offset 1343; 01M7QZ30ZHJ8VB8F9K91CS0B2G paragraph 7; 01M7VV1VG1E6Z71WSKENP6ZM61 paragraph 19; 01M844582BGDRF4HDXV25SF25B paragraph 6
+- `normalized`: 01M7TH1YVP1XSQHG6A147B22AC page 283 block 48; 01M6SST374G52470J579QK6WRQ page 27 block 2; 01M6SST374G52470J579QK6WRQ page 15 block 3; 01M7T2C4FZ1PP9ZJ4CM4TENABD paragraph 10; 01M7TH20B0F9N64XPEQN7WH76M page 101 block 12; 01M7TH1YVP1XSQHG6A147B22AC page 258 block 14; 01M84D14XKW7ACQK2BSW8NYRM6 paragraph 9; 01M9E0E82EB0QGJE6YSQ03EDE3 page 34 block 34; 01M7TH2158RRRKPZPF3CBVGGDX page 464 block 5; 01M9F9T03BVZDDPTF7QEF6GDWW page 5 block 112
+- `modelling cognitive`: 01M875FVTR30V2EQE012S01H5G paragraph 19; 01M875FVTR30V2EQE012S01H5G paragraph 20; 01M7TH207KVWYCBHG8YF2G71XZ page 10 block 10; 01M7TPRF30WQZM0NTEK152EPEZ page 142 block 7; 01M7TCTJ0M0G99S5XMC6VH46XS paragraph 4; 01M7TH207KVWYCBHG8YF2G71XZ page 213 block 3; 01M95Q6WWBAC0NEWRJ2TQSMF4C offset 22490; 01M86CJZP5SN0993BFATAK63XR paragraph 4; 01M85ZNMTW8X7Y58N4W0VTSWZ4 offset 0; 01M85GACMY8N6AXRCDENRF5DJ0 offset 10487
+- `behaviour emergent` (nine results): 01M73EYJKPX2M65V6X8BKB59JH paragraph 18; 01M73EYWM6MV433MAS0QH1N26V paragraph 3; 01M9F6BT40KR1667WZBP844FW4 paragraph 3; 01M73EYWM6MV433MAS0QH1N26V paragraph 1; 01M7TPRP4HPSK4YBCKR0P6WV8J page 2 block 6; 01M7TPRF5EZY6GY4XWKRCAWVTJ page 29 block 2; 01M91WS4XJHVHWYGSP9AHKSM6Y offset 40103; 01M7TPRFZGR74XKGNHQZBJ8VRY offset 8148; 01M83ABWYN8CF1N0TH10YQ5HJX paragraph 40
+- `optimisation convex`: 01M7TPRF26E7E8JAZS0V6B9EQ2 page 138 block 26; 01M9ABNTJ2RVWPGF6VVCA2766Y page 28 block 4; 01M7TH221G1TXR01AHHRR0JJPD page 225 block 3; 01M9ABNTJ2RVWPGF6VVCA2766Y page 26 block 11; 01M7TH221G1TXR01AHHRR0JJPD page 310 block 6; 01M8AF4ZS922X0TAVSDADTW2SX offset 192577; 01M8HH0AVDVHQ91C6XYY25QSB8 page 36 block 3; 01M94QH1EVN26ZM5E5V959VVCF page 4 block 10; 01M7TPRGCJK735CNWPBTZ7PYEW page 22 block 1; 01M8G17GC07T6A02TCRXEDKQRA offset 5403
+
+After the change, the same index and queries, limit 10. "Rarer only" counts the results whose excerpt holds the rarer spelling and not the common one; the limit is that of criterion 4; "kept" is how many of the baseline's results are still in the top ten.
+
+| Query | Matching | Rarer only | Limit | Kept | Seconds |
+|---|---|---|---|---|---|
+| `optimization` | 8,414 | 0 of 10 | 3 | 10 | 0.12 |
+| `behavior` | 7,567 | 2 of 10 | 4 | 8 | 0.04 |
+| `modeling` | 5,701 | 1 of 10 | 5 | 9 | 0.03 |
+| `color` | 1,613 | 1 of 10 | 4 | 9 | 0.02 |
+| `center` | 3,425 | 1 of 10 | 4 | 9 | 0.03 |
+| `analyze` | 2,116 | 0 of 10 | 4 | 10 | 0.02 |
+| `normalized` | 1,469 | 0 of 10 | 3 | 10 | 0.02 |
+| `modelling cognitive` | 125 | 4 of 10 | 5 | 4 | 0.02 |
+| `behaviour emergent` | 86 | 1 of 10 | 4 | 1 | 0.02 |
+| `optimisation convex` | 910 | 0 of 10 | 3 | 0 | 0.03 |
+
+Criterion 4 holds for all ten. A rare spelling typed with a second word now mostly shows the common one: `optimisation convex` had 16 matching blocks as typed and 910 as expanded. The slowest of further queries with several common listed words took 0.74 seconds.
+
+- `optimization`: 01M82YW0KQTMDXTW9K2MPKF62Q paragraph 4; 01M7TH20K9WY1EXBE472R91S2A page 9 block 26; 01M7W2CQQ9GH8CK8MCG9DG2Q0X paragraph 4; 01M7TPRF9F6RWRC1G7F9KRC3R5 page 8 block 56; 01M72RZAJ0KPX6DW0B2XJE9176 paragraph 3; 01M7VREAEHPFAET5J7VM6X122R paragraph 16; 01M7YCZHPVCH61VMPCETQPTWNJ paragraph 1; 01M8TN185SRA6GZ572ADW027SC paragraph 34; 01M8TV9AE0M9S69V1WQJXQGBCX paragraph 15; 01M7SY6136R78ZCMM3HRN6D41E page 1 block 9
+- `behavior`: 01M7TPRGVB5R4SJCGB5D5Y6Q7D page 36 block 9; 01M7TPRFBN00NNY64YKPXHX04Z page 17 block 1; 01M82QTWP35JZVC6EVYRSKN94F paragraph 20; 01M7TPRFBN00NNY64YKPXHX04Z page 10 block 2; 01M8TG3CZE0RK2Y0JV2XP69P1S paragraph 145; 01M7TPRF886QZKJJ5HRZJKV0W3 page 11 block 11; 01M7WBHKANAJE805A8KVNBF8H3 paragraph 60; 01M7SY4P9NZMDFQJZ5ACXARA5J page 3 block 4; 01M8V6D1AMNAP9SB07XHBQJHR6 paragraph 1; 01M9F7S7A90KS6073YEMX654D4 page 6 block 37
+- `modeling`: 01M7TH1Z8SVFYTAC2ASDVGZKKP page 2252 block 1; 01M8JZZX01EKZ5WC9CGC9Q6WQS offset 29637; 01M8JZZX01EKZ5WC9CGC9Q6WQS offset 9426; 01M7TH1Z8SVFYTAC2ASDVGZKKP page 1189 block 8; 01M6Y386EV0QQG1AK3FM5MRWA7 paragraph 3; 01M8MMMXHCWCQFF094NBR5KEZX paragraph 95; 01M8M9GRXMJMP2BD68DG6484GF paragraph 40; 01M8C5E72S2NHRYPYB3T0DBH5A paragraph 14; 01M8CQPJJ32EEMGX3N18DMMB2T paragraph 3; 01M84SVPK1JVSSJRS6BP3Y030V paragraph 762
+- `color`: 01M7T6CY17NNN4Y0RKZBKP3CZ3 paragraph 10; 01M7TH1Z30K1V3XYNR37BN37S1 page 2386 block 4; 01M7TH222HMANTJX95JPK29321 page 143 block 13; 01M7TH1Z8SVFYTAC2ASDVGZKKP page 2018 block 13; 01M7TH222HMANTJX95JPK29321 offset 552117; 01M7TH1Z30K1V3XYNR37BN37S1 page 2417 block 8; 01M8CVMPBBC4BKDD9SEMXTVBSE offset 4796; 01M84X3NTQRVGYF6KY0M3QJGG6 paragraph 2; 01M6SST374G52470J579QK6WRQ page 39 block 9; 01M6Y39E7Z7GF7375YB2R1AY17 paragraph 11
+- `center`: 01M9FSCMP5GBTA7XFWX8V5VR7T page 5 block 3; 01M84A2X1B3HHJ9671X3T05FX9 paragraph 277; 01M7TH222HMANTJX95JPK29321 page 122 block 6; 01M7TH222HMANTJX95JPK29321 page 121 block 16; 01M7WMCNJ7AR454D4N4KMW9MPM paragraph 2; 01M83TZN6XENSCQSWTF3E71HDE paragraph 9; 01M9FSZG1MY2YAQ1SYEZJSJYJP page 5 block 10; 01M89YCMM5RKVK9E16JH0GC1Q7 paragraph 55; 01M92H8HB81A753GJEE5SMCZDJ page 1 block 4; 01M8JZZX01EKZ5WC9CGC9Q6WQS offset 42808
+- `analyze`, `normalized`: the same ten as the baseline.
+- `modelling cognitive`: 01M875FVTR30V2EQE012S01H5G paragraph 19; 01M875FVTR30V2EQE012S01H5G paragraph 20; 01M83ABWYN8CF1N0TH10YQ5HJX paragraph 7; 01M7TH207KVWYCBHG8YF2G71XZ page 10 block 10; 01M7WKRX8RNWR5JWS4R89HZ6FB paragraph 37; 01M8BMGFZAZG8NSV9PZZG8S5D8 paragraph 1; 01M86YEW9A0WG2GFWGG3XGQ5ZG paragraph 5; 01M8AF2S1JTGWX3VWK8DKAEPS6 page 1 block 7; 01M8BMGFZAZG8NSV9PZZG8S5D8 paragraph 1; 01M7TPRF30WQZM0NTEK152EPEZ page 142 block 7
+- `behaviour emergent`: 01M73EYWM6MV433MAS0QH1N26V paragraph 3; 01M73EYJKPX2M65V6X8BKB59JH paragraph 18; 01M73EYWM6MV433MAS0QH1N26V paragraph 5; 01M73EVMDJ2987AQCX853PH2D3 paragraph 1; 01M73ETJC5VK2CS2YTNYFKFDZN paragraph 2; 01M83ABWYN8CF1N0TH10YQ5HJX paragraph 6; 01M7TPRGN3DK0RJECHHB08YEFE page 15 block 10; 01M8T7S4PFF91NVF13155CGZMK paragraph 1; 01M7SGCPE03CC04BA74CNR515G paragraph 4; 01M8JWZ64V78N6P5GHRTX14D9X paragraph 1
+- `optimisation convex`: 01M8VDMMMH1KHDA8Z6HFKPDXF5 paragraph 2; 01M73EXQQMTN8Q5MVRX5AD58G6 paragraph 1; 01M73EXQQMTN8Q5MVRX5AD58G6 paragraph 1; 01M8A1HH384XTJVDTAHMV5RXM4 paragraph 37; 01M7PTWAKBR9WMV7JVK0CS93X1 paragraph 17; 01M875F7B9NJJK733EM3B4MG36 paragraph 1; 01M7TATHJM69Y0H6GQRH9T1J40 offset 1248; 01M97QZ614Q0NFEEQ67ZF57SYC paragraph 2; 01M8DB7GESECR1ME3PPWDDYRAG paragraph 26; 01M9J101XX9MTRZZRE5N6SCH4P paragraph 5
+
+Done: `engine/kb/spelling.py` holds the list; `search` asks each listed word in either spelling, weighs them as one and cuts the excerpt around a listed form as a whole word; the card search is unchanged.
+Verification: `engine.tests.test_search` 261 OK; `engine.tests.test_package` 242 OK; `wb run code-work check` no problems. The run on the real index above came before the last fix, which changes only where an excerpt is cut.
+Codex (`gpt-5.6-terra`), 2 rounds: one finding, that an accented spelling was found but not shown in the excerpt, applied with a test; then none.
+Review: reviewer agent, two blocking findings (this record of the run after the change; the skill said more than the list does), both applied, as were the module docstring and the weight on a damaged index. Left as it is: the reads of one search are not one transaction, so a re-index in the middle of a search can misorder a block once.

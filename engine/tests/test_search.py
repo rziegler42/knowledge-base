@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import random
 import sqlite3
@@ -13,7 +14,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_convert import ConvertCase, blocks_text, h, p
 from engine.tests.test_convert_run import PROBE, approve
 
-from kb import __version__, KbError, approvals, convert, convert_run, headingrule, index, locator, process, read, scan, search, stages, textutil
+from kb import __version__, KbError, approvals, convert, convert_run, headingrule, index, locator, process, read, scan, search, spelling, stages, textutil
 
 
 class Stop(BaseException):
@@ -1357,6 +1358,95 @@ class ExtractorsDifferTest(GroupingCase):
                 got = search.compare(self.store.cfg["index_root"], one, other)
                 self.assertEqual((got["book"]["read_whole"], got["book"]["extractors_differ"], got["other"]["extractors_differ"]), (not partial, differ, False))
                 self.assertEqual(got["only_in_book_count"], None if partial else 1)
+
+
+class SpellingTest(GroupingCase):
+    """A word with a British and an American spelling is found in either, weighed as one word (plan
+    2026-12-12-narrow-by-shelf-match-spelling-variants-and-measure-repeated-boilerplate-in-search, increment B)."""
+
+    def shelve(self, *texts):
+        """One book for each text, a paragraph each, and a book of other paragraphs, so that a word of a few books is a rare word of the index."""
+        made = [self.book(f"Book {n}", text=page(p(text))) for n, text in enumerate(texts)]
+        self.book("Filler", text=page(*[p(f"plain filler paragraph number {n} about nothing at all") for n in range(40)]))
+        return made
+
+    def books_of(self, query, **kw):
+        return {r["book_id"] for r in self.found(query, **kw)}
+
+    def test_either_spelling_finds_both_and_a_capital_or_an_accent_is_folded(self):
+        british, american = self.shelve("the modelling of tides in a bay", "the modeling of rivers in a plain")
+        for query in ("modelling", "modeling", "MODELLING", "Mod\u00e9ling"):
+            self.assertEqual(self.books_of(query), {british, american}, query)
+
+    def test_a_word_that_is_not_listed_searches_as_before(self):
+        prologue, _prolog, filled, _filed, suffices, _suffixes = self.shelve(
+            "a prologue to the play", "a program in prolog", "the form was filled", "the form was filed", "one example suffices here", "the word has suffixes here")
+        for query, book in (("prologue", prologue), ("filled", filled), ("suffices", suffices)):
+            self.assertEqual(self.books_of(query), {book}, query)
+
+    def test_a_listed_word_goes_with_another_word_and_two_spellings_of_one_word_are_one_word(self):
+        british, american, _other = self.shelve("the colour of an ocelot", "the color of an ocelot", "the color of a harbour wall")
+        self.assertEqual(self.books_of("colour ocelot"), {british, american})
+        found = self.found("colour color ocelot")
+        self.assertEqual(({r["book_id"] for r in found}, {r["match"] for r in found}), ({british, american}, {"all"}))
+        first = self.found("Colour color zzz")[0]
+        self.assertEqual((first["match"], first["matched"], first["missing"]), ("partial", ["colour"], ["zzz"]))
+
+    def test_a_word_of_the_index_language_beside_a_listed_word_is_only_a_word(self):
+        self.shelve("the colour or the shade", "the color near the door")
+        for query in ("colour OR door", "color NEAR shade", "colour AND", "colour NOT door"):
+            self.assertTrue(self.found(query), query)
+
+    def test_the_rare_spelling_does_not_rank_above_a_better_match_of_the_common_one(self):
+        rare, better = self.shelve("one colour in a line of many other words", "color color color in a line of other words",
+                                   *[f"one color in a line of many other words {n}" for n in range(8)])[:2]
+        process.process(self.store)
+        with closing(sqlite3.connect(self.db_path())) as conn:
+            plain = conn.execute("SELECT b.book_id FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid WHERE blocks_fts MATCH ? "
+                                 "ORDER BY bm25(blocks_fts) LIMIT 1", ('("colour" OR "color")',)).fetchone()[0]
+        self.assertEqual(plain, rare)  # joined with no correction, the rare spelling is first
+        order = [r["book_id"] for r in self.found("color", limit=20)]
+        self.assertLess(order.index(better), order.index(rare))
+        self.assertEqual(order[0], better)
+        ranks = [r["rank"] for r in self.found("colour", limit=20)]
+        self.assertEqual(ranks, sorted(ranks))
+
+    def test_the_excerpt_is_around_the_listed_form_as_a_whole_word(self):
+        self.shelve("an analogous case. " + "and more words " * 60 + "then one analog circuit at the end")
+        excerpt = self.found("analogue")[0]["excerpt"]
+        self.assertIn("analog circuit", excerpt)
+        self.assertNotIn("analogous", excerpt)
+
+
+    def test_the_excerpt_finds_a_listed_form_written_with_accents_composed_or_not(self):
+        filler = "and more words " * 60
+        composed, combined = self.shelve("first " + filler + "then the mod\u00e9ling of one tide", "second " + filler + "then the mode\u0301lling of one river")
+        excerpts = {r["book_id"]: r["excerpt"] for r in self.found("modeling")}
+        self.assertIn("mod\u00e9ling of one tide", excerpts[composed])
+        self.assertIn("lling of one river", excerpts[combined])
+
+
+class SpellingListTest(unittest.TestCase):
+    def test_every_form_is_one_lower_case_word_of_one_pair_and_differs_from_its_partner(self):
+        forms = [form for pair in spelling.PAIRS for form in pair]
+        self.assertEqual(len(forms), len(set(forms)))
+        for form in forms:
+            self.assertRegex(form, r"\A[a-z]+\Z")
+        for british, american in spelling.PAIRS:
+            self.assertNotEqual(british, american)
+        self.assertEqual(spelling.pair_of("Behaviour"), ("behaviour", "behavior"))
+        self.assertEqual(spelling.pair_of("optimized"), ("optimised", "optimized"))
+        for word in ("prologue", "prolog", "meter", "metre", "filled", "filed", "suffices", "analyses", "programme", "spectre", "grey"):
+            self.assertIsNone(spelling.pair_of(word), word)
+
+    def test_a_row_is_weighed_as_if_both_spellings_were_one_word_and_a_row_with_both_takes_the_better(self):
+        british, american = {1: -6.0, 3: -5.0}, {2: -2.0, 3: -3.0, **{n: -1.0 for n in range(10, 17)}}
+        got = spelling.adjustments(100, british, american)
+        idf = lambda n: math.log((100 - n + 0.5) / (n + 0.5))
+        union = idf(len(set(british) | set(american)))
+        self.assertAlmostEqual(got[1], -6.0 * union / idf(2) + 6.0)
+        self.assertAlmostEqual(got[2], -2.0 * union / idf(9) + 2.0)
+        self.assertAlmostEqual(got[3], min(-5.0 * union / idf(2), -3.0 * union / idf(9)) + 8.0)
 
 
 class CapPerBookTest(GroupingCase):
