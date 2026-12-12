@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R4-F1",
+      "location": "engine/kb/headingrule.py:136",
+      "problem": "The verb guard strips only `.,;:()`, so a normal prose sentence whose verb is preceded by a quote or bracket (for example, `Figure 2 \"shows ...`) is classified as a caption. That defeats the new rule's intended exclusion of sentences beginning with a figure label and number.",
+      "severity": "minor",
+      "suggestion": "Normalize leading and trailing quotation/bracket punctuation before checking `PROSE_AFTER`, and add this sentence form to the passage cases."
+    }
+  ],
+  "format": 1,
+  "round": 4,
+  "summary": "Increment B implements the measured rules, format bump, tests, and documentation. One punctuation variant bypasses the caption prose guard.",
+  "verdict": "no_meaningful_changes"
+}

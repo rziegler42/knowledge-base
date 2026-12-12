@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "engine/kb/headingrule.py:133",
+      "problem": "The new caption-with-text rule requires a literal ASCII space after the number. Captions whose converted text places the caption text on the next line (for example, `Figure 17.10\\nSchematic ...`) are not covered by the old punctuation-based caption rule and are also missed by this new rule, despite being the Increment B caption form.",
+      "severity": "major",
+      "suggestion": "Accept the engine's defined whitespace characters after the number (and retain correct skipping of one or more separators), then add a set-2 test for a newline-separated caption without a colon or full stop."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The caption-with-text rule misses newline-separated captions because it accepts only a literal space after the number.",
+  "verdict": "changes_needed"
+}

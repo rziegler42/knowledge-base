@@ -13,10 +13,18 @@ The function uses no regular expression: each test is a comparison, a search for
 characters is linear.
 
 `RULES` is the number of the rule set. Each increment that adds a rule raises it by one, and the format number of the index is `3 + RULES` (`index.FORMAT`), so an
-index that was built under another set is refused until it is built again.
+index that was built under another set is refused until it is built again. A set keeps every rule of the sets before it.
+
+Set 2 (increment B of the plan) adds four rules for what the library holds as blocks and no reader takes for a passage. They are new, so there is no SQL to match: each
+was sampled on the real library (100 blocks flagged, taken at random; at most 5 of 100 may be prose) and the tests of `HeadingRuleSetTwoTest` hold blocks from it.
+- a row of numbers: six words or more, at most `NUMBER_CHARS` characters, at least 6 of 10 words hold a digit;
+- a caption that sits inside a block of numbers (the text of a table that has been run together with its caption): at most `INNER_CHARS` characters, six words or more, at least 2 of 10 words hold a digit, and
+  a label, a number and a colon, then a capital letter, that does not follow a sentence end or a word like `in` or `see`;
+- a caption with its text: a label, a number and then text, of fewer than `CAPTION_WORDS` spaces and at most `CAPTION_CHARS` characters, where the first word of the text is not a verb (`Table 2.4 shows ...` is a passage);
+- a note that starts with a caret and a space, of fewer than `REFERENCE_WORDS` spaces: the note of a web encyclopedia that has lost its link.
 """
 
-RULES = 1
+RULES = 2
 
 HEADING_WORDS = 12     # a block of this many words or fewer with no sentence end is a heading, a name, a caption or a label, not a passage: it ranks below every passage that matches
 HEADING_CHARS = 120    # and of at most this many characters: text of a script that has no spaces is a passage however few spaces it holds
@@ -30,6 +38,19 @@ CAPTION_LABELS = ("figure", "fig.", "fig", "table", "tab.")  # the label of a ca
 CAPTION_TOKEN = 8         # the number after a label is at most this many characters, holds a digit and ends the block or ends in a colon or a full stop
 ARROW = "↑"          # the mark that a note of a web encyclopedia starts with
 REFERENCE_MARKS = (" pp.", "doi:", "arxiv:", "http://", "https://", "www.")  # with a year in parentheses these make a block a reference entry
+NUMBER_CHARS = 600        # set 2: a row of numbers is at most this many characters
+NUMBER_SHARE = (6, 10)    # set 2: and at least this share of its words (6 of 10) hold a digit
+INNER_CHARS = 400         # set 2: a block with a caption inside it is at most this many characters
+INNER_SHARE = (2, 10)     # set 2: and at least this share (2 of 10) of its words hold a digit
+MIN_WORDS = 6             # set 2: a row of numbers, or a block with a caption inside it, holds at least this many words
+CAPTION_CHARS = 700       # set 2: a caption with its text is at most this many characters
+CARET = "^ "              # set 2: a note starts with this
+INNER_LABELS = ("table", "figure", "fig.", "fig", "tab.")  # set 2: the label of a caption inside a block, in any case
+PROSE_AFTER = frozenset("""shows show showed shown is are was were be can could may might will would should must has have had gives give given lists list
+summarizes summarises presents present illustrates illustrate depicts depict describes describe contains contain reports report compares compare provides provide displays
+display demonstrates demonstrate indicates indicate plots plot reveals reveal specifies specify evaluates evaluate defines define identifies identify and or but of in to for
+with from at on by as that which where when while if see compare also gives reads read refers refer represents represent lists""".split())  # the first word of a text that follows a label and a number in a sentence, not in a caption
+FUNCTION_BEFORE = frozenset("in of to see and from by with for at on the shown given as that than or are is its this these those per a an".split())  # a word before an inner label that makes it part of a sentence
 START_CHARS = 40          # the kinds are told from this many characters at the start of a block, after its white space
 WHITE = " \t\n\r"
 
@@ -90,12 +111,77 @@ def _has_year(text):
     return False
 
 
+def _digit_words(words):
+    return sum(1 for word in words if any(c in _DIGITS for c in word))
+
+
+def _caption_text(trimmed):
+    """Set 2: `trimmed` starts with a label, a space, a number token (an optional letter, a digit, digits, full stops and hyphens, an optional lower case letter) and a white space (a line break in the index, often), and the word after it is not one of `PROSE_AFTER`."""
+    low = _lower(trimmed[:START_CHARS])
+    for label in CAPTION_LABELS:
+        if not low.startswith(label + " "):
+            continue
+        rest = trimmed[len(label) + 1:len(label) + 1 + CAPTION_TOKEN + 1]
+        at = 1 if rest[:1].isascii() and rest[:1].isalpha() else 0
+        if rest[at:at + 1] == "" or rest[at] not in _DIGITS:
+            continue
+        end = at + 1
+        while end < len(rest) and (rest[end] in _DIGITS or rest[end] in ".-"):
+            end += 1
+        if end < len(rest) and rest[end].isascii() and rest[end].islower():
+            end += 1
+        if rest[end:end + 1] == "" or rest[end] not in WHITE or rest[end - 1] == ".":   # a token that ends in a full stop is a sentence end: set 1 decides it
+            continue
+        after = trimmed[len(label) + 1 + end + 1:].split(None, 1)
+        if not after or after[0].lower().strip(".,;:()") in PROSE_AFTER:
+            return False
+        return True
+    return False
+
+
+def _inner_caption(text):
+    """Set 2: a label between two white spaces (the cells of a table are set apart by line breaks), a number that starts with a digit, a colon, one white space and a capital letter, not after a sentence end or a function word."""
+    low = _lower(text)
+    for label in INNER_LABELS:
+        at = low.find(label)
+        while at >= 0:
+            i = at + len(label) + 1
+            if at > 0 and text[at - 1] in WHITE and text[at + len(label):i] != "" and text[i - 1] in WHITE:
+                j = i
+                while j < len(text) and (text[j] in _DIGITS or text[j] in ".-" or (j > i and text[j].isascii() and text[j].islower())):
+                    j += 1
+                if j > i and text[i] in _DIGITS and text[j:j + 1] == ":" and text[j + 1:j + 2] in WHITE and "A" <= text[j + 2:j + 3] <= "Z":
+                    before = text[:at].split()
+                    prev = before[-1].lower().strip(".,;:()") if before else ""
+                    if before and before[-1].rstrip(CLOSERS)[-1:] not in SENTENCE_MARKS and prev not in FUNCTION_BEFORE:
+                        return True
+            at = low.find(label, at + 1)
+    return False
+
+
+def _set_two(text, trimmed):
+    """The four rules that set 2 adds. Counts are of the whole text: there is no SQL for these to match."""
+    if trimmed.startswith(CARET) and trimmed.count(" ") < REFERENCE_WORDS:
+        return True
+    if len(trimmed) <= CAPTION_CHARS and trimmed.count(" ") < CAPTION_WORDS and _caption_text(trimmed):
+        return True
+    if len(text) <= INNER_CHARS or len(text) <= NUMBER_CHARS:
+        words = text.split()
+        if len(words) >= MIN_WORDS:
+            digits = _digit_words(words)
+            if len(text) <= NUMBER_CHARS and digits * NUMBER_SHARE[1] >= NUMBER_SHARE[0] * len(words):
+                return True
+            if len(text) <= INNER_CHARS and digits * INNER_SHARE[1] >= INNER_SHARE[0] * len(words) and _inner_caption(text):
+                return True
+    return False
+
+
 def heading(text, rules=None):
     """1 when the block of text is a heading, a caption, a table row, a line of a contents list or a reference entry, which ranks after the passages, and 0 for a passage.
     `rules` is the number of the rule set (from 1) and is `RULES` when it is none: the default is read when the function is called, and is not fixed when it is defined."""
     rules = RULES if rules is None else rules
-    if type(rules) is not int or rules < 1:
-        raise ValueError("the number of the rule set is a whole number from 1")
+    if type(rules) is not int or rules < 1 or rules > RULES:
+        raise ValueError(f"the number of the rule set is a whole number from 1 to {RULES}")
     trimmed = text.strip(WHITE)
     if _short(trimmed):
         return 1
@@ -116,5 +202,7 @@ def heading(text, rules=None):
             if _spaces(trimmed) < REFERENCE_WORDS:
                 return 1
     if ("(19" in text or "(20" in text) and _has_year(text) and any(mark in _lower(seen) for mark in REFERENCE_MARKS) and _spaces(trimmed) < REFERENCE_WORDS:
+        return 1
+    if rules >= 2 and _set_two(text, trimmed):
         return 1
     return 0

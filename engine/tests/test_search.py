@@ -706,6 +706,88 @@ class HeadingMarkFunctionTest(unittest.TestCase):
             headingrule.heading("x", rules=0)
 
 
+class HeadingRuleSetTwoTest(unittest.TestCase):
+    """The second rule set of the heading mark (plan 2026-12-11-store-the-heading-of-a-block-in-the-index-and-rank-tables-captions-and-boilerplate-lower, increment B): a block
+    of mostly numbers, a caption inside a block of numbers, a caption with a number and text, and a note that starts with a caret. The cases are blocks of the real library
+    (read on 2026-12-11), the first group is a heading in set 2 and a passage in set 1, the second is a passage in both."""
+
+    HEADINGS = [
+        "0 \u22122 \u22123 \u22121 \u22122 \u22124 \u22126 \u22122 \u22121 \u22122 \u22122 \u22121 \u22121 \u22122 \u22123 0",                                     # a row of numbers
+        "Rg2 Qa7 Kg1 Re1 Rd1 Rc1 Ke1 Rb1 Kg2 Qf5 Ke2 Qa6 Nd2 Ne1 h4 Ne5 Bc1 Qb5 Qd5 c4 Qa4 Ng5 Qb6 Ng1",                                      # moves of a game
+        "ac voltage addition v1 1 0 ac 15 0 sin v2 2 1 ac 12 35 sin v3 3 2 ac 22 -64 sin r1 3 0 10k .ac lin 1 60 60 .print ac v(1,0)",           # a netlist
+        "average hand score average game score Speculative Maxn 7.16 113.74 Paranoid 7.12 114.07 n Table 7.12: Max versus paranoid in Cribbage.",   # a table with its caption at its end
+        "3-Players 4-Players average score average score Speculative Maxn 8.22 6.33 Paranoid 8.82 7.04 n Speculative Max 8.11 Maxn 8.94 n n Table 7.7: Speculative max versus paranoid in Hearts.",
+        "average hand score average game score\nSpeculative Maxn\n6.89\n96.1\n3-players\nParanoid\n6.55\n91.4\nn\nTable 7.9: Speculative max versus paranoid in Cribbage.",   # the cells of a table are set apart by line breaks in the index
+        "FIGURE 17.10\nSchematic diagram of the falling cylinder viscometer and its parts in the test.",   # the text of the caption follows a line break
+        "FIGURE 17.10 Schematic diagram of the falling cylinder viscometer and its parts.",
+        "Figure 5.45 Schematic diagram of volt\u2013time characteristics for uniform and non-uniform field gaps systems.",
+        "FIGURE 6-35 Effect on increasing slot length, SL, of apertures in stacked dual patches: (a) SL = 8 mm; (b) SL = 10 mm.",
+        "Table 3.7 Maximum error due to sampling when recording the peak of an ideal sawtooth waveform with a 500 ns rise time Sampling rate (MHz)",
+        "Fig. 5 Scaling study. A log-log plot of running time vs. total number of simplices in the input complex.",
+        "Table S4 | Settings of the runs of the three agents, with the seeds and the other parameters that were used for each of the games",
+        "^ Hartshorne, Robin (29 June 2013). Algebraic Geometry. Springer Science & Business Media. p. 105. ISBN 978-1-4757-3849-0.",
+        "^ a b Culler et al. p. 125.",
+        "  ^ \"Grammar and Composition\".",
+    ]
+    PASSAGES = [
+        "Table 2.4 shows a possible game scenario based on the example given in Section 2.3.2 (with the five players that immediately folded in the pre-flop removed). In this game",
+        "Figure 8.4 shows an example of this simplifying procedure. As can be seen this simplification generalizes the policy by iteratively removing conditions that are not relevant.",
+        "Table S4 specifies the complete ordering and data dependencies for four-family certification and optional extra rules for the many teams that took part in the season.",
+        "Figure 17-3 evaluates the cost to generate 1kW of energy. We take into account the initial investment, and the cost of running it for the whole year.",
+        "In 2019 the 12 teams played 30 games in 5 weeks and the 3 best of them met in the final round of the season at home.",
+        "6.27 In the filter circuit shown in Figure P6.27: RS = 500 Rc = 4 k C = 5 pF and the supply is 12 V so find the gain.",
+        "Determine the following quantities for the DC shunt motor, connected as shown in the circuit Figure 17.21: 1. 2. 3. 4. and the speed of the motor under load.",
+        "numbers 12 24 36 48 60 72 84 96 specifications of the machines. Table 3: Representative hardware of the data centre for the runs",
+        "A block of ordinary words with no digits at all in it, which is a passage that runs on for more than a few words and ends with a stop.",
+    ]
+
+    def test_a_heading_of_set_two_is_a_passage_in_set_one(self):
+        for text in self.HEADINGS:
+            self.assertEqual(headingrule.heading(text, rules=2), 1, text)
+        for text in self.HEADINGS:       # none of these is a heading of set 1
+            self.assertEqual(headingrule.heading(text, rules=1), 0, text)
+
+    def test_a_passage_stays_a_passage_in_both_sets(self):
+        for text in self.PASSAGES:
+            self.assertEqual(headingrule.heading(text, rules=1), 0, text)
+            self.assertEqual(headingrule.heading(text, rules=2), 0, text)
+
+    def test_set_two_keeps_every_heading_of_set_one(self):
+        for text in HeadingRuleCostTest().rows() + HeadingMarkFunctionTest.NULS:
+            if headingrule.heading(text, rules=1):
+                self.assertEqual(headingrule.heading(text, rules=2), 1, text)
+
+    def test_the_limits_of_the_rules_are_where_they_are_said_to_be(self):
+        row = lambda n: " ".join(["12"] * n) + "."        # it ends in a full stop, so that set 1 does not take it as a short block
+        self.assertEqual(headingrule.heading(row(5), rules=2), 0)                  # fewer than six words
+        self.assertEqual(headingrule.heading(row(6), rules=2), 1)
+        mixed = lambda d, w: " ".join(["7"] * d + ["word"] * w) + "."
+        self.assertEqual(headingrule.heading(mixed(6, 4), rules=2), 1)             # six words of ten hold a digit
+        self.assertEqual(headingrule.heading(mixed(5, 5), rules=2), 0)
+        self.assertEqual(headingrule.heading(mixed(400, 0), rules=2), 0)           # a block of more than 600 characters is not a row of numbers
+        self.assertEqual(headingrule.heading("^ " + "word " * 98 + "word", rules=2), 1)     # fewer than 100 spaces
+        self.assertEqual(headingrule.heading("^ " + "word " * 120 + "word", rules=2), 0)
+        self.assertEqual(headingrule.heading("Figure 3 " + "word " * 56 + "word", rules=2), 1)   # fewer than 60 spaces
+        self.assertEqual(headingrule.heading("Figure 3 " + "word " * 80 + "word", rules=2), 0)
+
+    def test_the_other_limits_and_the_known_false_positive(self):
+        two = lambda t: headingrule.heading(t, rules=2)
+        inner = "average score " + "7 8 9 " * 3 + "n Table 7.1: Max versus paranoid in Cribbage"
+        self.assertEqual(two(inner), 1)
+        self.assertEqual(two("average score 7 8 9 n and then Table 7.1: Max versus paranoid in the long game of Cribbage played by many agents of the study. " + "word " * 80), 0)  # over 400 characters
+        self.assertEqual(two("one two three four five six seven eight nine ten eleven twelve in Table 7.1: Max versus paranoid in the long game of Cribbage played by the agents."), 0)  # no digit share, and "in" before the label
+        self.assertEqual(two("Figure 3 " + "word " * 130), 0)                      # over 700 characters
+        self.assertEqual(two("The values were 1 2 3 4 5 6 (all of them in the table 7 8 9.) Table 7.1: Values of the runs of the agents"), 0)   # a sentence end before a closing bracket
+        # a sentence that opens with a label, a number and a noun is taken for a caption: the rule cannot tell it from "FIGURE 6-35 Effect on ...". Known, within the sampled limit.
+        self.assertEqual(two("Figure 6-10 Jackson's circuit ends here."), 1)
+
+    def test_the_default_rule_set_is_the_latest_and_a_set_above_it_is_refused(self):
+        self.assertEqual(headingrule.RULES, 2)
+        self.assertEqual(headingrule.heading(self.HEADINGS[0]), 1)
+        with self.assertRaises(ValueError):
+            headingrule.heading("x", rules=headingrule.RULES + 1)
+
+
 class CapTimeLimitTest(GroupingCase):
     """The time limit that comes while a larger window is capped gives the results of the last window that was finished, with a note, as the limit that comes
     while it is fetched does (plan 2026-12-11-finish-the-keyword-search-time-limit-cost-and-helper-timing, increment B)."""
@@ -1081,7 +1163,7 @@ class HeadingRuleTest(SearchCase):
                  "Table D.1. Costs of {q}.", "FIGURE 5-4: Dipole {q} and slot radiation.", "fig. 2. A {q} figure of the setup of the work.",
                  "tab. 9: The {q} table of the results of the whole study."]
         self.assertEqual(self.kinds_of(*heads, against=self.LONG), ["heading"] * len(heads))
-        sentences = ["Figure out the best {q} play first, then count.", "Table of {q} contents ends here.", "Figure 6-10 Jackson's {q} circuit ends here.",
+        sentences = ["Figure out the best {q} play first, then count.", "Table of {q} contents ends here.", "Figure 6-10 is Jackson's {q} circuit and ends here.",
                      "Table 3 shows how {q} hands score.", "Figure 2 illustrates the {q} play."]
         self.assertEqual(self.kinds_of(*sentences, against=self.LONG), ["passage"] * len(sentences))
 

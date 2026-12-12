@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "engine/README.md:376",
+      "problem": "The README update only names rows of numbers and caret notes; it does not state any of Increment B's new rule definitions or cut-offs (including the 6-word/600-character/6-in-10 numeric rule, caption criteria and limits, inner-caption rule, or caret limit). Increment B step 5 explicitly requires both the spec and README to say the rules and their cut-offs.",
+      "severity": "major",
+      "suggestion": "Document all set-2 heading rules and their thresholds in the README, consistent with `headingrule.py` and `docs/specs/reading.md`."
+    },
+    {
+      "id": "R2-F2",
+      "location": "engine/kb/headingrule.py:154-157",
+      "problem": "The inner-caption guard claims to reject a caption after a sentence end, but checks only the final character of the preceding token. A sentence ending before a closer, such as `... 1 2 3 4 5 6.) Table 7.1: Values`, passes because the token ends in `)`, and is incorrectly marked as a heading when its digit share qualifies.",
+      "severity": "major",
+      "suggestion": "Strip the existing closing punctuation (`CLOSERS`) before checking the preceding token for `SENTENCE_MARKS`, and add this as a negative test."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The README omits required rule cut-offs, and the inner-caption sentence-end guard fails for sentence-ending punctuation followed by a closer.",
+  "verdict": "changes_needed"
+}
