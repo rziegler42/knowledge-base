@@ -1,0 +1,82 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search.md#C",
+  "rounds": [
+    {
+      "at": "2026-12-12T14:48:35Z",
+      "bridge": "ask-codex",
+      "document_sha256": "e45fb286c54015d827159edfd79502daf626b967bfa172ac203c2420db124f05",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "6faab51139d8cc984af108c06a54399d94afe4f0",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "README.md",
+          "21fb539fadaac6c7db00fca0167219b11e839d1d4889503f2eab4be491b4b17b"
+        ],
+        [
+          "docs/specs/reading.md",
+          "8f7d52f5184d098db511b475bfbd645c87b9343a548f5a665409b93876334a7a"
+        ],
+        [
+          "engine/README.md",
+          "86168c9ee6f0d9552bf3e7cb25267e44692625bf2142693023b6707fe85299fc"
+        ],
+        [
+          "engine/kb/__main__.py",
+          "6e62c852e31da5499025dae981f80cf912b976c0b378cebc07544376ad3f8895"
+        ],
+        [
+          "engine/kb/search.py",
+          "89851bd324fe5ef10bd2fe89648dad7090a365f136fa5ec7342ebb9ca0630484"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "1fc8c3da5574c29970c0f4620cf70b034aab72ef75286b0d98b63a05df37a0be"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "48bb423038644d99982e99df94a66ca03b7e974869a018651fe4f5828363d71f"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "319c122ae7d8b0d0faba0fddfb3caebdcc6ead82725b5d53ea67bb9766a7cdb8"
+        ],
+        [
+          "package/kb/helper/kb",
+          "b58ab5680b587c0d006ca120377e17363518d303123214a09b663967a6a20431"
+        ],
+        [
+          "package/kb/module.json",
+          "3281666c7c51e40ed08485d49b4b5c71832e5f897ac8d2a3c97e6687ea5dc5a4"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "3ba59b436a14e9f8a1b7695ba2c0e8630ba0c72d9e76b7db3df22d46e6cfe4e9",
+      "usage": {
+        "input_tokens": 631448,
+        "output_tokens": 4213,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "dfe386c54f62d70e8afd033c0c43a7ab148df41a8b92fa4c63b706d868cb569e",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

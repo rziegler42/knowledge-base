@@ -124,3 +124,11 @@ Each increment's recorded verification stands unless a later increment changed i
 - Done: `search --book <book id>` searches the current version of one book, with no cap of two, through the engine and the helper. An empty result under `--kind`, `--shelf` or `--since` says "under these filters".
 - Verification: `engine.tests.test_search` 240 tests OK; `engine.tests.test_package` 241 OK; `wb run code-work check` no problems. Not run: a search of the real index with `--book`.
 - Review: reviewer agent, no blocking findings, four others applied (the message under filters, shelf and since shown excluding, the two documents and two comments). One question left: whether an indexed book can have no current version. Codex (`gpt-5.6-terra`), 1 round, converged with no findings.
+
+### Increment C
+
+- Done: `compare <book id> <other book id>` through the engine and the helper, with `compare` added to the module's commands.
+- Beyond the plan's words: a version with text the index left out (`skipped`) also counts as not read whole, so that what was left out does not show as missing. No current version of the index has any.
+- Verification: `engine.tests.test_search` 249 tests OK (the whole file, run after the last change to `search.py`); `engine.tests.test_package` 242 OK; `wb run code-work check` no problems. Not measured: the reply size through the helper with the longest locators.
+- Real index, read only: the two "Game theory: Difference between revisions" books `01M7TABCPGG6H7WKEBEW1TN13K` and `01M7TG685N09ZJHNV43NENK4N2`, copies with `same_text` false, were both read whole and hold 19 and 4 blocks the other does not (line headers of the diff, revision notes and changed passages). The two cribbage copies of the retest give no list: both are recorded as partly converted. 390 of the 3,072 current versions are recorded so, and 2 are larger than the size limit.
+- Review: reviewer agent, no blocking findings; applied: the helper's opening text names `compare`, and the skill says the excerpt is the start of the block. Codex (`gpt-5.6-terra`), 1 round, converged with no findings.

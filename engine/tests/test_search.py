@@ -13,7 +13,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_convert import ConvertCase, blocks_text, h, p
 from engine.tests.test_convert_run import PROBE, approve
 
-from kb import __version__, KbError, approvals, convert, convert_run, headingrule, index, locator, process, scan, search, stages, textutil
+from kb import __version__, KbError, approvals, convert, convert_run, headingrule, index, locator, process, read, scan, search, stages, textutil
 
 
 class Stop(BaseException):
@@ -1217,6 +1217,96 @@ class OneBookTest(GroupingCase):
         notes = []
         self.assertEqual(self.search("zebra", book=one, notes=notes), [])
         self.assertEqual(notes, [])
+
+
+class CompareTest(GroupingCase):
+    """What one book holds that another does not (plan 2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search, increment C)."""
+
+    SHARED = tuple(f"Shared paragraph number {n} speaks of the quokka and the island where it lives." for n in range(3))
+    EXTRA = "A paragraph that only one of the two books holds, about the quokka at night."
+
+    def pair(self, first, second):
+        one = self.book("Quokka one", text=page(*(p(t) for t in first)))
+        other = self.book("Quokka two", text=page(*(p(t) for t in second)))
+        process.process(self.store)
+        return one, other
+
+    def compare(self, one, other):
+        return search.compare(self.store.cfg["index_root"], one, other)
+
+    def excerpts(self, got, key):
+        return [entry["excerpt"].split("\n", 1)[1] for entry in got[key]]
+
+    def test_the_same_text_in_another_order_with_a_repeat_and_other_spacing_lists_nothing(self):
+        one, other = self.pair(self.SHARED, (self.SHARED[2], self.SHARED[0].replace(" ", "  "), self.SHARED[1], self.SHARED[1]))
+        got = self.compare(one, other)
+        self.assertEqual((got["only_in_book_count"], got["only_in_other_count"], got["only_in_book"], got["only_in_other"]), (0, 0, [], []))
+        self.assertEqual((got["book"]["read_whole"], got["other"]["read_whole"]), (True, True))
+
+    def test_a_changed_and_an_added_block_are_listed_under_the_marker_with_a_locator_that_reads(self):
+        one, other = self.pair(self.SHARED, (self.SHARED[0], self.SHARED[1].replace("island", "mainland"), self.SHARED[2], self.EXTRA))
+        got = self.compare(one, other)
+        self.assertEqual(self.excerpts(got, "only_in_book"), [self.SHARED[1]])
+        self.assertEqual(self.excerpts(got, "only_in_other"), [self.SHARED[1].replace("island", "mainland"), self.EXTRA])
+        self.assertEqual(sorted(got["only_in_other"][0]), ["excerpt", "locator"])
+        self.assertTrue(got["only_in_other"][0]["excerpt"].startswith(search.MARKER))
+        self.assertEqual(read.read(self.store, other, json.dumps(got["only_in_other"][0]["locator"]))["status"], "found")
+
+    def test_a_long_block_after_a_change_is_no_difference(self):
+        long_ = " ".join(f"word{n}" for n in range(1200))
+        one, other = self.pair((self.SHARED[0], long_), (self.SHARED[0] + " And one sentence more.", long_))
+        got = self.compare(one, other)
+        self.assertEqual((got["only_in_book_count"], got["only_in_other_count"]), (1, 1))
+
+    def test_more_than_ten_are_counted_whole_and_listed_ten(self):
+        one, other = self.pair(tuple(f"Only the first book has paragraph {n} of the quokka." for n in range(14)), self.SHARED)
+        got = self.compare(one, other)
+        self.assertEqual((got["only_in_book_count"], len(got["only_in_book"]), got["only_in_other_count"]), (14, 10, 3))
+        self.assertLess(len(json.dumps(got, indent=1)), 65536)
+
+    def none_listed(self, got, reason):
+        self.assertEqual((got["only_in_book_count"], got["only_in_other_count"], got["only_in_book"], got["only_in_other"]), (None, None, [], []))
+        self.assertIn(reason, got["book"]["reason"] or got["other"]["reason"])
+
+    def test_a_book_over_the_size_limit_gives_no_list_and_no_count(self):
+        one, other = self.pair(self.SHARED, (self.EXTRA,))
+        with mock.patch.object(search, "MAX_COMPARE_CHARS", 100):
+            got = self.compare(one, other)
+        self.none_listed(got, "larger than")
+        self.assertEqual((got["book"]["read_whole"], got["other"]["read_whole"]), (False, True))
+
+    def test_a_time_limit_gives_no_list_and_no_count(self):
+        one, other = self.pair(self.SHARED, (self.EXTRA,))
+        clock = Clock()
+
+        def late():
+            clock.now += search.SEARCH_SECONDS
+            return clock.now
+        with mock.patch.object(search, "time", mock.Mock(monotonic=late)):
+            got = self.compare(one, other)
+        self.none_listed(got, "time limit")
+
+    def test_a_partly_converted_version_and_one_with_text_left_out_give_no_list_and_no_count(self):
+        for column, reason in (("partial", "partly converted"), ("skipped", "text out")):
+            with self.subTest(column=column):
+                self.setUp()
+                one, other = self.pair(self.SHARED, (self.EXTRA,))
+                with closing(sqlite3.connect(self.db_path())) as db:
+                    db.execute(f"UPDATE versions SET {column} = 1 WHERE book_id = ?", (other,))
+                    db.commit()
+                self.none_listed(self.compare(one, other), reason)
+
+    def test_a_book_that_is_not_there_and_the_same_book_twice_are_refused(self):
+        one, _other = self.pair(self.SHARED, (self.EXTRA,))
+        with self.assertRaisesRegex(KbError, "not in the library"):
+            self.compare(one, "0" * 26)
+        with self.assertRaisesRegex(KbError, "two different books"):
+            self.compare(one, one)
+        with closing(sqlite3.connect(self.db_path())) as db:
+            db.execute("UPDATE versions SET is_current = 0 WHERE book_id = ?", (one,))
+            db.commit()
+        with self.assertRaisesRegex(KbError, "not in the library"):
+            self.compare(one, _other)
 
 
 class CapPerBookTest(GroupingCase):
@@ -2698,6 +2788,15 @@ class CommandLineTest(SearchCase):
     def run_kb(self, *args):
         return subprocess.run([sys.executable, "-m", "kb", *args], cwd=ENGINE_DIR,
                               env=dict(os.environ, KB_CONFIG_DIR=self.cfg), capture_output=True, text=True, timeout=120)
+
+    def test_compare_prints_one_object_from_the_command_line(self):
+        self.approve_all()
+        one, _v = self.add_book("Ocelot habits", "web page", "page.html", OCELOT)
+        other, _v = self.add_book("Harbour notes", "web page", "page.html", HARBOUR)
+        self.assertEqual(self.run_kb("process").returncode, 0)
+        done = self.run_kb("compare", one, other)
+        self.assertEqual((done.returncode, json.loads(done.stdout)["only_in_book_count"] > 0), (0, True), done.stderr)
+        self.assertEqual(self.run_kb("compare", one, one).returncode, 2)
 
     def test_an_empty_result_of_one_book_says_that_the_book_has_no_such_passage(self):
         self.approve_all()

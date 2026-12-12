@@ -159,6 +159,20 @@ class SearchTests(HelperCase):
             self.refused("search", name, "value", "--", "x", words="not an option")
         self.refused("search", "--limit", "5", "--limit", "6", "--", "x", words="twice")
 
+    def test_compare_passes_two_ids_and_refuses_what_is_not_one_and_codes_the_locators(self):
+        other = BOOK[:-1] + "Z"
+        self.control({"stdout": json.dumps({"only_in_book": [{"locator": locator_of('it\'s "so"'), "excerpt": "x"}]})})
+        code, out, err = self.run_helper("compare", BOOK, other)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls()[0]["argv"], ["compare", BOOK, other])
+        self.assertNotIn('it\'s "so"', out)
+        self.assertIn(code_of('it\'s "so"'), out)
+        for bad in ("../x", "--limit", BOOK.lower(), ""):
+            self.refused("compare", BOOK, bad, words="book")
+            self.refused("compare", bad, BOOK, words="book")
+        self.refused("compare", BOOK, words="two books")
+        self.refused("compare", BOOK, other, BOOK, words="two books")
+
     def test_search_of_one_book_passes_the_id_as_one_argument_and_refuses_what_is_not_an_id(self):
         self.run_helper("search", "--book", BOOK, "--", "x")
         self.assertEqual(self.calls()[0]["argv"], ["search", "--limit", "5", "--book=%s" % BOOK, "--", "x"])
@@ -1735,7 +1749,7 @@ class CrawlTopicThroughTheRealEngineTests(HelperCase):
 
 
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_seven_commands(self):
+    def test_the_package_declares_one_module_with_the_eight_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1744,7 +1758,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "problem-search", "theme-walk", "card", "crawl-topic"])
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic"])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])

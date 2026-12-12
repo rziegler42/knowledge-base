@@ -42,6 +42,7 @@ MAX_BLOCKS_PER_BOOK = 2  # the most blocks of one leading book that are results:
 MAX_COMPARE_CHARS = 5_000_000       # the most of one book's text that is read to say whether a copy is the same text; a larger book is not compared
 COMPARE_BUDGET_CHARS = 20_000_000   # the most text that one search reads for that, in all; the books after it are not compared
 NOT_IN_LIBRARY ="is not in the library"  # what a note says of a kind or shelf that no book has, or of a book that is not there: the command line prints it in place of its hint about the words
+MAX_DIFFERENCES = 10     # the most blocks of one book that a comparison lists, so that its reply is under the helper's limit of output
 QUESTION_MARKS = ("?", "\uff1f")
 FOLD_CHARS = 2000        # how much of a block is compared with the blocks of its book to find a repeat
 # A block that is a heading ranks after every passage that matches: `b.heading` is its mark, worked out when the index was built (`headingrule.heading`) and stored with the block,
@@ -381,6 +382,92 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
         return results
     except (ValueError, TypeError, KeyError, StopIteration):
         raise KbError("the search index holds rows of a form this engine does not write: run `python3 -m kb index`") from None
+
+
+def compare(index_root, book, other):
+    """What the current version of one book holds that the other does not, from the index alone. The pieces of a long block are joined again and a block is compared with all white
+    space taken out, as a set: a block that moved or is repeated, or a long block cut at another place, is no difference. When either book was not read whole (it is larger than
+    `MAX_COMPARE_CHARS`, partly converted, has text the index left out, or the time limit stopped the reading) there is no list and no count, because what was not read would show
+    as missing."""
+    for one in (book, other):
+        if not isinstance(one, str) or not one or len(one) > 40:
+            raise KbError("a book to compare is its identifier")
+    if book == other:
+        raise KbError("name two different books")
+    end = time.monotonic() + SEARCH_SECONDS
+    try:
+        with closing(index.connect(index.path_of(index_root), readonly=True)) as conn:
+            found = []
+            for one in (book, other):
+                row = conn.execute("SELECT version_id, title, partial, skipped FROM versions WHERE book_id = ? AND is_current = 1", (one,)).fetchone()
+                if row is None:
+                    raise KbError(f"the book {textutil.literal(one, 80)} {NOT_IN_LIBRARY}")
+                found.append((one, row))
+            sides = []
+            for one, (version_id, title, incomplete, skipped) in found:
+                blocks, reason = None, None
+                if incomplete:
+                    reason = "the index records it as partly converted"
+                elif skipped:
+                    reason = "the index left some of its text out"
+                else:
+                    blocks, reason = _blocks_of(conn, one, version_id, end)
+                sides.append(({"book_id": one, "title": textutil.title(title, 300), "version_id": version_id, "read_whole": blocks is not None, "reason": reason}, blocks))
+            whole = all(blocks is not None for _facts, blocks in sides)
+            counts, lists = [], []
+            for mine, theirs in ((0, 1), (1, 0)):
+                only = [row for key, row in sides[mine][1].items() if key not in sides[theirs][1]] if whole else []
+                counts.append(len(only) if whole else None)
+                entries = []
+                for row_id, loc in only[:MAX_DIFFERENCES]:
+                    text = conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row_id)).fetchone()[0]
+                    entries.append({"locator": locator.shown(json.loads(loc)), "excerpt": f"{MARKER}\n{excerpt_of(text, ())}"})
+                lists.append(entries)
+    except sqlite3.Error as e:
+        raise KbError(f"the search index cannot be read ({e}): run `python3 -m kb index` to build it again") from None
+    except (ValueError, TypeError, KeyError):
+        raise KbError("the search index holds rows of a form this engine does not write: run `python3 -m kb index`") from None
+    return {"book": sides[0][0], "other": sides[1][0], "only_in_book_count": counts[0], "only_in_other_count": counts[1],
+            "only_in_book": lists[0], "only_in_other": lists[1]}
+
+
+def _blocks_of(conn, book_id, version_id, end):
+    """({the digest of a block's text with no white space: (the row id, the locator) of its first piece}, None) in the order of the blocks, or (None, why the version was not read
+    whole). Block numbers come in order, so the pieces of a long block are added to one digest."""
+    late = f"reading it reached the time limit ({SEARCH_SECONDS} seconds)"
+    blocks, read, number, first, digest, empty = {}, 0, None, None, None, True
+
+    def close():
+        if not empty:
+            blocks.setdefault(digest.digest(), first)
+
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > end else 0, PROGRESS_STEPS)
+    try:
+        for row_id, block, loc, text in conn.execute(
+                "SELECT b.id, b.block, b.locator, f.text FROM blocks b JOIN blocks_fts f ON f.rowid = b.id WHERE b.book_id = ? AND b.version_id = ? ORDER BY b.block, b.id",
+                (book_id, version_id)):
+            if time.monotonic() > end:
+                return None, late
+            read += len(text)
+            if read > MAX_COMPARE_CHARS:
+                return None, f"it is larger than {MAX_COMPARE_CHARS:,} characters"
+            if block != number:
+                if number is not None:
+                    close()
+                number, first, digest, empty = block, (row_id, loc), hashlib.sha256(), True
+            joined = "".join(text.split())
+            if joined:
+                digest.update(joined.encode("utf-8", "surrogatepass"))
+                empty = False
+        if number is not None:
+            close()
+    except sqlite3.OperationalError as e:
+        if "interrupt" not in str(e):
+            raise
+        return None, late
+    finally:
+        conn.set_progress_handler(None, 0)
+    return blocks, None
 
 
 def _copy(book_id, row, how, lead_text, text):

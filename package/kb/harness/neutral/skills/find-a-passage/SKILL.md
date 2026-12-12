@@ -80,6 +80,14 @@ it was given, with the same book and version. Read only as far as you need.
 To read a book from its start, without a locator from a result, run `wb run kb read-start [--version v<N>] [--chars <100-20000>] <book>`: the reply
 is the same as a read, with its `next`.
 
+## See what a copy holds that the book does not
+
+When a result lists a copy with `same_text` false, `wb run kb compare <book> <other book>` (two `book_id` values, never a path) shows what differs. It reads the current version of each
+and gives, for each side, the count of blocks the other does not hold (`only_in_book_count`, `only_in_other_count`) and at most 10 of them (`only_in_book`, `only_in_other`), each
+with a `locator` to read from and a marked `excerpt`. The excerpt is the start of the block, so two blocks that differ further on can look the same: read from the locator to see where. Blocks are compared whole, without regard to white space, order or repeats. Two copies made by different converters may end
+their blocks in different places and so list many blocks of one text. When a book was not read whole (too large, partly converted, text left out of the index, or the time limit),
+`read_whole` is false with the `reason`, the counts are null and nothing is listed: that says nothing about whether the books differ.
+
 ## 5. Quote it as the book's own words
 
 When you quote the passage, quote it as the book's own words, in quotation marks, with its citation. If you quote a heading that you read from a locator, write the character that each code stands for (`%27` is an

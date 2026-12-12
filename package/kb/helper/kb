@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The kb helper: keyword search of the owner's library, reading a passage back, reading the card of a book, posing a problem by
+"""The kb helper: keyword search of the owner's library, reading a passage back, comparing two books, reading the card of a book, posing a problem by
 meaning, walking from themes along the links of the weave, and adding a topic for the owner's crawl, for an agent in a project.
 
 It is one file that imports the standard library and the workbench kit (``wbkit``); the launcher runs a
@@ -8,6 +8,7 @@ private copy of it through the kit runner with nothing beside it.
     kb search [--limit <1-20>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--book <book>] [--] <query>
     kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json>
     kb read-start [--version v<N>] [--chars <100-20000>] <book>
+    kb compare <book> <other book>
     kb card [--version v<N>] <book>
     kb problem-search [--limit <1-10>] [--timeout <1-600>] [--] <sub-problem> ... (one to five)
     kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-3>] [--limit <1-20>] [--timeout <1-600>] [--from <ref>]... [--seen <ref>]... [--drop <ref>]...
@@ -30,7 +31,7 @@ reason, no question and no score; a reply with any other field, a number with a 
 form, a title, kind or shelf on a book that is not active, or a reason that holds a number with a fraction fails whole.
 ``crawl-topic remove`` is refused: only the owner removes a topic, by running the engine.
 
-``search``, ``read`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
+``search``, ``read``, ``read-start``, ``compare`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
 allowed for these two commands alone: the sub-problems or the questions an agent wrote go, through the engine, to the embedding model that
 the owner's config names for ``card-embed`` (on the owner's server ``ned``, on the owner's network, over plain HTTP: in the clear) and to
 nothing else. A ref (``book/version/theme``, the identifier of a theme as a lead gave it) is only checked here and never sent anywhere
@@ -38,7 +39,7 @@ but to the engine. To reach the model the engine runs the workbench launcher, wh
 the owner-only settings (an absolute path, with no link in it, to an executable file outside the project); no caller's text names a
 program, a server or a path.
 
-The helper starts the engine of the knowledge base (``python -m kb search``, ``read``, ``card-show --agent``, ``problem-search`` or
+The helper starts the engine of the knowledge base (``python -m kb search``, ``read``, ``read-start``, ``compare``, ``card-show --agent``, ``problem-search`` or
 ``theme-walk``, or ``crawl-topic``) on this machine, with no shell, a fixed
 argument shape, a time limit, a cap on its output and an environment built here. It finds the engine and the interpreter only in the
 owner-only file ``~/.config/knowledge-base/helper.json`` (``{"engine": "<absolute folder>", "python": "<absolute file>"}``),
@@ -136,7 +137,7 @@ NUMBER = re.compile(r"^[1-9][0-9]{0,4}$")
 REF = re.compile(r"[0-7][0-9A-HJKMNP-TV-Z]{25}/v[1-9][0-9]{0,5}/[a-z0-9][a-z0-9_-]{0,31}")   # book / version / theme id, as the engine's ids are, matched whole
 USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <shelf>] [--since <YYYY-MM-DD>] [--book <book>] [--] <query> | "
          "wb run kb read [--version v<N>] [--chars <100-20000>] <book> <locator-json> | "
-         "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--timeout <1-%d>] [--] <sub-problem> ... (1 to %d) | "
+         "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb compare <book> <other book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--timeout <1-%d>] [--] <sub-problem> ... (1 to %d) | "
          "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--timeout <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
          "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic list | "
@@ -533,6 +534,16 @@ def search(args, cwd):
     return query_engine("search", tail + ["--", query], cwd)
 
 
+def compare(args, cwd):
+    """What one book holds that another does not, as the engine's ``compare`` gives it. It reads the index only and sends nothing out."""
+    if len(args) != 2:
+        raise Refused("compare takes two books; %s" % USAGE)
+    for book in args:
+        if not BOOK.fullmatch(book):
+            raise Refused("a book is its 26-character identifier from a search result, and never a path or an address")
+    return query_engine("compare", list(args), cwd)
+
+
 def read_start(args, cwd):
     """The start of one book's text, as the engine's ``read-start`` gives it: the same reply as ``read``, with no locator to give. It reads only and
     sends nothing out."""
@@ -865,7 +876,7 @@ def emit(out, err, text):
 def main(argv, stdin, out, err, cwd):
     """Run one command from `cwd`. Returns the exit code. A refusal means nothing was started."""
     try:
-        commands = {"search": search, "read": read, "read-start": read_start, "card": card, "problem-search": problem_search, "theme-walk": theme_walk,
+        commands = {"search": search, "read": read, "read-start": read_start, "compare": compare, "card": card, "problem-search": problem_search, "theme-walk": theme_walk,
                     "crawl-topic": crawl_topic}
         if not argv or argv[0] not in commands:
             raise Refused(USAGE)
