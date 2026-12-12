@@ -1,6 +1,6 @@
 # Do not call a book partly converted only because its two extractors disagreed
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (a correction that follows from a sample of the books the engine marks partial)
 Specs: reading, book

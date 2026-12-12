@@ -1,6 +1,6 @@
 # Give a researcher the answer under a question heading, the other passages of one book, and how a copy differs
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (follow-ups to the retest of the keyword search by the cribbage session on 2026-12-11, which the owner asked to have planned together)
 Specs: reading
