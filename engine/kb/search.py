@@ -4,7 +4,7 @@ A query is text, never syntax. It is cut into its words (letters and digits, in 
 the index's own query language, and the result is passed as a bound parameter, so an operator, a column name, a quote or SQL in
 a query is only a word to look for. A word with a British and an American spelling (`spelling.PAIRS`) is looked for in either, and weighed as one word, so that the rarer spelling does not rank first. Every word must match, in one row: in a block longer than a piece, in one piece of it. Results are ranked by the index's measure of how well a block
 matches (smaller is better), and ties are broken in a fixed order, so the same library gives the same results each time and
-after a rebuild. When no row holds every word, the search falls back to the rows that hold some of them, the most words first, and marks each result `match: "partial"` with the words it holds (`matched`) and lacks (`missing`); a result that holds every word is marked `match: "all"`. The index is opened read-only, and a search that runs longer than SEARCH_SECONDS is stopped.
+after a rebuild. When no row holds every word, the search falls back to the rows that hold some of them, ordered by what their words weigh: the sum of the squares of the index's weight of each, so that one rare word counts for more than several common ones, with the words that ask (`ASIDE`) given no weight. It marks each result `match: "partial"` with the words it holds (`matched`) and lacks (`missing`); a result that holds every word is marked `match: "all"`. The index is opened read-only, and a search that runs longer than SEARCH_SECONDS is stopped.
 
 Each result is one block, or one piece of a block longer than a piece (the pieces of a block come in their order), with the book it is in, the locator to find it again, a short excerpt that carries the untrusted
 marker, the scan caveats of the version, and how complete its conversion was (`partial`, and `extractors_differ` where the two extractors of a page disagreed: `convert.shown_partial`).
@@ -33,6 +33,9 @@ SCAN_CHARS = 100_000  # how much of a block is looked through for the first matc
 SEARCH_SECONDS = 10
 GRACE_SECONDS = 2  # the reads after the loop of windows may end this long after the limit (they took at most 0.015 s on the real index, 2026-12-11); one that runs longer is the error
 PROGRESS_STEPS = 1000  # the index is asked every this many steps whether the time is up
+# the words that ask or link and are of no subject: a partial search gives them no weight. `can`, `do`, `it`, `who` and `not` are not here, each being also a name or a term
+ASIDE = frozenset("a about an and are as at be been by could did does for from had has have how i if in into is its may might must of on or should so than that the their them "
+                  "then there these they this to was we were what when where which why will with would you".split())
 _WORD = re.compile(r"\w+")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
@@ -45,7 +48,7 @@ NOT_IN_LIBRARY ="is not in the library"  # what a note says of a kind or shelf t
 MAX_DIFFERENCES = 10     # the most blocks of one book that a comparison lists, so that its reply is under the helper's limit of output
 QUESTION_MARKS = ("?", "\uff1f")
 FOLD_CHARS = 2000        # how much of a block is compared with the blocks of its book to find a repeat
-# A block that is a heading ranks after every passage that matches: `b.heading` is its mark, worked out when the index was built (`headingrule.heading`) and stored with the block,
+# A block that is a heading ranks after every passage that matches (in a partial search, after every passage that weighs the same): `b.heading` is its mark, worked out when the index was built (`headingrule.heading`) and stored with the block,
 # so that the search asks no rule of any block. The index's own measure ranks a short block best (a one-word heading of the real library scores about -15 for a word that its
 # passages score -2 to -10 for), so no small amount added to the measure would move it: the heading is a tier of its own, ordered inside by the measure
 _SQL = (
@@ -62,8 +65,8 @@ _PARTIAL_SQL = (
     "v.conv_tool, v.conv_version, v.conv_generation, v.kind, v.source_id, v.content_hash, v.shelf, v.same_work, v.host "
     "FROM blocks_fts JOIN blocks b ON b.id = blocks_fts.rowid "
     "JOIN versions v ON v.book_id = b.book_id AND v.version_id = b.version_id "
-    "JOIN (SELECT rowid AS id, count(*) AS n FROM ({union}) GROUP BY rowid) g ON g.id = blocks_fts.rowid "
-    "WHERE blocks_fts MATCH ?{filters} ORDER BY g.n DESC, b.heading, {rank}, b.book_id, b.version_id, b.block, b.id LIMIT ?")
+    "JOIN (SELECT id, sum(bit) AS held FROM ({union}) GROUP BY id) g ON g.id = blocks_fts.rowid "
+    "WHERE blocks_fts MATCH ?{filters} ORDER BY kb_weight(g.held) DESC, b.heading, {rank}, b.book_id, b.version_id, b.block, b.id LIMIT ?")
 _HOLDS_SQL = "SELECT 1 FROM blocks_fts WHERE rowid = ? AND blocks_fts MATCH ?"
 
 
@@ -135,6 +138,20 @@ def _weigh(conn, terms):
             added[row] = added.get(row, 0.0) + more
     conn.create_function("kb_adjust", 1, lambda row: added.get(row, 0.0))
     return "(bm25(blocks_fts) + kb_adjust(b.id))"
+
+
+def _counted(terms):
+    """The terms that a partial search counts: those that are not `ASIDE`, compared as the index folds a word, or all of them when every one is."""
+    kept = [(word, pair) for word, pair in terms if _without_accents(word)[0].casefold() not in ASIDE]
+    return kept or terms
+
+
+def _weights(conn, expressions):
+    """Sets the SQL function `kb_weight(held)`: what a block weighs that holds the words whose bits `held` has, a bit for each of `expressions` in their order. A word weighs the
+    square of the index's weight of it, and the sum is taken in the order of the words, so that blocks of the same words weigh exactly the same."""
+    total = conn.execute("SELECT count(*) FROM blocks").fetchone()[0]
+    squares = [spelling.idf(total, conn.execute("SELECT count(*) FROM blocks_fts WHERE blocks_fts MATCH ?", (e,)).fetchone()[0]) ** 2 for e in expressions]
+    conn.create_function("kb_weight", 1, lambda held: sum(square for place, square in enumerate(squares) if held >> place & 1))
 
 
 def spells(text, words):
@@ -210,19 +227,24 @@ def _filters(kind, since, shelf, book=None):
     return "".join(clauses), values
 
 
-def _fetch(conn, terms, rank, where, values, partial, window):
+def _fetch(conn, terms, rank, where, values, partial, window, weighed):
     """One look at the index: up to `window` rows, best first (and the rows of one work are together only after `_group`). `(rows, fallback)`, `fallback` None when
-    the rows hold every word, else the distinct words and the quoted form of each, for the rows that hold some of them."""
+    the rows hold every word, else the distinct words and the quoted form of each, for the rows that hold some of the counted ones. `weighed` is a list, empty until the
+    weights of the words have been read, which is once for a search."""
     # an explicit AND: the index's language takes no unwritten one beside a parenthesis
     expression = " AND ".join(_asked(word, pair) for word, pair in terms)
     rows = conn.execute(_SQL.format(rank=rank, filters=where), (expression, *values, window)).fetchall()
-    if rows or not partial:  # no block holds every word: the blocks that hold some of them, the most words first
+    if rows or not partial:  # no block holds every word: the blocks that hold some of them, the weightiest first
         return rows, None
     found = dict((word.casefold(), pair) for word, pair in terms)
     distinct = list(found)
     each = [_asked(word, pair) for word, pair in found.items()]
-    union = " UNION ALL ".join("SELECT rowid FROM blocks_fts WHERE blocks_fts MATCH ?" for _ in each)
-    rows = conn.execute(_PARTIAL_SQL.format(rank=rank, union=union, filters=where), (*each, " OR ".join(each), *values, window)).fetchall()
+    counted = [_asked(word, pair) for word, pair in {word.casefold(): (word, pair) for word, pair in _counted(terms)}.values()]
+    if not weighed:
+        _weights(conn, counted)
+        weighed.append(True)
+    union = " UNION ALL ".join(f"SELECT rowid AS id, {1 << place} AS bit FROM blocks_fts WHERE blocks_fts MATCH ?" for place in range(len(counted)))
+    rows = conn.execute(_PARTIAL_SQL.format(rank=rank, union=union, filters=where), (*counted, " OR ".join(counted), *values, window)).fetchall()
     return rows, (distinct, each)
 
 
@@ -398,13 +420,14 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             conn.set_progress_handler(lambda: 1 if time.monotonic() > end else 0, PROGRESS_STEPS)
             rank = _weigh(conn, terms)
             window = FIRST_WINDOW
-            rows, fallback = _fetch(conn, terms, rank, where, values, partial, window)
+            weighed = []
+            rows, fallback = _fetch(conn, terms, rank, where, values, partial, window, weighed)
             kept, copies = _group(rows)
             kept = _cap(conn, kept, **uncapped)
             while len(kept) < limit and len(rows) >= window and window < MAX_WINDOW:  # more rows to look at: four times as many
                 window *= 4
                 try:  # the fetch and the cap (the grouping reads nothing, so it cannot be stopped) of the larger window, kept apart until both are done
-                    more, more_fallback = _fetch(conn, terms, rank, where, values, partial, window)
+                    more, more_fallback = _fetch(conn, terms, rank, where, values, partial, window, weighed)
                     more_kept, more_copies = _group(more)
                     more_kept = _cap(conn, more_kept, **uncapped)
                 except sqlite3.OperationalError as e:
@@ -432,7 +455,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                 distinct, each = fallback
                 held = (distinct, {row[0]: [w for w, e in zip(distinct, each) if conn.execute(_HOLDS_SQL, (row[0], e)).fetchone()] for row in leads})
                 if leads and notes is not None:
-                    notes.append(f"no result holds all {len(distinct)} words; the best holds {max(len(held[1][row[0]]) for row in leads)}")
+                    notes.append(f"no result holds all {len(distinct)} words; the best holds {len(held[1][leads[0][0]])}")
             if time.monotonic() > grace_end:   # the handler is asked only every PROGRESS_STEPS steps, so a read that ended late without being stopped is found here
                 raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped")
             if not in_loop and notes is not None and time.monotonic() > end:   # the old handler is not asked after the loop, so the clock is
@@ -442,7 +465,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None
         raise KbError(f"the search index cannot be read ({e}): run `python3 -m kb index` to build it again") from None
     try:
-        results = _results(leads, copies, texts, _marks(terms), held, same, follows)
+        results = _results(leads, copies, texts, _marks(terms if fallback is None else _counted(terms)), held, same, follows)
         if book is not None:   # no other book was looked at, so nothing is said of copies
             for result in results:
                 del result["copies"]

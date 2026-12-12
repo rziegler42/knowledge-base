@@ -2322,7 +2322,7 @@ class FindPassageSkillTests(unittest.TestCase):
         for kind in ("a contents or index line", "a figure or table caption", "a table row", "a reference entry"):  # the four kinds that look like sentences
             self.assertIn(kind, self.lower)
         self.assertIn("can fall outside a small limit", self.lower)
-        self.assertIn("in a partial search the number of the query's words that a block holds still comes first", self.lower)
+        self.assertIn("in a partial search the blocks are ordered by what their words weigh, a rare word far more than common ones", self.lower)
 
     def test_it_says_that_at_most_the_cap_of_passages_of_one_book_are_results_and_a_repeat_is_left_out(self):
         cap = {2: "two"}[self.engine_constant("MAX_BLOCKS_PER_BOOK")]  # a new cap needs its word here and in the skill
@@ -2340,7 +2340,7 @@ class FindPassageSkillTests(unittest.TestCase):
         self.assertIn("never read a different hash as a different text", self.lower)
         self.assertNotIn("compare it with the result's own", self.lower)
         self.assertIn("the longer of two different texts is the fuller", self.lower)
-        self.assertIn("how many of the words the best result holds", self.lower)
+        self.assertIn("how many of the words the first result holds", self.lower)
         self.assertIn("a `--kind` or `--shelf` that no book has is named on standard error", self.lower)
 
     def test_it_says_that_a_locator_holds_text_of_the_book_and_that_the_helper_writes_four_characters_of_it_as_codes_which_the_agent_copies_and_never_decodes(self):

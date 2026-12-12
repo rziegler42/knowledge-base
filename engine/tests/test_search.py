@@ -206,7 +206,7 @@ def holds_marker(text):
 
 
 class PartialMatchTest(SearchCase):
-    """When no block holds every word of a query, the search falls back to the blocks that hold some of them, most words first,
+    """When no block holds every word of a query, the search falls back to the blocks that hold some of them, the weightiest first (`RarityOrderTest`),
     and says which words each holds and lacks (plan 2026-12-11-improve-the-keyword-search-results, increment A)."""
 
     def test_a_partial_result_says_how_many_of_the_words_the_best_result_holds_and_a_full_match_says_nothing(self):
@@ -228,7 +228,7 @@ class PartialMatchTest(SearchCase):
         self.assertEqual([r["match"] for r in found], ["all"])
         self.assertNotIn("matched", found[0])
 
-    def test_with_no_block_holding_every_word_the_blocks_holding_most_of_them_come_first_and_are_marked(self):
+    def test_with_no_block_holding_every_word_the_blocks_holding_some_of_them_are_results_and_are_marked(self):
         books = self.library()
         found = self.search("ocelot dawn syzygy")  # no block has all three words
         self.assertTrue(found)
@@ -237,8 +237,6 @@ class PartialMatchTest(SearchCase):
         self.assertEqual(first["book_id"], books["harbour"][0])  # the harbour block has ocelot and dawn
         self.assertEqual(first["matched"], ["ocelot", "dawn"])
         self.assertEqual(first["missing"], ["syzygy"])
-        counts = [len(r["matched"]) for r in found]
-        self.assertEqual(counts, sorted(counts, reverse=True))  # the blocks with more of the words come first
         tides = [r for r in found if r["book_id"] == books["tides"][0]]
         self.assertEqual([(r["matched"], sorted(r["missing"])) for r in tides], [(["syzygy"], ["dawn", "ocelot"])])
         for r in found:
@@ -1449,6 +1447,67 @@ class SpellingListTest(unittest.TestCase):
         self.assertAlmostEqual(got[3], min(-5.0 * union / idf(2), -3.0 * union / idf(9)) + 8.0)
 
 
+class RarityOrderTest(GroupingCase):
+    """A partial search orders its blocks by what their words weigh, a rare word far more than a common one, and words that ask have no weight
+    (plan 2026-12-12-rank-partial-matches-by-how-rare-their-words-are)."""
+
+    def shelve(self, *texts, filler=()):
+        """One book for each text, and one book of the filler paragraphs. Returns the books of the texts."""
+        made = [self.book(f"Book {n}", text=page(p(text))) for n, text in enumerate(texts)]
+        self.book("Filler", text=page(*[p(text) for text in filler]))
+        return made
+
+    def test_one_rare_word_outweighs_two_common_words_by_the_square_and_not_by_the_sum(self):
+        # the rare word is held by 3 blocks of about 100 and each common one by 15: rare < common + common, rare squared > the two squares
+        filler = ([f"a quokka alone in filler number {n}." for n in range(2)] + [f"an ocelot alone in filler number {n}." for n in range(14)]
+                  + [f"a harbour alone in filler number {n}." for n in range(14)] + [f"nothing of note in filler number {n}." for n in range(68)])
+        rare, common = self.shelve("the quokka was seen here.", "an ocelot by the harbour.", filler=filler)
+        found = self.found("quokka ocelot harbour", limit=50)
+        self.assertEqual({r["match"] for r in found}, {"partial"})
+        order = [r["book_id"] for r in found]
+        self.assertLess(order.index(rare), order.index(common))
+        self.assertEqual(self.found("quokka ocelot harbour", limit=50), found)
+
+    def test_words_that_half_the_blocks_hold_weigh_the_floor_and_more_of_them_still_rank_first(self):
+        both, one = self.shelve("alpha and beta together here.", "alpha alone in this place.", filler=[f"alpha beside filler {n}." for n in range(3)]
+                                + [f"beta beside filler {n}." for n in range(4)])
+        order = [r["book_id"] for r in self.found("alpha beta zzqxv", limit=20)]
+        self.assertEqual(order[0], both)
+        self.assertIn(one, order)
+
+    def test_a_word_that_asks_gives_a_block_no_weight_and_no_place_and_is_still_named(self):
+        asked, found_by = self.shelve("what is it that was there.", "a quokka in the yard.", filler=[f"filler paragraph {n}." for n in range(10)])
+        found = self.found("What IS quokka")
+        self.assertEqual([r["book_id"] for r in found], [found_by])
+        self.assertEqual((found[0]["match"], found[0]["matched"], found[0]["missing"]), ("partial", ["quokka"], ["what", "is"]))
+        self.assertEqual(self.found("what is zzqxv"), [])
+        self.assertIn(asked, [r["book_id"] for r in self.found("what is")])
+        self.assertIn(asked, [r["book_id"] for r in self.found("how what")])  # a query of such words only is searched as it was
+
+    def test_a_heading_comes_after_a_passage_whose_other_word_weighs_the_same(self):
+        for first, second in (("quokka", "ocelot"), ("ocelot", "quokka")):  # both ways round, so that neither the words nor the books decide
+            with self.subTest(heading=first):
+                self.setUp()
+                heading, passage = self.shelve(f"a {first} heading", f"the {second} was seen here.", filler=[f"filler paragraph {n}." for n in range(10)])
+                self.assertEqual([r["book_id"] for r in self.found("quokka ocelot")], [passage, heading])
+
+    def test_the_note_says_how_many_words_the_first_result_holds(self):
+        self.shelve("the quokka was seen here.", "an ocelot by the harbour.", filler=[f"an ocelot or a harbour {n}." for n in range(12)])
+        notes = []
+        first = self.found("quokka ocelot harbour", notes=notes)[0]
+        self.assertEqual(notes, [f"no result holds all 3 words; the best holds {len(first['matched'])}"])
+        self.assertEqual(first["matched"], ["quokka"])
+
+    def test_the_excerpt_of_a_partial_result_is_not_cut_around_a_word_that_asks(self):
+        self.shelve("the start of it. " + "and more words " * 60 + "then the quokka at the end.", filler=["another paragraph."])
+        self.assertIn("quokka", self.found("what is the quokka zzqxv")[0]["excerpt"])
+
+    def test_a_query_that_a_block_holds_in_full_is_searched_with_every_word(self):
+        full, _other = self.shelve("what is the quokka.", "the quokka quokka quokka.", filler=["another paragraph."])
+        found = self.found("what is the quokka")
+        self.assertEqual(([r["book_id"] for r in found], [r["match"] for r in found]), ([full], ["all"]))
+
+
 class CapPerBookTest(GroupingCase):
     """At most `search.MAX_BLOCKS_PER_BOOK` blocks of one leading book are results, and a block that repeats a better block of the same book is
     left out (plan 2026-12-11-tune-the-keyword-search-after-its-first-real-use, increment B). It uses the library of the grouping tests."""
@@ -1511,7 +1570,7 @@ class CapPerBookTest(GroupingCase):
         self.assertEqual(len({r["book_id"] for r in got}), 1)
         self.assertEqual([c["book_id"] for c in got[0]["copies"]], [({one, two} - {got[0]["book_id"]}).pop()])
 
-    def test_in_a_partial_search_the_two_kept_blocks_are_the_two_that_hold_most_of_the_words(self):
+    def test_in_a_partial_search_the_two_kept_blocks_are_the_two_whose_words_weigh_most(self):
         self.book("Partial", text=page(p("quokka alone in this passage of the book."), p("quokka and ocelot together in this passage of the book."),
                                        p("ocelot and harbour together in this passage of the book."), p("harbour alone in this passage of the book.")))
         got = self.found("quokka ocelot harbour")

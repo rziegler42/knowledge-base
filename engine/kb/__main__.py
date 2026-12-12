@@ -75,7 +75,7 @@ def main(argv=None):
     rs.add_argument("book_id")
     rs.add_argument("--version", help="the version to read (default: the book's current version)")
     rs.add_argument("--chars", type=int, default=read.DEFAULT_CHARS, help=f"at most this many characters ({read.MIN_CHARS} to {read.MAX_CHARS})")
-    se = sub.add_parser("search", help="keyword search; every word of the query must match, or, when no block holds them all, the blocks that hold most of them")
+    se = sub.add_parser("search", help="keyword search; every word of the query must match, or, when no block holds them all, the blocks that hold some of them, rare words counting for most")
     se.add_argument("query")
     se.add_argument("--limit", type=int, default=search.DEFAULT_LIMIT, help=f"at most this many results (1 to {search.MAX_LIMIT})")
     se.add_argument("--kind", help="only books of this kind (for example preprint, paper, web page, repository)")
@@ -710,7 +710,7 @@ def main(argv=None):
                 print(note, file=sys.stderr)
             if not found and not any(search.NOT_IN_LIBRARY in note for note in notes):  # on standard error, so the list a reader parses is unchanged; a kind or shelf that no book has was named above
                 print(f"no results: the book has no passage with these words{' under these filters' if args.kind or args.shelf or args.since else ''}; try fewer words or other words" if args.book else
-                      "no results: none of the words is in the library; try fewer words or other words, or `problem-search` to search by meaning", file=sys.stderr)
+                      "no results: none of the words is in the library, leaving out words such as `what` and `the`; try fewer words or other words, or `problem-search` to search by meaning", file=sys.stderr)
             return 0
         if args.command == "compare":
             print(json.dumps(search.compare(config.load()["index_root"], args.book_id, args.other_id), indent=1))

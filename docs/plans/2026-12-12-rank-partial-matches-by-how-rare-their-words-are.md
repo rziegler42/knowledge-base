@@ -79,6 +79,8 @@ That of the one increment. No whole-suite run: of the engine only the keyword se
 
 - Reviewer agent, one round: blocking findings, all applied: `test_package.py` added; what a result and the note say where a block holds every counted word; the four queries of criterion 4 named. Applied as well: a mark of subject in criterion 3 with a reserve of queries, the shape of the test of criterion 1, the words of criterion 5, the old and new code run together, the excerpt, the hint, every sentence that says the old order, the fixed order of the sum, the list of words and two risks.
 - Codex through the review engine (`gpt-5.6-terra`), two rounds: round 1, two findings, that the change of direction was not named and that the floor of a weight had no value, both applied, with no roadmap candidate added; round 2, no findings.
+- Increment A, reviewer agent, one round, on the worktree: one blocking finding, that the spec's sentence on headings still said the old rule, applied; applied as well: the command's help, a comment, the skill's sentence on headings and the names and one assertion of the older tests. No security risk found.
+- Increment A, codex through the review engine (`gpt-5.6-terra`), round 1: one finding, that the heading mark also decides between two different words that weigh the same. Applied to the wording, which now says blocks that weigh the same, as the order approved here does, with a test; the order was not changed. Round 2 did not run: the engine refused it, the reviewer's reply being larger than it accepts, and no round was spent. Nobody has reviewed the changes made for that finding.
 
 ## Deferred work
 
@@ -86,4 +88,48 @@ That of the one increment. No whole-suite run: of the engine only the keyword se
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in a worktree at `b101b23` and copied to the main checkout. Four of the six new tests (`RarityOrderTest`) were seen to fail before the change; the other two, the floor and the full match, guard what was not to change. `engine.tests.test_search`, 267 tests, passed on the change as copied; after that a comment of `search.py` changed and one test was added, and the 7 tests of `RarityOrderTest` were run. `engine.tests.test_package`, 242 tests, passed after the last edit.
+
+**Existing tests changed.** No test of the order by number of words failed under the new rule. Two were renamed (`..._the_blocks_holding_some_of_them_are_results_and_are_marked`, `..._the_two_kept_blocks_are_the_two_whose_words_weigh_most`), and the first no longer asserts that the number of words held falls down the list. In `test_package.py` two assertions of the skill's sentences follow the new wording.
+
+**The real index**, read only, old code and then new back to back, limit 5, while the crawl ran:
+
+- All 12 queries of the first list are partial, so the reserve was not needed for criterion 3; it was run as well and all 4 are partial.
+- Criterion 2: no query of either list, nor of criterion 4, is a full match, so it rests on the test index.
+- Criterion 3: in all 12, one of the five new results holds the rarest counted word (before: 11 of 12; `why do language models invent facts that are false` held no `invent`).
+- Criterion 4: all four have a result of the cribbage shelf (before: one of the four).
+- Criterion 5: 0.71 s (before 0.47 s), no note of the time limit. The other queries took 0.25 s or less (before up to 2.95 s).
+
+**The builder's marks of subject** (criterion 3), results 1 to 5, `y` on the subject of the query and `n` not; 26 of 60 before and 42 of 60 after, and no query lost its last one. The titles behind each mark are listed under the table.
+
+| Query | Before | After |
+|---|---|---|
+| dealer, first card of pegging | y n n n y | y y y y y |
+| mistakes counting a hand | y y n n n | y y y y y |
+| keeping a five, non dealer | n n n n y | y n y y y |
+| who invented cribbage | n n y n n | y n n n y |
+| vanishing gradients | n y y y n | y y n y y |
+| opponents in poker | y y n y y | y y y n y |
+| verify hardware state machines | y n n y y | y y y y y |
+| models invent facts | n n n n n | n n n n n |
+| battery life of sensor nodes | y n n n n | y n n y n |
+| counterfactual regret at scale | y y y n y | y y y y y |
+| independent jobs, makespan | n y n y n | y y y n n |
+| lithium cells, low temperature | y y n y n | n y n y y |
+
+Titles, before then after, in the order of the marks:
+
+- dealer: cribbage: game strategy; Improving Search with Supervised Learning in Trick-taking games; The Hanabi Challenge; Multi-Player Games: Algorithms and Approaches; Cribbage Guide, Help, FAQS. After: Cribbage Guide; Cribbage Card Game: Pegging Your Way to Victory (two); Cribbage Strategy (two).
+- mistakes: Cribbage Rules: How to Play and Score; cribbage: game strategy; The Hanabi Challenge; Real-Time Opponent Modelling in Trick-Taking games; A Review of Real-Time Strategy Game AI. After: Cribbage Rules; Development of a Cribbage CPU Player; Pegging Your Way to Victory; Optimal Expected Values for Cribbage Hands; cribbage: game strategy.
+- five: Dota 2 with Large Scale Deep Reinforcement Learning; DeepStack; Incomplete SMT Techniques; DeepStack; Cribbage Rules. After: Cribbage Rules; DeepStack; Cribbage Rules; Cribbage Strategy; Multi-Player Games (its example plays a five in cribbage).
+- invented: Smart card; Search Techniques in Multi-Player Games; Multi-Player Games (names cribbage); two Elsevier electronics books. After: Multi-Player Games (two); Search Techniques; Industrial engineering; Development of a Cribbage CPU Player.
+- gradients: Machine learning and the physical sciences; Deep Residual Learning; Vanishing gradient problem (two); Linking Brain Structure. After: Deep Residual Learning (two); Search; Convolutional neural network; Vanishing gradient problem.
+- poker: Robust Strategies and Counter-Strategies; Computer poker: A review; Robust Game Play Against Unknown Opponents; Robust Strategies; Computer poker. After: Bayesian Opponent Exploitation; Robust Strategies; Computer poker (two); Strategy Purification.
+- hardware: Formal verification; VeriGen; an untitled page on state transitions; Integrating BDD-Based and SAT-Based; A Survey on Theorem Provers. After: Integrating BDD; Theorem Provers; Model-Checking Detailed Fault-Tolerant Nuclear Power Plant; Formal verification; The Electrical Engineering Handbook.
+- invent facts: Chain-of-Thought Prompting; Developments in Speech Synthesis; Measuring the Semantic similarity of cognates; PaLM; a method on theories in psychology. After: How Proper Scoring Rules Shape LLM Forecasting; Language Models are Few-Shot Learners; Trend strength predicts when foundation models; Symbolic artificial intelligence; an untitled page on coded language.
+- battery: Systems on Chip for Body Sensor Nodes; Software Defined Radio; DSP for In-Vehicle Systems; an untitled page; Battery Management Systems. After: Body Sensor Nodes; Software Defined Radio; DSP for In-Vehicle Systems; Measurement, Instrumentation and Sensors (power of telemetry); an untitled page.
+- regret: Regret Minimization in Games with Incomplete Information; ESCHER; Endgame Solving; Transformer Based Planning; DeepStack. After: RSD-Poker; ESCHER; State-Space Abstractions; Haar-CFR; Discounted regret minimization.
+- jobs: Combinatorial optimization; Integer programming; The Electrical Engineering Handbook; Operations Research Transactions; PKind. After: Combinatorial optimization; Integer programming; Operations Research Transactions; Integration of discrete-event dynamics and machining (two).
+- lithium: Handbook of Modern Sensors; Batteries in a Portable World (two); Teach Yourself Electricity; Handbook of Modern Sensors. After: Handbook of Modern Sensors; Batteries in a Portable World (two); Teach Yourself Electricity; Handbook of Modern Sensors.

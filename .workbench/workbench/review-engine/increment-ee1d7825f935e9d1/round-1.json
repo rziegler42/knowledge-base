@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/kb/search.py:69",
+      "problem": "Partial-search ordering applies `b.heading` whenever two result sets have equal total weight, not only when they hold the same counted words. Different query words often have the same IDF (for example when each occurs in the same number of blocks), so a heading holding one such word is incorrectly pushed below a passage holding the other. This contradicts the increment and updated spec, which narrow the heading rule in a partial search to blocks holding the same words.",
+      "severity": "major",
+      "suggestion": "Make the heading tie-break apply only within an identical held-word set; for equal scores from different sets, preserve the intended measure/order without treating the heading mark as a tie-breaker. Add a test with equally rare distinct words in a heading and a passage."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The rarity ranking is implemented and documented, but its heading tie-break does not meet the stated same-words constraint.",
+  "verdict": "changes_needed"
+}

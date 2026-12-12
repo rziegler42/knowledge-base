@@ -39,15 +39,17 @@ def pair_of(word):
     return _BY_FORM.get("".join(c for c in folded if not unicodedata.combining(c)))
 
 
+def idf(total, count):
+    """The index's own weight of a word that `count` of `total` blocks hold (FTS5's bm25): at least a very small number, also for a count over the total, as on a damaged index."""
+    found = math.log((max(total - count, 0) + 0.5) / (count + 0.5))
+    return found if found > 0 else 1e-6
+
+
 def adjustments(total, british, american):
     """What to add to the index's measure of each block that holds one of a pair, so that the two spellings count as one word. `british` and `american` are
     `{row: the measure the index gives the row for that spelling alone}` (smaller is better), and `total` is the number of blocks of the index. The measure of a
     spelling is scaled from the weight of its own rarity to that of the blocks holding either, and a block that holds both takes the better of the two."""
-    def weight(count):  # the index's own weight of a word that `count` blocks hold (FTS5's bm25)
-        found = math.log((max(total - count, 0) + 0.5) / (count + 0.5))  # no more than every block, on a damaged index too
-        return found if found > 0 else 1e-6
-
-    either = weight(len(british.keys() | american.keys()))
-    scaled = [(scores, either / weight(len(scores))) for scores in (british, american) if scores]
+    either = idf(total, len(british.keys() | american.keys()))
+    scaled = [(scores, either / idf(total, len(scores))) for scores in (british, american) if scores]
     return {row: min(scores[row] * factor for scores, factor in scaled if row in scores) - sum(scores.get(row, 0.0) for scores, _factor in scaled)
             for row in british.keys() | american.keys()}

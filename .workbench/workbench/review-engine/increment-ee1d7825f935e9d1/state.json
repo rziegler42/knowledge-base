@@ -1,0 +1,87 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-12T17:58:01Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The wording now says that the heading mark decides between blocks that weigh the same, which is the approved order; the order itself is unchanged and a test pins the case of two different words of equal weight."
+    }
+  ],
+  "format": 1,
+  "generation": 2,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-12-rank-partial-matches-by-how-rare-their-words-are.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-12T17:57:08Z",
+      "bridge": "ask-codex",
+      "document_sha256": "ae2a9fcf853a0b29797a0a853f7be6a5f426c2bb779b63aff05e0da8901c2967",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "head": "b101b2350c43359a12b515d4947437b5697e7a11",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "1357786cf5af13276faf98abd1082ec8d948f3c1697f95872a2c96220927b01f"
+        ],
+        [
+          "engine/README.md",
+          "40aabb1324940915c5f801b096bf571852370c231571901fc8a94484db5b85c1"
+        ],
+        [
+          "engine/kb/__main__.py",
+          "0693361aec2064c0c180b0dc146e20bdbad0e55858f3a2fca0b890d599537e62"
+        ],
+        [
+          "engine/kb/search.py",
+          "6985acf0870b1360ee8a94bb42d36804c62ac7f74f9bcf6a15ec742546c13f4d"
+        ],
+        [
+          "engine/kb/spelling.py",
+          "82896528ccc9683009da46f3ba2edffa2c6a2a9e01f911468acbc167133455a5"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "38f96d5dba460bb863c94c40c133fe603d361feb7e7a98721c1d6653bc5772eb"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "21f3b38d1751a5d366b9ee02672d715b56d5902ce53efa67e654b7394b643113"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "fb0009c7d78ecd0289b7d7ff27439aaa5d6af9c97d927399f39e3bc95e83c15c"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "1e8e999f1f60098ee1099baed812b1b56725547171c62276f5d54669b50be555",
+      "usage": {
+        "input_tokens": 439219,
+        "output_tokens": 5345,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "b36c230986c48147c2e86b5f8f02206d178b562cdf6c879f7293d5f3133ce3df",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
