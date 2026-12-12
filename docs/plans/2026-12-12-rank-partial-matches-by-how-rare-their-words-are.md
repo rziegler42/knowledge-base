@@ -1,6 +1,6 @@
 # Rank partial matches by how rare their words are
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (too small for a roadmap: one rule of the order of the keyword search, after a failure that a retest by the cribbage session found on 2026-12-12)
 Specs: reading
