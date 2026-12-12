@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Assumptions and constraints — “The new row”; Completion criteria 1–5; Increment A",
+      "problem": "The plan never preserves in a book manifest which actual copy source was used. It retains the OpenAlex work id and sets `found_from` to that work, but that does not identify whether the fetched copy came from arXiv, PubMed Central, or which repository. This drifts from `docs/specs/shelf.md`’s agreed refusal rule, which requires the manifest to record the source of the copy.",
+      "severity": "major",
+      "suggestion": "Specify a durable manifest provenance field for the selected OpenAlex location (including its copy kind/source), implement it without treating it as a query input, and add fixture assertions that each successfully captured replacement records that provenance in its manifest."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan is otherwise aligned with the cited specs, but it omits required manifest provenance for replacement copies.",
+  "verdict": "changes_needed"
+}
