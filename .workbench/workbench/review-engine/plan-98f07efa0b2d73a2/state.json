@@ -1,0 +1,39 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-12-do-not-call-a-book-partly-converted-because-its-two-extractors-disagreed.md",
+  "rounds": [
+    {
+      "at": "2026-12-12T15:06:26Z",
+      "bridge": "ask-codex",
+      "document_sha256": "07a12c6335200b8fb38584a665a5755648df18df609bea1e5c2626be72e62751",
+      "file": "round-1.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "a513da481d669ffa28db0d6a7781ddf0b5d761b0a468720f2ee86a9499b0bef3",
+      "usage": {
+        "input_tokens": 434366,
+        "output_tokens": 2791,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "f36a7a8bb83f48dea5c4a76f9f25286c32980e3235ebec6af26ee6a4b81d9aad",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
