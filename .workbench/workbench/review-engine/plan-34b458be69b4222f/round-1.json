@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "docs/plans/2026-12-12-narrow-by-shelf-match-spelling-variants-and-measure-repeated-boilerplate-in-search.md:34, 60",
+      "problem": "The fixed spelling list—the central behavioral scope of Increment B—is not actually specified. “Named stems” are unnamed, and leaving every form to the builder means neither approval nor the completion criteria can establish which query behavior is required.",
+      "severity": "major",
+      "suggestion": "Include the complete bidirectional pair list in the plan (or a deterministic, bounded source and selection rule) and use that same list for tests, documentation, and the ten-word measurement."
+    },
+    {
+      "id": "R1-F2",
+      "location": "docs/plans/2026-12-12-narrow-by-shelf-match-spelling-variants-and-measure-repeated-boilerplate-in-search.md:41, 67",
+      "problem": "The plan requires before-and-after counts for ten real-index searches, but only schedules the measurement after the implementation. It does not preserve a pre-change baseline or define a reproducible way to calculate it after expansion is enabled.",
+      "severity": "major",
+      "suggestion": "Record the exact ten queries, index identity/date, per-form pre-change counts, and timing procedure before changing the search; then repeat the same procedure after the change."
+    },
+    {
+      "id": "R1-F3",
+      "location": "docs/plans/2026-12-12-narrow-by-shelf-match-spelling-variants-and-measure-repeated-boilerplate-in-search.md:73, 78",
+      "problem": "Increment C promises a measure of each query’s top ten results, but its run step does not specify a result limit. The current find-a-passage skill documents a default limit of five, so following the stated procedure would not produce the promised data.",
+      "severity": "major",
+      "suggestion": "Require each C query to run with an explicit limit of at least 10, and record the command parameters with the results."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has three material reproducibility gaps in its spelling scope and real-index measurements.",
+  "verdict": "changes_needed"
+}
