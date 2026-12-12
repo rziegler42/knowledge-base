@@ -132,3 +132,154 @@ Each increment's recorded verification stands unless a later increment changed i
 - Verification: `engine.tests.test_search` 249 tests OK (the whole file, run after the last change to `search.py`); `engine.tests.test_package` 242 OK; `wb run code-work check` no problems. Not measured: the reply size through the helper with the longest locators.
 - Real index, read only: the two "Game theory: Difference between revisions" books `01M7TABCPGG6H7WKEBEW1TN13K` and `01M7TG685N09ZJHNV43NENK4N2`, copies with `same_text` false, were both read whole and hold 19 and 4 blocks the other does not (line headers of the diff, revision notes and changed passages). The two cribbage copies of the retest give no list: both are recorded as partly converted. 390 of the 3,072 current versions are recorded so, and 2 are larger than the size limit.
 - Review: reviewer agent, no blocking findings; applied: the helper's opening text names `compare`, and the skill says the excerpt is the start of the block. Codex (`gpt-5.6-terra`), 1 round, converged with no findings.
+
+### Increment D
+
+Recorded before any result was looked at (the words are the builder's; no words of the cribbage sessions were given):
+
+| Word | Sense wanted | Shelf | Crawl topic |
+|---|---|---|---|
+| peg | cribbage scoring by pegs | artificial-intelligence-in-games | Card games and board games: rules, analysis and design |
+| run | a sequence of cards in a card game | artificial-intelligence-in-games | Card games and board games: rules, analysis and design |
+| flush | cards of one suit | artificial-intelligence-in-games | Card games and board games: rules, analysis and design |
+| discard | putting cards out of a hand | artificial-intelligence-in-games | Card games and board games: rules, analysis and design |
+| agent | a software agent built on a language model or learning | ai-based-problem-solving-and-planning | Artificial intelligence: machine learning, deep learning, reinforcement learning |
+| policy | the policy of reinforcement learning | reinforcement-learning-in-robotics | Safe policy improvement with guarantees against harm |
+| token | a unit of text for a language model or parser | natural-language-processing-techniques | Natural language parsing and computational linguistics |
+| kernel | a program run on a GPU | parallel-computing-and-optimization-techniques | GPU computing and accelerators |
+| tree | a game search tree | artificial-intelligence-in-games | Computer players: game AI, Monte Carlo tree search, chess and Go engines |
+| transcription | DNA into RNA | protein-structure-and-dynamics | DNA and RNA: structure, replication, expression |
+
+Run read only on 2026-12-12 against the real index (format 6, rebuilt that day, 3,072 current versions), top ten of each word, marked by eye by the builder. 55 of the 100 results were of the sense wanted and 45 of another.
+
+| Word | Wanted | Other sense | Other senses seen | Recorded shelf: other left out / wanted lost | Recorded topic: other left out / wanted lost |
+|---|---|---|---|---|---|
+| peg | 6 | 4 | voltmeter, Tower of Hanoi, stablecoin, assembly | 4 / 6 | 4 / 6 |
+| run | 1 | 9 | running a program | 9 / 1 | 9 / 1 |
+| flush | 6 | 4 | rinsing, sensors | 4 / 6 | 4 / 6 |
+| discard | 7 | 3 | dropping data | 3 / 4 | 3 / 7 |
+| agent | 8 | 2 | grammar, logic programming | 2 / 7 | 2 / 8 |
+| policy | 9 | 1 | a code type | 1 / 5 | 1 / 9 |
+| token | 6 | 4 | network token, protocol grammar | 4 / 4 | 4 / 4 |
+| kernel | 0 | 10 | operating system, convolution, similarity | 10 / 0 | 10 / 0 |
+| tree | 2 | 8 | data structures, graphs, behaviour trees | 7 / 1 | 8 / 2 |
+| transcription | 10 | 0 | none | 0 / 10 | 0 / 4 |
+| **All** | **55** | **45** | | **44 / 44** | **45 / 47** |
+
+- The recorded shelf or topic, named before looking, would have lost 44 and 47 of the 55 wanted results. The shelf of the cribbage books is `cribbage-strategy-and-mathematical-analysis`, which the builder did not name. Chosen after seeing it, so no fair test: for the four card words it keeps no result of another sense and 14 of the 20 wanted (the others are of other card games or on other shelves).
+- The recorded shelf for the four card words was a wrong guess, so the rows are kept as recorded and not re-run with a shelf picked from the results. Without those four words the outcome is the same in kind: of the 35 wanted results of the other six, the recorded shelf and the recorded topic would each have lost 27.
+- A topic filter could not keep 604 of the 3,072 books (20%), which have no crawl topic.
+- **Recommendation: plan no filter now.** A new topic filter would need a change of the index format, leaves out a fifth of the library and depends on a name the researcher has to guess. `--shelf` already narrows well when its name is taken from a wanted result of a first search; saying so in the skill is a small change, put on the todo list.
+- Not measured: what a search held to a shelf brings up beyond the unfiltered top ten, and whether a second word narrows the sense as well.
+Each result, in the order of the search (w: the sense wanted, o: another; a topic of `by hand` is a book with no crawl event, `none` a crawl event with no topic):
+
+| Word | # | Sense | Title | Shelf | Crawl topic |
+|---|---|---|---|---|---|
+| peg | 1 | w | Cribbage Card Game: Pegging Your Way to Victory -  | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| peg | 2 | w | Cribbage Rules: How to Play and Score the Game | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| peg | 3 | w | Cribbage Card Game: Pegging Your Way to Victory -  | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| peg | 4 | w | Cribbage Rules: How to Play and Score the Game | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| peg | 5 | w | Cribbage Strategy. Play Cribbage online | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| peg | 6 | o | Lessons in Electric Circuits - Vol 1 - DC | default | by hand |
+| peg | 7 | w | Cribbage Strategy. Play Cribbage online | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| peg | 8 | o | Teaching and learning discrete mathematics / ZDM – | mathematics-education-and-pedagogy | Discrete mathematics: combinatorics, gra |
+| peg | 9 | o | Cryptocurrency - Wikipedia | blockchain-technology-applications-and-security | Distributed systems and consensus |
+| peg | 10 | o | CRC Press - The Electrical Engineering Handbook | engineering-and-technology-innovations | by hand |
+| run | 1 | o | Formal Verification with SymbiYosys and Yices2: Pr | formal-methods-in-verification | Formal verification of hardware: SymbiYo |
+| run | 2 | o | XGuardian: Towards Explainable and Generalized AI  | anomaly-detection-techniques-and-applications | Explaining the decisions of game-playing |
+| run | 3 | o | Formal Verification with SymbiYosys and Yices2: Pr | formal-methods-in-verification | Formal verification of hardware: SymbiYo |
+| run | 4 | o | Can Go AIs be adversarially robust? | adversarial-robustness-in-machine-learning | by hand |
+| run | 5 | w | Cribbage Card Game: Pegging Your Way to Victory -  | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| run | 6 | o | A Performance Analysis of Internet of Things Netwo | iot-networks-and-protocols | none |
+| run | 7 | o | MapReduce - Wikipedia | distributed-and-parallel-computing-systems | High performance computing: parallel alg |
+| run | 8 | o | CircuitProver: Agentic Lean 4 Theorem Proving with | formal-methods-in-verification | Formal verification of hardware: SymbiYo |
+| run | 9 | o | MapReduce - Wikipedia | distributed-and-parallel-computing-systems | High performance computing: parallel alg |
+| run | 10 | o | Interior-point method | advanced-optimization-algorithms-research | Convex and continuous optimization |
+| flush | 1 | w | openpql_prelude - Rust | holding | Lossless abstraction and isomorphism red |
+| flush | 2 | w | openpql_prelude - Rust | holding | Lossless abstraction and isomorphism red |
+| flush | 3 | w | Cribbage Rules: How to Play and Score the Game | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| flush | 4 | w | Cribbage Rules: How to Play and Score the Game | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| flush | 5 | o | Cadex Electronics - Batteries in a Portable World | battery-modeling-and-management | by hand |
+| flush | 6 | o | 2.1 – DNA STRUCTURE AND REPLICATION – MyClass | rna-and-protein-synthesis-mechanisms | DNA and RNA: structure, replication, exp |
+| flush | 7 | w | Cribbage Card Game: Pegging Your Way to Victory -  | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| flush | 8 | w | Cribbage Card Game: Pegging Your Way to Victory -  | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| flush | 9 | o | CRC Press - Measurement Instrumentation Sensors | sensor-technology-and-measurement-systems | by hand |
+| flush | 10 | o | CRC Press - Measurement Instrumentation Sensors | sensor-technology-and-measurement-systems | by hand |
+| discard | 1 | w | Cribbage Rules: How to Play and Score the Game | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| discard | 2 | w | Cardiverse: Harnessing LLMs for Novel Card Game Pr | artificial-intelligence-in-games | Explaining the decisions of game-playing |
+| discard | 3 | w | Cribbage Strategy. Play Cribbage online | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| discard | 4 | w | Pgx: Hardware-Accelerated Parallel Game Simulators | artificial-intelligence-in-games | by hand |
+| discard | 5 | o | Quality Diversity: A New Frontier for Evolutionary | advanced-multi-objective-optimization-algorithms | by hand |
+| discard | 6 | w | Cribbage Card Game: Pegging Your Way to Victory -  | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| discard | 7 | w | Cribbage Guide, Help, FAQS & Active Friends (2026) | cribbage-strategy-and-mathematical-analysis | Computer play and mathematical analysis  |
+| discard | 8 | w | Suphx | artificial-intelligence-in-games | by hand |
+| discard | 9 | o | RFC 9110: HTTP Semantics | default | by hand |
+| discard | 10 | o | Springer-Verlag CMOS PLL Synthesizers Analysis and | advancements-in-pll-and-vco-technologies | by hand |
+| agent | 1 | w | Human-level performance in first-person multiplaye | artificial-intelligence-in-games | by hand |
+| agent | 2 | w | Parametric CAD Bench v3: Evaluating Agentic Parame | architecture-and-computational-design | FreeCAD |
+| agent | 3 | w | Parametric CAD Bench v3: Evaluating Agentic Parame | architecture-and-computational-design | FreeCAD |
+| agent | 4 | w | SPIN-Bench | ai-based-problem-solving-and-planning | by hand |
+| agent | 5 | w | TextArena | multi-agent-systems-and-negotiation | by hand |
+| agent | 6 | o |  | syntax-semantics-linguistic-variation | Calculus and real analysis |
+| agent | 7 | w | Voyager | reinforcement-learning-in-robotics | by hand |
+| agent | 8 | o | Prolog - Wikipedia | logic-reasoning-and-knowledge | Temporal logic, theorem proving and proo |
+| agent | 9 | w | PettingZoo | multi-agent-systems-and-negotiation | by hand |
+| agent | 10 | w | Human-level performance in first-person multiplaye | artificial-intelligence-in-games | by hand |
+| policy | 1 | w | A Survey of Deep Reinforcement Learning in Video G | artificial-intelligence-in-games | Training game-playing agents with privil |
+| policy | 2 | w | No Free Checker: A Survey of Verifiers for Robot P | formal-methods-in-verification | Temporal logic, theorem proving and proo |
+| policy | 3 | o | The Behavior Tree Starter Kit | artificial-intelligence-in-games | by hand |
+| policy | 4 | w | Reinforcement Learning and Simulation-Based Search | artificial-intelligence-in-games | by hand |
+| policy | 5 | w | Reinforcement learning - Wikipedia | reinforcement-learning-in-robotics | by hand |
+| policy | 6 | w | Reinforcement Learning and Simulation-Based Search | artificial-intelligence-in-games | by hand |
+| policy | 7 | w | LightZero | reinforcement-learning-in-robotics | by hand |
+| policy | 8 | w | A Survey of Deep Reinforcement Learning in Video G | artificial-intelligence-in-games | Training game-playing agents with privil |
+| policy | 9 | w | LightZero | reinforcement-learning-in-robotics | by hand |
+| policy | 10 | w | Reinforcement learning - Wikipedia | reinforcement-learning-in-robotics | by hand |
+| token | 1 | w | Scaling Laws for Neural Language Models | topic-modeling | by hand |
+| token | 2 | o | RFC 9110: HTTP Semantics | default | by hand |
+| token | 3 | w | World Models for Cross-Machine CNC Transfer under  | domain-adaptation-and-few-shot-learning | CNC machining and design for manufacture |
+| token | 4 | o | RFC 9110: HTTP Semantics | default | by hand |
+| token | 5 | o | CRC Press - The Electrical Engineering Handbook | engineering-and-technology-innovations | by hand |
+| token | 6 | w | ELSA: An ELastic SNN Inference Architecture for Ef | advanced-memory-and-neural-computing | Modern CPU design: pipelining, out-of-or |
+| token | 7 | w | Anytime-Valid Answer Sufficiency Certificates for  | anytime-valid-sequential-hypothesis-testing | Anytime-valid sequential hypothesis test |
+| token | 8 | w | Syntactic parsing (computational linguistics) - Wi | natural-language-processing-techniques | Natural language parsing and computation |
+| token | 9 | w | Syntactic parsing (computational linguistics) - Ha | natural-language-processing-techniques | Natural language parsing and computation |
+| token | 10 | o | CRC Press - The Electrical Engineering Handbook | engineering-and-technology-innovations | by hand |
+| kernel | 1 | o | QLab – Deep Security Research - Quarkslab | security-and-verification-in-computing | Hardware security: side channels, fault  |
+| kernel | 2 | o | Decision-Point Guided Safe Policy Improvement | reinforcement-learning-in-robotics | Safe policy improvement with guarantees  |
+| kernel | 3 | o | Difference Between Microkernel and Monolithic Kern | software-system-performance-and-reliability | Modern operating system design: microker |
+| kernel | 4 | o | Microkernel vs Monolithic Kernel - Tpoint Tech | software-system-performance-and-reliability | Modern operating system design: microker |
+| kernel | 5 | o | Difference Between Microkernel and Monolithic Kern | software-system-performance-and-reliability | Modern operating system design: microker |
+| kernel | 6 | o | Microkernel vs Monolithic Kernel - Tpoint Tech | software-system-performance-and-reliability | Modern operating system design: microker |
+| kernel | 7 | o | FreeRTOS — RTOS Examples / OneNoughtOne | real-time-systems-scheduling | Embedded systems and microcontrollers |
+| kernel | 8 | o | ISLAND: In-Silico Prediction of Proteins Binding A | machine-learning-in-bioinformatics | Bioinformatics: sequence analysis, struc |
+| kernel | 9 | o | QLab – Deep Security Research - Quarkslab | security-and-verification-in-computing | Hardware security: side channels, fault  |
+| kernel | 10 | o | EMBEDDED OPERTATING SYSTEMS ~ ElecDude | embedded-systems-and-fpga-applications | Embedded systems and microcontrollers |
+| tree | 1 | o | Revisiting Hardware Priority Queue Architectures | embedded-systems-design-techniques | GPU computing and accelerators |
+| tree | 2 | o | Revisiting Hardware Priority Queue Architectures | embedded-systems-design-techniques | GPU computing and accelerators |
+| tree | 3 | w | openpql_prelude - Rust | holding | Lossless abstraction and isomorphism red |
+| tree | 4 | o | CRC Press - The Electrical Engineering Handbook | engineering-and-technology-innovations | by hand |
+| tree | 5 | w | General Video Game AI: a Multi-Track Framework | artificial-intelligence-in-games | by hand |
+| tree | 6 | o | CRC Press - The Electrical Engineering Handbook | engineering-and-technology-innovations | by hand |
+| tree | 7 | o | Constructive Solid Geometry Csg Integration: Refin | 3d-shape-modeling-and-analysis | CAD and geometric modeling: B-rep, CSG,  |
+| tree | 8 | o | Graph theory - Wikipedia | default | by hand |
+| tree | 9 | o | Merkle tree - Wikipedia | peer-to-peer-network-technologies | by hand |
+| tree | 10 | o | Behavior Trees in Robotics and AI | artificial-intelligence-in-games | by hand |
+| transcription | 1 | w | DNA, RNA, replication, translation, and transcript | rna-and-protein-synthesis-mechanisms | DNA and RNA: structure, replication, exp |
+| transcription | 2 | w | DNA and RNA Structure - AP Biology / Varsity Tutor | default | DNA and RNA: structure, replication, exp |
+| transcription | 3 | w | Giant virus with a remarkable complement of genes  | bacteriophages-and-microbial-interactions | none |
+| transcription | 4 | w | Molecular Biology: Syllabus | bacterial-genetics-and-biotechnology | DNA and RNA: structure, replication, exp |
+| transcription | 5 | w | Eukaryotic Epigenetic Gene Regulation / General Bi | epigenetics-and-dna-methylation | Genomics and gene regulation |
+| transcription | 6 | w | Athena: Modular CAM/CAD Software for Synthetic Bio | microbial-metabolic-engineering-and-bioproduction | DNA and RNA: structure, replication, exp |
+| transcription | 7 | w | The Molecular Biology of Coronaviruses - PMC | animal-virus-infections-studies | DNA and RNA: structure, replication, exp |
+| transcription | 8 | w | Epigenetic Regulation of Gene Expression Explained | epigenetics-and-dna-methylation | Genomics and gene regulation |
+| transcription | 9 | w | Athena: Modular CAM/CAD Software for Synthetic Bio | microbial-metabolic-engineering-and-bioproduction | DNA and RNA: structure, replication, exp |
+| transcription | 10 | w | Host Factors in Positive-Strand RNA Virus Genome R | default | none |
+
+- Verification: `wb run code-work check` no problems (125 plans). No code or ranking was changed.
+- Review: Codex (`gpt-5.6-terra`): R1-F1 rejected (replacing the words' recorded shelf after seeing the results would bias the count; the after-the-fact figure and the figures without those words are given), R1-F2 applied (the check is recorded). Round 2: R2-F1 applied (the table of each result); R2-F2 rejected (the item was added to the todo list, which is not a tracked file). Round 3 of 3 converged with no findings.
+
+### The plan as a whole
+
+- After the last change to `search.py`: `engine.tests.test_search` 249 tests OK and `engine.tests.test_package` 242 OK. No wider run.
+- Left for the owner: take up the new package in the projects that use it; approve the crawl again and restart it.

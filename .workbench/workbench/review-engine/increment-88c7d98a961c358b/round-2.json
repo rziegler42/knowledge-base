@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search.md:155",
+      "problem": "The aggregate table identifies counts and categories of other senses, but not which individual top-ten results were about another sense. Increment D's outcome explicitly requires that identification, and the per-result shelf/topic reading in step 2 cannot be checked from this result.",
+      "severity": "major",
+      "suggestion": "Record each top-ten result (with a non-sensitive identifier or title) and its wanted/other-sense classification, shelf, and crawl topic; retain the aggregate table as the summary."
+    },
+    {
+      "id": "R2-F2",
+      "location": "docs/plans/2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search.md:172",
+      "problem": "The Result says the proposed skill guidance was put on the todo list, but this increment names the todo list as an affected area and the change contains no corresponding todo-list entry.",
+      "severity": "major",
+      "suggestion": "Add the deferred skill-guidance work to the project todo list and identify that recorded item in the Result."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "Increment D records the aggregate measurement and verification, but omits the required per-result classifications and the stated todo-list update.",
+  "verdict": "changes_needed"
+}

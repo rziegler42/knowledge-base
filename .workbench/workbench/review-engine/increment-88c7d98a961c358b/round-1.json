@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "docs/plans/2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search.md:142-145,169",
+      "problem": "The four cribbage-sense queries were pre-recorded with `artificial-intelligence-in-games`, but the Result establishes that their cribbage books are on `cribbage-strategy-and-mathematical-analysis`. Thus the recorded shelf is not the shelf a researcher after the stated sense would name, and the shelf-filter counts for 40% of the sample measure the wrong filter.",
+      "severity": "major",
+      "suggestion": "Before interpreting the measurement, replace or re-run these four rows using a shelf appropriate to the specified cribbage senses, then recompute the per-word and aggregate shelf results and recommendation."
+    },
+    {
+      "id": "R1-F2",
+      "location": "docs/plans/2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search.md:136-172",
+      "problem": "Increment D requires `wb run code-work check` as verification, but its Result records only the index measurement and contains no result for that required check.",
+      "severity": "major",
+      "suggestion": "Run the required check and record its actual outcome in Increment D's Result."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The measurement records a required verification incompletely and uses an unsuitable preselected shelf for four of ten queries.",
+  "verdict": "changes_needed"
+}
