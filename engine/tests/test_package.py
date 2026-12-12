@@ -1054,6 +1054,11 @@ class LocatorCodeTests(LauncherCase):
         self.assertNotIn("'", shown)
         self.assertIn(BACKSLASH + "u0041", json.loads(body)["results"][0]["title"])      # a title with that text keeps it: only the locators are changed
 
+    def test_the_locator_of_the_block_after_a_question_heading_holds_the_codes(self):
+        self.control({"stdout": json.dumps({"results": [{"followed_by": {"locator": locator_of('it\'s "so"'), "excerpt": "x"}}]})})
+        body = self.body(self.run_helper("search", "x")[1])
+        self.assertEqual(json.loads(body)["results"][0]["followed_by"]["locator"]["at"]["path"][0], code_of('it\'s "so"'))
+
     def test_a_locator_found_deeper_in_a_reply_is_encoded_and_a_reply_with_none_is_left_as_it_was(self):
         deep = {"a": [{"b": {"locator": locator_of(HOSTILE)}}], "next": "a plain string, it's"}
         self.control({"stdout": json.dumps(deep)})

@@ -1,0 +1,66 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-12-give-a-researcher-the-answer-the-other-passages-and-the-copy-differences-from-a-search.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-12T14:14:35Z",
+      "bridge": "ask-codex",
+      "document_sha256": "331ffbadd12549623f6278321a440e6bfb1dc0ad6222e802eff051091d94ed38",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "158d94695e7a0d34bd1953af31e015a3b65a49b8",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/reading.md",
+          "207c926155966f03a0c61d8f7d9ce42c8bca8b2a0ebf0a436fb9868346e72f12"
+        ],
+        [
+          "engine/README.md",
+          "7ebbb7240dee53a2502a41b53515f58ec1bfe6ab44df263573c2893adc3965e6"
+        ],
+        [
+          "engine/kb/search.py",
+          "bdff8b9f66d458dd425e75deffaa8cc33fdf11508081541bf34ec8867520eaaf"
+        ],
+        [
+          "engine/tests/test_package.py",
+          "1518c672aa2143817fef817fbc173229d6e55ac8462a0a28e9470076808a221b"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "b7a644fa146777e8cb68e54c14674c0e605e45e347a973bb0c0cc965a6f4926e"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "b061afa829d6d581bfc9bd43f64f68820238771dfd60ecbfa9d85b7b9e625fc5"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "52628e7075aa943b674fff767be7f5f3e1e840949e345c9c8c8dad91697856b3",
+      "usage": {
+        "input_tokens": 567578,
+        "output_tokens": 3449,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "535b07e300ed81d31b1a55496fcc767728b97e13cb29be710f453961f4bd1804",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

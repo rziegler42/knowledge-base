@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "Increment A implements and documents `followed_by` for qualifying question headings, including locator handling and the requested coverage.",
+  "verdict": "no_meaningful_changes"
+}
