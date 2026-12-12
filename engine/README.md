@@ -375,7 +375,7 @@ locators finds the passage by its words in the new one), but a rebuild (`index`)
 
 The index (`kb/index.py`) is one SQLite file in the index root, `search.sqlite`, with a row for each block of the conversion in
 use of each converted version (a block longer than 2,000 characters has a row for each piece of it, cut at a word, each with an
-`offset` locator for its own start, so a hit in a long page is read from there and not from the top of it), and everything a result shows copied in, so a search needs the index root and nothing else (the
+`offset` locator for its own start, so a hit in a long page is read from there and not from the top of it), the heading mark of the row (1 for a heading, a caption, a table row or a reference entry, which ranks after the passages; `kb/headingrule.py` works it out when the row is written, so a search asks no rule of any block, and the format number of the file is `3 + headingrule.RULES`, so an index built under other rules is refused until it is built again), and everything a result shows copied in, so a search needs the index root and nothing else (the
 bulk drive can be away). It can be thrown away: `index` writes a new one beside the old and renames it into place, and gives the
 same results; a rebuild that fails to write leaves the old one, so does a library that is not there (the library's marker is
 checked first), and a book or version that cannot be read is left out and counted as `failed` (the command then exits with 1).

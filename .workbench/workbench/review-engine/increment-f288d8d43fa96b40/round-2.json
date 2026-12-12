@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "engine/tests/test_search.py:2106",
+      "problem": "The increment requires a test that an index from another heading-rule set is refused. The only format-refusal test changes the database to format 3; it never exercises the later-rule-set case (for example, a format 5 index when this code expects 4). This leaves the critical safeguard against mixing stored marks from different rule sets unverified.",
+      "severity": "major",
+      "suggestion": "Add a test that sets `PRAGMA user_version` to a different current-or-newer rule-set format (such as `index.FORMAT + 1`) and confirms both search and `write_version` refuse it with the rebuild command."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The implementation matches Increment A, but its required cross-rule-set format-refusal test is missing.",
+  "verdict": "changes_needed"
+}

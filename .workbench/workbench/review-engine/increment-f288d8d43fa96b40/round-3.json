@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 3,
+  "summary": "No meaningful issues found in Increment A against the specified head commit.",
+  "verdict": "no_meaningful_changes"
+}

@@ -13,7 +13,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_convert import ConvertCase, blocks_text, h, p
 from engine.tests.test_convert_run import PROBE, approve
 
-from kb import __version__, KbError, approvals, convert, convert_run, index, locator, process, scan, search, stages, textutil
+from kb import __version__, KbError, approvals, convert, convert_run, headingrule, index, locator, process, scan, search, stages, textutil
 
 
 class Stop(BaseException):
@@ -524,7 +524,7 @@ class WorkGroupingTest(GroupingCase):
     def test_a_long_block_with_no_spaces_is_a_passage_not_a_heading(self):
         self.approve_all()
         heading = self.add_book("Heading only", "web page", "page.html", page(h("Quokka")))
-        long = self.add_book("No spaces", "web page", "page.html", page(p("quokka " + "x" * (search.HEADING_CHARS + 20))))
+        long = self.add_book("No spaces", "web page", "page.html", page(p("quokka " + "x" * (headingrule.HEADING_CHARS + 20))))
         process.process(self.store)
         got = self.search("quokka")
         self.assertEqual([r["book_id"] for r in got], [long[0], heading[0]])
@@ -669,19 +669,41 @@ class HeadingRuleCostTest(unittest.TestCase):
             texts.append("".join(rng.choice(pieces) for _ in range(rng.choice((2, 5, 12, 30, 80, 200)))))
         return texts
 
-    def test_every_block_is_a_heading_or_not_as_it_was_before_the_cost_was_cut(self):
-        new = search._HEADING.replace("{{", "{").replace("}}", "}")
+
+class HeadingMarkFunctionTest(unittest.TestCase):
+    """The mark of a heading is worked out in Python when the index is built (plan 2026-12-11-store-the-heading-of-a-block-in-the-index-and-rank-tables-captions-and-boilerplate-lower,
+    increment A) and must be the answer that SQLite gave for the same text: the frozen SQL of `HeadingRuleCostTest.OLD` is the guard, at the first rule set, for the rules that came after too."""
+
+    NULS = ["a\x00.....", "\x00 . . . . x", "word\x00" + ". " * 4, "Smith (1999) \x00 pp. 3", "Smith (1999) pp. \x00 x", "Smith \x00(1999) pp. 3", "Figure 1\x00: text", "Figure 1:\x00 text",
+            "Figure\x00 1:", "| a\x00 b", "|\x00", "[12\x00] x", "[1\x00", "x\x00 (2005) doi:10", "word word word\x00.", "word word word.\x00", "\x00word.", "word \x00 word word.\x00",
+            "\u2191\x00 note", "fig\x00 3:", "Table 4\x00", "Table\x00 4", " \x00 ", "  word\x00  ", "\n\x00\n", "a" * 130 + "\x00", "\x00" + "a" * 130, "word " * 20 + "\x00" + "word " * 20,
+            "Smith (1999)\x00 " + "word " * 5 + "pp. 3", "(2020)\x00 www.x.org"]
+
+    def marks_of_the_sql(self, texts):
         db = sqlite3.connect(":memory:")
         db.execute("CREATE VIRTUAL TABLE blocks_fts USING fts5(text)")
-        texts = self.rows()
         db.executemany("INSERT INTO blocks_fts(text) VALUES (?)", [(t,) for t in texts])
-        got = db.execute(f"SELECT rowid, {self.OLD}, {new} FROM blocks_fts ORDER BY rowid").fetchall()
-        self.assertEqual(len(got), len(texts))
-        different = [(texts[row - 1], old, now) for row, old, now in got if old != now]
+        return [mark for _, mark in db.execute(f"SELECT rowid, {HeadingRuleCostTest.OLD} FROM blocks_fts ORDER BY rowid")]
+
+    def test_the_function_gives_the_mark_of_the_frozen_sql_for_every_block_of_the_cost_test_and_for_blocks_that_hold_a_nul(self):
+        texts = HeadingRuleCostTest().rows() + self.NULS
+        want = self.marks_of_the_sql(texts)
+        got = [headingrule.heading(t, rules=1) for t in texts]
+        different = [(texts[i], want[i], got[i]) for i in range(len(texts)) if want[i] != got[i]]
         self.assertEqual(different[:5], [])
-        kinds = {old for _, old, _ in got}
-        self.assertEqual(kinds, {0, 1})
-        self.assertGreater(sum(old for _, old, _ in got), 300)  # a good share of the cases are headings of one kind or another, so that the test can tell
+        self.assertEqual({want[i] for i in range(len(texts) - len(self.NULS), len(texts))}, {0, 1})  # the blocks with a NUL are of both kinds
+
+    def test_the_function_with_no_rule_set_given_reads_the_current_one_when_it_is_called(self):
+        text = "Figure 3:"
+        with mock.patch.object(headingrule, "RULES", 1):
+            self.assertEqual(headingrule.heading(text), headingrule.heading(text, rules=1))
+        self.assertIs(headingrule.heading.__defaults__ is None or headingrule.heading.__defaults__[0] is None, True)  # the default is none, not the number
+
+    def test_the_rule_set_is_a_whole_number_from_one(self):
+        self.assertIsInstance(headingrule.RULES, int)
+        self.assertGreaterEqual(headingrule.RULES, 1)
+        with self.assertRaises(ValueError):
+            headingrule.heading("x", rules=0)
 
 
 class CapTimeLimitTest(GroupingCase):
@@ -1010,7 +1032,7 @@ class CapPerBookTest(GroupingCase):
 
 class HeadingRuleTest(SearchCase):
     """A heading is a short block with no sentence end (plan 2026-12-11-tune-the-keyword-search-after-its-first-real-use, increment A): it ranks
-    after every passage that matches. The limit in words is `search.HEADING_WORDS`, the cap in characters `search.HEADING_CHARS`."""
+    after every passage that matches. The limit in words is `headingrule.HEADING_WORDS`, the cap in characters `headingrule.HEADING_CHARS`."""
 
     REFERENCE = "the island has a large number of animals, among them one {q} that is shy."
 
@@ -1040,10 +1062,10 @@ class HeadingRuleTest(SearchCase):
         return kinds
 
     def test_a_block_of_the_limit_in_words_with_no_sentence_end_is_a_heading(self):
-        self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS)), ["heading"])
+        self.assertEqual(self.kinds_of(self.words(headingrule.HEADING_WORDS)), ["heading"])
 
     def test_the_same_block_with_a_sentence_end_is_a_passage(self):
-        self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS, ".")), ["passage"])
+        self.assertEqual(self.kinds_of(self.words(headingrule.HEADING_WORDS, ".")), ["passage"])
 
     LONG = " ".join(["The island of {q} has"] + ["many"] * 150) + " animals."  # a passage that ranks after the passages under test, which are shorter
 
@@ -1082,24 +1104,24 @@ class HeadingRuleTest(SearchCase):
         self.assertEqual(self.kinds_of("Figure {q}"), ["heading"])
 
     def test_the_markers_and_limits_are_the_ones_the_documents_state(self):
-        self.assertEqual(search.LEADERS, (". . . .", "....."))
-        self.assertEqual(search.CAPTION_LABELS, ("figure", "fig.", "fig", "table", "tab."))
-        self.assertEqual(search.ARROW, "\u2191")
-        self.assertEqual(search.REFERENCE_MARKS, (" pp.", "doi:", "arxiv:", "http://", "https://", "www."))
-        self.assertEqual((search.CAPTION_WORDS, search.TABLE_ROW_WORDS, search.REFERENCE_WORDS, search.CAPTION_TOKEN, search.START_CHARS), (60, 100, 100, 8, 40))
+        self.assertEqual(headingrule.LEADERS, (". . . .", "....."))
+        self.assertEqual(headingrule.CAPTION_LABELS, ("figure", "fig.", "fig", "table", "tab."))
+        self.assertEqual(headingrule.ARROW, "\u2191")
+        self.assertEqual(headingrule.REFERENCE_MARKS, (" pp.", "doi:", "arxiv:", "http://", "https://", "www."))
+        self.assertEqual((headingrule.CAPTION_WORDS, headingrule.TABLE_ROW_WORDS, headingrule.REFERENCE_WORDS, headingrule.CAPTION_TOKEN, headingrule.START_CHARS), (60, 100, 100, 8, 40))
 
     def test_every_caption_label_starts_with_what_the_gate_lets_through(self):
-        self.assertTrue(all(label.startswith(("fig", "tab")) for label in search.CAPTION_LABELS))  # `_GATE` tests these two prefixes
+        self.assertTrue(all(label.startswith(("fig", "tab")) for label in headingrule.CAPTION_LABELS))  # `_GATE` tests these two prefixes
 
     def test_a_caption_of_the_limit_in_words_is_a_passage_and_one_word_fewer_is_a_caption(self):
         def caption(spaces):
             return " ".join(["Figure", "1:", "{q}"] + ["lorem"] * (spaces - 2)) + "."
-        self.assertEqual(self.kinds_of(caption(search.CAPTION_WORDS), caption(search.CAPTION_WORDS - 1), against=self.LONG), ["passage", "heading"])
+        self.assertEqual(self.kinds_of(caption(headingrule.CAPTION_WORDS), caption(headingrule.CAPTION_WORDS - 1), against=self.LONG), ["passage", "heading"])
 
     def test_a_table_row_is_a_heading_up_to_the_limit_in_words(self):
         def row(spaces):
             return "| " + " ".join(["{q}"] + ["lorem"] * (spaces - 1)) + "."
-        got = self.kinds_of("| {q} Tips, Tricks and Strategies.", row(search.TABLE_ROW_WORDS - 1), row(search.TABLE_ROW_WORDS), against=self.LONG)
+        got = self.kinds_of("| {q} Tips, Tricks and Strategies.", row(headingrule.TABLE_ROW_WORDS - 1), row(headingrule.TABLE_ROW_WORDS), against=self.LONG)
         self.assertEqual(got, ["heading", "heading", "passage"])
 
     def test_a_reference_entry_is_a_heading_and_a_sentence_with_a_year_or_an_address_is_not(self):
@@ -1108,7 +1130,7 @@ class HeadingRuleTest(SearchCase):
                  "Lang, S. (1983). The {q} book. doi:10.1007/x.", "Wang, D. (2021). {q} costs. arXiv:1207.4128 [cs.GT]."]
         self.assertEqual(self.kinds_of(*heads, against=self.LONG), ["heading"] * len(heads))
         sentences = ["[citation needed] {q} is said to be old.", "[a1] {q} is said to be old.", "[1x] {q} is said to be old.", "[12 {q} is said to be old.", "A cap (1999) was set in the app. and the {q} doing went on.",
-                     "In (2010) the {q} was widely read and no more is known of it.", " ".join(["See", "{q}", "(2010)", "https://example.org"] + ["lorem"] * (search.REFERENCE_WORDS - 3)) + "."]
+                     "In (2010) the {q} was widely read and no more is known of it.", " ".join(["See", "{q}", "(2010)", "https://example.org"] + ["lorem"] * (headingrule.REFERENCE_WORDS - 3)) + "."]
         self.assertEqual(self.kinds_of(*sentences, against=self.LONG), ["passage"] * len(sentences))
 
     def test_every_kind_is_a_heading_in_a_partial_search_too(self):
@@ -1142,10 +1164,10 @@ class HeadingRuleTest(SearchCase):
         self.assertEqual(len(theirs), 2)
 
     def test_a_block_of_one_more_word_than_the_limit_with_no_sentence_end_is_a_passage(self):
-        self.assertEqual(self.kinds_of(self.words(search.HEADING_WORDS + 1)), ["passage"])
+        self.assertEqual(self.kinds_of(self.words(headingrule.HEADING_WORDS + 1)), ["passage"])
 
     def test_every_sentence_mark_ends_a_sentence(self):
-        marks = list(search.SENTENCE_MARKS)
+        marks = list(headingrule.SENTENCE_MARKS)
         self.assertEqual(self.kinds_of(*[self.words(4, mark) for mark in marks]), ["passage"] * len(marks))
 
     def test_a_question_or_a_lead_in_that_ends_in_a_question_mark_or_a_colon_is_a_heading(self):
@@ -1157,7 +1179,7 @@ class HeadingRuleTest(SearchCase):
         self.assertEqual(self.kinds_of(*[self.words(4, end) for end in ends]), ["passage"] * len(ends))
 
     def test_a_sentence_mark_followed_by_any_closer_the_search_looks_through_is_still_a_sentence(self):
-        closers = list(search._CLOSERS)
+        closers = list(headingrule.CLOSERS)
         self.assertEqual(self.kinds_of(*[self.words(4, "." + closer) for closer in closers]), ["passage"] * len(closers))
 
     def test_a_heading_inside_quotation_marks_or_brackets_is_still_a_heading(self):
@@ -1168,10 +1190,10 @@ class HeadingRuleTest(SearchCase):
         self.assertEqual(self.kinds_of("{q}\nlorem\nipsum\ndolor\nsit\namet\nconsectetur\nadipiscing\nelit\nsed\ndo\neiusmod\ntempor"), ["heading"])
 
     def test_a_block_with_few_spaces_but_more_than_the_cap_in_characters_is_a_passage(self):
-        self.assertEqual(self.kinds_of("{q} " + "x" * (search.HEADING_CHARS + 20)), ["passage"])
+        self.assertEqual(self.kinds_of("{q} " + "x" * (headingrule.HEADING_CHARS + 20)), ["passage"])
 
     def test_the_cap_in_characters_is_inclusive(self):
-        at_cap = "{q} " + "x" * (search.HEADING_CHARS - len("quokka10 "))
+        at_cap = "{q} " + "x" * (headingrule.HEADING_CHARS - len("quokka10 "))
         self.assertEqual(self.kinds_of(at_cap, at_cap + "x"), ["heading", "passage"])
 
     def test_a_one_word_heading_is_found_when_nothing_but_headings_match(self):
@@ -2049,6 +2071,53 @@ class CostTest(SearchCase):
 
 
 class IndexFileTest(SearchCase):
+    def stored_marks(self):
+        with closing(sqlite3.connect(index.path_of(self.store.cfg["index_root"]))) as db:
+            return db.execute("SELECT f.text, b.heading FROM blocks b JOIN blocks_fts f ON f.rowid = b.id ORDER BY b.id").fetchall()
+
+    def test_each_row_holds_the_mark_that_the_function_gives_for_its_text_and_the_format_follows_the_rule_set(self):
+        self.library()
+        rows = self.stored_marks()
+        self.assertGreater(len(rows), 3)
+        self.assertEqual([(text, headingrule.heading(text)) for text, _ in rows], rows)
+        self.assertEqual(index.FORMAT, 3 + headingrule.RULES)
+        self.assertEqual({mark for _, mark in rows} <= {0, 1}, True)
+
+    def test_a_row_made_for_a_heading_holds_one_and_a_passage_zero(self):
+        self.approve_all()
+        self.add_book("Marks", "web page", "page.html", page(p("quokka"), p("A quokka is a small marsupial that lives on islands near Perth and eats leaves.")))
+        process.process(self.store)
+        marks = {text: mark for text, mark in self.stored_marks()}
+        self.assertEqual(marks["quokka"], 1)
+        self.assertEqual(marks["A quokka is a small marsupial that lives on islands near Perth and eats leaves."], 0)
+
+    def test_the_index_asks_the_function_for_the_current_rule_set_and_does_not_name_one(self):
+        calls = []
+        real = headingrule.heading
+
+        def spy(*args, **kw):
+            calls.append((args, kw))
+            return real(*args, **kw)
+        with mock.patch.object(headingrule, "heading", spy):
+            self.library()
+        self.assertGreater(len(calls), 3)
+        self.assertTrue(all(len(args) == 1 and not kw for args, kw in calls))
+
+    def test_an_index_of_the_format_before_the_heading_mark_or_of_another_rule_set_is_refused_with_the_command_to_build_it_again(self):
+        self.books = self.library()
+        path = index.path_of(self.store.cfg["index_root"])
+        book, version = next(iter(self.books.values()))
+        for other in (3, index.FORMAT + 1):     # the format before the mark, and the format of a later rule set (a rule that is added raises `RULES` and so the format)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(f"PRAGMA user_version = {other}")
+                db.commit()
+            with self.assertRaises(KbError, msg=other) as cm:
+                self.search("syzygy")
+            self.assertIn("python3 -m kb index", str(cm.exception))
+            with self.assertRaises(KbError, msg=other) as cm:   # and a write into it is refused the same way, not mixed with rows of the other rule set
+                index.write_version(self.store, book, version)
+            self.assertIn("python3 -m kb index", str(cm.exception))
+
     def test_a_book_put_away_and_brought_back_is_in_the_search_again(self):
         books = self.library()
         book = books["tides"][0]

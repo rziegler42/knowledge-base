@@ -5,8 +5,10 @@ longer than CHUNK_CHARS, a row for each piece of it.
       versions     one row per indexed version: its book, title, date added, scan caveats, how complete its conversion
                    was, the conversion the rows come from, and a signature of all that
       blocks       one row per block, or per piece of a long block: the book, the version, the number of the block it is in
-                   and its locator (JSON). A short block has the locator of its section or page; a piece of a long block has an
-                   `offset` locator for its own start, so a hit in a long page is read from there and not from the top of it
+                   and its locator (JSON), and its heading mark (1 for a heading, a caption, a table row or a reference, which
+                   ranks after the passages; `headingrule.heading` works it out when the row is written). A short block has the
+                   locator of its section or page; a piece of a long block has an `offset` locator for its own start, so a hit
+                   in a long page is read from there and not from the top of it
       blocks_fts   the text of each row, in an FTS5 table whose rowid is the row in `blocks`
 
 Everything a search result shows is copied into the file when it is written, so a search reads this file and nothing else:
@@ -33,12 +35,12 @@ import urllib.parse
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from . import KbError, __version__, convert, locator, stages, textutil
+from . import KbError, __version__, convert, headingrule, locator, stages, textutil
 
 INDEX_FILE = "search.sqlite"
 LOCK_FILE = "search.lock"
 LOCK_WAIT = 120  # seconds a writer waits for another before it gives up
-FORMAT = 3  # 3: a version also holds its book's kind, source id, content hash, shelf, day added and same-work links (2: a long block is in pieces; 1 had one row for each block)
+FORMAT = 3 + headingrule.RULES  # 4: a block also holds its heading mark, and the rule set is part of the format, so an index built under other rules is built again (3: a version also holds its book's kind, source id, content hash, shelf, day added and same-work links; 2: a long block is in pieces; 1 had one row for each block)
 CHUNK_CHARS = 2000  # a block longer than this is indexed in pieces of at most this many characters, cut at a word
 TOOL = f"kb-index {__version__}"
 INACTIVE = ("weeded", "removed", "duplicate")  # the book states that keep a book out of the search
@@ -51,7 +53,7 @@ _SCHEMA = (
     "kind TEXT NOT NULL, source_id TEXT, content_hash TEXT, shelf TEXT, added_day TEXT NOT NULL, same_work TEXT NOT NULL, host TEXT, "
     "PRIMARY KEY (book_id, version_id))",
     "CREATE TABLE blocks (id INTEGER PRIMARY KEY, book_id TEXT NOT NULL, version_id TEXT NOT NULL, block INTEGER NOT NULL, "
-    "locator TEXT NOT NULL)",
+    "locator TEXT NOT NULL, heading INTEGER NOT NULL)",
     "CREATE INDEX blocks_by_version ON blocks (book_id, version_id)",
     "CREATE VIRTUAL TABLE blocks_fts USING fts5(text, tokenize = 'unicode61 remove_diacritics 2')",
 )
@@ -206,7 +208,7 @@ def _indexable(store, book_id, version_id):
             except KbError:
                 skipped += 1  # text built to grow when normalised has no locator and is not indexed (counted for each piece)
                 continue
-            rows.append((block.index, json.dumps(loc, sort_keys=True, separators=(",", ":")), text))
+            rows.append((block.index, json.dumps(loc, sort_keys=True, separators=(",", ":")), text, headingrule.heading(text)))
             added += 1
         blocks += 1 if added else 0
     facts = {
@@ -222,9 +224,9 @@ def _indexable(store, book_id, version_id):
     return root.get("state"), root.get("current_version"), facts, rows
 
 
-def _insert_block(conn, book_id, version_id, number, loc, text):
-    cursor = conn.execute("INSERT INTO blocks (book_id, version_id, block, locator) VALUES (?, ?, ?, ?)",
-                          (book_id, version_id, number, loc))
+def _insert_block(conn, book_id, version_id, number, loc, text, heading):
+    cursor = conn.execute("INSERT INTO blocks (book_id, version_id, block, locator, heading) VALUES (?, ?, ?, ?, ?)",
+                          (book_id, version_id, number, loc, heading))
     conn.execute("INSERT INTO blocks_fts (rowid, text) VALUES (?, ?)", (cursor.lastrowid, text))
 
 
@@ -243,8 +245,8 @@ def _write(store, book_id, version_id, path):
                 _remove(conn, book_id, version_id)
                 if state != "active":
                     return {"blocks": 0, "rows": 0, "skipped": 0}
-                for number, loc, text in rows:
-                    _insert_block(conn, book_id, version_id, number, loc, text)
+                for number, loc, text, heading in rows:
+                    _insert_block(conn, book_id, version_id, number, loc, text, heading)
                 ref = facts["conversion"]
                 conn.execute("INSERT INTO versions (book_id, version_id, title, added, is_current, caveats, structure, partial, compared, "
                              "reasons, conv_tool, conv_version, conv_generation, blocks, skipped, signature, kind, source_id, content_hash, "
