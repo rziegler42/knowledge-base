@@ -126,8 +126,11 @@ def _completeness(version, ref):
                     if isinstance(r, dict) and {k: r.get(k) for k in ("tool", "version", "generation")} == ref), None)
     check = version.get("conversion_check") if isinstance(version.get("conversion_check"), dict) else {}
     reasons = check.get("reasons") if isinstance(check.get("reasons"), list) else []
-    return {"structure": quality if quality in ("full", "partial", "flat") else None, "partial": bool(check.get("partial")),
-            "compared": bool(check.get("compared")), "reasons": [textutil.clean(str(x), 500) for x in reasons[:10]]}
+    partial, differ = convert.shown_partial(check.get("partial"), reasons)
+    if ref != version.get("conversion_in_use"):   # another conversion than the one kept: of two that disagree, the shorter
+        partial = bool(check.get("partial"))
+    return {"structure": quality if quality in ("full", "partial", "flat") else None, "partial": partial,
+            "compared": bool(check.get("compared")), "reasons": [textutil.clean(str(x), 500) for x in reasons[:10]], "extractors_differ": differ}
 
 
 def _read(store, book_id, loc, version_id, chars):

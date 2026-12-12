@@ -1,0 +1,78 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-12-do-not-call-a-book-partly-converted-because-its-two-extractors-disagreed.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-12T15:21:19Z",
+      "bridge": "ask-codex",
+      "document_sha256": "02dcbab4ec5545d8a4c691ff7ea90d97cced470d24c1d17d8ece2fdd5f3c6e48",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "761fe40d44c9fd894fe20f72c9278c716aa3cf0a",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/book.md",
+          "1552aab4fefa8081c996378ab704ad52d14c8a7b4cd69725a28307b33ec32a2a"
+        ],
+        [
+          "docs/specs/reading.md",
+          "bb2016410b310a954a5dd6de56c1684cbc395da4e17a186ff1322a82ec4f2584"
+        ],
+        [
+          "engine/README.md",
+          "e89adfd161180954c796e0861250a504b85f9ed000dc652a03b7b8d1238358b6"
+        ],
+        [
+          "engine/kb/convert.py",
+          "19e1b3460bc1e3339d6dea7b224cfb0d768fb1df3fc595a721b5ea0c031ed8ea"
+        ],
+        [
+          "engine/kb/read.py",
+          "a7d6da16bfa6c06bf31affe7dee76f6e2374c983d6e2ca90d7c3b55a780749be"
+        ],
+        [
+          "engine/kb/search.py",
+          "08828132241deaac266b261005d8f5dac98677ec1ad924d21f6084bd681268f6"
+        ],
+        [
+          "engine/tests/test_convert.py",
+          "3671b137b434ef6417b04ddcc73da231ac8051c4d809bb4acf82c572aad8c65c"
+        ],
+        [
+          "engine/tests/test_search.py",
+          "5de4ddc25931007cc57102b12c8c55bc8670fe7a20aeaa42a9579c69c709db45"
+        ],
+        [
+          "package/kb/harness/neutral/skills/find-a-passage/SKILL.md",
+          "ef19d675b3ed25b4ea0d640ddcb2784167134af434f7ff54238e8acbc91d37d1"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "a74b2db14e36e497865dabe21f3f81122c1b6d0f7c5a4546a224893669c898d7",
+      "usage": {
+        "input_tokens": 332403,
+        "output_tokens": 5335,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "f0d9753f5f5d38b4838fd60669f5f0477dbf1386a588bd4644b988b97311d960",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

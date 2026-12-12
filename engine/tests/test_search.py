@@ -96,7 +96,7 @@ class SearchResultsTest(SearchCase):
         self.assertIn("syzygy", r["excerpt"])
         self.assertEqual(r["caveats"], self.store.read_version(book, version)["caveats"])  # what the scan found (this is no real PDF)
         self.assertEqual(r["conversion"], {"tool": "pdftotext", "version": "26.10.0-kb1", "generation": 1})
-        self.assertEqual(r["completeness"], {"structure": "flat", "partial": False, "compared": False, "reasons": []})
+        self.assertEqual(r["completeness"], {"structure": "flat", "partial": False, "compared": False, "reasons": [], "extractors_differ": False})
         self.assertIsInstance(r["rank"], float)
         self.assertEqual(r["locator"]["kind"], "page")
         json.dumps(r)  # the whole result is plain data
@@ -1307,6 +1307,56 @@ class CompareTest(GroupingCase):
             db.commit()
         with self.assertRaisesRegex(KbError, "not in the library"):
             self.compare(one, _other)
+
+
+class ExtractorsDifferTest(GroupingCase):
+    """A page marked only because its extractors disagreed is not called partial (plan 2026-12-12-do-not-call-a-book-partly-converted-because-its-two-extractors-disagreed)."""
+
+    OVER = f"{convert.DIFFERS} (20 characters against 5000)"
+    UNDER = f"{convert.DIFFERS} (20 characters against 400)"
+    OTHER = "little text for the size of the file (20 characters from 9000 bytes)"
+    CASES = ((([OVER], False, True)), (([UNDER], True, True)), (([OVER, OTHER], True, True)), (([OTHER], True, False)))
+
+    def marked(self, reasons, text="The quokka is a small marsupial that lives on an island."):
+        self.approve_all()
+        made = self.add_book(f"Quokka {len(reasons[0])} {text[-20:]}", "web page", "page.html", page(p(text)))
+        process.process(self.store)
+        self.mark(made, reasons)
+        return made
+
+    def mark(self, made, reasons):
+        self.store._rewrite(self.store.version_file(*made), lambda v: v["conversion_check"].update(partial=True, compared=True, reasons=reasons))
+        index.rebuild(self.store)
+
+    def test_a_search_and_a_read_say_whether_the_text_is_partial_and_whether_the_extractors_differ(self):
+        for reasons, partial, differ in self.CASES:
+            with self.subTest(reasons=reasons):
+                self.setUp()
+                book, version = self.marked(reasons)
+                hit = self.search("quokka")[0]
+                got = read.read(self.store, book, json.dumps(hit["locator"]))
+                for completeness in (hit["completeness"], got["completeness"]):
+                    self.assertEqual((completeness["partial"], completeness["extractors_differ"], completeness["reasons"]), (partial, differ, reasons))
+
+    def test_a_read_of_the_conversion_that_is_not_in_use_stays_partial(self):
+        book, _version = self.marked([self.OVER])
+        loc = self.search("quokka")[0]["locator"]
+        loc["conversion"]["tool"] = {"trafilatura": "kb-html-std", "kb-html-std": "trafilatura"}[loc["conversion"]["tool"]]
+        loc["conversion"]["version"] = {"trafilatura": "2.3.1-kb1", "kb-html-std": "0.0.1"}[loc["conversion"]["tool"]]
+        got = read.read(self.store, book, json.dumps(loc))
+        self.assertEqual(got["conversion"]["tool"], loc["conversion"]["tool"])
+        self.assertTrue(got["completeness"]["partial"])
+
+    def test_a_comparison_reads_such_a_book_whole_and_not_one_that_stays_partial(self):
+        for reasons, partial, differ in self.CASES:
+            with self.subTest(reasons=reasons):
+                self.setUp()
+                one, _v = self.marked(reasons)
+                other = self.book("Quokka other", text=page(p("A different quokka paragraph, held by the other book alone.")))
+                process.process(self.store)
+                got = search.compare(self.store.cfg["index_root"], one, other)
+                self.assertEqual((got["book"]["read_whole"], got["book"]["extractors_differ"], got["other"]["extractors_differ"]), (not partial, differ, False))
+                self.assertEqual(got["only_in_book_count"], None if partial else 1)
 
 
 class CapPerBookTest(GroupingCase):

@@ -34,7 +34,7 @@ every passage of it that matches, up to the limit, without the limit of two a bo
 
 The reply is a list of results, best first. Each carries the `book_id` and the `version_id` (what you need to read it), the `title`, the
 `excerpt` (the passage that matched), the `locator` (where the passage is), `is_current` (whether the result is of the book's current
-version), `caveats` (what the scan found in the page the book came from) and `completeness` (whether the converted text is whole). A result also carries
+version), `caveats` (what the scan found in the page the book came from) and `completeness` (whether the converted text is whole: `partial` says that text is known or likely to be missing, and `extractors_differ` that two converters of the page returned very different amounts, of which the longer was kept). A result also carries
 `match`: `all` when the passage holds every word, and `partial` when no passage did, so the results are passages that hold some of them, and then `matched` and `missing`
 name the words, and the search prints on standard error how many of the words the best result holds. A `--kind` or `--shelf` that no book has is named on standard error, not reported as words that are missing. It carries `kind`, `shelf`, `source_id` and `content_hash` of the book, and `copies`: other books of the same work (the same original file, a recorded link,
 or the same title from the same site), each with its `book_id`, `title`, `added`, `joined_by`, `content_hash`, `same_text` and `characters`, which are shown once, under the one that matched best. The `content_hash` is the hash of the original file that was fetched, not of its text: two copies of one text often differ in it, so never read a different hash as a different text. `same_text` says whether the text of the copy is the same as that of the result (true, false, or null when it was not read) and `characters` how long it is, so that the longer of two different texts is the fuller; the result has its own `characters` when it has copies. A short block of twelve words or fewer
@@ -85,7 +85,7 @@ is the same as a read, with its `next`.
 When a result lists a copy with `same_text` false, `wb run kb compare <book> <other book>` (two `book_id` values, never a path) shows what differs. It reads the current version of each
 and gives, for each side, the count of blocks the other does not hold (`only_in_book_count`, `only_in_other_count`) and at most 10 of them (`only_in_book`, `only_in_other`), each
 with a `locator` to read from and a marked `excerpt`. The excerpt is the start of the block, so two blocks that differ further on can look the same: read from the locator to see where. Blocks are compared whole, without regard to white space, order or repeats. Two copies made by different converters may end
-their blocks in different places and so list many blocks of one text. When a book was not read whole (too large, partly converted, text left out of the index, or the time limit),
+their blocks in different places and so list many blocks of one text. Each side also says `extractors_differ`: the longer of the two outputs of such a page was kept, and it can still lack a little that the other had. When a book was not read whole (too large, partly converted, text left out of the index, or the time limit),
 `read_whole` is false with the `reason`, the counts are null and nothing is listed: that says nothing about whether the books differ.
 
 ## 5. Quote it as the book's own words

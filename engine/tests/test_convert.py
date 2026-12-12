@@ -247,6 +247,23 @@ class PartialRuleTest(unittest.TestCase):
         self.assertFalse(self.check({"a": 1000, "b": 2500}, ratio=3.0)["partial"])
         self.assertTrue(self.check({"a": 1000, "b": 2500}, ratio=2.0)["partial"])
 
+    def test_the_mark_is_lifted_only_for_a_disagreement_with_a_longer_output_at_or_over_the_floor(self):
+        differ = convert.DIFFERS + " ({} characters against {})"
+        other = "little text for the size of the file"
+        self.assertEqual(convert.DIFFERS_FLOOR, 1000)
+        made = self.check({"a": 20, "b": 5000})["reasons"]
+        cut = self.check({"a": 5000, "b": 5000}, truncated=["a"])["reasons"]
+        both = self.check({"a": 20, "b": 5000}, truncated=["b"])["reasons"]
+        self.assertEqual((convert.shown_partial(True, cut), convert.shown_partial(True, both)), ((True, False), (True, True)))
+        for partial, reasons, shown, differs in (
+                (False, [], False, False), (True, made, False, True), (True, [differ.format(0, 1000)], False, True), (True, [differ.format(0, 999)], True, True),
+                (True, [convert.DIFFERS], True, True), (True, [differ.format("x", "y")], True, True), (True, made + [other], True, True),
+                (True, [other], True, False), (True, ["a reason the engine does not know"], True, False), (True, [], True, False),
+                (True, None, True, False), (True, "text", True, False), (True, [5], True, False), (True, made + [5], True, True),
+                (False, made, False, True)):
+            with self.subTest(partial=partial, reasons=reasons):
+                self.assertEqual(convert.shown_partial(partial, reasons), (shown, differs))
+
     def test_one_extractor_alone_cannot_be_compared_and_is_not_called_complete_or_partial_for_that(self):
         r = self.check({"a": 5000})
         self.assertEqual((r["compared"], r["partial"]), (False, False))

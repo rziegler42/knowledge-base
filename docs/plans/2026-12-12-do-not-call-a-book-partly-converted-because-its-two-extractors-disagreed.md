@@ -76,4 +76,11 @@ The one increment's verification is the verification of the plan. No wider run: 
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- Done: `shown_partial` tells a reader `partial` and `extractors_differ` in a search result, a read and a comparison. The stored check and the converter are unchanged.
+- The read cases are tested in `engine/tests/test_search.py`; `engine/tests/test_read.py` needed no change.
+- Verification: `engine.tests.test_convert`, `test_search` and `test_read` 529 tests OK, then `test_convert` 207 OK with the cases of a cut file added; `engine.tests.test_package` 242 OK; `wb run code-work check` no problems.
+- Real index, read only: of 3,072 current versions, 390 are marked, 10 are told partial (all for little text for the size of the file) and 380 say `extractors_differ`. `compare` of `01M9A7DQS7A6R6DK6SRP8TT15Y` and `01M9A7GSVQMK1WVCNGP3RQTK11`, the two cribbage copies, reads both whole and finds one block on each side that the other does not hold.
+- Review: reviewer agent, no blocking findings; applied: two docstrings, the two places of the README of the engine, the read of the conversion not in use in the spec of books, the cases of a cut file, this Result. Codex (`gpt-5.6-terra`), 1 round, converged with no findings.
+- Left for the owner: take up the new package in the projects that use it; approve the crawl again and restart it.

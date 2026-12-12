@@ -36,6 +36,8 @@ PATH_PART_CHARS = 80
 PARTIAL_RATIO = 2.0
 THIN_CHARS = 200
 THIN_RAW_BYTES = 3000
+DIFFERS = "one extractor returned much less text than the other"   # the words that start the reason of a disagreement; the index holds them as written
+DIFFERS_FLOOR = 1000     # a disagreement lifts the mark only when the longer output has at least this many characters: under it the page may hold none of the work
 
 Block = namedtuple("Block", "index kind level text page path paragraph start end on_page")  # on_page: its number among the blocks of its page, 0 if none
 Parsed = namedtuple("Parsed", "items truncated pages title", defaults=(None,))  # title: the page's own, cleaned, or None
@@ -149,12 +151,24 @@ def check_partial(sizes, raw_bytes, truncated, ratio):
     values = list(sizes.values())
     compared = len(values) >= 2
     if compared and max(values) > 0 and max(values) > ratio * min(values):
-        reasons.append(f"one extractor returned much less text than the other ({min(values)} characters against {max(values)})")
+        reasons.append(f"{DIFFERS} ({min(values)} characters against {max(values)})")
     if values and max(values) < THIN_CHARS and raw_bytes >= THIN_RAW_BYTES:
         reasons.append(f"little text for the size of the file ({max(values)} characters from {raw_bytes} bytes): "
                        "it may be a page built by scripts or a scan of images")
     return {"rule": "extractor-size", "compared": compared, "partial": bool(reasons), "reasons": reasons,
             "ratio": ratio, "chars": dict(sizes)}
+
+
+def shown_partial(partial, reasons):
+    """(whether a reader is told the text is partial, whether the extractors disagreed) for a stored mark and its reasons. The converter keeps the longer output of two that
+    disagree, so a mark made by nothing but a disagreement, with a longer output of at least `DIFFERS_FLOOR` characters, does not show that text is missing."""
+    listed = reasons if isinstance(reasons, list) else []
+    differ = any(isinstance(r, str) and r.startswith(DIFFERS) for r in listed)
+    lifted = bool(listed) and all(isinstance(r, str) and (found := _DIFFERED.fullmatch(r)) and int(found[1]) >= DIFFERS_FLOOR for r in listed)
+    return bool(partial) and not lifted, differ
+
+
+_DIFFERED = re.compile(re.escape(DIFFERS) + r" \([0-9]{1,12} characters against ([0-9]{1,12})\)")
 
 
 # --- the stage ---------------------------------------------------------------------------------------------------------
