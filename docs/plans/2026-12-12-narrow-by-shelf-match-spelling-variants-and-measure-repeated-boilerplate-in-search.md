@@ -193,3 +193,28 @@ Done: `engine/kb/spelling.py` holds the list; `search` asks each listed word in 
 Verification: `engine.tests.test_search` 261 OK; `engine.tests.test_package` 242 OK; `wb run code-work check` no problems. The run on the real index above came before the last fix, which changes only where an excerpt is cut.
 Codex (`gpt-5.6-terra`), 2 rounds: one finding, that an accented spelling was found but not shown in the excerpt, applied with a test; then none.
 Review: reviewer agent, two blocking findings (this record of the run after the change; the skill said more than the list does), both applied, as were the module docstring and the weight on a damaged index. Left as it is: the reads of one search are not one transaction, so a re-index in the middle of a search can misorder a block once.
+
+### Increment C
+
+The twenty queries, set before they were run (the two halves of step 1): `peg`, `run`, `flush`, `discard`, `agent`, `policy`, `token`, `kernel`, `tree`, `transcription`; and `loading`, `we are hiring`, `community and excellence`, `framework for collaborators`, `click to enlarge`, `free or open source components`, `theoretical but also practical`, `bridges this divide`, `Stanford Encyclopedia of Philosophy`, `Journal of Philosophical Logic`.
+
+Run on the index of 2026-12-12, read only, engine at commit `8c234e1`, limit 10. A result counts when it is not marked as a heading, is at most 300 characters and is of one of the two kinds.
+
+- The first ten: 100 results, **none** a repeated block.
+- The second ten: 25 repeated results of 3 distinct blocks, in `loading` (all 10), `community and excellence` (all 10) and `Journal of Philosophical Logic` (results 6 to 10). The other seven had none.
+
+| Block, its start | Books | Of one host | Mark | Why |
+|---|---|---|---|---|
+| `Loading...` | 79 | 71 | boilerplate | a notice of a page, on no subject |
+| `Both individuals and organizations that work with arXivLabs have embraced and accepted our values of` | 75 | 75 | boilerplate | a notice of one site, on no subject of the books |
+| `Röper, P., 1980, “Intervals and Tenses”, Journal of Philosophical Logic, 9: 451–469.` | 9 | 8 | passage | it cites a work |
+
+By kind: of the first ten, 0 results of either kind. Of the second ten, 20 results in ten or more books, all boilerplate (`Loading...` for `loading`, the arXivLabs sentence for `community and excellence`), and 5 of fewer than ten books and five or more of one host, all passages (the Röper citation).
+
+A boilerplate notice did fill a whole page twice. `loading` matches 808 blocks of 652 different texts, and all ten results were the same `Loading...`; `community and excellence` matches 76 blocks of 2 texts. The limit of two results a book does not stop one text that many books hold.
+
+**Recommendation: do not rank repeated blocks lower.** The threshold was a boilerplate block in the top ten of three or more of the first ten queries; there was none. A rank by repeats would need a count stored in the index: a new format and a rebuild (scratch builds of the library took 66 to 73 seconds on 2026-12-11), the crawl stopped and approved again, and searches refused until the owner has built it. The counts would have to be kept as books are added. Counting them all afresh read 152,833 short blocks of 135,383 texts in 0.8 seconds, twice, on the 3,072 current books (the file likely in the system's cache; a first read after a restart was not timed), so recounting after each indexing run would cost about a second now and grow with the library; the code and the table to hold the counts are not estimated. By count alone it would also lower citations that many books share. A cheaper answer to the full page, showing one text once across books when the search is run, needs no rebuild and was not measured; it is left as deferred work, on the owner's list of things to do.
+Review: reviewer agent, two blocking findings (the reason given for the two boilerplate blocks; the counts by kind), both applied, as were the cost and the provenance; the counts leave headings out, which changed no figure. Codex (`gpt-5.6-terra`): two findings, the cost of keeping the counts and the missing todo item, applied; a second round found nothing.
+
+Provenance: the index of 2026-12-12 with 1,002,921 current blocks, read only; engine at commit `8c234e1`; SQLite 3.54.1. The current blocks of at most 300 characters that are not headings, grouped by their text in one case with runs of white space as one space, counted by book and by host; each result then matched to its block.
+Verification: the counts above; `wb run code-work check` no problems.
