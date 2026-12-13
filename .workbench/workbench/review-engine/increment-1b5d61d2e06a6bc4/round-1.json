@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "engine/tests/test_catalog.py:1020",
+      "problem": "The new test does not cover all of criterion 5: it only asserts that `matched` is nonempty and never searches a grounded topics/key-ideas item or asserts its `excerpt_mark`. Thus a regression in the required matched-field name or list-item mark behavior would pass.",
+      "severity": "major",
+      "suggestion": "Add cases for marked topics and key ideas, across the applicable `--in` sides, asserting the exact `matched` field, excerpt spelling, and expected `excerpt_mark`."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "Implementation and documentation align with Increment C, but its required coverage for matched fields and marked list excerpts is missing.",
+  "verdict": "changes_needed"
+}

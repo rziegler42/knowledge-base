@@ -1,0 +1,78 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 1,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-12-show-one-text-once-across-books-and-bring-card-search-level-with-keyword-search.md#B",
+  "rounds": [
+    {
+      "at": "2026-12-13T14:35:54Z",
+      "bridge": "ask-codex",
+      "document_sha256": "2ba1cb6492753f6a87b4d48ab8f1140ac23c9427505dca56e9c78b66d2397674",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "029acb3379cf1923eab0173ebda885d023ca520a",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/card.md",
+          "43860b8b807a35928feac9f5ead5af5922c9b208679fbe3769b573377fdb8f6b"
+        ],
+        [
+          "engine/README.md",
+          "aa4ca47933d3775ae2324491463167a29c17e9f6f2b8b7028356ff6645eca382"
+        ],
+        [
+          "engine/kb/__main__.py",
+          "12dd4fa0955432937745209c5eb25efe6b3f4d0d25379a65ea29e2fec7f73c53"
+        ],
+        [
+          "engine/kb/card.py",
+          "d130bafe5f64b197941fad5f87c44dda7a6b2130492c40da2c72142a7a1560b5"
+        ],
+        [
+          "engine/kb/catalog.py",
+          "e0a7acdba7e3b98531f69600634216a06c50397a8bee5d9ba697150b9bfab65a"
+        ],
+        [
+          "engine/tests/test_card.py",
+          "00689f3c8bdc890de4794806fe65686118b237f1ad5ae93c35aa14f7d9c980cb"
+        ],
+        [
+          "engine/tests/test_catalog.py",
+          "71eecf22138aa4fedd45d9bbb86d01977e02b33bd8b5b2e87e89abb4efae7cd0"
+        ],
+        [
+          "engine/tests/test_problem.py",
+          "90ab6818bce7b7fc664ba8df0aaf81022722325362becf59646e1e9cf4d722ac"
+        ],
+        [
+          "engine/tests/test_vectors.py",
+          "b3470d704c5dce4f3d81aa971e4649dd245e9303adde523fa173a615cb5588c1"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "41a8c24458864b7cda2191f3bd239067ecb44e32a61d35b41a447927528a0a83",
+      "usage": {
+        "input_tokens": 369666,
+        "output_tokens": 4026,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "43dcf1ce72796cfe73a74066ea5874468627e7ab02c091221eedb5b40ee08ce2",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

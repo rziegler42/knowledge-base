@@ -103,6 +103,8 @@ Each increment's recorded verification stands. `test_catalog.py` is rerun after 
 
 - Reviewer agent (read only), 2026-12-12: one blocking finding, what is compared (the row, not the whole block), applied. Also applied: how collapsing meets the cap, the window and copies; question headings; the trial tools; a checkable criterion 3; the size of `also_in`; what a new card stores; `card-show`; the query and matching of spellings; the skill's one path.
 - Codex, 2026-12-12, 3 of 3 rounds, converged (`gpt-5.6-terra`, the last round `gpt-6.1-sol`). Applied: the bound of `also_in` tested with seven books; the partial rule tested for search by meaning and `problem-search`.
+- Built increments, reviewer agent (read only), 2026-12-12: one blocking finding, that a listed word's other spelling was found inside other words in a card's excerpt (`labor` in `laboratory`), applied. Also applied: the README sentence that said card search keeps to the spelling typed; a test of a larger window with a shared text. Left as it is: the older grouping and cap tests ask for uncollapsed results, because their books share text on purpose.
+- Codex, built increments, 2026-12-12 and 13 (`gpt-5.6-terra`): A and B no findings in one round each; C two findings in two rounds, both missing test cases of criterion 5 (a marked topic and key idea found by the other spelling; a two-word search of the neutral side), both applied, and no finding in the third.
 
 ## Deferred work
 
@@ -110,4 +112,10 @@ The non-goals that are on the todo list stay there.
 
 ## Result
 
-Empty until work starts.
+Built on 2026-12-12 in a separate worktree from commit `6e7b2bd`, increments A, B and C together, then copied to the main checkout and committed one increment at a time: A `029acb3`, B `769c0d3`, C in the commit that holds this line. Each state was tested before its commit: after A, 606 tests (148 skipped); after B, 601 tests; after C, `test_catalog` (103 tests) with the two tests added in review, and `test_search_once`.
+
+**Verification**, run there with `python -m unittest`: `test_search_once`, `test_search`, `test_catalog`, `test_card`, `test_vectors`, `test_problem`, `test_cardmake`, `test_trial` and `test_problemtrial`, 967 tests with one failure, a new test that asked for too few results; corrected, `test_search_once` passed (7 tests). `test_package` passed with 148 tests skipped, as no workbench checkout was named, so the packaged skill was not exercised.
+
+**Criterion 3**, read only on the real index, the twenty queries, engine before (`6e7b2bd`) and after, each result's whole row text read from the index by book, version and locator. Before, a text repeated within the top ten in 8 of the queries (9 of 10 results for `loading` and for `community and excellence`; two results of the other queries could not be read back this way). After, every result was read back, no text repeated in any top ten, and no search gave the time-limit note. `loading` gave ten distinct results, the first naming 77 other books. Times: the first run before took up to 0.51 s with a cold cache; run again, before and after were each 0.00 to 0.03 s for every query. The times were taken before the last change, which touches card excerpts and not the search of passages.
+
+**What else reads a card's `partial`** (step B.2): `catalog.result_of`, `card-show`, the validation rules of `card.py` and the report of `cardmake.py`. Nothing was found that acts wrongly on a new card that lists no lifted reason.

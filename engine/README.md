@@ -393,7 +393,7 @@ A word with a British and an American spelling is looked for in either (`kb/spel
 the stems it names, -our and -or, -re and -er, the doubled `l`, -yse and -yze, -ogue and -og, and a few words by name). `modelling` finds
 `modeling` and the other way round; `behaviour` joins `behavior`, not `behaviors`, and no plural or other form is added. The two spellings are
 weighed as one word: the index's own measure weighs a word by how few blocks hold it, so the rarer spelling would otherwise rank first. A
-query of two spellings of one word asks for it once. The search of the cards keeps to the spelling typed.
+query of two spellings of one word asks for it once. The word search of the cards asks both spellings too.
 
 `search` (`kb/search.py`) treats a query as text, never as syntax: it takes the words (letters and digits in any script, at most
 20 of 100 characters each), puts each in quotes and passes the result as a bound parameter, so `OR`, `NEAR`, `col:word`, a quote
@@ -715,7 +715,7 @@ python3 -m kb card-show BOOK_ID [--version v1] [--generation 1] [--agent]
   uses, topics, adjacent topics, key ideas, the five neutral fields and caveats. A card with no model part says so. Every card is
   checked on reading: exact keys and types, text already clean, a source address only if it is a web address with no user name, and
   a hash check of the payload.
-- **Partial and the extractors.** A conversion marked partial only because the two extractors of a page disagreed, with the longer output kept, does not make a card partial: a new card lists no such reason, and `card-search`, `problem-search` and `card-show` say `partial` false for an older card whose reasons are only of that kind, though its printed text still lists them.
+- **Partial and the extractors.** A conversion marked partial only because the two extractors of a page disagreed, with the longer output kept, does not make a card partial: a new card lists no such reason, and `card-search`, `problem-search` and `card-show` say `partial` false for an older card whose reasons are only of that kind, though its printed text still lists them. `card-search` by words finds either the British or the American spelling of a listed word.
 - **When a card is marked partial.** The mark means the card describes less of the work than the book holds, and its reasons are
   listed with it: there is no conversion of the text, the conversion is partial (the extractors disagree, or the text was cut), a
   long book was sampled, the converted text is below the cutoff, or the card has no model part. A conversion with no headings
@@ -830,7 +830,7 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   stopped after ten seconds.
 - **A result** gives the card: its text, rendered as `card-show` renders it, between the untrusted-text markers (a field that holds
   the words of a marker is withheld); an excerpt of the first field that matched, on one line behind the marker (for topics and key
-  ideas the excerpt is the one item that holds a spelling of a query word, found as a substring in any case, and not a window over
+  ideas the excerpt is the one item that holds a spelling of a query word, found as a substring in any case (a word with a British and an American spelling is found in either, and only as a whole word), and not a window over
   the joined items); `excerpt_mark`, `stated` or `inferred`, the mark of that item, and `null` for an excerpt of any other field
   (caveats too), for a card that carries no marks, and when no item spells a word (the index also matches with accents ignored, and
   then the excerpt is cut from all the items as for any other field); which fields

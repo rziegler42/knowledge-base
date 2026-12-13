@@ -333,6 +333,18 @@ class ExcerptMarkTest(GroundedCardsTest):
                 r = self.one(query)
                 self.assertEqual((r["excerpt_field"], r["excerpt_mark"], self.shown(r)), ("topics", mark, topic))
 
+    def test_the_other_spelling_finds_a_topic_or_a_key_idea_and_gives_that_items_mark(self):
+        model = dict(MODEL, topics=["plain topic", "quokka modelling"], key_ideas=["first idea", "the harbour of a wombat", "third idea"])
+        self.marked("Spelled", model, topics=["inferred", "stated"], key_ideas=["stated", "inferred", "stated"])
+        self.rebuild()
+        cases = (("modeling", "topics", "stated", "quokka modelling"), ("harbor", "ideas", "inferred", "the harbour of a wombat"))
+        for query, field, mark, item in cases:
+            for within in ("all", "summary"):
+                with self.subTest((query, within)):
+                    (r,) = catalog.search(self.store.cfg["index_root"], query, within=within)
+                    self.assertEqual((r["matched"], r["excerpt_field"], r["excerpt_mark"], self.shown(r)), ([field], field, mark, item))
+            self.assertEqual(catalog.search(self.store.cfg["index_root"], query, within="neutral"), [])
+
     def test_the_reverse_order_gives_the_reverse_marks(self):
         model = dict(MODEL, topics=["first quokka", "second wombat"])
         self.marked("Mixed", model, topics=["inferred", "stated"])
@@ -996,8 +1008,8 @@ class CommandTest(SearchCase):
         self.assertEqual([x["book_id"] for x in json.loads(r.stdout)], [self.alpha])
 
 
-class PartialTest(SearchCase):
-    """The plan of 2026-12-12, Increment B."""
+class PartialAndSpellingTest(SearchCase):
+    """The plan of 2026-12-12, Increments B and C."""
 
     LIFTED = card.PARTIAL_PREFIX + "the two extractors differ by more than the limit"
 
@@ -1017,6 +1029,26 @@ class PartialTest(SearchCase):
         got = {r["book_id"]: r["partial"] for r in self.find("quokka")}
         self.assertEqual(got, {one: False, two: True})
 
+    def test_either_spelling_finds_a_card_in_each_side_with_the_word_in_the_excerpt(self):
+        book, _ = self.carded(title="Spelling", model=model(summary="The modelling of a quokka.", neutral_problem="modelling a harbour"))
+        self.rebuild()
+        both = ["summary", "n_problem"]
+        for query, within, fields, word in (("modeling", "summary", ["summary"], "modelling"), ("modeling quokka", "summary", ["summary"], "modelling"),
+                                            ("harbor", "neutral", ["n_problem"], "harbour"), ("modeling harbor", "neutral", ["n_problem"], "modelling a harbour"),
+                                            ("modeling", "all", both, "modelling"), ("modeling harbor", "all", both, "modelling")):
+            with self.subTest((query, within)):
+                (got,) = self.find(query, within=within)
+                self.assertEqual((got["book_id"], got["matched"], got["excerpt_field"]), (book, fields, fields[0]))
+                self.assertIn(word, got["excerpt"])
+
+    def test_a_listed_word_is_shown_only_where_it_is_a_whole_word(self):
+        self.carded(title="Whole word", model=model(topics=["laboratory practice", "the labour of the harvest"], summary="Nothing here. " + "filler " * 80 + "The labour of a quokka."))
+        self.rebuild()
+        for query, within in (("labor", "all"), ("labour", "all")):
+            with self.subTest(query):
+                (got,) = self.find(query, within=within)
+                self.assertIn("labour", got["excerpt"])
+                self.assertNotIn("laboratory", got["excerpt"])
 
 
 if __name__ == "__main__":

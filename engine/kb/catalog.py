@@ -216,17 +216,22 @@ def rebuild(store):
     return counts
 
 
+def _forms(words):
+    """The words of a query with both spellings of each listed one: what a field or an item may spell."""
+    return [form for word, pair in fulltext._terms(words) for form in (pair or (word,))]
+
+
 def _expression(words, columns):
     """The words as the full-text table's query language: each in quotes (a word is letters and digits only), all of them to match, and
     for a side of the card only the columns named in a filter. The columns are constants of this module, never taken from a query."""
-    quoted = fulltext.quote_words(words)
+    quoted = " AND ".join(fulltext._asked(word, pair) for word, pair in fulltext._terms(words))          # a listed word is asked in either spelling
     return quoted if columns == FIELDS else "{" + " ".join(columns) + "} : (" + quoted + ")"
 
 
 def _matched(conn, row_id, words, columns):
     """The fields of one card, among `columns` (the side that was searched), in which at least one word of the query is, in the order of
     the card."""
-    any_word = " OR ".join(f'"{w}"' for w in words)
+    any_word = " OR ".join(f'"{w}"' for w in _forms(words))
     return [field for field in FIELDS if field in columns
             and conn.execute("SELECT 1 FROM cards_fts WHERE cards_fts MATCH ? AND rowid = ?", ("{" + field + "} : (" + any_word + ")", row_id)).fetchone()]
 
@@ -242,9 +247,10 @@ def _item_excerpt(made, column, words):
     for each item."""
     key = _ITEM_LISTS[column]
     marks = (made.get("grounding") or {}).get(key)
+    spelled = fulltext._marks(fulltext._terms(words))          # either spelling of a listed word, as a whole word
     for number, item in enumerate((made["model"] or {}).get(key, [])):
-        if fulltext.spells(item, words):
-            return card._shown(fulltext.excerpt_of(item, words)), marks[number]["mark"] if marks else None
+        if fulltext.spells_as_searched(item, spelled):
+            return card._shown(fulltext._cut(item, spelled)), marks[number]["mark"] if marks else None
     return None
 
 
@@ -314,7 +320,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, book_id=None, within="all"):
                 one = _item_excerpt(made, fields[0], words)
                 if one:
                     return fields[0], one[0], one[1]
-            return fields[0], card._shown(fulltext.excerpt_of(_fields(made)[FIELDS.index(fields[0])], words)), None
+            return fields[0], card._shown(fulltext._cut(_fields(made)[FIELDS.index(fields[0])], fulltext._marks(fulltext._terms(words)))), None
 
         results.append(result_of((row_id, row_book, row_version, generation, current, added, cite, stored), float(rank), fields, pick))
     return results

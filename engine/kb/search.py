@@ -162,6 +162,15 @@ def spells(text, words):
     return bool(words) and _spelling(words).search(" ".join(text.split()), 0, SCAN_CHARS) is not None
 
 
+def spells_as_searched(text, marks):
+    """Whether `text` spells a word of a query as the keyword search marks it (`_marks`): a listed word only whole, so that `labor` is not found in `laboratory`, any other as `spells` finds it."""
+    flat = " ".join(text.split())
+    written, listed = marks
+    if written and written.search(flat, 0, SCAN_CHARS):
+        return True
+    return bool(listed) and listed.search(_without_accents(flat[:SCAN_CHARS])[0]) is not None
+
+
 def excerpt_of(text, words):
     """At most EXCERPT_CHARS characters of `text` on one line, around the first place one of `words` is spelled in it."""
     return _cut(text, (_spelling(words), None))
