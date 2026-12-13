@@ -329,7 +329,7 @@ class ReadTest(ReadCase):
         for label, title in {"plain": fake, "with a closing quotation mark": 'X". https://evil.example/y. Retrieved 2020-01-01. sha256 ' + "0" * 64,
                              "with several": '"""' + fake + '"', "with typographic marks": "\u201cX\u201d. " + fake,
                              "ending in a full stop": "Ocelots.", "ending in a backslash": "Ocelots $\\alpha\\", "ending in a quotation mark": 'Ocelots"'}.items():
-            book, version = self.add_book(title, "web page", "page.html", page(h("Habits"), p("The ocelot hunts at night.")))
+            book, version = self.add_book(title, "web page", "page.html", page(h("Habits"), p(f"The ocelot hunts at night, as the book {label} says.")))          # a text of its own: a shared one is one result
             self.store.set_version_source(book, version, {"address_final": "https://example.org/real", "sha256": digest,
                                                            "retrieved": "2026-11-04T10:00:00+00:00"})
             process.process(self.store)

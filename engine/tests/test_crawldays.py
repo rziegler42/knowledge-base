@@ -108,6 +108,12 @@ class Days(chain.Chain):
     def day_counters(self, day):
         return {key: n for (found, key), n in self.counters().items() if found == DAYS[day]}
 
+    @staticmethod
+    def spent(counters):
+        """Of counters by key, or by (day, key), those of the fetches and the cards: the searches for candidates count their own."""
+        name = lambda key: key if isinstance(key, str) else key[1]
+        return {key: n for key, n in counters.items() if name(key) == "card" or name(key).startswith("fetch")}
+
     def state_of(self, ident):
         row = self.row(ident)
         return row["status"], row["tries"]
@@ -171,7 +177,7 @@ class PerDomainPerDay(Days):
         self.assertEqual(self.statuses(own), ["kept", "kept", "queued", "queued"])
         self.assertEqual(self.state_of(other), ("kept", 1))                                 # the other site is taken after the two of the limit
         self.assertEqual(self.requests(), ["/a0", "/a1", "/o0"])
-        self.assertEqual(self.day_counters(1), {"fetch": 3, "fetch:s.test": 2, "fetch:o.test": 1, "card": 3})
+        self.assertEqual(self.spent(self.day_counters(1)), {"fetch": 3, "fetch:s.test": 2, "fetch:o.test": 1, "card": 3})
         self.assertEqual(self.last_fetch_reasons(), [crawlfetch.WHY_ENDED["nothing_queued"]])
         self.assertEqual(self.go(now=at(1, 20)), 0)                                         # later the same day: still skipped, and nothing is asked of the site
         self.assertEqual(self.requests(), ["/a0", "/a1", "/o0"])
@@ -471,7 +477,7 @@ class TheDay(Days):
         self.assertEqual(self.requests(), ["/p0", "/p1"])
         self.assertEqual(self.go(now=at(2, 15, 1)), 0)                                      # 00:01 on the 18th
         self.assertEqual(self.requests(), ["/p0", "/p1", "/p2"])
-        self.assertEqual(self.counters(), {(DAYS[1], "fetch"): 1, (DAYS[1], "fetch:s0.test"): 1, (DAYS[2], "fetch"): 1, (DAYS[2], "fetch:s1.test"): 1, (DAYS[3], "fetch"): 1, (DAYS[3], "fetch:s2.test"): 1,
+        self.assertEqual(self.spent(self.counters()), {(DAYS[1], "fetch"): 1, (DAYS[1], "fetch:s0.test"): 1, (DAYS[2], "fetch"): 1, (DAYS[2], "fetch:s1.test"): 1, (DAYS[3], "fetch"): 1, (DAYS[3], "fetch:s2.test"): 1,
                                                 (DAYS[1], "card"): 1, (DAYS[2], "card"): 1, (DAYS[3], "card"): 1})
         self.assertEqual(self.statuses(ids), ["kept"] * 3)
 

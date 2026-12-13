@@ -126,7 +126,7 @@ class UrlUnderPolicy(PolicyCase):
         self.srv.routes["/t"] = reply(200, body=b"plain words", ctype="text/plain")
         with self.assertRaises(webclient.Refused):
             self.capture("http://a.test/t")
-        result = self.capture("http://a.test/t", types=("text/plain",))
+        result = self.capture("http://a.test/t", types=("text/plain",), text_max_bytes=1000)
         self.assertEqual(result["status"], "filed")
 
     def test_a_call_leaves_the_callers_policy_as_it_was(self):

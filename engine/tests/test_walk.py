@@ -19,6 +19,7 @@ import tempfile
 import unittest.mock
 from fractions import Fraction
 
+from engine.tests.test_store import StoreCase
 from engine.tests.test_themevectors import HOSTILE_HEADING, PerBookCase, strings_of, with_embedding
 from engine.tests.test_weave import FitCase, FitHalvesCase, OnlyReads, ProblemCase, WeaveCase, deg4, grid, needs_numpy
 from kb import KbError, card, models, textutil, theme, themevectors, walk, weave
@@ -1910,7 +1911,7 @@ class KindGraphTest(unittest.TestCase):
                 walk.build_graph([], kind=kind)
 
 
-class WalkKindsOfItsOwnTest(unittest.TestCase):
+class WalkKindsOfItsOwnTest(StoreCase):
     """The walk takes its kinds from a list of its own (plan `2026-12-03-link-themes-of-similar-subject-as-a-reference`, Increment A): a kind that the weave
     module learns later is not walked. Since plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request` the list holds alike as well; a stand-in list of the
     weave module with a fifth kind shows that the walk's list does not follow it."""

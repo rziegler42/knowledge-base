@@ -1098,7 +1098,7 @@ class TheOtherMachinesReaders(Mixed):
         self.assertEqual([(b["book"], b["kinds"]) for b in data["books"]["held"]], [(books["held"], ["javascript"])])
         self.assertEqual([b["book"] for b in data["books"]["rejected"]], [books["weak"]])
         self.assertLess(data["books"]["rejected"][0]["score"], 0.9)
-        self.assertEqual(data["books"]["totals"], {"checked": 4, "held": 1, "left_default": 1, "log_too_large": 0, "moved": 1, "not_filed_by_the_crawl": 0, "rejected": 1, "unreadable": 0, "withdrawn": 0})
+        self.assertEqual(data["books"]["totals"], {"checked": 4, "held": 1, "left_default": 1, "log_too_large": 0, "moved": 1, "not_filed_by_the_crawl": 0, "rejected": 1, "replaced": 0, "unreadable": 0, "withdrawn": 0})
         self.assertEqual(data["unreviewed"]["unreviewed"], 4)
         self.assertEqual({k: data["steps"][k] for k in ("capture", "scan", "hold", "convert", "index", "judge", "card", "propose", "move")},
                          {"capture": {"ok": 4}, "scan": {"ok": 3}, "hold": {"held": 1}, "convert": {"ok": 3}, "index": {"ok": 3}, "judge": {"ok": 2, "rejected": 1}, "card": {"ok": 2}, "propose": {"ok": 2, "skipped": 1}, "move": {"ok": 1, "refused": 1}})
