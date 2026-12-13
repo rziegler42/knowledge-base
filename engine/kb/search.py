@@ -42,6 +42,8 @@ _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 FIRST_WINDOW = 100     # the rows the first look takes; when they make fewer works than the limit, the next look takes four times as many
 MAX_WINDOW = 100_000
 MAX_BLOCKS_PER_BOOK = 2  # the most blocks of one leading book that are results: the owner's choice, so that one book does not fill the page
+MAX_ALSO_IN = 5          # the most other books named on a result whose text they hold too; all of them are counted
+ALSO_TITLE = 100         # the characters of the title of such a book, so that a page of results stays under the helper's limit of output
 MAX_COMPARE_CHARS = 5_000_000       # the most of one book's text that is read to say whether a copy is the same text; a larger book is not compared
 COMPARE_BUDGET_CHARS = 20_000_000   # the most text that one search reads for that, in all; the books after it are not compared
 NOT_IN_LIBRARY ="is not in the library"  # what a note says of a kind or shelf that no book has, or of a book that is not there: the command line prints it in place of its hint about the words
@@ -315,12 +317,14 @@ def _group(rows):
     return [row for row in rows if lead_of[row[1]] == row[1]], copies
 
 
-def _cap(conn, rows, capped=True):
-    """The rows of `_group` with at most `MAX_BLOCKS_PER_BOOK` of any one book, the best ones in the order of the rows, and with a row left out when its text,
-    with the case and the white space folded (the first `FOLD_CHARS` characters of it), is that of a row of the same book that is kept: a running title
-    on every page of a paper is one result. The text of a row is read only while its book has a place left, so that the reading is bounded by the
+def _cap(conn, rows, capped=True, once=True):
+    """`(kept, others)`: the rows of `_group` with at most `MAX_BLOCKS_PER_BOOK` of any one book, the best ones in the order of the rows, and with a row left out when its text,
+    with the case and the white space folded (the first `FOLD_CHARS` characters of it, which is the whole of a row), is that of a row of the same book that is kept: a running title
+    on every page of a paper is one result. With `once`, a row is also left out when a kept row of another book holds its text, and `others` says, for the id of that row, the books
+    left out for it, best first; such a row uses no place of its book. A question heading with a passage after it is never left out that way, since what follows differs.
+    The text of a row is read only while its book has a place left, so that the reading is bounded by the
     places and by the repeats that are dropped. With `capped` false (a search held to one book) there is no limit of blocks, and only repeats are dropped."""
-    seen, kept = {}, []
+    seen, kept, first, others = {}, [], {}, {}
     for row in rows:
         mine = seen.setdefault(row[1], [])
         if capped and len(mine) >= MAX_BLOCKS_PER_BOOK:
@@ -329,9 +333,14 @@ def _cap(conn, rows, capped=True):
         folded = " ".join(text.split()).casefold()
         if folded in mine:
             continue
+        lead = first.get(folded)
+        if once and lead is not None and lead[1] != row[1] and _followed_by(conn, row[0]) is None:
+            others.setdefault(lead[0], {})[row[1]] = row[5]
+            continue
         mine.append(folded)
+        first.setdefault(folded, row)
         kept.append(row)
-    return kept
+    return kept, others
 
 
 def _read_text(conn, book_id, version_id, allowance):
@@ -399,9 +408,9 @@ def _followed_by(conn, row_id):
     return after[1], conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, after[0])).fetchone()[0]
 
 
-def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None, book=None):
+def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None, book=None, once=True):
     """Ranked results for a query, at most `limit` (1 to 50) blocks, at most `MAX_BLOCKS_PER_BOOK` of any one book and none that repeats another of its book (`_cap`). The blocks of the books that are copies of a work (`_group`) are left out, and those books
-    are listed in `copies` of the results of the leading book. `book` keeps the current version of one book only, with no limit of blocks a book and no `copies`. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
+    are listed in `copies` of the results of the leading book. A text that several books hold is one result (`once`, which the measuring tools turn off): the best one, with `also_in` (at most `MAX_ALSO_IN` of the other books) and `also_in_count` (how many others were seen with it among the rows looked at). `book` keeps the current version of one book only, with no limit of blocks a book and no `copies`. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
     after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
     the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit: the limit that comes while a larger window is
     fetched or capped gives the results of the window before; one that comes after the last window, in the reads that follow the loop of windows, gives its results with a note when
@@ -411,7 +420,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
     words = words_of(query)
     terms = _terms(words)
     where, values = _filters(kind, since, shelf, book)
-    uncapped = {} if book is None else {"capped": False}
+    capped = book is None
     end = time.monotonic() + SEARCH_SECONDS
     grace_end = end + GRACE_SECONDS
     in_loop = False   # whether the limit came while a larger window was fetched or capped, and a note says so
@@ -423,13 +432,13 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             weighed = []
             rows, fallback = _fetch(conn, terms, rank, where, values, partial, window, weighed)
             kept, copies = _group(rows)
-            kept = _cap(conn, kept, **uncapped)
+            kept, others = _cap(conn, kept, capped, once)
             while len(kept) < limit and len(rows) >= window and window < MAX_WINDOW:  # more rows to look at: four times as many
                 window *= 4
                 try:  # the fetch and the cap (the grouping reads nothing, so it cannot be stopped) of the larger window, kept apart until both are done
                     more, more_fallback = _fetch(conn, terms, rank, where, values, partial, window, weighed)
                     more_kept, more_copies = _group(more)
-                    more_kept = _cap(conn, more_kept, **uncapped)
+                    more_kept, more_others = _cap(conn, more_kept, capped, once)
                 except sqlite3.OperationalError as e:
                     if "interrupt" not in str(e):
                         raise
@@ -438,7 +447,7 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
                     if notes is not None:
                         notes.append(f"the search reached its time limit ({SEARCH_SECONDS} seconds) while it looked for more results, so it shows fewer than the limit")
                     break
-                rows, fallback, kept, copies = more, more_fallback, more_kept, more_copies  # together, so that the leads, their copies and the words held are those of one window
+                rows, fallback, kept, copies, others = more, more_fallback, more_kept, more_copies, more_others  # together, so that the leads, their copies and the words held are those of one window
             conn.set_progress_handler(lambda: 1 if time.monotonic() > grace_end else 0, PROGRESS_STEPS)   # the reads that follow may end up to the grace after the limit: an interrupt is then a stuck read
             leads = kept[:limit]
             texts = {row[0]: conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, row[0])).fetchone()[0] for row in leads}
@@ -465,10 +474,10 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
             raise KbError(f"the search took too long (more than {SEARCH_SECONDS} seconds) and was stopped") from None
         raise KbError(f"the search index cannot be read ({e}): run `python3 -m kb index` to build it again") from None
     try:
-        results = _results(leads, copies, texts, _marks(terms if fallback is None else _counted(terms)), held, same, follows)
+        results = _results(leads, copies, texts, _marks(terms if fallback is None else _counted(terms)), held, same, follows, others)
         if book is not None:   # no other book was looked at, so nothing is said of copies
             for result in results:
-                del result["copies"]
+                del result["copies"], result["also_in"], result["also_in_count"]
         return results
     except (ValueError, TypeError, KeyError, StopIteration):
         raise KbError("the search index holds rows of a form this engine does not write: run `python3 -m kb index`") from None
@@ -567,7 +576,7 @@ def _copy(book_id, row, how, lead_text, text):
             "same_text": None if lead_text is None or text is None else lead_text[0] == text[0], "characters": text[1] if text else None}
 
 
-def _results(leads, copies, texts, marks, held=None, read=None, follows=None):
+def _results(leads, copies, texts, marks, held=None, read=None, follows=None, others=None):
     read = read or {}
     results = []
     for lead in leads:
@@ -588,6 +597,9 @@ def _results(leads, copies, texts, marks, held=None, read=None, follows=None):
             "characters": mine[1] if mine else None,
             "copies": [_copy(b, row, how, mine, read.get((row[1], row[2]))) for b, row, how in copies[book_id]],
         })
+        also = (others or {}).get(row_id, {})
+        results[-1]["also_in"] = [{"book_id": b, "title": textutil.title(t, ALSO_TITLE)} for b, t in list(also.items())[:MAX_ALSO_IN]]
+        results[-1]["also_in_count"] = len(also)
         following = (follows or {}).get(row_id)
         if following is not None:
             results[-1]["followed_by"] = {"locator": locator.shown(json.loads(following[0])), "excerpt": f"{MARKER}\n{excerpt_of(following[1], ())}"}

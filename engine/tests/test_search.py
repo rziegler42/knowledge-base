@@ -175,7 +175,7 @@ class SearchResultsTest(SearchCase):
         b, _ = self.add_book("", "web page", "page.html", untitled)
         c, _ = self.add_book("Chosen by the owner", "web page", "page.html", titled)
         process.process(self.store)
-        by_book = {r["book_id"]: r["title"] for r in self.search("ocelot")}
+        by_book = {r["book_id"]: r["title"] for r in self.search("ocelot", once=False)}
         self.assertEqual(by_book, {a: "Ocelots of the Americas", b: "", c: "Chosen by the owner"})
 
 
@@ -250,7 +250,7 @@ class PartialMatchTest(SearchCase):
         two = self.add_book("Both", "web page", "page.html", page(p("one quokka and one wombat among a great many other words in a rather long sentence")))
         process.process(self.store)
         self.assertEqual(self.search("quokka wombat zebra", limit=1)[0]["book_id"], two[0])
-        found = self.search("quokka wombat zebra", limit=3)
+        found = self.search("quokka wombat zebra", limit=3, once=False)
         self.assertEqual(found[0]["book_id"], two[0])
         self.assertEqual(len(found), 3)
 
@@ -405,6 +405,10 @@ class GroupingCase(SearchCase):
 
     TITLE = "Cribbage Guide, Help, FAQs and Active Friends"
     TEXT = page(p("The quokka is a small marsupial and the quokka smiles at every visitor to the island."))
+
+    def search(self, query, **kw):
+        kw.setdefault("once", False)          # these libraries give books the same text on purpose: collapsing it across books is tested in test_search_once
+        return super().search(query, **kw)
 
     def book(self, title, url=None, sha=None, text=None, links=()):
         self.approve_all()
@@ -1545,6 +1549,8 @@ class CapPerBookTest(GroupingCase):
         one = self.book("One paper", sha="a", text=page(p("quokka running title.")))
         two = self.book("Another paper", sha="b", text=page(p("quokka running title.")))
         self.assertEqual({r["book_id"] for r in self.found()}, {one, two})
+        (got,) = self.found(once=True)
+        self.assertEqual({got["book_id"], *[o["book_id"] for o in got["also_in"]]}, {one, two})
 
     def test_the_limit_counts_the_results_after_the_cap(self):
         self.book("Many", sha="a", text=self.many(5))
@@ -2015,7 +2021,7 @@ class LongBlockTest(SearchCase):
     def test_ties_between_the_pieces_of_a_block_come_in_their_order(self):
         text = " ".join(["same words in each piece"] * 300)  # 7,500 characters
         book, version = self.essay_book(text=text)
-        with mock.patch.object(search, "_cap", lambda conn, rows: rows):  # the pieces are the same text, which the cap would take for one result
+        with mock.patch.object(search, "_cap", lambda conn, rows, *_: (rows, {})):  # the pieces are the same text, which the cap would take for one result
             hits = self.search("same words", limit=50)
         offsets = [h_["locator"]["at"]["offset"] for h_ in hits]
         self.assertGreater(len(offsets), 3)
