@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints — “Put away”; Increment A",
+      "problem": "The plan reuses `crawl_withdrawn` with a new payload (`replaced_by`) and deliberately leaves its queue row `kept`. The existing event is defined for `withdraw-kept` with required `closeness` and `below` fields, and its consumers treat every such event as that owner withdrawal: `crawlwithdraw` may resume it by rejecting its queue row, the report labels it “Withdrawn by the owner,” and the population spec defines that queue transition. The plan only says to read readers, not to distinguish or update this established event contract.",
+      "severity": "major",
+      "suggestion": "Use a distinct replacement event, or explicitly extend `crawl_withdrawn` with a typed reason/schema and update every reader, the population spec, README, and tests to preserve the two workflows. Include a stopped-halfway replacement case proving `withdraw-kept` cannot resume or alter it."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Completion criteria 2; Increment A test scope",
+      "problem": "The plan says a book with “a rejection in force” may be withdrawn, but existing `record_withdrawn` refuses any historical `crawl_rejected`, including one superseded by `crawl_rejudged`. The plan does not require a test for that distinction, so an otherwise eligible rejudged abstract-page book can be incorrectly skipped.",
+      "severity": "major",
+      "suggestion": "Define eligibility in terms of live events, and add tests for both an active rejection and a superseded rejection."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two material gaps around the established withdrawal event and rejection semantics.",
+  "verdict": "changes_needed"
+}
