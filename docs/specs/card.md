@@ -186,6 +186,7 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   for any other field (caveats included, until the owner decides what to do with them), for a card without marks, for a match the
   excerpt rule does not see (accents), and for every result of a search by meaning (whose neutral sentences have no `inferred` mark in
   the library).
+- **[proposed]** The `partial` field of a result of either card search, of `problem-search` and of `card-show` follows the rule of the keyword search: a card whose every reason is a conversion mark that a reader is not told of (the two extractors disagreed and the longer output was kept) is not partial, and a new card lists no such reason. A stored card and its printed text do not change. (plan `2026-12-12-show-one-text-once-across-books-and-bring-card-search-level-with-keyword-search`, increment B).
 - **[proposed]** Built in the engine: `card-search QUERY --meaning` searches by meaning over the three embedded neutral fields of a
   card (problem, approach, provides). The query is turned into a vector by the embedding model of the config, each card is ranked by
   the cosine to its closest field (larger is closer), and a result is a keyword result with that cosine as its score and the field

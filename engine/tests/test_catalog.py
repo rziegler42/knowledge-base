@@ -12,7 +12,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR
 from engine.tests.test_card import MODEL, CardCase
 
-from kb import KbError, card, catalog, read, search
+from kb import KbError, card, catalog, convert, read, search
 
 
 class CatalogCase(CardCase):
@@ -994,6 +994,29 @@ class CommandTest(SearchCase):
         r = self.kb("card-search", "Alpha")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([x["book_id"] for x in json.loads(r.stdout)], [self.alpha])
+
+
+class PartialTest(SearchCase):
+    """The plan of 2026-12-12, Increment B."""
+
+    LIFTED = card.PARTIAL_PREFIX + "the two extractors differ by more than the limit"
+
+    def old_card(self, title, reasons, **over):
+        """A card as one made before the rule: partial, with these reasons."""
+        book, version = self.carded(title=title, filed=False, model=model(**over))
+        made = card.make(self.store, book, version, model=model(**over), records=[])
+        made["partial"], made["partial_reasons"] = True, reasons
+        card.file(self.store, made)
+        return book, version
+
+    def test_a_result_of_an_old_card_with_a_lifted_reason_only_is_not_partial(self):
+        lifted = f"{card.PARTIAL_PREFIX}{convert.DIFFERS} (900 characters against 5000)"
+        one, _ = self.old_card("Lifted", [lifted], summary="A quokka card.")
+        two, _ = self.old_card("Kept", [lifted, "read 12 of 40 pieces"], summary="A quokka card too.")
+        self.rebuild()
+        got = {r["book_id"]: r["partial"] for r in self.find("quokka")}
+        self.assertEqual(got, {one: False, two: True})
+
 
 
 if __name__ == "__main__":

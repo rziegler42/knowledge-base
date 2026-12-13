@@ -21,7 +21,7 @@ from engine.tests.test_card import MODEL, RECORD, SENTENCE_MODEL, grounding, sen
 from engine.tests.test_catalog import CatalogCase
 from engine.tests.test_models import FAKE_EMBED, config, embedding, fake_vector
 
-from kb import KbError, card, catalog, models, read, search, themeextract, vectors
+from kb import KbError, card, catalog, convert, models, read, search, themeextract, vectors
 
 SEARCHED = ("neutral_problem", "neutral_approach", "neutral_provides")
 
@@ -1581,6 +1581,18 @@ class BoundedBuildTest(VectorCase):
             pass
         with vectors.write_lock(root, None):
             pass
+
+
+class LiftedPartialSearchTest(SearchCase):
+    def test_a_result_by_meaning_of_an_old_card_follows_the_rule_of_what_is_shown(self):
+        made = card.read(self.store, self.one, self.one_v)[1]
+        for reasons, shown in (([card.PARTIAL_PREFIX + convert.DIFFERS + " (900 characters against 5000)"], False), (["read 12 of 40 pieces"], True)):
+            with self.subTest(reasons):
+                card.file(self.store, dict(made, partial=True, partial_reasons=reasons))
+                self.rebuild()
+                self.build()
+                (got,) = [r for r in self.find("Q-A")["results"] if r["book_id"] == self.one]
+                self.assertIs(got["partial"], shown)
 
 
 if __name__ == "__main__":

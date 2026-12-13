@@ -639,7 +639,7 @@ def main(argv=None):
                 # decided from the version's record, as a citation decides, so a final address the card did not keep still hides the one asked
                 shown = dict(shown, source={k: v for k, v in shown["source"].items() if k != "address_asked"})
             print(json.dumps({"untrusted": True, "book_id": shown["book_id"], "version_id": shown["version_id"], "generation": number,
-                              "shelf": shown["shelf"], "partial": shown["partial"], "scan_status": shown["scan"]["status"],
+                              "shelf": shown["shelf"], "partial": card.shown_partial(shown), "scan_status": shown["scan"]["status"],
                               "made": shown["made"], "text": f"{search.MARKER}\n{card.render(shown)}\n{read.END_MARKER}"}, indent=1))
             return 0
         if args.command == "models":

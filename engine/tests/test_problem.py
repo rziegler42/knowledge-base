@@ -9,7 +9,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR
 from engine.tests.test_vectors import TABLE, SearchCase, with_embedding
 
-from kb import KbError, card, catalog, problem, search, vectors
+from kb import KbError, card, catalog, convert, problem, search, vectors
 
 MERGED_KEYS = {"book_id", "version_id", "generation", "is_current", "added", "score", "matched", "excerpt_field", "excerpt_mark", "partial", "grounding",
                "citation", "untrusted", "excerpt", "found_by"}
@@ -327,6 +327,31 @@ class FunctionLauncherTest(ProblemCase):
         for bad in ("wb", os.path.join(self.base, "missing"), self.base):
             with self.assertRaises(KbError):
                 problem.search(self.store.cfg["index_root"], self.mcfg, ["Q-A"], launcher=bad)
+
+
+class LiftedPartialProblemTest(ProblemCase):
+    def test_a_problem_search_result_of_an_old_card_follows_the_rule_of_what_is_shown(self):
+        made = card.read(self.store, self.one, self.one_v)[1]
+        for reasons, shown in (([card.PARTIAL_PREFIX + convert.DIFFERS + " (900 characters against 5000)"], False), (["read 12 of 40 pieces"], True)):
+            with self.subTest(reasons):
+                card.file(self.store, dict(made, partial=True, partial_reasons=reasons))
+                self.rebuild()
+                self.build()
+                found = self.run_search(["Q-A"])
+                marks = [r["partial"] for r in _results(found) if r["book_id"] == self.one]
+                self.assertEqual(marks, [shown])
+
+
+def _results(value):
+    """Every result of a card in a reply, wherever it stands."""
+    if isinstance(value, dict):
+        if "book_id" in value and "partial" in value:
+            yield value
+        for item in value.values():
+            yield from _results(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _results(item)
 
 
 if __name__ == "__main__":

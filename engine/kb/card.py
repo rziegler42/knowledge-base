@@ -14,7 +14,7 @@ import os
 import re
 from urllib.parse import urlsplit
 
-from . import KbError, ids, models, stages, textutil
+from . import KbError, convert, ids, models, stages, textutil
 from . import read as citation  # the rules a read already follows for an address and for the identifiers of a source
 
 FORMAT = 1
@@ -109,6 +109,18 @@ def _text(store, value, limit):
     return textutil.clean(textutil.scrub_roots(store, once), limit)  # cleaning can join a folder name that a hidden character split
 
 
+PARTIAL_PREFIX = "the conversion is partial: "
+
+
+def shown_partial(made):
+    """Whether a reader is told a card is partial: its mark, unless every reason it gives is a conversion reason that `convert.shown_partial` lifts (a page marked only because its two
+    extractors disagreed, with the longer output kept). A card made before that rule keeps its stored mark and text."""
+    if not made["partial"]:
+        return False
+    reasons = made["partial_reasons"]
+    return not reasons or not all(r.startswith(PARTIAL_PREFIX) and not convert.shown_partial(True, [r[len(PARTIAL_PREFIX):]])[0] for r in reasons)
+
+
 def _conversion(store, version):
     """(summary of the conversion in use, reasons the card is partial)."""
     ref = version.get("conversion_in_use")
@@ -124,8 +136,8 @@ def _conversion(store, version):
     reasons = [r for r in reasons if r]
     partial = bool(check.get("partial"))
     why = []
-    if partial:
-        why += [textutil.clean(f"the conversion is partial: {r}", 500) for r in reasons] or ["the conversion is partial"]
+    if partial and convert.shown_partial(partial, check.get("reasons"))[0]:          # a mark made by a disagreement of the extractors alone does not make the card partial
+        why += [textutil.clean(f"{PARTIAL_PREFIX}{r}", 500) for r in reasons] or ["the conversion is partial"]
     # a conversion with no headings (flat) is not a reason: every PDF is flat, and the card still describes the whole work; the
     # structure is recorded in the card and shown, and an agent can weigh it
     return {"in_use": True, "structure": quality, "partial": partial, "reasons": reasons}, why

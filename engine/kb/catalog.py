@@ -270,7 +270,7 @@ def result_of(row, score, matched, pick):
         excerpt_field, excerpt, excerpt_mark = pick(made)
         return {"book_id": row_book, "version_id": row_version, "generation": generation, "is_current": bool(current),
                 "added": added, "score": score, "matched": matched, "excerpt_field": excerpt_field, "excerpt_mark": excerpt_mark,
-                "partial": made["partial"], "grounding": card.grounding_counts(made), "citation": cite, "untrusted": True,
+                "partial": card.shown_partial(made), "grounding": card.grounding_counts(made), "citation": cite, "untrusted": True,
                 "excerpt": f"{fulltext.MARKER}\n{excerpt}",
                 "text": f"{fulltext.MARKER}\n{card.render(made)}\n{citation.END_MARKER}"}
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError, KbError):

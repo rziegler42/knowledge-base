@@ -715,6 +715,7 @@ python3 -m kb card-show BOOK_ID [--version v1] [--generation 1] [--agent]
   uses, topics, adjacent topics, key ideas, the five neutral fields and caveats. A card with no model part says so. Every card is
   checked on reading: exact keys and types, text already clean, a source address only if it is a web address with no user name, and
   a hash check of the payload.
+- **Partial and the extractors.** A conversion marked partial only because the two extractors of a page disagreed, with the longer output kept, does not make a card partial: a new card lists no such reason, and `card-search`, `problem-search` and `card-show` say `partial` false for an older card whose reasons are only of that kind, though its printed text still lists them.
 - **When a card is marked partial.** The mark means the card describes less of the work than the book holds, and its reasons are
   listed with it: there is no conversion of the text, the conversion is partial (the extractors disagree, or the text was cut), a
   long book was sampled, the converted text is below the cutoff, or the card has no model part. A conversion with no headings
@@ -1494,7 +1495,7 @@ one returns more than twice the characters of the other, when what they found is
 or more (a page built by scripts, or a scan of images), or when an extractor stopped at the limit of what it reads (10 MB). The
 reasons are recorded in `conversion_check`, and a partial book uses the conversion with the most text; otherwise the article
 extractor's is used. With only one extractor approved, or one failing, the book is converted by the other and `compared` is false,
-so an unchecked extraction does not look checked. A search, a read and `compare` tell a reader `partial` false and `extractors_differ` true when the disagreement is the only reason and the longer output has at least 1,000 characters (`DIFFERS_FLOOR`); a read of a conversion that is not the one in use keeps `partial` true; the stored mark is unchanged, and cards still read it. The ratio can be set in the config as `partial_ratio` (a number above 1, at most
+so an unchecked extraction does not look checked. A search, a card search, a read and `compare` tell a reader `partial` false and `extractors_differ` true when the disagreement is the only reason and the longer output has at least 1,000 characters (`DIFFERS_FLOOR`); a read of a conversion that is not the one in use keeps `partial` true; the stored mark is unchanged, and a card's record of the conversion keeps it. The ratio can be set in the config as `partial_ratio` (a number above 1, at most
 1000); the first values rest on a test of ten pages, so they will give false alarms and misses: on that test a thread of 71
 comments gave 3.7k against 28k characters (flagged), a repository page 1.5k against 2.6k (a ratio of 1.7, not flagged), and a
 page built by scripts 22 and 29 characters (flagged by the second rule).

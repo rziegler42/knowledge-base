@@ -7,7 +7,7 @@ import unittest.mock
 
 from engine.tests.test_store import StoreCase, make_writable, read_json
 
-from kb import KbError, card, cardmake, stages
+from kb import KbError, card, cardmake, convert, stages
 
 MODEL = {"summary": "A short summary of the work.", "useful_for": ["finding a stopping rule"], "topics": ["stopping", "bandits"],
          "adjacent_topics": ["search"], "key_ideas": ["one idea", "a second idea", "a third idea"],
@@ -1063,6 +1063,33 @@ class ValidateTest(CardCase):
         c["model"], c["partial"], c["partial_reasons"] = None, False, []
         with self.assertRaises(KbError):
             card.validate(c)
+
+
+class LiftedPartialTest(CardCase):
+    """A conversion marked partial only because the two extractors disagreed does not make a card partial (the plan of 2026-12-12, Increment B)."""
+
+    LIFTED = f"{convert.DIFFERS} (900 characters against 5000)"
+
+    def test_a_new_card_lists_no_lifted_reason_and_keeps_the_mark_of_the_conversion(self):
+        book, version = self.book()
+        self.converted(book, version, partial=True, reasons=[self.LIFTED])
+        out = card.mechanical(self.store, book, version)
+        self.assertEqual((out["partial"], out["partial_reasons"], out["conversion"]["partial"]), (False, [], True))
+
+    def test_another_reason_beside_it_keeps_both(self):
+        book, version = self.book()
+        self.converted(book, version, partial=True, reasons=[self.LIFTED, "the text was cut"])
+        out = card.mechanical(self.store, book, version)
+        self.assertTrue(out["partial"])
+        self.assertEqual(len(out["partial_reasons"]), 2)
+
+    def test_an_old_card_is_shown_by_the_same_rule(self):
+        lifted = card.PARTIAL_PREFIX + self.LIFTED
+        self.assertFalse(card.shown_partial({"partial": True, "partial_reasons": [lifted]}))
+        for reasons in ([lifted, "read 12 of 40 pieces"], ["the conversion is partial"], [card.PARTIAL_PREFIX + "the text was cut"], []):
+            with self.subTest(reasons):
+                self.assertTrue(card.shown_partial({"partial": True, "partial_reasons": reasons}))
+        self.assertFalse(card.shown_partial({"partial": False, "partial_reasons": []}))
 
 
 if __name__ == "__main__":
