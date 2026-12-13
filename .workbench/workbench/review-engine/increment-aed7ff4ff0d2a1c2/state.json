@@ -1,0 +1,94 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 1,
+  "kind": "increment",
+  "path": "docs/plans/2026-12-12-replace-arxiv-abstract-page-books-with-the-papers.md#A",
+  "rounds": [
+    {
+      "at": "2026-12-13T01:18:56Z",
+      "bridge": "ask-codex",
+      "document_sha256": "fe64b36cb09d9e794ae811ad7ab2122d1084698f3eebb7c91259fec741176c7c",
+      "file": "round-1.json",
+      "findings": [],
+      "head": "07bce455e1638041932ba04f24f35db114d346ea",
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "paths": [
+        [
+          "docs/specs/population.md",
+          "3a581293d2e9d2eaea3cda9306a4c905da8c31786454b01970b979ac08c68c49"
+        ],
+        [
+          "engine/README.md",
+          "e06f1638dc8272503b46aad0e57a407f1acb8f9d6202355956fa90170f597773"
+        ],
+        [
+          "engine/kb/__main__.py",
+          "497aaa0bf1ee9d4301fb9bb58bf7887f08b46e4419f2c05feb9255b16cbc3fd8"
+        ],
+        [
+          "engine/kb/crawlbooks.py",
+          "eca0d15535050c29a81e14e4dc0408ea94ac398d62011bc8c3deb213dea40ff4"
+        ],
+        [
+          "engine/kb/crawlfetch.py",
+          "a006480672ff3ab1444fb59ed1a3f29ca61b26569ebe76d25293fc7ec8871829"
+        ],
+        [
+          "engine/kb/crawlrefetch.py",
+          "df74e1b9cd19b9ef666046a90798ea961c4d4bcaf70002d6867d2766729dacb2"
+        ],
+        [
+          "engine/kb/crawlreport.py",
+          "287aa705c8341645e60283bb6926d34436de40c7e6140a841d5b785f51140f20"
+        ],
+        [
+          "engine/kb/crawlstate.py",
+          "d012a56a00108a0088cbdf3e54ad737d8925334bfda36d87d98dbdff5b8bcaa9"
+        ],
+        [
+          "engine/kb/crawlwithdraw.py",
+          "a44f667601237188ef49414cbb0280447276fee9dabd659b9555e46ddec4fd9f"
+        ],
+        [
+          "engine/kb/topicsample.py",
+          "5af703807673ed87ae47cc68a9809384d443dd3457c5fd595488a76a8c8da25f"
+        ],
+        [
+          "engine/tests/test_crawlrefetch.py",
+          "92e3986945890db63fbc4d3c1b1d5144144c4422a915ee888e3009e52b407cf3"
+        ],
+        [
+          "engine/tests/test_crawlreport.py",
+          "ee33214525c34626f6ac717c4fa8823af12a9d97f4d70a0fce86a3ee77c852d7"
+        ],
+        [
+          "engine/tests/test_topicsample.py",
+          "5397e748885eb2ed70adfe339128f44d3e6422733ada366e77246bb1effcc509"
+        ]
+      ],
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "44887d6c0a75162258cdb65b2583315bf660b8e099d8b65926a4dd88ccfde283",
+      "usage": {
+        "input_tokens": 768509,
+        "output_tokens": 5057,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "ab5dc6988fab5443aed086f9eea38913b870e96e1cd3598d00f4fb5d4a24f988",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

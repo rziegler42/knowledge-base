@@ -240,6 +240,12 @@ topics come first (below). **The wandered share is not built:** candidates found
   outside what the approval covers: `agent-topics.sqlite` (the agent topics), `topic-cursor.sqlite` (the cursors), `topic-decay.json`
   (the day's topic weights) and `query-cache.json` (the query model's answers).
 
+### Abstract pages replaced by their papers
+
+- **[agreed]** A book of the crawl that holds only the abstract page of an arXiv paper is replaced by the paper (the owner's decision of 2026-12-12). The command is `abstract-refetch`, run by the owner while the crawl is stopped; it lists first, and with the digest of the list it acts. It calls no model and makes no request.
+- **[proposed]** **Queue again.** When the paper is not held, the abstract page's queue row goes from `kept` to `queued`, untried, so that the ordinary run fetches the paper under its limits, judgement, cards and shelving. A row that failed or was rejected is left, and the abstract page stays.
+- **[proposed]** **Put away.** When the paper is held and kept (the owner's, or the crawl's, judged yes and finished; a kept open copy of the same work counts), the abstract page gets the event `crawl_replaced` with the paper's book and the state `removed`. It keeps its files; no queue row changes. The crawl report counts it as replaced, and `topic-sample` and `withdraw-kept` leave it alone.
+
 ### Another copy after a refusal
 
 - **[proposed]** (`kb/crawlcopies.py`, plan `2026-12-12-try-another-open-copy-when-a-site-refuses-a-paper`; the rule it builds is agreed in `shelf.md`.) At each run, in the refill step, the works of **OpenAlex** whose row says that a site refused (HTTP 401, 403, 429 or 451), or that the site it leads to is stopped for the day, queued for another try or failed, are asked about: one request for at most 20 works, the oldest rows first, through the client, key and gap of discovery, and none with `openalex` off or after a refusal of OpenAlex for the day. Only work ids are sent.

@@ -294,6 +294,29 @@ def _crawl_found(events):
     return next((e for e in events if isinstance(e, dict) and e.get("event") == "crawl_found"), None)
 
 
+def adoptable(library, book, candidate):
+    """True if a book that holds the key of a paper may go to the capture: it is the crawl's own (`auto_filed`) and `adopt` would take it: it has no `crawl_found` and is active, or is weeded after a failed capture of the crawl's, or it is the active book that this candidate was already counted for (a death after the event and before the row was finished: the capture says `held` and the row is kept); or it cannot be read (a stale entry of the index, which the capture handles)."""
+    try:
+        root = library.read_book(book)
+        if root.get("auto_filed") is not True:
+            return False
+        events = library.read_events(book)
+    except KbError:
+        return True
+    found = _crawl_found(events)
+    if found is not None:
+        return found.get("candidate") == candidate and root.get("state") == "active"
+    return root.get("state") == "active" or (root.get("state") == "weeded" and any(e.get("event") == "capture_failed" for e in events))
+
+
+def owners(library, book):
+    """True if the address names a book that exists and is not the crawl's (a book of the owner's: nothing here fetches into it)."""
+    try:
+        return library.read_book(book).get("auto_filed") is not True
+    except KbError:
+        return False
+
+
 class _Run:
     """One run of the step: the context, the library, the policy and the counts."""
 
@@ -387,7 +410,7 @@ class _Run:
         except KbError:
             return self.outcome(row, Outcome("rejected", "the address is not usable", False))
         owner = self.ident.lookup("url", address)
-        if owner and self._owners(owner):
+        if owner and owners(self.library, owner):
             self.finish(row, "rejected", ALREADY_HELD, owner)
             self.say("rejected", row, ALREADY_HELD, owner)
             return
@@ -401,7 +424,7 @@ class _Run:
             if self.fp.pdf_bytes is None:
                 return self.outcome(row, Outcome("rejected", PDF_REASON, False))
             owner = self.ident.lookup("arxiv", paper)
-            if owner and not self._adoptable(owner, row["id"]):                  # a book that `adopt` would refuse (the owner's, one the crawl has counted, one weeded by someone else): no request is made for it, since the capture would write a newer version into it
+            if owner and not adoptable(self.library, owner, row["id"]):                  # a book that `adopt` would refuse (the owner's, one the crawl has counted, one weeded by someone else): no request is made for it, since the capture would write a newer version into it
                 self.finish(row, "rejected", ALREADY_HELD, owner)
                 self.say("rejected", row, ALREADY_HELD, owner)
                 return
@@ -425,7 +448,7 @@ class _Run:
     def _repository(self, row, address, repository):
         """A repository's root: no request when a book that `adopt` would refuse holds its key (the owner's, one the crawl has counted, one weeded by someone else); otherwise its archive under its own cap."""
         owner = self.ident.lookup("url", capture_repo.repository_key(*repository))
-        if owner and not self._adoptable(owner, row["id"]):
+        if owner and not adoptable(self.library, owner, row["id"]):
             self.finish(row, "rejected", ALREADY_HELD, owner)
             self.say("rejected", row, ALREADY_HELD, owner)
             return
@@ -492,27 +515,6 @@ class _Run:
 
         own.check = check
         return own
-
-    def _adoptable(self, book, candidate):
-        """True if a book that holds the key of a paper may go to the capture: it is the crawl's own (`auto_filed`) and `adopt` would take it: it has no `crawl_found` and is active, or is weeded after a failed capture of the crawl's, or it is the active book that this candidate was already counted for (a death after the event and before the row was finished: the capture says `held` and the row is kept); or it cannot be read (a stale entry of the index, which the capture handles)."""
-        try:
-            root = self.library.read_book(book)
-            if root.get("auto_filed") is not True:
-                return False
-            events = self.library.read_events(book)
-        except KbError:
-            return True
-        found = _crawl_found(events)
-        if found is not None:
-            return found.get("candidate") == candidate and root.get("state") == "active"
-        return root.get("state") == "active" or (root.get("state") == "weeded" and any(e.get("event") == "capture_failed" for e in events))
-
-    def _owners(self, book):
-        """True if the address names a book that exists and is not the crawl's (a book of the owner's: nothing here fetches into it)."""
-        try:
-            return self.library.read_book(book).get("auto_filed") is not True
-        except KbError:
-            return False
 
 
 def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capture_paper=None, capture_repository=None):

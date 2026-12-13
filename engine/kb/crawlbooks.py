@@ -195,6 +195,20 @@ def record_withdrawn(store, book_id, closeness, below, reason):
     return True
 
 
+REPLACED = "crawl_replaced"                                             # written by `crawlrefetch` only, in the owner's terminal: the owner put an abstract page away for its paper; not terminal
+
+
+def record_replaced(store, book_id, replaced_by):
+    """The paper `replaced_by` takes the place of this abstract-page book (`crawlrefetch`): one event. `False`, and nothing written, when the book has a rejection in force or has the event already. It sets no state:
+    the caller does. A book the crawl did not file is refused."""
+    replaced_by = _text(replaced_by, "replaced_by")
+    events = _crawl_events(store, book_id)
+    if REPLACED in [e.get("event") for e in events if isinstance(e, dict)] or "crawl_rejected" in _names(events):
+        return False
+    store.append_event(book_id, REPLACED, replaced_by=replaced_by)
+    return True
+
+
 def record_unplaced(store, book_id, reason):
     """The book stays on the default shelf, with this reason. Terminal."""
     return _terminal(store, book_id, "crawl_unplaced", reason=_text(reason, "reason"))

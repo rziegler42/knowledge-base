@@ -83,4 +83,11 @@ That of the one increment. No whole-suite run. The two runs of the command with 
 
 ## Result
 
-Empty until work starts.
+Increment A, 2026-12-12. Built in a worktree and copied to the main checkout in one step.
+
+- **Done:** `kb abstract-refetch`, the transition `requeue_kept`, the event `crawl_replaced` and its readers, the population spec and the engine README.
+- **Tests:** the seven named modules with `-W error::ResourceWarning`, 576 tests, all pass. The ResourceWarning lines ignored at collection appear on the unchanged checkout too. `wb run code-work check`: no problems.
+- **Criterion 6, the listing on the real library (read only):** 73 to queue, 2 to put away, none skipped.
+- **Review:** the reviewer agent found nothing blocking; its three points were applied (a scan-held paper is said to be held, a replaced book is not also counted as left on default, a module docstring). Codex reviewed the increment: 1 of 3 rounds, no findings.
+- **Not done:** the two runs with `--digest`, which are the owner's, and the new approval of the crawl. No security review was run.
+- **Known limit:** `withdraw-kept` checks the status of a book's row and not which book it holds, so on an abstract-page book of an agent topic whose row was queued again it could reject the paper's row. None of the 75 is of an agent topic.

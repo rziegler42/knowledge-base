@@ -253,6 +253,9 @@ def main(argv=None):
     wk.add_argument("--book", action="append", required=True, metavar="ID", help="the id of a book to consider; give it once for each book (1 to 50)")
     wk.add_argument("--below", type=float, required=True, metavar="N", help="a number from 0 to 1: a named book is listed only when its closeness to its topic is under it")
     wk.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it puts exactly those books away, in your own terminal and only while no crawl run holds the run lock")
+    af = sub.add_parser("abstract-refetch", help="list the crawl books that hold only the abstract page of an arXiv paper: those whose paper is to be fetched and those whose paper is now held (read only: it writes nothing); "
+                                                 "with --digest, the digest of that list, queue the first again and put the second away, in your own terminal and only while no crawl run holds the run lock")
+    af.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it changes the queue and puts the books away")
     rh = sub.add_parser("release-held", help="list the crawl books that the scan held only for embedded content or a meta refresh (read only: it writes nothing and reads no stored page); with --digest, the digest of "
                                              "that list, release exactly those books so that the next crawl runs convert, index and judge them, in your own terminal and only while no crawl run holds the run lock")
     rh.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it releases the books")
@@ -574,6 +577,12 @@ def main(argv=None):
             cfg = config.load()
             print(json.dumps(crawlwithdraw.command(Store.open(write=args.digest is not None), cfg, datetime.datetime.now(datetime.timezone.utc), args.below, args.book, args.digest,
                                                    is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty()), indent=1))
+            return 0
+        if args.command == "abstract-refetch":
+            import datetime
+            from . import crawlrefetch
+            print(json.dumps(crawlrefetch.command(Store.open(write=args.digest is not None), datetime.datetime.now(datetime.timezone.utc), args.digest,
+                                                  is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty()), indent=1))
             return 0
         if args.command == "release-held":
             from . import crawlrelease

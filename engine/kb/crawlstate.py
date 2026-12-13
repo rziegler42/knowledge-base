@@ -13,6 +13,7 @@ The transitions it makes, by the spec's statuses (`queued`, `fetching`, `kept`, 
 - `block`: `queued` to `blocked`.
 - `give_up`: `queued` to `failed`, when another copy of the row's work is being fetched; `mark_copy` writes the counter `copy:<work>` (`crawlcopies`).
 - `reject_kept`: `kept` to `rejected` (a candidate whose book was made and was then judged out).
+- `requeue_kept`: `kept` to `queued`, untried, when the owner has the paper fetched in place of an abstract page (`crawlrefetch`).
 - Counters: `fetch`, `fetch:<site>`, `card`, `refusal:<site>`, each by the plan's `timezone` day (`crawlplan.day_of`). `reserve_card` and `note_refusal` write the last two, `charge_hop` counts a redirect's hop to another site in `hop:<site>`, apart from the units of `fetch:<site>` that candidates take; `ceilings` reads.
 
 `filed_total` is not a counter: `filed_total(events_by_book)` counts the books with a `crawl_found` event in the events it is given (this module reads no store). This module makes no request and reads no environment variable."""
@@ -275,7 +276,7 @@ def requeue_stale(conn, plan, now):
 
 
 def reject_kept(conn, plan, ident, reason, now):
-    """`kept` to `rejected`, with the reason: a candidate whose book was made and was then judged out. It is the only way a `kept` row changes, and it changes nothing else."""
+    """`kept` to `rejected`, with the reason: a candidate whose book was made and was then judged out. With `requeue_kept` it is one of the two ways a `kept` row changes, and it changes nothing else."""
     _plan_numbers(plan, "retries")
     ident = _id(ident)
     stamp = _stamp(now)
@@ -284,6 +285,16 @@ def reject_kept(conn, plan, ident, reason, now):
         moved = conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, updated = ? WHERE id = ? AND status = 'kept'", (text, stamp, ident))
         if moved.rowcount != 1:
             raise KbError("only a kept candidate can be rejected after its book was made")
+
+
+def requeue_kept(conn, ident, book, now):
+    """`kept` to `queued`, as a row not yet tried, for a row whose kept book is `book`: the owner's command that fetches the paper in place of an abstract page (`crawlrefetch`). The reason, next try and book are cleared."""
+    ident = _id(ident)
+    stamp = _stamp(now)
+    with _transaction(conn):
+        moved = conn.execute("UPDATE candidates SET status = 'queued', tries = 0, reason = NULL, next_try = NULL, book_id = NULL, updated = ? WHERE id = ? AND status = 'kept' AND book_id = ?", (stamp, ident, book))
+        if moved.rowcount != 1:
+            raise KbError("only a kept candidate that holds this book can be queued again")
 
 
 def block(conn, ident, reason, now):

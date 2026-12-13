@@ -74,6 +74,9 @@ class Sample(SampleCase):
         withdrawn = self.judged("pid", 0.7)                                   # kept by a shelf
         self.store.append_event(withdrawn, "crawl_withdrawn", closeness=0.2, below=0.45, reason="closeness to its topic 0.200 is under 0.450, withdrawn by the owner")
         self.store.set_state(withdrawn, "removed")
+        replaced = self.judged("pid", 0.7)                                    # an abstract page whose paper took its place
+        self.store.append_event(replaced, "crawl_replaced", replaced_by="01PAPER")
+        self.store.set_state(replaced, "removed")
         weeded = self.judged("gene-editing", 0.2)                             # no shelf keeps it: weeded, and still a row of the sample
         self.assertEqual(self.store.read_book(weeded)["state"], "weeded")
         got = self.sample()

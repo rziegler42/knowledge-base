@@ -1162,7 +1162,7 @@ class BooksTest(StoreCase):
         got = self.facts(book)
         self.assertEqual(got["moved"], [{"book": book, "from": "default", "to": "physics", "shelf": "physics"}])
         self.assertEqual((got["left_default"], got["held"], got["rejected"], got["unreadable"]), ([], [], [], []))
-        self.assertEqual(got["totals"], {"checked": 1, "moved": 1, "left_default": 0, "held": 0, "rejected": 0, "withdrawn": 0, "unreadable": 0, "not_filed_by_the_crawl": 0, "log_too_large": 0})
+        self.assertEqual(got["totals"], {"checked": 1, "moved": 1, "left_default": 0, "held": 0, "rejected": 0, "withdrawn": 0, "replaced": 0, "unreadable": 0, "not_filed_by_the_crawl": 0, "log_too_large": 0})
 
     def test_a_book_the_owner_withdrew_is_listed_as_withdrawn_and_no_longer_as_moved_in_the_report_of_any_day(self):
         moved = ("reshelved", {"from": "default", "to": "physics", "action": "move", "basis": "model-pick", "via": "crawl", "run": "r1", "plan_digest": "0" * 32})
@@ -1173,6 +1173,17 @@ class BooksTest(StoreCase):
         self.assertEqual(got["withdrawn"], [{"book": book, "reason": "closeness to its topic 0.200 is under 0.450, withdrawn by the owner"}])
         self.assertEqual((got["totals"]["moved"], got["totals"]["withdrawn"], got["totals"]["checked"]), (1, 1, 2))
         self.assertEqual(got["left_default"], [])
+
+    def test_an_abstract_page_replaced_by_its_paper_is_listed_as_replaced_and_not_as_moved_or_withdrawn(self):
+        moved = ("reshelved", {"from": "default", "to": "physics", "action": "move", "basis": "model-pick", "via": "crawl", "run": "r1", "plan_digest": "0" * 32})
+        book = self.book(shelf="physics", events=[moved, ("crawl_replaced", {"replaced_by": "01PAPER"})])
+        got = self.facts(book)
+        self.assertEqual((got["moved"], got["withdrawn"], got["replaced"]), ([], [], [{"book": book, "by": "01PAPER"}]))
+        text = "\n".join(cr._render_books(got, []))
+        self.assertIn("- Replaced by the paper: 1", text)
+        self.assertIn("01PAPER", text)
+        unplaced = self.book(shelf="default", events=[("crawl_unplaced", {"reason": "no shelf"}), ("crawl_replaced", {"replaced_by": "01PAPER"})])
+        self.assertEqual(self.facts(unplaced)["left_default"], [])
 
     def test_a_cut_list_of_withdrawn_books_says_so(self):
         totals = {k: 0 for k in ("checked", "moved", "left_default", "held", "rejected", "unreadable", "not_filed_by_the_crawl", "log_too_large")}

@@ -31,6 +31,7 @@ NOT_SHELVED = "the book is not shelved yet: the crawl has not finished with it"
 ON_HOLDING = "the book is on the holding shelf, waiting for a shelf"
 REJECTED = "the book has a rejection in force"
 WITHDRAWN_ALREADY = "the book is withdrawn already"
+REPLACED_ALREADY = "the book was replaced by its paper (abstract-refetch)"
 UNREADABLE = "its converted text cannot be read"
 
 
@@ -47,6 +48,8 @@ def _eligible(entry, keeper):
     """`(key, finish)` for a kept book that may be put away, or the reason that it may not."""
     names = crawlbooks._names(entry["events"])
     withdrawn = WITHDRAWN in [e.get("event") for e in entry["events"] if isinstance(e, dict)]
+    if any(isinstance(e, dict) and e.get("event") == crawlbooks.REPLACED for e in entry["events"]):
+        return REPLACED_ALREADY
     if entry["state"] != "active":
         return WITHDRAWN_ALREADY if withdrawn else NOT_ACTIVE
     key = keeper.key(entry["found"].get("topic"))
