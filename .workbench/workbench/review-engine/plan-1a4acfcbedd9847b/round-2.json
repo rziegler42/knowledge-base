@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Completion criteria 4; Increment B affected areas and verification",
+      "problem": "The plan promises the new partial rule for search by meaning and `problem-search`, but criterion 4 tests only keyword `card-search` and `card-show`. Increment B neither names `engine/tests/test_vectors.py` or `engine/tests/test_problem.py` as affected nor requires a regression test proving those result fields use the rule. The current meaning and problem paths independently build catalog results, so this leaves two explicitly scoped interfaces unverified.",
+      "severity": "major",
+      "suggestion": "Extend criterion 4 and Increment B’s test/verification scope to cover `card-search --meaning` and `problem-search` for a lifted-only old card and a card with another reason; name the relevant test files."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has one material coverage gap: its stated partial-field contract is not tested across all promised search interfaces.",
+  "verdict": "changes_needed"
+}
