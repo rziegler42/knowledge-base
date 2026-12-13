@@ -1,6 +1,6 @@
 # Show one text once across books, and bring card search level with keyword search
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (follow-ups from the use of the search by a researcher, which the owner asked to have planned together)
 Specs: reading, card
@@ -119,3 +119,5 @@ Built on 2026-12-12 in a separate worktree from commit `6e7b2bd`, increments A, 
 **Criterion 3**, read only on the real index, the twenty queries, engine before (`6e7b2bd`) and after, each result's whole row text read from the index by book, version and locator. Before, a text repeated within the top ten in 8 of the queries (9 of 10 results for `loading` and for `community and excellence`; two results of the other queries could not be read back this way). After, every result was read back, no text repeated in any top ten, and no search gave the time-limit note. `loading` gave ten distinct results, the first naming 77 other books. Times: the first run before took up to 0.51 s with a cold cache; run again, before and after were each 0.00 to 0.03 s for every query. The times were taken before the last change, which touches card excerpts and not the search of passages.
 
 **What else reads a card's `partial`** (step B.2): `catalog.result_of`, `card-show`, the validation rules of `card.py` and the report of `cardmake.py`. Nothing was found that acts wrongly on a new card that lists no lifted reason.
+
+Completed on 2026-12-13: the three increments are committed and pushed, and the owner approved the crawl again for the changed engine.

@@ -1,6 +1,6 @@
 # Replace the arXiv abstract-page books of the crawl with the papers
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-12
 Candidate: none (a correction that follows from a finding: before the crawl could take PDF files it kept the abstract page of an arXiv paper as a book, and `2026-11-19-fetch-arxiv-papers-in-the-unattended-crawl` left those books for the owner to decide)
 Specs: population
@@ -91,3 +91,5 @@ Increment A, 2026-12-12. Built in a worktree and copied to the main checkout in 
 - **Review:** the reviewer agent found nothing blocking; its three points were applied (a scan-held paper is said to be held, a replaced book is not also counted as left on default, a module docstring). Codex reviewed the increment: 1 of 3 rounds, no findings.
 - **Not done:** the two runs with `--digest`, which are the owner's, and the new approval of the crawl. No security review was run.
 - **Known limit:** `withdraw-kept` checks the status of a book's row and not which book it holds, so on an abstract-page book of an agent topic whose row was queued again it could reject the paper's row. None of the 75 is of an agent topic.
+
+Completed on 2026-12-13: the completion criteria are met. The owner ran the first `--digest` run (73 rows queued, 2 books put away) and approved the crawl. On 2026-12-13, 72 of the papers were still waiting to be fetched and 1 had been rejected, so that its abstract page stays. Putting away the abstract-page books of the fetched papers is a later run of the same command.
