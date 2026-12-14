@@ -25,7 +25,8 @@ ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ENGINE_DIR not in sys.path:
     sys.path.insert(0, ENGINE_DIR)
 
-from kb import KbError, agenttopics, catalog, config, crawlapprove, crawlplan, crawlqueries, crawltopics, library, models, textutil, topicloaded, vectors  # noqa: E402
+from kb import store as library_store  # noqa: E402
+from kb import KbError, agenttopics, catalog, config, crawlapprove, crawlplan, crawlqueries, crawltopics, models, textutil, topicloaded, vectors  # noqa: E402
 
 REPOSITORY = os.path.dirname(ENGINE_DIR)
 THREE = ("neutral_problem", "neutral_approach", "neutral_provides")
@@ -323,7 +324,7 @@ def main(argv=None):
             print(f"left out, no question passes the checks: {_plain(topic)}")
         name, _ = models.choose(cfg, "card-embed")
         entry = models.registry(cfg)[name]
-        store = library.Store(cfg, write=False)
+        store = library_store.Store(cfg, write=False)
         n = sample(cfg["index_root"], store, entry, topics, lambda texts: models.embed(cfg, name, texts, kind="query"), args.out)
         print(f"{n} questions of {sum(map(len, topics.values()))} picked from {len(topics)} topics; written to {args.out}")
         return 0

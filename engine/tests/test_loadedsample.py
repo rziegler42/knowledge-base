@@ -173,6 +173,25 @@ class Sample(SampleCase):
         self.assertEqual(state(), before)
 
 
+class Command(SampleCase):
+    def test_the_sample_command_opens_the_library_read_only_and_writes(self):
+        self.near("a", 0.5)
+        fake = self.write()
+        cfg = {"index_root": self.root}
+        out = io.StringIO()
+        with mock.patch.object(loaded_sample.config, "load", return_value=cfg), \
+             mock.patch.object(loaded_sample, "outstanding_topics", return_value=({TOPIC: [QUESTION]}, [])), \
+             mock.patch.object(loaded_sample.models, "choose", return_value=("e", None)), \
+             mock.patch.object(loaded_sample.models, "registry", return_value={"e": ENTRY}), \
+             mock.patch.object(loaded_sample.models, "embed", side_effect=lambda c, n, texts, kind: self.embed(texts)) as embed, \
+             mock.patch.object(loaded_sample.library_store, "Store", return_value=fake) as opened, \
+             contextlib.redirect_stdout(out):
+            self.assertEqual(loaded_sample.main(["sample", "--out", self.out]), 0)
+        self.assertEqual(opened.call_args.kwargs, {"write": False})
+        self.assertEqual(embed.call_args.kwargs, {"kind": "query"})
+        self.assertEqual(len(self.scores()["picked"]), 1)
+
+
 class Topics(unittest.TestCase):
     def test_outstanding_topics_and_only_checked_questions(self):
         got = {"outstanding": ["a", "b"], "unusable": None,

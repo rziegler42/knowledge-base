@@ -175,3 +175,11 @@ Asked for by the owner on 2026-12-14.
   the vectors read and a wrong-shaped `scores.json` are refusals; the tolerance of the same-run comparison (2e-6) has its comment.
   Left as they are: the bullet's place in the README, and the test of unchanged files, which covers the temporary index while the
   library and the topic store are opened read-only and are not on disk in the test.
+- Correction after the commit `69b586f`: the first run on the real library failed before any question was sent, because `sample`
+  opened the library through the wrong module. No test ran that path. A test of the `sample` command was added, seen to fail, and
+  passes with the fix (16 tests, OK). This is a second commit for increment A.
+
+### Increment B, step 1 (2026-12-14)
+
+- `sample` ran on the real library and its same-run comparison held: 30 of 60 questions of 12 topics picked. One further
+  outstanding topic has no test question yet and was left out. Waiting for the owner's answers.
