@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-14-measure-where-the-loaded-closeness-mark-should-be.md:45-46, 77-90, 117-123",
+      "problem": "The worksheet judges only the union of each method's three highest-ranked cards. A full answer ranked lower than those cards is never observed, so the report cannot determine whether a question that is not counted at a mark nevertheless has an answering available card. It consequently understates the stated “how often an answered question is missed” measure, and the limitation only describes a different precision bias.",
+      "severity": "major",
+      "suggestion": "Either include a method that establishes answer presence beyond the top-three candidates (for example, audit lower-ranked cards for sampled questions), or narrow the table and recommendation to answers among the displayed candidates and explicitly remove the claim that it measures missed answered questions."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan aligns with the named spec and has corrected the novelty-loading count, but its bounded worksheet cannot support the promised missed-answer metric.",
+  "verdict": "changes_needed"
+}
