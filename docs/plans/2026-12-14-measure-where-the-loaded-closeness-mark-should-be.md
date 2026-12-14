@@ -1,6 +1,6 @@
 # Measure where the loaded closeness mark should be
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-14
 Candidate: none (the spec already says the mark `loaded_closeness` is a guess to be set from measurements)
 Specs: crawl-topics
@@ -166,4 +166,12 @@ Asked for by the owner on 2026-12-14.
 
 ## Result
 
-Empty until work starts.
+### Increment A (2026-12-14)
+
+- Added `engine/tools/loaded_sample.py`, `engine/tests/test_loadedsample.py` and a bullet in `engine/README.md`.
+- Verification run: `engine/.venv/bin/python -B -W error::ResourceWarning -m unittest engine.tests.test_loadedsample`, 15 tests, OK;
+  `wb run code-work check`, no problems. The tests were seen to fail first (the module was missing). No other test was run.
+- Review: the `reviewer` agent, no blocking findings. Applied: the README's report command is written in full; a database error on
+  the vectors read and a wrong-shaped `scores.json` are refusals; the tolerance of the same-run comparison (2e-6) has its comment.
+  Left as they are: the bullet's place in the README, and the test of unchanged files, which covers the temporary index while the
+  library and the topic store are opened read-only and are not on disk in the test.
