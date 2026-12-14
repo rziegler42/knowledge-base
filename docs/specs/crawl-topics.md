@@ -243,6 +243,38 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   closeness of the weave's links were 0.63, 0.70 and 0.76 (`weave.md`), so 0.70 is about as close as a typical link. A short question
   against a card is not a theme against a theme, so the scale may differ. `crawl-status` shows each question's best closeness so that
   the owner can see where the line falls.
+  **Measured 2026-12-14: the owner keeps 0.70.** 30 of the 60 test questions of 12 agent topics, all of one project, were judged
+  from the card text shown (title, summary and three neutral fields) by another language model standing in for the research agent
+  (its name and version not recorded), not by the owner, who accepted its judgements. 14 of the 30 had a shown card that answered
+  in full. In the table, *counted* is the judged questions counted as answered at the mark, split into those with a shown card at the
+  mark that answers in full, in part, or neither; *missed* is those with a card that answers in full but not counted; *topics* is
+  the topics, of 12, whose 5 questions are all counted.
+
+  | mark | two fields: counted, full, part, neither, missed, topics | with `neutral_approach` |
+  |---|---|---|
+  | 0.50 | 26, 14, 6, 6, 0, 7 | 28, 14, 7, 7, 0, 9 |
+  | 0.52 | 25, 14, 6, 5, 0, 5 | 27, 14, 7, 6, 0, 7 |
+  | 0.54 | 22, 14, 4, 4, 0, 2 | 25, 14, 6, 5, 0, 5 |
+  | 0.56 | 22, 14, 4, 4, 0, 2 | 23, 14, 5, 4, 0, 4 |
+  | 0.58 | 17, 13, 1, 3, 1, 0 | 21, 13, 4, 4, 1, 3 |
+  | 0.60 | 16, 13, 1, 2, 1, 0 | 20, 13, 3, 4, 1, 1 |
+  | 0.62 | 12, 10, 1, 1, 4, 0 | 16, 12, 2, 2, 2, 1 |
+  | 0.64 | 8, 6, 1, 1, 8, 0 | 10, 8, 1, 1, 6, 0 |
+  | 0.66 | 6, 6, 0, 0, 8, 0 | 9, 8, 1, 0, 6, 0 |
+  | 0.68 | 4, 4, 0, 0, 10, 0 | 7, 7, 0, 0, 7, 0 |
+  | 0.70 | 4, 4, 0, 0, 10, 0 | 7, 7, 0, 0, 7, 0 |
+  | 0.72 | 3, 3, 0, 0, 11, 0 | 5, 5, 0, 0, 9, 0 |
+  | 0.74 | 1, 1, 0, 0, 13, 0 | 3, 3, 0, 0, 11, 0 |
+  | 0.76 | 1, 1, 0, 0, 13, 0 | 2, 2, 0, 0, 12, 0 |
+  | 0.78 | 1, 1, 0, 0, 13, 0 | 2, 2, 0, 0, 12, 0 |
+  | 0.80 | 0, 0, 0, 0, 14, 0 | 0, 0, 0, 0, 14, 0 |
+
+  By the closeness rule no topic loads at any mark from 0.58 to 0.80 with the two fields, so a lower mark in that range loads no
+  topic; loading by novelty is not counted. Adding `neutral_approach` to the fields compared showed no clear gain: near 80% of
+  counted questions rightly counted, the two fields had 13 of 16 and the three 8 of 10, while at 0.70 the three counted 7, all
+  rightly, against 4. Only the cards shown were judged, so the missed count is a least figure and the shares at low marks are
+  understated. Evidence: `engine/tools/loaded_sample.py`, `sample` and `report`, Python 3.15.0, `qwen3-embedding:4b` vectors of
+  3,155 books, at commit `b3378f9`.
 - **[owner]** A topic the crawl cannot serve is kept, and its priority decays. **[builder]** A topic is **unserved** after
   `unserved_after` (3) searches in a row that queued nothing new for it (with the cursor, each a different query or page), or after
   its queued rows were all taken and none was kept. An unserved topic stops being outstanding, is marked so for the owner and the agents, keeps getting searches among the seed

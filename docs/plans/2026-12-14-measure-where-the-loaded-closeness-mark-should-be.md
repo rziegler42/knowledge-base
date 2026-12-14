@@ -1,6 +1,6 @@
 # Measure where the loaded closeness mark should be
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-14
 Candidate: none (the spec already says the mark `loaded_closeness` is a guess to be set from measurements)
 Specs: crawl-topics
@@ -183,3 +183,21 @@ Asked for by the owner on 2026-12-14.
 
 - `sample` ran on the real library and its same-run comparison held: 30 of 60 questions of 12 topics picked. One further
   outstanding topic has no test question yet and was left out. Waiting for the owner's answers.
+
+### Increment B, steps 2 to 4 (2026-12-14)
+
+- Departure from the plan: the judgements are not the owner's own reading. On the owner's choice another language model, standing
+  in for the research agent, judged the sample and its lines were put in `answers.txt`. Its name and version are not recorded.
+- `report` ran. Of the 30 judged questions, 14 have a shown card that answers in full. Two fields: at 0.60, 16 counted, 13 full
+  (81%); at 0.64, 8 counted, 6 full (75%); at 0.70, 4 counted, 4 full, 10 answered questions missed. Three fields: at 0.64, 10
+  counted, 8 full (80%). No topic has all its questions counted at any mark from 0.58 up by the two fields.
+- By the plan's rule no mark qualifies for the two fields, because 0.64 is under four in five, by one question. The same rule on
+  the three fields' figures gives 0.64. That is no clear gain: near 80% the two fields count more of the answered questions, while
+  at 0.70 the three count 7, all rightly, against 4. Recommendation: no change.
+
+### Increment B, steps 5 and 6 (2026-12-14)
+
+- The owner accepted the other model's judgements and keeps 0.70. No crawl plan changes. The spec holds the table and the decision.
+- Review: the `reviewer` agent, one blocking finding (the sentence on `neutral_approach` left out that at 0.70 the three fields
+  count more, all rightly) and four others. All were applied.
+- Verification run: `wb run code-work check`; the spec's figures against the report's output.
