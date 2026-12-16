@@ -1,0 +1,39 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses.md",
+  "rounds": [
+    {
+      "at": "2026-12-16T20:33:56Z",
+      "bridge": "ask-codex",
+      "document_sha256": "1339690aad5e552f53a9896b1a5f6006477b526b5ed35d863b5b2c2126cc23b5",
+      "file": "round-1.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "8dff549ca4c16a3b228569bc2734653a8560e80a81182f0f82171d3f84367430",
+      "usage": {
+        "input_tokens": 458477,
+        "output_tokens": 3285,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "f5a4626c2c3e4779e5d608cd01737084fe126bbe950267364338da070510ff13",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
