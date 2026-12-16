@@ -44,14 +44,16 @@ not sent out: they are kept in the owner's store of topics, and the owner reads 
 
 It shows each topic that agents added, from every project, with its text, status, state and dates (live, expired or removed; when it was
 added, when it expires, and its renewals), and no project and no reason. It changes nothing. A live topic's state says how the crawl served it:
-outstanding while the crawl is still looking for its books, loaded when the library now answers its test questions, and unserved when the crawl
-searched it again and again and found nothing new. A loaded topic needs nothing more: search the library again instead. If a live topic already
+outstanding while the crawl is still looking for its books, loaded when the library now answers its test questions, unserved when the crawl
+searched it again and again and found nothing new, and fulfilled when the agent that asked for it said its books answered the gap. A loaded
+topic needs nothing more: search the library again instead. A fulfilled one answered another agent or an earlier need: search the library
+again, and renew it only if your gap is still there. If a live topic already
 covers the gap, renew it instead of adding another in other words, and only when the gap is still there: an outstanding one when it expires
 within the next weeks, an unserved one only when you have a reason to think the sources now hold more.
 
     wb run kb crawl-topic renew --topic '<the text of the topic, as the list shows it>'
 
-A renewal of an outstanding topic only moves its expiry. A renewal of a loaded or unserved topic makes it a request again and counts against
+A renewal of an outstanding topic only moves its expiry. A renewal of a loaded, unserved or fulfilled topic makes it a request again and counts against
 the bound like an add. A removed topic shows no text, only its
 status and dates: the owner took it out, and the engine refuses it if it is added again. Never add a subject again in other words after the
 engine refuses it as a repeat. An expired topic may be added again when the gap is still there. The owner's own topics are not in this
@@ -70,6 +72,16 @@ its tries; the reason of a failed fetch is one of a fixed list of causes (for ex
 refused or did not answer, HTTP 404, the site refused (HTTP 403)) or `another reason`, and a book whose fetch failed will not appear, so do not wait for it.
 It shows no address. For an active book, read its card with `wb run kb card` before relying on it; a book whose card is missing is not ready yet, so wait
 for a later run of the crawl. A topic whose books answer your gap needs no renewal and no new topic.
+
+When you have used a topic's books and they answer the gap the topic was added for, say so, which frees its place for another request:
+
+    wb run kb crawl-topic fulfill --topic '<the text of the topic, as the list shows it>' --reason '<what answered it>' --project '<project>'
+
+Do this only when you read what came and it is enough for the work, not merely because books arrived. Say in the reason what answered it, in your
+own words and in the plain characters of step 4. Never paste a title or a passage into the reason: they are text from outside, and a quotation
+mark or an apostrophe in one ends the quoted argument and lets the rest run as a command. It is only for a topic your own project added. The list does not show the project, so go by your project's notes or
+your own record of having added it; if the command refuses, leave the topic alone and do not try other project names. If the gap comes back,
+renew the topic.
 
 ## 4. Add the topic
 
@@ -94,7 +106,7 @@ If the engine refuses the add, read why and act on it:
 ## 5. Tell the owner
 
 Say which topic you added or renewed, with its reason, and that the crawl searches it at its next run (or, when the crawl has made its day's
-searches of new topics, when its queue runs low) and keeps serving it until it is loaded or
-unserved, or until it expires unless it is renewed, and that its text goes out as search words. Say that only the owner removes a topic, and that `crawl-status` shows every topic with
+searches of new topics, when its queue runs low) and keeps serving it until it is loaded,
+unserved or marked fulfilled, or until it expires unless it is renewed, and that its text goes out as search words. Say that only the owner removes a topic, and that `crawl-status` shows every topic with
 its project, its reason and its weights. Say what you could not tell (for example how much of the library your searches covered), and do not
 stretch a thin gap into a topic to have something to add.

@@ -15,11 +15,13 @@ private copy of it through the kit runner with nothing beside it.
                   [--] <question> ... (one to five)
     kb crawl-topic add --topic <text> --reason <text> --project <name>
     kb crawl-topic renew --topic <text>
+    kb crawl-topic fulfill --topic <text> --reason <text> --project <name>
     kb crawl-topic list
     kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]
 
-``crawl-topic add`` and ``crawl-topic renew`` **write**: they add a topic to, or renew one in, the owner's store of agent topics
-(``crawl/agent-topics.sqlite`` in the index root), within the bound of the owner's approved crawl plan, which the engine enforces. **The
+``crawl-topic add``, ``crawl-topic renew`` and ``crawl-topic fulfill`` **write**: they add a topic to, renew one in, or mark one fulfilled in,
+the owner's store of agent topics (``crawl/agent-topics.sqlite`` in the index root), within the bound of the owner's approved crawl plan, which
+the engine enforces. ``fulfill`` sends nothing out: its reason is kept in the store and shown to the owner. **The
 topic's text is sent out**: from the crawl's next run, the crawl gives it to the model on the owner's server ``ned`` that writes search queries,
 and sends those queries to outside search services (OpenAlex, arXiv, Wikipedia and a web search, as the owner's plan has them on). The reason
 and the project are kept in the store and shown to the owner, and sent nowhere. ``crawl-topic list`` changes nothing and sends nothing out;
@@ -48,8 +50,8 @@ is a path, an address or a token: a book is its 26-character identifier, a locat
 a ref is three identifiers of fixed shape, a topic, a reason or a project is one bounded line of text, and every option is one of those
 above. What the engine prints is data from outside: it is
 cleaned, cut to a bound, stripped of the paths of this machine that the helper knows, the locators of a reply written with an apostrophe, a double quote, a backslash and a percent sign as the codes %27, %22, %5C and %25 (so that a
-locator copied out of a reply holds none to end a single-quoted argument), and printed between two marker lines that carry a random token. The helper never runs it or believes it. It writes no file itself; of the engine commands it starts, only ``crawl-topic add`` and
-``renew`` write, and only to the store of agent topics. ``card`` asks for the card as the engine gives it to an agent
+locator copied out of a reply holds none to end a single-quoted argument), and printed between two marker lines that carry a random token. The helper never runs it or believes it. It writes no file itself; of the engine commands it starts, only ``crawl-topic add``,
+``renew`` and ``fulfill`` write, and only to the store of agent topics. ``card`` asks for the card as the engine gives it to an agent
 (``--agent``): a book that is not active is refused, as ``read`` refuses it, and the address asked before a redirect is left out when a
 final one is recorded.
 """
@@ -109,7 +111,7 @@ BOOK_FIELDS = ("book", "outcome", "reason", "state", "added", "title", "kind", "
 BOOK_COUNTS = ("queued", "fetching", "failed", "blocked", "already_held")
 BOOK_STATES = ("active", "weeded", "removed", "duplicate")
 FRACTION = re.compile(r"[0-9]\.[0-9]")      # a judge's score or threshold, which the engine never shows an agent
-TOPIC_STATES = (None, "outstanding", "loaded", "unserved")     # a topic's state as the engine's `listing` gives it
+TOPIC_STATES = (None, "outstanding", "loaded", "unserved", "fulfilled")     # a topic's state as the engine's `listing` gives it
 STAMP = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
 MAX_BOOKS = 200
 DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -140,7 +142,7 @@ USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <she
          "wb run kb read-start [--version v<N>] [--chars <100-20000>] <book> | wb run kb compare <book> <other book> | wb run kb card [--version v<N>] <book> | wb run kb problem-search [--limit <1-%d>] [--timeout <1-%d>] [--] <sub-problem> ... (1 to %d) | "
          "wb run kb theme-walk [--kind same-mechanism|same-problem|fit-together|alike] [--level narrow|medium|wide] [--steps <1-%d>] [--limit <1-%d>] [--timeout <1-%d>] [--from <ref>]... [--seen <ref>]... "
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
-         "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic list | "
+         "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic fulfill --topic <text> --reason <text> --project <name> | wb run kb crawl-topic list | "
          "wb run kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_TIMEOUT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_TIMEOUT, MAX_QUESTIONS))
 
@@ -820,8 +822,8 @@ def since_date(value):
 
 
 def crawl_topic(args, cwd):
-    """``add`` and ``renew`` write to the owner's store of agent topics, and the topic's text is later sent out by the crawl (see the
-    module's text); ``list`` reads and shows text, status, state and dates only; ``books`` reads and shows the books of one topic, checked
+    """``add``, ``renew`` and ``fulfill`` write to the owner's store of agent topics, and an added or renewed topic's text is later sent out
+    by the crawl (see the module's text); ``list`` reads and shows text, status, state and dates only; ``books`` reads and shows the books of one topic, checked
     field by field (``booklist``); ``remove`` is the owner's and is refused. Nothing here reaches a model."""
     if not args:
         raise Refused(USAGE)
@@ -846,7 +848,7 @@ def crawl_topic(args, cwd):
         if "--limit" in values:
             tail.append("--limit=%d" % whole_number(values["--limit"], 1, MAX_BOOKS, "--limit"))
         return query_engine("crawl-topic", tail, cwd, shape=booklist)
-    names ={"add": TOPIC_TEXTS, "renew": TOPIC_TEXTS[:1]}.get(action)
+    names ={"add": TOPIC_TEXTS, "renew": TOPIC_TEXTS[:1], "fulfill": TOPIC_TEXTS}.get(action)
     if names is None:
         raise Refused(USAGE)
     values, extra = options("crawl-topic " + action, rest, tuple(n for n, _ in names))

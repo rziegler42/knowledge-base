@@ -74,7 +74,8 @@ the date the document gives, and nothing in the repository holds the data behind
     name no project, person or anything private, within the bound your crawl plan sets (by default, outstanding topics that would take
     at most 3 days to serve, at most 30 in all and 15 from one project, each lasting 30 days), after listing the topics agents already
     added and renewing one rather than adding it again. Through the helper, `crawl-topic list` shows a topic's text, state (outstanding,
-    loaded or unserved) and dates and never its project or reason (and a removed topic with no text), and
+    loaded, unserved or fulfilled) and dates and never its project or reason (and a removed topic with no text). An agent that got what its
+    project asked for marks the topic fulfilled with `crawl-topic fulfill`, which frees its place in the bound, and
     `remove` is refused: only you remove a topic, with `python3 -m kb crawl-topic remove`. `python3 -m kb crawl-status` shows every
     topic, yours and the agents', with its project, reason and weights (`docs/specs/crawl-topics.md`).
 
@@ -87,8 +88,8 @@ the date the document gives, and nothing in the repository holds the data behind
   check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
   make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
   anything out at once: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else.
-  `crawl-topic add` and `renew` are the two that write: they store a topic in the crawl's store of agent topics, and from its next run
-  the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
+  `crawl-topic add`, `renew` and `fulfill` are the three that write, to the crawl's store of agent topics. After an add or a renewal,
+  from its next run the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
   has on. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
   (`docs/specs/theme-walk.md`, "Reported, not measured").
 

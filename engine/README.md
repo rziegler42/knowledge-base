@@ -1684,7 +1684,7 @@ plan (the `[agents]` keys).
 - *Through the `kb` helper* (`wb run kb crawl-topic add --topic TEXT --reason TEXT --project NAME`, `renew --topic TEXT`, `list`;
   Increment E). The helper checks each text (one line, the engine's lengths, no control or invisible character) and starts the engine's
   command with a fixed argument shape, each text as one argument (`--topic=TEXT`), so that a text that starts with a dash is never taken
-  for an option. **`add` and `renew` write** to the store, and the topic's text is sent out from the crawl's next run, as
+  for an option. **`add`, `renew` and `fulfill` write** to the store, and the topic's text is sent out from the crawl's next run, as
   search words, by the crawl. `list` shows each topic's text, status, state and dates and never its project, reason or questions, so one project does not
   read another's, and a removed topic with no text at all (the owner's choice of 2026-12-04); it is read from the engine's JSON, and a list the helper cannot read is a failure that shows none of it. `remove` is
   refused. The package's skill `suggest-topics` tells an agent to check a gap by searching, to list the topics first, to renew rather

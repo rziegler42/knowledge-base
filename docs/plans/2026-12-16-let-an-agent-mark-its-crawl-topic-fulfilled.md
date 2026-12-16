@@ -1,6 +1,6 @@
 # Let an agent mark its crawl topic fulfilled
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-16
 Candidate: none (a correction that follows from a finding: agent topics almost never become loaded, so they hold their places until they expire; the owner asked for this plan)
 Specs: crawl-topics.md
@@ -154,3 +154,16 @@ Review: reviewer agent, one round, no blocking finding. Applied: a crawl run tha
 the topic; the project is compared last, so no refusal confirms a guess at it; a renewal after a fulfillment keeps the topic's tries; a
 project name with no letter or digit matches nothing; the spec's wording of the comparison; `books` in the format 2 test. Left as is: a
 few docstrings and README lines that still list loaded and unserved as the finished states.
+
+### Increment B
+
+Built: `fulfill` in the helper, the state in the helper's `list` and `books`, the instruction in the `suggest-topics` skill, package
+version 0.1.2, the README, and one line of the engine README on what the helper passes.
+
+Verification: `test_package` on main with `KB_WORKBENCH_CHECKOUT` set, so the helper's tests ran, 247 tests, OK, none skipped. The new
+tests failed before the change.
+
+Review: reviewer agent, one round, one blocking finding, applied: the skill had the agent name a book or passage in a quoted shell
+argument, and titles and passages are outside text; it now has the agent write the reason in its own plain words and never paste either.
+Also applied: what a fulfilled topic means to another agent, the skill's last step, the test of `list` and `books` with the new state, and
+the engine README's line on what the helper writes. None rejected.

@@ -65,7 +65,7 @@ fixed share ("The bound", "Serving a request").
   `crawl-topic add --topic TEXT --reason TEXT --project NAME`). It edits no file by hand.
 - **[builder]** A day, for the topics (the decay's measure, the rate of the backlog), is the UTC date, as discovery counts its days.
   Expiry is counted to the second from the add or the renewal.
-- **[builder]** The package's helper passes `add`, `renew` and `list` to the engine, and refuses `remove`. Through the helper, `list`
+- **[builder]** The package's helper passes `add`, `renew`, `fulfill` and `list` to the engine, and refuses `remove`. Through the helper, `list`
   shows each topic's text and dates only, so that one project does not read another's reasons. Only the owner removes a
   topic, by running the engine directly (`python3 -m kb crawl-topic remove`).
 - **[builder]** `crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit N]` lists, read-only, the books one agent topic

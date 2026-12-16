@@ -1494,6 +1494,33 @@ class CrawlTopicTests(HelperCase):
         self.assertEqual(call["argv"], ["crawl-topic", "add", "--topic=Belief-state search", "--reason=a words search found two pages", "--project=games"])
         self.assertIn("<<library-data", out)
 
+    def test_fulfill_passes_the_topic_the_reason_and_the_project(self):
+        self.run_helper("crawl-topic", "fulfill", "--topic", "Belief-state search", "--reason", "-- a paper answers it", "--project", "sc2bot")
+        self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "fulfill", "--topic=Belief-state search", "--reason=-- a paper answers it", "--project=sc2bot"])
+
+    def test_fulfill_needs_each_of_its_options_and_takes_no_other(self):
+        full = ["--topic", "x", "--reason", "y", "--project", "z"]
+        for drop in (0, 2, 4):
+            self.refused("crawl-topic", "fulfill", *(full[:drop] + full[drop + 2:]), words="needs " + full[drop])
+        self.refused("crawl-topic", "fulfill", *full, "--since", "2026-12-01", words="not an option")
+
+    def test_a_fulfilled_state_is_one_the_helper_knows(self):
+        import runpy
+        states = runpy.run_path(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "package", "kb", "helper", "kb"), run_name="kb_helper")["TOPIC_STATES"]
+        self.assertIn("fulfilled", states)
+
+    def test_list_and_books_pass_a_fulfilled_topic_and_the_list_shows_no_project_or_reason(self):
+        import runpy
+        helper = runpy.run_path(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "package", "kb", "helper", "kb"), run_name="kb_helper")
+        printed = {"topics": [{"topic": "Belief states", "status": "live", "state": "fulfilled", "added": "a", "expires": "b", "removed": None, "renewals": [],
+                               "project": "sc2bot", "reason": "a gap", "fulfilled_reason": "a paper answers it"}]}
+        shown = helper["listed"](json.dumps(printed).encode()).decode()
+        self.assertIn('"state": "fulfilled"', shown)
+        for hidden in ("sc2bot", "a gap", "a paper answers it"):
+            self.assertNotIn(hidden, shown)
+        reply = {"topic": "Belief states", "state": "fulfilled", "books": [], "counts": {k: 0 for k in helper["BOOK_COUNTS"]}, "left_out": 0, "fetches": [], "fetches_left_out": 0}
+        self.assertIn('"state": "fulfilled"', helper["booklist"](json.dumps(reply).encode()).decode())
+
     def test_renew_passes_the_topic(self):
         self.run_helper("crawl-topic", "renew", "--topic", "Belief-state search")
         self.assertEqual(self.calls()[0]["argv"], ["crawl-topic", "renew", "--topic=Belief-state search"])
@@ -2456,9 +2483,11 @@ class SuggestTopicsSkillTests(unittest.TestCase):
     def test_it_says_to_list_first_and_to_renew_rather_than_add_again(self):
         step3 = self.step(3)
         for phrase in ("wb run kb crawl-topic list", "text, status, state and dates", "no project and no reason",
-                       "outstanding", "loaded", "unserved", "the library now answers its test questions",
+                       "outstanding", "loaded", "unserved", "fulfilled", "the library now answers its test questions",
                        "renew it instead of adding", "wb run kb crawl-topic renew --topic '",
-                       "a renewal of a loaded or unserved topic makes it a request again and counts against the bound like an add",
+                       "a renewal of a loaded, unserved or fulfilled topic makes it a request again and counts against the bound like an add",
+                       "wb run kb crawl-topic fulfill --topic '", "not merely because books arrived", "do not try other project names",
+                       "never paste a title or a passage into the reason",
                        "a removed topic shows no text", "the owner took it out", "never add a subject again in other words after the engine refuses it",
                        "an expired topic may be added again"):
             self.assertIn(phrase, step3)
