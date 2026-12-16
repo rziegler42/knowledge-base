@@ -232,6 +232,12 @@ def _stamp(now):
     return now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _stopped_today(conn, plan, now):
+    """`site_stopped(domain)` for discovery: whether the site is stopped in the plan's day, by the refusals counted when the refill begins."""
+    refusals = crawlguard.refusals_today(conn, plan, now)
+    return lambda domain: crawlguard.site_stopped(refusals, domain, plan)
+
+
 def _stalled(conn, plan, now):
     """Whether a queue that holds `queue_low` rows or more is refilled all the same: when fewer than `queue_low` of its rows can be taken now (stopped sites, sites at their limit of the day, rows
     that wait for their time) and no refill on that ground has been made in this crawl day. Asking claims the day's refill, so it is asked only when the answer is to be acted on."""
@@ -576,7 +582,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
                                    cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
                                    pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
                                    agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors,
-                                   new_topic_cap=plan["max_outstanding"], repo_max_mb=plan["repo_max_mb"])
+                                   new_topic_cap=plan["max_outstanding"], repo_max_mb=plan["repo_max_mb"], site_stopped=_stopped_today(ctx.conn, plan, now))
             if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
                 if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                     log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)

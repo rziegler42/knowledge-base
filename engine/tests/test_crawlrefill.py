@@ -1418,6 +1418,24 @@ class Stalled(Case):
         self.assertEqual((ctx.refill_report["added"], len(self.sources["openalex"].searches)), (0, asked))   # once a crawl day
 
 
+class SiteHeldBack(Case):
+    """The step gives discovery the sites stopped in the plan's day."""
+
+    def test_discovery_is_told_which_sites_are_stopped_today(self):
+        from kb import discover
+        self.plan["domain_refusals"] = 3
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', 'refusal:stuck.org', 3)")
+        seen, real = {}, discover.fill
+
+        def spy(*a, **kw):
+            seen.update(kw)
+            return real(*a, **kw)
+        with mock.patch.object(crawlrefill.discover, "fill", side_effect=spy):
+            self.step()
+        self.assertTrue(seen["site_stopped"]("stuck.org"))
+        self.assertFalse(seen["site_stopped"]("other.org"))
+
+
 class Decay(Case):
     """The day's topic weights (increment D)."""
 

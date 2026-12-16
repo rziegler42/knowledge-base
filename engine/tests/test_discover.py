@@ -133,7 +133,7 @@ class Case(unittest.TestCase):
 class PlanTest(unittest.TestCase):
     def test_every_key_has_the_default_the_spec_gives(self):
         self.assertEqual(discover.normalize_plan({}), {
-            "queued_total": 20000, "queued_per_domain": 50, "queue_low": 10, "queries_per_topic": 3,
+            "queued_total": 20000, "queued_per_domain": 50, "site_backlog": 40, "queue_low": 10, "queries_per_topic": 3,
             "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
             "wander_share": 0.2, "wander_depth": 2, "wander_per_work": 5, "openalex": True, "openalex_key": False, "arxiv": True, "wikipedia": True,
             "web_search": False, "web_search_engine": "duckduckgo", "gap_openalex_s": 1, "gap_arxiv_s": 3, "gap_wikipedia_s": 1, "gap_web_search_s": 30,
@@ -1900,6 +1900,95 @@ class QuotaWeightsTest(Case):
         self.assertEqual([s.searches for s in sources.values()], [[], [], []])
 
 
+class SiteBacklogTest(Case):
+    """The seed side queues no row at a site that is stopped for the day or already holds `site_backlog` queued rows (plan
+    `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`, increment A)."""
+
+    SEED = [("Control theory", 10, "core")]
+    AGENT = [("Opponent modelling", 5, "agent")]
+    PLAN = {"wander_share": 0.0, "queue_low": 10, "queue_high": 30, "queued_per_domain": 1000, "site_backlog": 3}
+
+    def found(self):
+        return {"openalex": Source("openalex", lambda q: [candidate("https://stuck.org/new"), candidate("https://other.org/new")]),
+                "arxiv": Source("arxiv"), "wikipedia": Source("wikipedia")}
+
+    def waiting(self, n):
+        for i in range(n):
+            crawlqueue.enqueue(self.conn, candidate(f"https://stuck.org/{i}"), limits={"queued_total": 10**6, "queued_per_domain": 10**6}, now=NOW, **KW)
+
+    def addresses(self):
+        return {r[0] for r in self.rows()}
+
+    def test_a_seed_search_queues_nothing_at_a_stopped_site_and_queues_the_rest(self):
+        self.fill(self.PLAN, topics=self.SEED, sources=self.found(), site_stopped=lambda d: d == "stuck.org")
+        self.assertEqual(self.addresses(), {"https://other.org/new"})
+
+    def test_a_site_at_its_backlog_gets_no_new_seed_rows(self):
+        self.waiting(3)
+        self.fill(self.PLAN, topics=self.SEED, sources=self.found())
+        self.assertNotIn("https://stuck.org/new", self.addresses())
+        self.assertIn("https://other.org/new", self.addresses())
+
+    def test_a_site_one_under_its_backlog_gets_one(self):
+        self.waiting(2)
+        self.fill(self.PLAN, topics=self.SEED, sources=self.found())
+        self.assertIn("https://stuck.org/new", self.addresses())
+
+    def test_only_queued_rows_are_a_backlog(self):
+        self.waiting(3)
+        self.drain()
+        self.fill(self.PLAN, topics=self.SEED, sources=self.found())
+        self.assertIn("https://stuck.org/new", self.addresses())
+
+    def test_an_agent_topic_that_is_not_outstanding_is_the_seed_side(self):
+        self.fill(self.PLAN, topics=[], agent_topics=self.AGENT, sources=self.found(), site_stopped=lambda d: d == "stuck.org")
+        self.assertEqual(self.addresses(), {"https://other.org/new"})
+
+    def test_an_outstanding_agent_topic_is_not_held_back(self):
+        self.waiting(3)
+        self.fill(self.PLAN, topics=self.SEED, agent_topics=self.AGENT, outstanding=["Opponent modelling"], since={"Opponent modelling": 1},
+                  sources=self.found(), site_stopped=lambda d: d == "stuck.org")
+        self.assertIn("https://stuck.org/new", self.addresses())
+
+    def test_a_held_back_row_is_logged_with_a_fixed_reason_and_not_recorded(self):
+        self.fill(self.PLAN, topics=self.SEED, sources=self.found(), site_stopped=lambda d: d == "stuck.org")
+        self.assertIn(("site held back", 3), [(f.get("reason"), f.get("n")) for f in self.log.of("discover", "ok")])   # not a kind of line the run log caps
+        self.assertEqual(self.rows("WHERE domain = 'stuck.org'"), [])
+
+    def test_a_row_already_held_is_a_duplicate_whatever_its_site(self):
+        crawlqueue.enqueue(self.conn, candidate("https://stuck.org/new"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)
+        self.fill(self.PLAN, topics=self.SEED, sources=self.found(), site_stopped=lambda d: d == "stuck.org")
+        reasons = [f.get("reason") for f in self.log.of("enqueue", "skipped")]
+        self.assertIn("duplicate", reasons)
+        self.assertNotIn("site held back", reasons)
+
+    def test_a_full_queue_still_ends_the_asking(self):
+        self.waiting(8)
+        got = self.fill(dict(self.PLAN, queued_total=8), topics=self.SEED, sources=self.found(), stalled=lambda: True, site_stopped=lambda d: True)
+        self.assertEqual(got["added"], 0)
+
+    def test_a_held_site_that_is_also_at_the_per_site_cap_is_held_back_and_not_capped(self):
+        self.waiting(3)
+        self.fill(dict(self.PLAN, queued_per_domain=3), topics=self.SEED, sources=self.found())
+        self.assertIn("site held back", [f.get("reason") for f in self.log.of("discover", "ok")])
+        self.assertNotIn("domain cap", [f.get("reason") for f in self.log.of("enqueue", "skipped")])
+
+    def walk(self, held):
+        crawlqueue.enqueue(self.conn, candidate("https://kept.org/1", source_id="openalex:W1"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)
+        self.conn.execute("UPDATE candidates SET status = 'kept'")
+        self.conn.commit()
+        sources = {"openalex": Source("openalex"), "arxiv": Source("arxiv"), "wikipedia": Source("wikipedia")}
+        sources["openalex"].wander = lambda *a, **k: {"candidates": [candidate("https://stuck.org/cited", found_from="openalex:W1", depth=1)], "rejected": []}
+        return self.fill(dict(self.PLAN, wander_share=1.0), topics=self.SEED, sources=sources, site_stopped=lambda d: held and d == "stuck.org")
+
+    def test_a_cited_work_with_a_held_back_row_is_not_marked_walked(self):
+        self.assertEqual(self.walk(held=True)["walked"], 0)
+        self.assertNotIn((discover.PERMANENT, "walked:W1"), self.counters())
+
+    def test_a_cited_work_with_no_held_back_row_is_marked_walked(self):
+        self.assertEqual(self.walk(held=False)["walked"], 1)
+
+
 SEEDS = [("Control theory", 10, "core"), ("Signal processing", 10, "core")]
 PAIR = [("Opponent modelling", 5, "agent"), ("Card games", 5, "agent")]
 
@@ -1932,7 +2021,7 @@ class SmallQueueTest(Case):
         self.srcs = {"openalex": Paged("openalex"), "arxiv": Paged("arxiv"), "wikipedia": Paged("wikipedia")}
 
     def run_fill(self, plan=None, outstanding=(), since=None, agents=PAIR, topics=SEEDS, **kw):
-        base = {"wander_share": 0.0, "queue_low": 10, "queue_high": 30, "queued_per_domain": 10**5}   # the fakes share one site
+        base = {"wander_share": 0.0, "queue_low": 10, "queue_high": 30, "queued_per_domain": 10**5, "site_backlog": 10**5}   # the fakes share one site
         return self.fill(dict(base, **(plan or {})), topics=topics, agent_topics=agents, outstanding=list(outstanding),
                          since=since if since is not None else {t: 1 for t in outstanding}, cursor=self.cursor,
                          sources=kw.pop("sources", self.srcs), **kw)

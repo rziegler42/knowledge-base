@@ -305,6 +305,7 @@ The keys and their defaults (all in the crawl plan, all under its approval):
 | Key | Section | Default | Source |
 |---|---|---|---|
 | `queue_low`, `queue_high` | `[limits]` | 10, 30 | **[owner]** 5 and 30 proposed; **[builder]** 10, two runs of fetches |
+| `site_backlog` | `[limits]` | 40 | **[builder]** rows queued at one site past which the seed side adds none there (`population.md`) |
 | `seed_share` | `[agents]` | 0.2 | **[owner]** a small share; **[builder]** the value |
 | `backlog_days` | `[agents]` | 3 | **[owner]** |
 | `start_rate` | `[agents]` | 5 | **[builder]** a guess |

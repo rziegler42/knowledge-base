@@ -1638,7 +1638,8 @@ plan (the `[agents]` keys).
 - *Serving a request* (`kb/discover.py`, `kb/crawlrefill.py`, `kb/crawlstate.py`, `kb/topicloaded.py`, `kb/topiccursor.py`). An
   outstanding topic never searched gets one search at the next run, whatever the queue holds, at most `max_outstanding` such searches
   a UTC day, counted in the queue (`new_topic_searches`), so that neither a topic renewed as soon as it finishes nor a reset cursor
-  file can force more. A refill runs when fewer than `queue_low` rows are queued and stops at `queue_high`: it searches the outstanding
+  file can force more. A search for the seed side, and a citation walk, queue no row at a site that is stopped for the day or that
+  already holds `site_backlog` (40) queued rows. A refill runs when fewer than `queue_low` rows are queued and stops at `queue_high`: it searches the outstanding
   topics first (the least searched first, ties to the oldest added), and the seed side (the seed topics and the finished agent
   topics, by weight) whenever its searches of the UTC day would be under `seed_share`; the seed topics have no floor of their own
   within the seed side. The fetch takes the rows of outstanding topics first, and the seed side keeps `seed_share` of a day's

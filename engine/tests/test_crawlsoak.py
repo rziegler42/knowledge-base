@@ -59,6 +59,7 @@ cards_per_day = 400
 retries = 3
 timezone = UTC
 queued_per_domain = 400
+site_backlog = 400
 queue_low = 300
 queue_high = 800
 [pacing]

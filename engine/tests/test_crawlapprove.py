@@ -1021,6 +1021,7 @@ class Hardening(Case):
         self.assertIn("once a day when fewer than 80 rows can be taken now", line)
         self.assertIn("a site stopped for the day does not count", line)
         self.assertIn("until 120 rows are queued", line)
+        self.assertIn("and a citation walk, add none at a site that is stopped for the day or already has 40 rows queued", line)
 
     def test_the_summary_says_that_no_pdf_is_taken_by_default_and_what_limits_apply_when_the_plan_sets_them(self):
         self.set_plan()

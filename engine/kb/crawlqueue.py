@@ -222,7 +222,7 @@ def _webaddr():
     return webaddr.canon_address, webaddr.site_of
 
 
-def _insert(conn, candidate, status, reason, caps, canon_address, site_of, now):
+def _insert(conn, candidate, status, reason, caps, canon_address, site_of, now, hold=None):
     _check(candidate)
     _now(now)
     if canon_address is None or site_of is None:
@@ -249,6 +249,9 @@ def _insert(conn, candidate, status, reason, caps, canon_address, site_of, now):
             result = "duplicate"
         elif caps and conn.execute("SELECT COUNT(*) FROM candidates WHERE status = 'queued'").fetchone()[0] >= caps[0]:
             result = "capped"
+        elif hold is not None and hold(domain, conn.execute("SELECT COUNT(*) FROM candidates WHERE status = 'queued' AND domain = ?",
+                                                            (domain,)).fetchone()[0]):
+            result = "held"
         elif caps and conn.execute("SELECT COUNT(*) FROM candidates WHERE status = 'queued' AND domain = ?",
                                    (domain,)).fetchone()[0] >= caps[1]:
             result = "capped"
@@ -267,15 +270,16 @@ def _insert(conn, candidate, status, reason, caps, canon_address, site_of, now):
         raise
 
 
-def enqueue(conn, candidate, *, canon_address=None, site_of=None, limits, now):
+def enqueue(conn, candidate, *, canon_address=None, site_of=None, limits, now, hold=None):
     """Add one candidate as `queued`. `candidate` is a plain dictionary: `address` and `source` are required; `identity_key` (the
     canonical address when it is left out, `arxiv:<id>` for a paper), `source_id`, `found_from`, `topic`, `weight`, `depth` and `ip`
     are not. The answer says what happened and nothing is raised for a fact about the address: `queued`; `duplicate` (the identity
     key is held, in any status, and nothing changes); `too_long` (over 2,048 characters, tested before the address is worked on);
     `refused` (the address is not one the canonicaliser takes); `capped` (the queue is at `queued_total`, or the registrable
     domain is at `queued_per_domain`; only rows with status `queued` count). A candidate that is not a plain dictionary of the keys
-    above, or holds a bad value, is a fault of the caller and a `KbError`."""
-    return _insert(conn, candidate, "queued", None, _limits(limits), canon_address, site_of, now)
+    above, or holds a bad value, is a fault of the caller and a `KbError`. `hold(domain, queued)` is asked last, for a row that would be
+    queued, with its registrable domain and the rows queued there; when it says yes the answer is `held` and nothing is recorded."""
+    return _insert(conn, candidate, "queued", None, _limits(limits), canon_address, site_of, now, hold)
 
 
 def insert_blocked(conn, candidate, reason, *, canon_address=None, site_of=None, now):

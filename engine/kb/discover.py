@@ -44,6 +44,7 @@ _WORDLIST, _DOMAINS = "words", "domains"     # a list of plain words (apart by s
 PLAN = {
     "queued_total": ("limits", _INT, 20000, 1, 10**6),
     "queued_per_domain": ("limits", _INT, 50, 1, 10**5),
+    "site_backlog": ("limits", _INT, 40, 1, 10**5),         # the seed side queues no new row at a site that already holds this many queued rows
     "queue_low": ("limits", _INT, 10, 0, 10**6),
     # the small queue (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment A)
     "queue_high": ("limits", _INT, 30, 1, 2000),            # a refill stops when this many rows are queued
@@ -351,7 +352,7 @@ def _registry(plan):
 
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
          arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None,
-         outstanding=(), since=None, cursor=None, new_topic_cap=None, repo_max_mb=0):
+         outstanding=(), since=None, cursor=None, new_topic_cap=None, repo_max_mb=0, site_stopped=None):
     """Refill the queue (`docs/specs/crawl-topics.md`, "Serving a request"). A run may make two refills, in this order:
 
     - for new requests: each outstanding agent topic never searched (`outstanding`, its cursor at no search) gets one search, whatever
@@ -370,6 +371,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
       not outstanding, the fewest searches for their weight first (the day's decayed weights `quota_weights` when given; a row keeps
       its topic's own weight). Exploring by citation takes `wander_share` of the seed side's part of the rows, from the citation links
       of kept works (at most `wander_part // wander_per_work` kept works, never one twice).
+
+    A search for the seed side, and a citation walk, queue no row at a site that already holds `site_backlog` queued rows, or for which
+    `site_stopped(domain)` says the site is stopped for the day (a function the caller gives, as it reads the plan's day). Such a row is
+    not recorded, so it can be found again, and a kept work with such a row is walked again. An outstanding agent topic's rows are not held back.
 
     A search asks a topic's next query, on its next page, by the topic's cursor (`cursor`, as `topiccursor` keeps it; in memory for
     this refill when none is given), of each source that is on in the order OpenAlex, arXiv, Wikipedia, and a web engine only on a
@@ -467,7 +472,11 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     paced = {name: _paced((gets or {}).get(name) or get, gap) for name, gap in gaps.items()}  # a source may have a `get` of its own (OpenAlex with the owner's key); none or no entry is the shared one
     state = {"topic": 0, "pacer": arxiv_pacer}
 
+    def held_back(domain, waiting):
+        return waiting >= plan["site_backlog"] or (site_stopped is not None and bool(site_stopped(domain)))
+
     def put(kind, row):
+        state["held"] = False
         address = row["address"]
         reason = is_blocked(address) if is_blocked is not None else None
         if reason is not None:
@@ -488,8 +497,12 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                 result["skipped"] += 1
                 note("enqueue", "skipped", candidate=address, reason=code)
             return True
-        code = crawlqueue.enqueue(conn, row, limits=limits, **pass_through)
-        if code == "queued":
+        code = crawlqueue.enqueue(conn, row, limits=limits, hold=None if row.get("topic") in outstanding else held_back, **pass_through)
+        state["held"] = code == "held"
+        if code == "held":
+            result["skipped"] += 1
+            state["held_rows"] = state.get("held_rows", 0) + 1     # one line for the refill, below: a stuck site can be most of what is found
+        elif code == "queued":
             result["added"] += 1
             state["topic"] += 1 if row.get("topic") is not None else 0
             note("enqueue", "ok", candidate=address)
@@ -514,7 +527,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         for kind, rows in groups:
             for row in rows:
                 if result["capped"] or (kind == "candidate" and stop()) or not put(
-                        kind, dict(row, topic=topic, weight=weight) if topic is not None else dict(row)):
+                        kind, dict(row, topic=topic, weight=weight) if topic is not None else dict(row)) or state["held"]:
                     left.add(row.get("found_from"))
         return left
 
@@ -691,6 +704,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                     if source_id not in left:  # a work that has rows left over (its share or the queue was full) is walked again
                         _bump(conn, PERMANENT, "walked:" + source_id[len("openalex:"):])
                         result["walked"] += 1
+    if state.get("held_rows"):
+        note("discover", "ok", reason="site held back", n=state["held_rows"])    # `ok`: the skipped lines of a busy refill reach the run log's cap
     for why, n in sorted(result["github_floor"].items()):     # one line a reason for the refill, so that the cap on noisy lines leaves none out
         note("discover", "ok", source="github", reason=f"below the floor: {why}", n=n)
     if result["markdown"]["searches"]:                         # the refill's Markdown searches, in three lines

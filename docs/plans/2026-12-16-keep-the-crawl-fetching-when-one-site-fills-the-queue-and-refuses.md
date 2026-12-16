@@ -154,4 +154,15 @@ completed, drop the todo item `keep-the-crawl-fetching-when-one-site-fills-the-q
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built: `site_backlog` (40) and the hold in `crawlqueue.enqueue`, given by discovery for seed-side searches and citation walks, with the
+day's stopped sites passed in from `crawlrefill`. Held-back rows are one log line per refill with a count.
+
+Verification: the seven modules the increment names, 696 tests, OK. The new tests failed before the code. The soak's plan sets
+`site_backlog = 400`, its own `queued_per_domain`: with the default its bound on log size failed.
+
+Review: `reviewer` agent, one exchange. One blocking finding, applied: the held-back log line was of a kind the run log caps. Also applied:
+the hold is asked before the per-site cap, and the approval summary names citation walks. Left as is: a kept work with a citation at a
+site that stays stuck is walked again at each refill and can hold up the works behind it; and a queue under `queue_low` whose results are
+mostly at a stopped site is refilled at every run, as a low queue already is when its results are duplicates.
