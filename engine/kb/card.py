@@ -427,6 +427,15 @@ def grounding_counts(card):
     return {mark: sum(1 for e in entries if e["mark"] == mark) for mark in MARKS}
 
 
+def support_check(card):
+    """How many items were put to the support check when the card was made and how many it found supported, summed over the records of
+    its check calls, or `"not checked"` for a card with no such record. The items include those the check then dropped from the card."""
+    calls = [r for r in card["made"]["records"] if "checked" in r]
+    if not calls:
+        return "not checked"
+    return {"items_checked": sum(r["checked"] for r in calls), "items_supported": sum(r["supported"] for r in calls)}
+
+
 def render(card):
     """The text of a card for a reader, one fact to a line. Every piece of text that came from a book, its source or a model goes
     through `_shown`; the caller puts the whole between the untrusted-text markers."""

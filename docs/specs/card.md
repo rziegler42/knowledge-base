@@ -232,7 +232,10 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   The residual risk is text steering the card-writing model, which the checks reduce and do not remove.
 - An agent in a project reads the card of a book through the `kb` helper (`wb run kb card [--version v<N>] <book>`), which runs
   `card-show --agent`: a book that is not active is refused, as `read` refuses it, and the address asked before a redirect is left out
-  when a final one is recorded. The helper's callers are the owner's own agents; the engine has no guests yet, so today an agent sees
+  when a final one is recorded. What an agent gets has the card's `text` right after the identifiers and leaves out `made` (the records
+  of the model calls); of how the card was made it gets `support_check`: `items_checked` and `items_supported`, summed over the card's
+  check calls, or `not checked`. The counts include items the check then dropped, so they do not say how many items of the shown card
+  failed (plan `2026-12-16-fix-what-a-research-agent-found-wrong-in-use`, increment C). The helper's callers are the owner's own agents; the engine has no guests yet, so today an agent sees
   the card of any active book, and the rule of a guest under "Privacy" applies to `card` when guests exist.
 
 ### Privacy

@@ -219,3 +219,14 @@ Verification: `-m unittest engine.tests.test_read`, 72 tests, OK. The two new te
 Review: reviewer agent, one round, no blocking finding. Deferred to the owner's todo list: `read._address` can show userinfo for some
 malformed addresses (older than this plan, and it applies to every address field), and the README and a docstring that list how a
 card's citation differs from a read's.
+
+### Increment C
+
+Built: `card-show --agent` prints `text` right after the identifiers, leaves out `made` and adds `support_check`; two tests; the card spec.
+
+Verification: `-m unittest engine.tests.test_card engine.tests.test_cardmake engine.tests.test_package`, 570 tests, OK, 148 skipped.
+The two new tests failed before the change.
+
+Review: reviewer agent, one round, no blocking finding. Deferred to the owner's todo list: the engine README's bullet on `card-show`.
+Noted and left as is: the helper cuts a reply from the end at 65,536 characters, so for a card whose text passed that limit it is now
+`support_check`, `partial` and `scan_status` that would be lost.

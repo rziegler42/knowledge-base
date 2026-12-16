@@ -2393,6 +2393,25 @@ class CommandTest(LibraryCase):
         self.assertNotIn("secret123", agent_odd)
         self.assertNotIn("address_asked", agent_odd)
 
+    def test_card_show_for_an_agent_puts_the_content_first_and_leaves_out_the_call_records(self):
+        book, version = self.converted_book()
+        self.kb("cards", "--book", book)
+        r = self.kb("card-show", "--agent", book)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(list(out), ["untrusted", "book_id", "version_id", "text", "generation", "shelf", "partial", "scan_status", "support_check"])
+        self.assertNotIn("input_tokens", r.stdout)
+        self.assertTrue(out["text"].startswith(search.MARKER + "\n"))
+        self.assertEqual(out["support_check"], card.support_check(card.read(self.store, book, version)[1]))
+        self.assertIn("made", json.loads(self.kb("card-show", book).stdout))   # the owner's own call is as it was
+
+    def test_the_support_check_of_a_card_sums_its_check_calls_and_says_when_there_was_none(self):
+        of = lambda *records: card.support_check({"made": {"records": list(records)}})
+        self.assertEqual(of(), "not checked")
+        self.assertEqual(of({"task": "card"}, {"task": "card-notes", "points": 4, "verified": 3}), "not checked")
+        self.assertEqual(of({"task": "card"}, {"checked": 10, "supported": 7}, {"checked": 5, "supported": 5}), {"items_checked": 15, "items_supported": 12})
+        self.assertEqual(of({"checked": 0, "supported": 0}), {"items_checked": 0, "items_supported": 0})
+
     def test_card_show_refuses_what_is_not_there(self):
         book, _ = self.converted_book()
         r = self.kb("card-show", book)

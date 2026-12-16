@@ -638,9 +638,14 @@ def main(argv=None):
             if args.agent and isinstance(recorded, dict) and isinstance(recorded.get("address_final"), str):
                 # decided from the version's record, as a citation decides, so a final address the card did not keep still hides the one asked
                 shown = dict(shown, source={k: v for k, v in shown["source"].items() if k != "address_asked"})
-            print(json.dumps({"untrusted": True, "book_id": shown["book_id"], "version_id": shown["version_id"], "generation": number,
-                              "shelf": shown["shelf"], "partial": card.shown_partial(shown), "scan_status": shown["scan"]["status"],
-                              "made": shown["made"], "text": f"{search.MARKER}\n{card.render(shown)}\n{read.END_MARKER}"}, indent=1))
+            out = {"untrusted": True, "book_id": shown["book_id"], "version_id": shown["version_id"]}
+            text = f"{search.MARKER}\n{card.render(shown)}\n{read.END_MARKER}"
+            facts = {"generation": number, "shelf": shown["shelf"], "partial": card.shown_partial(shown), "scan_status": shown["scan"]["status"]}
+            if args.agent:  # an agent reads from the top, often a bounded piece: the content first, and of how it was made only the counts
+                out.update(text=text, **facts, support_check=card.support_check(shown))
+            else:
+                out.update(**facts, made=shown["made"], text=text)
+            print(json.dumps(out, indent=1))
             return 0
         if args.command == "models":
             print(json.dumps(models.status(config.load()), indent=1))
