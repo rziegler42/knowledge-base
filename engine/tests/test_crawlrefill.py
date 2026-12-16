@@ -1405,7 +1405,7 @@ class CursorFile(Case):
 class Stalled(Case):
     """The refill of a queue held at capped sites, through the step's own stalled check (increment C)."""
 
-    def test_a_queue_held_at_a_capped_site_is_refilled_once_a_crawl_day_and_by_at_most_queue_high(self):
+    def test_a_queue_held_at_a_capped_site_is_refilled_by_at_most_queue_high_and_not_again_inside_the_gap(self):
         self.plan.update(per_domain_per_day=1)          # one fetch a day at the site: one row of forty can be taken
         for i in range(40):
             self.conn.execute("INSERT INTO candidates(identity_key, address, source, domain, status, added, updated) VALUES (?,?,?,?,?,?,?)",
@@ -1415,7 +1415,7 @@ class Stalled(Case):
         self.assertLessEqual(ctx.refill_report["added"], self.plan["queue_high"])
         asked = len(self.sources["openalex"].searches)
         ctx = self.step()
-        self.assertEqual((ctx.refill_report["added"], len(self.sources["openalex"].searches)), (0, asked))   # once a crawl day
+        self.assertEqual((ctx.refill_report["added"], len(self.sources["openalex"].searches)), (0, asked))   # inside the gap
 
 
 class SiteHeldBack(Case):

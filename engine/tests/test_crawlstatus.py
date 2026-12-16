@@ -2037,6 +2037,16 @@ class CountersTest(QueueBase):
         r = self.opened()
         return cs.counters_report(r.conn, plan_day, utc_day, values)
 
+    def test_the_time_of_the_last_stalled_refill_is_not_listed_as_a_count(self):
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE counters(day TEXT, key TEXT, n INTEGER, PRIMARY KEY(day, key))")
+        conn.executemany("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', ?, ?)", [("refill_stalled", 3), ("refill_stalled_at", 1795000000)])
+        conn.commit()
+        got = cs.counters_report(conn, "2026-11-16", "2026-11-16", None)
+        self.assertEqual(got["other"], [{"key": "refill_stalled", "n": 3}])
+
     def test_the_counters_of_the_plans_day_against_the_ceilings(self):
         self.fill()
         got = self.report()

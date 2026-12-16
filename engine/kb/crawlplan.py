@@ -33,6 +33,8 @@ PLAN.update({
     "fetches_per_day": ("limits", "int", 20, 1, 10_000),
     "filed_total": ("limits", "int", 200, 1, 1_000_000),
     "per_domain_per_day": ("limits", "int", 3, 1, 1000),
+    "stalled_refill_gap_min": ("limits", "int", 60, 5, 1440),   # minutes between refills made because too few queued rows can be taken now
+    "stalled_refills_per_day": ("limits", "int", 12, 1, 288),   # and the most of them in a day of the plan's zone
     "batch": ("limits", "int", 8, 1, 1000),
     "cards_per_day": ("limits", "int", 30, 1, 10_000),
     "retries": ("limits", "int", 3, 1, 20),

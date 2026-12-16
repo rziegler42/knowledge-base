@@ -1,7 +1,7 @@
 """The `refill` point of a crawl run (`docs/specs/population.md`, "Discovery" and "Bounds against flooding"; the plan `2026-11-16-run-the-steps-of-the-unattended-crawl`, Increment E).
 
 `make_step(fetch=None, sources=None, call=None)` gives the function that a run attaches at its `refill` point (`step` is the one with the shared web client, the real sources and the engine's model call). It asks
-**discovery** (`discover.fill`) to refill the candidate queue, which searches each new agent request once whatever the queue holds, and otherwise does nothing unless fewer than the plan's `queue_low` rows are queued (or, once a crawl day, fewer than that many can be taken now: a queue of rows at stopped sites is not "enough"), and then fills it up to `queue_high` rows within `queued_total`, each topic asked by its cursor (`topiccursor`)
+**discovery** (`discover.fill`) to refill the candidate queue, which searches each new agent request once whatever the queue holds, and otherwise does nothing unless fewer than the plan's `queue_low` rows are queued (or, after a gap and up to a daily number, fewer than that many can be taken now: a queue of rows at stopped sites is not "enough"), and then fills it up to `queue_high` rows within `queued_total`, each topic asked by its cursor (`topiccursor`)
 and `queued_per_domain`. What the runner gives `fill`:
 
 - `get`: the shared web client (`webclient.get`) under **one policy**: the honest generic user agent, no credential, redirects followed (each hop passes the hook), the types the sources answer in, the Public Suffix List
@@ -240,9 +240,9 @@ def _stopped_today(conn, plan, now):
 
 def _stalled(conn, plan, now):
     """Whether a queue that holds `queue_low` rows or more is refilled all the same: when fewer than `queue_low` of its rows can be taken now (stopped sites, sites at their limit of the day, rows
-    that wait for their time) and no refill on that ground has been made in this crawl day. Asking claims the day's refill, so it is asked only when the answer is to be acted on."""
+    that wait for their time) and `crawlstate.claim_stalled_refill` gives a claim: its `"first"` or `"again"`, or None. Asking makes the claim, so it is asked only when the answer is to be acted on."""
     if crawlstate.takeable_count(conn, plan, now) >= plan["queue_low"]:
-        return False
+        return None
     return crawlstate.claim_stalled_refill(conn, plan, now)
 
 

@@ -1639,7 +1639,9 @@ plan (the `[agents]` keys).
   outstanding topic never searched gets one search at the next run, whatever the queue holds, at most `max_outstanding` such searches
   a UTC day, counted in the queue (`new_topic_searches`), so that neither a topic renewed as soon as it finishes nor a reset cursor
   file can force more. A search for the seed side, and a citation walk, queue no row at a site that is stopped for the day or that
-  already holds `site_backlog` (40) queued rows. A refill runs when fewer than `queue_low` rows are queued and stops at `queue_high`: it searches the outstanding
+  already holds `site_backlog` (40) queued rows. A refill runs when fewer than `queue_low` rows are queued and stops at `queue_high`, and, when fewer than `queue_low` of the
+  queued rows can be taken now, at most every `stalled_refill_gap_min` minutes (60) and `stalled_refills_per_day` times (12) a crawl
+  day (after the day's first, for the seed side only). Otherwise a refill searches the outstanding
   topics first (the least searched first, ties to the oldest added), and the seed side (the seed topics and the finished agent
   topics, by weight) whenever its searches of the UTC day would be under `seed_share`; the seed topics have no floor of their own
   within the seed side. The fetch takes the rows of outstanding topics first, and the seed side keeps `seed_share` of a day's

@@ -976,6 +976,8 @@ def counters_report(conn, plan_day, utc_day, values):
         if not isinstance(key, str) or type(n) is not int or n < 0:
             bad += 1
             continue
+        if key == "refill_stalled_at":   # a time, not a count (`crawlstate.STALLED_AT`; this module imports no writer)
+            continue
         if key in DECAY_COUNTERS:        # by the UTC day, as discovery keeps them; a row of another day is not today's
             if day == utc_day and n > 0:
                 decay["measured" if key == DECAY_COUNTERS[0] else "noted"] = True

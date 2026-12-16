@@ -362,9 +362,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
       topic renewed as soon as it finishes nor a cursor file reset can force more; past the cap a new topic waits for the refill
       when the queue runs low, and the run notes it once (the security review after increment E);
     - for the queue: when fewer than `queue_low` rows were queued at the start, up to `queue_high` queued; or, when `stalled()` says
-      the rows queued cannot be taken (a function of no arguments that the caller gives: true once a crawl day when fewer than
-      `queue_low` rows can be taken now, see `crawlstate.takeable_count`; asked only when the queue holds `queue_low` rows or more,
-      as asking claims the day's refill), `queue_high` rows more. A `queue_low` of nothing means the queue is never refilled. It
+      the rows queued cannot be taken (a function of no arguments that the caller gives, asked only when the queue holds `queue_low`
+      rows or more, as asking claims a refill: it says `"again"` for a refill after the day's first, any other true value for a first,
+      and nothing for none, see `crawlstate.claim_stalled_refill`), `queue_high` rows more. A refill that is `"again"` searches the seed
+      side only, so that an outstanding agent topic gets no more searches from it and spends no more of its tries. A `queue_low` of nothing means the queue is never refilled. It
       makes at most `ceil(rows / PAGE)` searches (at most `MAX_PICKS`): each is the seed side's while the UTC day's seed searches
       would be under `seed_share` of its topic searches, and with no agent topic outstanding, and otherwise the outstanding agent
       topics' (the least searched first, ties to the oldest added). The seed side is the seed topics and the agent topics that are
@@ -459,7 +460,9 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                  f"{len(fresh) - room} new topics wait for the refill when the queue runs low")
             fresh = fresh[:room]
     low = queued < plan["queue_low"]
-    stalled_now = not low and plan["queue_low"] > 0 and stalled is not None and bool(stalled())
+    claim = stalled() if not low and plan["queue_low"] > 0 and stalled is not None else None
+    stalled_now = bool(claim)
+    served = [] if claim == "again" else out      # the outstanding topics this refill's queue part may search
     if not (fresh or low or stalled_now):
         note("discover", "skipped", reason="the queue holds enough")
         return result
@@ -638,12 +641,14 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         if not answered or result["capped"]:
             return
         cursor.advance(key, new_rows=state["topic"] > before, pages=pages, queries=made)
+        result["searches"] += 1
+        if state.get("extra"):   # a stalled refill after the day's first: it is on top of the day's searches, and must not shift their split
+            return
         _bump(conn, key_day, TOPIC_SEARCHES)
         state["searched"] += 1
         if seed_side:
             _bump(conn, key_day, SEED_SEARCHES)
             state["seed"] += 1
-        result["searches"] += 1
 
     def searches_of(i):
         return cursor.get(keys[i])["searches"]
@@ -661,25 +666,28 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             if result["searches"] > before:
                 _bump(conn, key_day, NEW_TOPIC_SEARCHES)
 
+    state["extra"] = claim == "again"      # set here: the searches for new topics above are the day's own
     wander_part = 0
     if (low or stalled_now) and not result["capped"]:
         rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"], stalled_now)
         if rows:
             result["refills"].append("stalled" if stalled_now else "low")
             slots = _slots(rows)
-            wander_part = int(rows * plan["wander_share"] * _seed_owed(plan, state["searched"], state["seed"], slots, out) / slots)
+            wander_part = int(rows * plan["wander_share"] * _seed_owed(plan, state["searched"], state["seed"], slots, served) / slots)
             topic_rows, start = rows - wander_part, state["topic"]
             stop = lambda: state["topic"] - start >= topic_rows   # noqa: E731
             for _ in range(slots):
                 if not every or result["capped"] or stop() or not any(name not in off for name in asking):
                     break
-                seed_side = (_seed_turn(plan, state["searched"], state["seed"], out) and bool(side)) or not out
+                if not served and not side:
+                    break
+                seed_side = (_seed_turn(plan, state["searched"], state["seed"], served) and bool(side)) or not served
                 if seed_side:
                     search(_next(side, searches_of, weight_of), True, stop)
                 else:
-                    search(_next(out, searches_of), False, stop)
+                    search(_next(served, searches_of), False, stop)
 
-    if wander_part and plan["openalex"] and "openalex" not in off and not result["capped"]:
+    if wander_part and (side or not state["extra"]) and plan["openalex"] and "openalex" not in off and not result["capped"]:
         kept = crawlqueue.kept_sources(conn, "openalex", plan["wander_depth"])
         fresh, listed = [], set()
         for work in kept:  # a work is listed once, and only if its citations have not been walked

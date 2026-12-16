@@ -295,26 +295,58 @@ class Reserve(Case):
         with self.assertRaises(KbError):
             crawlstate.takeable_count(self.conn, self.plan, datetime.datetime(2026, 11, 16, 12, 0))   # no time zone
 
-    def test_a_refill_for_a_stalled_queue_is_claimed_once_a_day_of_the_plans_zone(self):
-        self.assertTrue(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW))
-        self.assertFalse(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW))
-        self.assertFalse(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW + datetime.timedelta(hours=11)))
-        self.assertTrue(crawlstate.claim_stalled_refill(self.conn, self.plan, NOW + datetime.timedelta(hours=12)))   # 2026-11-17 00:00Z, the next day in UTC
+    def claim(self, minutes=0, **keys):
+        return crawlstate.claim_stalled_refill(self.conn, dict(self.plan, **keys), NOW + datetime.timedelta(minutes=minutes))
+
+    def test_a_second_claim_waits_for_the_gap_and_says_that_it_is_not_the_first(self):
+        self.assertEqual(self.claim(), "first")
+        self.assertIsNone(self.claim())
+        self.assertIsNone(self.claim(59))
+        self.assertEqual(self.claim(60), "again")
+        self.assertIsNone(self.claim(119))
+        self.assertEqual(self.claim(120), "again")
+
+    def test_the_gap_is_the_plans(self):
+        self.assertEqual(self.claim(stalled_refill_gap_min=5), "first")
+        self.assertIsNone(self.claim(4, stalled_refill_gap_min=5))
+        self.assertEqual(self.claim(5, stalled_refill_gap_min=5), "again")
+
+    def test_the_daily_cap_holds_however_long_the_gap_has_passed(self):
+        self.assertEqual(self.claim(stalled_refills_per_day=2), "first")
+        self.assertEqual(self.claim(60, stalled_refills_per_day=2), "again")
+        self.assertIsNone(self.claim(600, stalled_refills_per_day=2))
+
+    def test_a_new_day_starts_again_with_a_first_claim_and_no_gap(self):
+        self.assertEqual(self.claim(11 * 60 + 50, stalled_refills_per_day=1), "first")
+        self.assertIsNone(self.claim(11 * 60 + 55, stalled_refills_per_day=1))
+        self.assertEqual(self.claim(12 * 60, stalled_refills_per_day=1), "first")   # 2026-11-17 00:00Z, the next day in UTC
+
+    def test_a_stored_time_later_than_now_does_not_hold_refills_off(self):
+        self.assertEqual(self.claim(300), "first")
+        self.assertEqual(self.claim(0), "again")
+
+    def test_two_connections_asking_at_once_get_one_claim(self):
+        from kb import crawlqueue
+        other = crawlqueue.connect(os.path.dirname(self.conn.execute("PRAGMA database_list").fetchone()[2]))
+        self.addCleanup(other.close)
+        got = [crawlstate.claim_stalled_refill(c, self.plan, NOW) for c in (self.conn, other)]
+        self.assertEqual(got, ["first", None])
 
     def test_the_claim_follows_the_crawl_day_of_a_zone_that_is_not_utc_and_not_the_utc_date(self):
         zone = plan(timezone="America/New_York")                           # UTC-5 in November: the day ends at 05:00Z
+        zone["stalled_refills_per_day"] = 1
         self.assertTrue(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 3, 0, tzinfo=UTC)))     # 22:00 on the 16th
         self.assertFalse(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 4, 30, tzinfo=UTC)))   # 23:30, the 17th in UTC and the 16th there
         self.assertTrue(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 5, 30, tzinfo=UTC)))    # 00:30 on the 17th
         self.assertFalse(crawlstate.claim_stalled_refill(self.conn, zone, datetime.datetime(2026, 11, 17, 20, 0, tzinfo=UTC)))
 
-    def test_the_claim_refuses_a_plan_it_cannot_read_and_writes_one_counter(self):
+    def test_the_claim_refuses_a_plan_it_cannot_read_and_writes_its_count_and_its_time(self):
         with self.assertRaises(KbError):
             crawlstate.claim_stalled_refill(self.conn, dict(self.plan, timezone="Nowhere/Land"), NOW)
         with self.assertRaises(KbError):
             crawlstate.claim_stalled_refill(self.conn, self.plan, datetime.datetime(2026, 11, 16, 12, 0))
         crawlstate.claim_stalled_refill(self.conn, self.plan, NOW)
-        self.assertEqual(self.counters(), {("2026-11-16", "refill_stalled"): 1})
+        self.assertEqual(self.counters(), {("2026-11-16", "refill_stalled"): 1, ("2026-11-16", "refill_stalled_at"): int(NOW.timestamp())})
 
     def test_the_batch_limits_the_rows_one_run_takes_and_another_run_takes_its_own(self):
         self.plan = plan(batch=2)

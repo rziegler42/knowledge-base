@@ -2066,6 +2066,51 @@ class SmallQueueTest(Case):
         self.assertEqual(got["added"], 30)
         self.assertEqual(calls, [1])
 
+    def test_the_days_first_stalled_refill_searches_the_outstanding_topics(self):
+        self.run_fill(outstanding=["Card games"], stalled=lambda: False)     # its search as a new topic, out of the way
+        before = self.searches("Card games")
+        self.fill_by_writer(40)
+        self.run_fill({"seed_share": 0}, outstanding=["Card games"], stalled=lambda: "first")
+        self.assertGreater(self.searches("Card games"), before)
+
+    def test_a_later_stalled_refill_searches_the_seed_side_only(self):
+        self.run_fill(outstanding=["Card games"], stalled=lambda: False)
+        before = self.searches("Card games")
+        self.fill_by_writer(40)
+        got = self.run_fill({"seed_share": 0}, outstanding=["Card games"], stalled=lambda: "again")
+        self.assertGreater(got["added"], 0)
+        self.assertEqual(self.searches("Card games"), before)
+
+    def test_a_later_stalled_refill_with_no_seed_side_asks_nothing(self):
+        self.run_fill(topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: False)
+        self.fill_by_writer(40)
+        asked = len(self.srcs["openalex"].searches)
+        got = self.run_fill(topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: "again")
+        self.assertEqual((got["added"], len(self.srcs["openalex"].searches)), (0, asked))
+
+    def test_a_later_stalled_refill_does_not_count_in_the_days_split_between_seed_and_agent_searches(self):
+        self.fill_by_writer(40)
+        before = self.day()
+        got = self.run_fill(stalled=lambda: "again")
+        self.assertGreater(got["searches"], 0)
+        self.assertEqual(self.day(), before)
+
+    def test_a_later_stalled_refill_with_no_seed_side_walks_no_citations(self):
+        self.run_fill(topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: False)
+        crawlqueue.enqueue(self.conn, candidate("https://kept.example.net/1", source_id="openalex:W1"), limits={"queued_total": 10**6, "queued_per_domain": 10**6}, now=NOW, **KW)
+        self.conn.execute("UPDATE candidates SET status = 'kept' WHERE source_id = 'openalex:W1'")
+        self.conn.commit()
+        self.fill_by_writer(40)
+        walked = []
+        self.srcs["openalex"].wander = lambda *a, **k: walked.append(1) or {"candidates": [], "rejected": []}
+        self.run_fill({"wander_share": 1.0}, topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: "again")
+        self.assertEqual(walked, [])
+
+    def test_a_new_agent_topic_is_still_searched_at_a_later_stalled_refill(self):
+        self.fill_by_writer(40)
+        self.run_fill(outstanding=["Card games"], stalled=lambda: "again")
+        self.assertEqual(self.searches("Card games"), 1)
+
     def test_queue_low_nothing_never_refills_for_the_queue(self):
         got = self.run_fill({"queue_low": 0}, stalled=lambda: True)
         self.assertEqual(got["added"], 0)

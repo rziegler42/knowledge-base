@@ -1,6 +1,6 @@
 # Keep the crawl fetching when one site fills the queue and refuses
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-16
 Candidate: none (a correction that follows from a finding in the live crawl of 2026-12-16; the owner asked for this plan)
 Specs: population.md, crawl-topics.md
@@ -166,3 +166,14 @@ Review: `reviewer` agent, one exchange. One blocking finding, applied: the held-
 the hold is asked before the per-site cap, and the approval summary names citation walks. Left as is: a kept work with a citation at a
 site that stays stuck is walked again at each refill and can hold up the works behind it; and a queue under `queue_low` whose results are
 mostly at a stopped site is refilled at every run, as a low queue already is when its results are duplicates.
+
+### Increment B
+
+Built: `stalled_refill_gap_min` (60) and `stalled_refills_per_day` (12), the claim that checks both and says whether it is the day's first,
+and seed-side-only searching for the later ones. `crawl-status` leaves out the stored time of the last claim.
+
+Verification: the modules the increment names, with `test_crawlqueue` and `test_crawltopics` rerun for the plan as a whole, 1,166 tests, OK.
+The new tests failed before the code. Not run against the live crawl.
+
+Review: `reviewer` agent, one exchange, no blocking finding, all three applied: the added searches do not count in the day's split between
+seed and agent searches, an added refill with no seed side walks no citations, and a README sentence.

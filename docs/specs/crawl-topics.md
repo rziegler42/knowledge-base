@@ -183,8 +183,9 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   the seed side, not from the agents'.
 - **[builder]** **When a refill runs.** A refill runs at a run that finds fewer than `queue_low` rows queued, and stops when `queue_high`
   rows are queued; both counts are of queued rows. The case of rows queued but not takeable now (sites at their limit of the day,
-  stopped or waiting) keeps the refill of a stalled queue as built: at most once a crawl day, when fewer than `queue_low` rows can be
-  taken now (`crawlrefill._stalled`, `crawlstate.takeable_count`). So a queue held at sites that cannot be taken does not start a refill
+  stopped or waiting) has a refill of its own, when fewer than `queue_low` rows can be taken now: at most every `stalled_refill_gap_min` minutes
+  and `stalled_refills_per_day` times a crawl day, and after the day's first for the seed side only
+  (`crawlrefill._stalled`, `crawlstate.claim_stalled_refill`). So a queue held at sites that cannot be taken does not start a refill
   at every run. A stalled refill adds at most `queue_high` rows, whatever is queued; it is not stopped by the rows already queued,
   which are the ones that cannot be taken.
 - **[builder]** A refill also runs, whatever the queue holds, at any run that finds an outstanding agent topic never searched. That
@@ -305,6 +306,7 @@ The keys and their defaults (all in the crawl plan, all under its approval):
 | Key | Section | Default | Source |
 |---|---|---|---|
 | `queue_low`, `queue_high` | `[limits]` | 10, 30 | **[owner]** 5 and 30 proposed; **[builder]** 10, two runs of fetches |
+| `stalled_refill_gap_min`, `stalled_refills_per_day` | `[limits]` | 60, 12 | **[builder]** how often a queue whose rows cannot be taken is refilled |
 | `site_backlog` | `[limits]` | 40 | **[builder]** rows queued at one site past which the seed side adds none there (`population.md`) |
 | `seed_share` | `[agents]` | 0.2 | **[owner]** a small share; **[builder]** the value |
 | `backlog_days` | `[agents]` | 3 | **[owner]** |

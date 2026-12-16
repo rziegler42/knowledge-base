@@ -214,8 +214,9 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         "",
         f"Ceilings: fetches per day {plan['fetches_per_day']}; books filed in all {plan['filed_total']}; fetches per site per day {plan['per_domain_per_day']}; candidates per run {plan['batch']}; cards per day "
         f"{plan['cards_per_day']}; queued rows {plan['queued_total']} ({plan['queued_per_domain']} per site); tries {plan['retries']}; one fetch may take {plan['fetch_timeout_s']} seconds; the day is the day in {plan['timezone']}.",
-        f"Refill: discovery asks the sources for new candidates when fewer than {plan['queue_low']} rows are queued, and once a day when fewer than {plan['queue_low']} rows can be taken now "
+        f"Refill: discovery asks the sources for new candidates when fewer than {plan['queue_low']} rows are queued, and when fewer than {plan['queue_low']} rows can be taken now "
         f"(a site stopped for the day does not count, and a site counts at most the rows it may still give today), until {plan['queue_high']} rows are queued each time. "
+        f"The refills of the second kind run at most every {plan['stalled_refill_gap_min']} minutes and {plan['stalled_refills_per_day']} times a day, and after the first of a day they search only your topics and agent topics that are no longer outstanding. "
         f"A search for your topics or for agent topics that are no longer outstanding, and a citation walk, add none at a site that is stopped for the day or already has {plan['site_backlog']} rows queued.",
         f"Pacing: at least {plan['min_gap_s']} seconds between requests to one site and one address, and up to {plan['jitter']} more at random"
         + ("" if plan["min_gap_arxiv_s"] == plan["min_gap_s"] else f"; at least {plan['min_gap_arxiv_s']} seconds between requests to arXiv (arxiv.org and its API host)")

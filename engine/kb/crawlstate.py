@@ -125,15 +125,25 @@ def takeable_count(conn, plan, now):
     return total
 
 
+STALLED_AT = "refill_stalled_at"   # not a count: when the day's last stalled refill was claimed, in seconds since 1970
+
+
 def claim_stalled_refill(conn, plan, now):
-    """True the first time it is asked in a day of the plan's `timezone` (and counts it), False after: the refill of a queue whose rows cannot be taken (discovery's `stalled` check) is made once a crawl day."""
+    """Claim a refill for a queue whose rows cannot be taken (discovery's `stalled` check): `"first"` for the first of a day of the plan's `timezone`, `"again"` for a later one, and None when the day has had
+    `stalled_refills_per_day` of them or the last was less than `stalled_refill_gap_min` minutes ago (a plan without the two keys gets their defaults). The count and the time of the last claim are counters of the
+    day, checked and written in one transaction, so that two runs asking at once get one claim; a stored time later than `now` (a clock set back) holds nothing off."""
     _plan_numbers(plan, "per_domain_per_day")
+    per_day, gap = (plan.get(key, crawlplan.PLAN[key][2]) for key in ("stalled_refills_per_day", "stalled_refill_gap_min"))
     day = crawlplan.day_of(now, plan["timezone"])
+    at = int(now.timestamp())
     with _transaction(conn):
-        if _count(conn, day, "refill_stalled") >= 1:
-            return False
+        made = _count(conn, day, "refill_stalled")
+        last = _count(conn, day, STALLED_AT)
+        if made >= per_day or (made and 0 <= at - last < gap * 60):
+            return None
         _bump(conn, day, "refill_stalled")
-        return True
+        conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE SET n = excluded.n", (day, STALLED_AT, at))
+        return "again" if made else "first"
 
 
 AGENT_FETCHES = "fetch_agent"   # the counter of the plan's day: the fetches of rows of an outstanding agent topic (the seed side's are the rest)
