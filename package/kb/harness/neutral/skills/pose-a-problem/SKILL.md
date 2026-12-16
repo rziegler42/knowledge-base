@@ -65,6 +65,23 @@ not searched because they have no usable vector yet (a card whose only vectors a
 library: say so in your answer, with both numbers, and tell the owner to run `card-vectors`, which makes the vectors of the cards that have
 none. A search that covered little cannot show that nothing fits.
 
+## 4b. Search for the names a field would use
+
+A search by meaning finds books that describe the problem the way you described it. When the answer is a method that another field
+has a name for, the description often misses it and the name finds it at once. So do this before you decide that nothing fits, and
+also when the reply looks good.
+
+For each sub-problem, think of up to three methods or terms that some field would use for it, preferring fields other than the
+problem's own: ask who has had this problem for a long time, and what they call the standard answer. Then run
+`wb run kb search '<name>'` once for each name you choose, at most six searches in all for the problem, giving the sub-problems that
+the reply answered worst their names first. A name is two to five plain words (letters, digits and spaces), in single quotes. It is
+your own wording: put in it no secret, no private text from the project and no words copied from a book or a reply.
+
+A book found this way is held to the same rules as a book of the problem search: steps 5 and 6, its card and a passage. One
+difference: the excerpt of a word search is the book's own text and not the card's description of it, so quote it as the book's. In your
+answer say which name found which book you keep, and which names found nothing that fits. The problem search itself is still called
+once; these searches do not change that.
+
 ## 5. Decide what the problem's own field means for the answer
 
 The library does not know which field a book belongs to, so **the engine sets nothing aside: you do.** First read what the owner asked
@@ -120,7 +137,7 @@ works is not supported by such a page alone.
 If the owner asked for ideas from other fields and nothing from another field fits after step 5, say so plainly: nothing from another
 field fit, and what was searched (the sub-problems you used). If the owner asked a question in the library's own field, do not say that
 nothing fit while you kept books of that field: report them as the answer (step 5). If you could not tell what the owner wanted and
-nothing fits in either group, say so plainly, with what was searched. Do not stretch a weak match to have something to report, and do not search again with the same idea in other words to find a fit.
+nothing fits in either group, say so plainly, with what was searched. Do not stretch a weak match to have something to report, and do not search again with the same idea in other words to find a fit. The word searches of step 4b are not such a repeat: they are part of this search, and their limit is six.
 
 If the search covered little (step 4), do not say that nothing from another field fit: say that the search covered little, with the
 numbers, and what it found.

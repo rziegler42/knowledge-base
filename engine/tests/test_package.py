@@ -1936,6 +1936,15 @@ class SkillTests(ReadTheCardFirst, unittest.TestCase):
                        "a paper or a book that matches as well comes before them within each group", "is not supported by such a page alone"):
             self.assertIn(phrase, step6)
 
+    def test_it_says_to_search_for_the_names_a_field_would_use(self):
+        """Plan `2026-12-16-fix-what-a-research-agent-found-wrong-in-use`, Increment A: a description of the need misses a named method of another field."""
+        step = " ".join(self.lower.split("## 4b.", 1)[1].split("## 5.", 1)[0].split())
+        for phrase in ("up to three", "fields other than the problem's own", "wb run kb search", "at most six", "plain words", "which name found", "steps 5 and 6",
+                       "no secret", "the problem search itself is still called once"):
+            self.assertIn(phrase, step)
+        step7 = " ".join(self.lower.split("## 7.", 1)[1].split())
+        self.assertIn("the word searches of step 4b are not such a repeat", step7)
+
     def test_it_says_what_to_do_when_the_search_covered_little_of_the_library(self):
         """Plan `2026-11-20-refresh-the-card-vectors-in-the-idle-window-and-tell-the-skills-what-the-search-covers`, Increment C: the search sees only the cards that have a vector."""
         step4 = self.lower.split("## 4.", 1)[1].split("## 5.", 1)[0]

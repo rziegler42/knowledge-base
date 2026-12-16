@@ -194,4 +194,17 @@ increment that touches the package, since A, C, D and E can each change it. No w
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built: step 4b of `pose-a-problem` and one sentence of its step 7; package version 0.1.1; one test in `test_package`.
+
+Verification: `engine/.venv/bin/python -B -m unittest engine.tests.test_package`, 243 tests, OK, 148 skipped.
+
+Trial, once, on 2026-12-16 with a fresh agent given the new skill and the logged sub-problem, and no other text of the plan or the log
+(3,280 cards searched). The problem search returned entropy, Landauer's principle twice, a paper on scoring rules and information
+theory, the same miss as logged. The names it tried were `accelerated life testing` (kept one reference page on reliability
+engineering), `near miss` (nothing) and `importance splitting` (nothing). **It did not reach the survival-analysis chapter.** The step
+produced a relevant lead from a neighbouring field, but goal 1 is not shown: the gain still depends on the agent guessing the name.
+
+Review: reviewer agent, one round. Applied: the trial recorded here, and a sentence in 4b that a word search's excerpt is the book's
+own text. None rejected.
