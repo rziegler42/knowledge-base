@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment B, Steps 1–2",
+      "problem": "The arXiv fallback is specified only when `address_pdf` is absent. The current citation code also suppresses a present but invalid or credential-bearing PDF address, leaving the citation with no web address. That contradicts the goal and completion criterion that an arXiv read cites a web address.",
+      "severity": "major",
+      "suggestion": "Specify and test fallback to `https://arxiv.org/abs/<id>` whenever `address_pdf` does not produce an acceptable displayed web address, while preserving a valid displayed PDF address."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment D, Step 1; Increment E, Step 1",
+      "problem": "The measurements depend on ten and four logged questions respectively, but neither increment identifies those inputs or a stable, reviewable record of them. Dates and descriptions of the log are insufficient to rerun the measurements or verify the recorded threshold outcome.",
+      "severity": "major",
+      "suggestion": "List the exact general-language questions in the plan or identify a durable record with provenance and hash; record the library state/index generation used for each measurement."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment E, ordering paragraph before Steps; Step 4",
+      "problem": "“Closeness of the lead's theme to its best question” is not defined precisely. A theme has multiple embedded texts/vectors, and the plan does not state whether this is the maximum field cosine used by theme search or another aggregation, nor its deterministic tie behavior. The proposed ranking and `question_closeness` output therefore cannot be implemented or tested unambiguously.",
+      "severity": "major",
+      "suggestion": "Define the score exactly (including which theme vectors participate, how the best question and best field are selected, precision, and tie-breakers) and add corresponding ordering/output tests."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs clearer measurement inputs and exact ranking/fallback behavior before it can be relied on.",
+  "verdict": "changes_needed"
+}
