@@ -729,6 +729,43 @@ class SecurityReviewTest(ReadCase):
                                                        "sha256": "ab" * 32, "retrieved": "2026-11-04"})
         self.assertIn("https://arxiv.org/pdf/2101.00001v1", self.read_hit("dawn")["citation"])
 
+    def test_an_arxiv_citation_links_to_the_paper_when_no_pdf_address_is_shown(self):
+        books = self.library()
+        book, version = books["harbour"]
+        base = {"arxiv_id": "2101.00001", "label": "v1", "sha256": "ab" * 32, "retrieved": "2026-11-04"}
+        for extra in ({}, {"address_pdf": ""}, {"address_pdf": 7}, {"address_pdf": "/Users/someone/p.pdf"}, {"address_pdf": "https://user:secret@arxiv.org/pdf/2101.00001v1"}):
+            self.store.set_version_source(book, version, {**base, **extra})
+            c = self.read_hit("dawn")["citation"]
+            self.assertIn("arXiv:2101.00001v1, https://arxiv.org/abs/2101.00001. ", c, extra)
+            self.assertNotIn("secret", c)
+            self.assertNotIn("Users", c)
+        self.store.set_version_source(book, version, {**base, "address_pdf": "https://arxiv.org/pdf/2101.00001v1"})
+        c = self.read_hit("dawn")["citation"]
+        self.assertIn("arXiv:2101.00001v1, https://arxiv.org/pdf/2101.00001v1. ", c)
+        self.assertNotIn("/abs/", c)
+
+    def test_a_book_from_the_earlier_catalog_is_cited_by_the_address_of_its_origin(self):
+        books = self.library()
+        book, version = books["harbour"]
+        base = {"sha256": "ab" * 32, "retrieved": "2026-11-04"}
+        for source, shown, hidden in (
+            ({"origin": {"url": "https://example.org/paper"}}, "https://example.org/paper.", None),
+            ({"origin": {"url": "https://example.org/paper?token=abc#frag"}}, "https://example.org/paper.", "token"),
+            ({"origin": {"url": "https://user:secret@example.org/paper"}}, "non-web address", "secret"),
+            ({"origin": {"url": "https://abc123token@example.org/paper"}}, "non-web address", "abc123token"),
+            ({"origin": {"url": "file:///Users/me/paper.pdf"}}, "non-web address", "Users"),
+            ({"origin": {"url": 7}}, "no source address recorded", None),
+            ({"origin": {"url": ""}}, "no source address recorded", None),
+            ({"origin": "https://example.org/paper"}, "no source address recorded", "example.org"),
+            ({"origin": {"url": "https://example.org/other"}, "address_final": "https://example.org/final"}, "https://example.org/final.", "other"),
+            ({"origin": {"url": "https://example.org/other"}, "address_asked": "https://example.org/asked"}, "https://example.org/asked.", "other"),
+        ):
+            self.store.set_version_source(book, version, {**base, **source})
+            for c in (self.read_hit("dawn")["citation"], read.start(self.store, book, version)["citation"]):
+                self.assertIn(shown, c, source)
+                if hidden:
+                    self.assertNotIn(hidden, c, source)
+
     def test_a_message_loses_file_addresses_and_home_paths_as_well_as_the_libraries_folders(self):
         books = self.library()
         loc = self.hit("syzygy")["locator"]

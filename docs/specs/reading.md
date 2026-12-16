@@ -117,6 +117,12 @@ cover, or the module declaration's exact form, which is designed in the module's
   address of a card as `card-show` prints it, for the citation line of a card search result and for the citation of a theme; a card made after it stores the address cut, and one
   made before is shown cut. Other rules were considered: cutting only the fragment and the values of query names that look like a token (a token under a plain name defeats it), and keeping the query for a list of names
   that the owner approves (a list to keep up). The path and its `;params` can still hold a token and are not cut.
+- **[agreed]** The citation of a `read` and of a `read-start` is built from the version's source record at the time of the call, and takes
+  its address from the first of these that applies: for an arXiv paper, `address_pdf` when it can be shown and otherwise
+  `https://arxiv.org/abs/<id>`, after the identifier; else `address_final`, else `address_asked`; else `origin.url`, the address the
+  earlier catalog recorded for a book loaded from it. Every one of them passes the same rule (a web address only, no user name, no query
+  or fragment). The citation stored for a card or a theme is made from the card and can hold less, so a search result or a walk lead can
+  show no address where a read of the same book shows one (plan `2026-12-16-fix-what-a-research-agent-found-wrong-in-use`, increment B).
 - **[agreed]** A result of the keyword search (`python3 -m kb search`; the owner's todo items of 2026-12-10, plan `2026-12-11-improve-the-keyword-search-results`)
   also holds `kind`, `source_id`, `content_hash`, `shelf` and `added`, copied into the index when the version is indexed and null when the book has none.
   The source id is `arxiv:<id>` or `url:<host>` and nothing else of the address, because a login, a path, a query or a fragment can hold a token (the security review of the plan found a secret in a path). The content hash

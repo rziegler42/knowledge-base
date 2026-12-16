@@ -208,3 +208,14 @@ produced a relevant lead from a neighbouring field, but goal 1 is not shown: the
 
 Review: reviewer agent, one round. Applied: the trial recorded here, and a sentence in 4b that a word search's excerpt is the book's
 own text. None rejected.
+
+### Increment B
+
+Built: `read._citation` cites `origin.url` for a book loaded from the earlier catalog and `https://arxiv.org/abs/<id>` for a paper with
+no PDF address that can be shown; two tests; a bullet in `reading.md`. No stored citation changed, so nothing is rebuilt.
+
+Verification: `-m unittest engine.tests.test_read`, 72 tests, OK. The two new tests failed before the change.
+
+Review: reviewer agent, one round, no blocking finding. Deferred to the owner's todo list: `read._address` can show userinfo for some
+malformed addresses (older than this plan, and it applies to every address field), and the README and a docstring that list how a
+card's citation differs from a read's.

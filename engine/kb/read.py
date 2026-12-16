@@ -84,17 +84,21 @@ def _address(store, value):
 
 def _citation(store, root, version):
     source = version.get("source") or {}
+    origin = source.get("origin") if isinstance(source.get("origin"), dict) else {}  # what the earlier catalog recorded of a book loaded from it
     title = textutil.title(_scrub_roots(store, str(root.get("title") or "")), 200) or "untitled"
     title = title.replace('"', "'").rstrip("\\")  # shown between quotation marks that it cannot close, or escape with a last backslash
     if isinstance(source.get("arxiv_id"), str) and _ARXIV_ID.fullmatch(source["arxiv_id"]):
         label = source.get("label") if isinstance(source.get("label"), str) and _LABEL.fullmatch(source["label"]) else ""
-        where = f"arXiv:{source['arxiv_id']}{label}"
+        address = "non-web address"
         if isinstance(source.get("address_pdf"), str) and source["address_pdf"]:
             address = _address(store, source["address_pdf"])
-            if address != "non-web address":
-                where += f", {address}"
+        if address == "non-web address":  # no PDF address that can be shown: the paper's page, made from the checked identifier
+            address = f"https://arxiv.org/abs/{source['arxiv_id']}"
+        where = f"arXiv:{source['arxiv_id']}{label}, {address}"
     elif isinstance(source.get("address_final") or source.get("address_asked"), str):
         where = _address(store, source.get("address_final") or source.get("address_asked"))
+    elif isinstance(origin.get("url"), str) and origin["url"]:
+        where = _address(store, origin["url"])
     else:
         where = "no source address recorded"
     retrieved = source.get("retrieved")
