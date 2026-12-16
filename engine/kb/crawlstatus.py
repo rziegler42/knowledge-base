@@ -1087,7 +1087,8 @@ def topics_report(index_root, plan, now):
         used = None if in_crawl is None else t["topic"] in in_crawl
         rows.append({"kind": "agent", "topic": clean(t["topic"], 300), "status": t["status"], "state": t["state"], "state_at": t["state_at"],
                      "in_crawl_today": used,
-                     "project": clean(t["project"], 100), "reason": clean(t["reason"], 600), "added": t["added"], "expires": t["expires"],
+                     "project": clean(t["project"], 100), "reason": clean(t["reason"], 600),
+                     "fulfilled_reason": clean(t["fulfilled_reason"], 600) if t.get("fulfilled_reason") else None, "added": t["added"], "expires": t["expires"],
                      "removed": t["removed"], "renewals": t["renewals"], "place": place.get(t["topic"]) if t["state"] == "outstanding" else None,
                      "searches": searches(t["topic"]),
                      "questions": [{"question": clean(q, 300), "closeness": None if c is None else round(c, 2)}

@@ -269,7 +269,7 @@ def main(argv=None):
     cst = sub.add_parser("crawl-schedule-text", help=said, description=said)
     cst.add_argument("--python", metavar="PATH", default="python3", help="the python program the agent runs: python3 (the default) or a full path, which launchd may need")
     cst.add_argument("--path", metavar="FOLDER", default=None, help="the folder that holds wb, which the agent's PATH gets (default: the folder of the wb found on your own PATH)")
-    said = ("the crawl topics that agents add beside the owner's seed topics, within a bound (docs/specs/crawl-topics.md): add, renew or list "
+    said = ("the crawl topics that agents add beside the owner's seed topics, within a bound (docs/specs/crawl-topics.md): add, renew, fulfill or list "
             "them, list the books one brought in, or, the owner's alone, remove one; the store is crawl/agent-topics.sqlite in the index root; prints one JSON object")
     ctp = sub.add_parser("crawl-topic", help=said, description=said)
     ctsub = ctp.add_subparsers(dest="action", required=True)
@@ -280,6 +280,10 @@ def main(argv=None):
     cta.add_argument("--project", required=True, help=f"the project that needs it, at most {agenttopics.MAX_PROJECT} characters")
     ctr = ctsub.add_parser("renew", help="renew a live topic before it expires, at most once a period; it counts against the limit")
     ctr.add_argument("--topic", required=True)
+    ctf = ctsub.add_parser("fulfill", help="mark a topic that the named project added as fulfilled: the books it needed are in the library, and it stops counting against the limit")
+    ctf.add_argument("--topic", required=True)
+    ctf.add_argument("--reason", required=True, help=f"what answered it, at most {agenttopics.MAX_REASON} characters")
+    ctf.add_argument("--project", required=True, help="the project that added it")
     ctm = ctsub.add_parser("remove", help="the owner's: take an agent topic out of the crawl; its record stays")
     ctm.add_argument("--topic", required=True)
     ctsub.add_parser("list", help="every agent topic ever added, with its status, project, reason and dates")

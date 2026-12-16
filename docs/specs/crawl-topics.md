@@ -19,7 +19,8 @@ fixed share ("The bound", "Serving a request").
 
 ## Non-goals
 
-- **[owner]** Retiring a topic by an agent. Agents add topics. Only the owner removes one, seed or agent.
+- **[owner]** Retiring a topic by an agent. Agents add topics. Only the owner removes one, seed or agent. Marking a request
+  fulfilled ("The bound") is not retiring: the topic stays live until it expires.
 - **[owner]** Setting a weight by an agent. Weights change only by the decay below.
 - **[owner]** An approval by the owner for each topic an agent adds.
 - New kinds of source: office files, text, Markdown and git repositories. The owner put them after this work.
@@ -113,7 +114,7 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
 - **[owner]** The horizon is 3 days (`backlog_days`). **[builder]** An add, or a renewal that makes a topic outstanding again, is
   refused when the backlog with it would pass the horizon. The refusal gives the backlog in days, so that the agent can try later.
 - **[builder]** The **backlog** is the number of outstanding agent topics divided by the rate at which agent topics finish (are loaded
-  or unserved, below), in days. The rate is the topics finished per day over the last `rate_window_days` (14). Until topics have
+  or unserved, below; a topic an agent marked fulfilled is not counted), in days. The rate is the topics finished per day over the last `rate_window_days` (14). Until topics have
   finished over at least a day, the rate is `start_rate` (5 a day), a guess: about 120 fetches a day are open to agent topics, and a
   topic is guessed to need about 10 fetches, rejections counted, which would be 12 a day. 5 is cautious. **[owner]** `start_rate` is
   also the rate's floor, as the owner chose on 2026-12-05: few topics finish in a quiet stretch because few were asked for, not because
@@ -121,17 +122,30 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   `backlog_days` topics (15) may always be outstanding, within the backstop, and a measured rate only loosens the bound.
 - **[builder]** A hard backstop holds whatever the rate says: at most `max_outstanding` (30) outstanding agent topics in all, and
   `max_per_project` (15) from one project, so that one project's burst cannot shut the others out.
-- **[builder]** An **outstanding** topic is live (added, not expired, not removed) and neither loaded nor unserved. A removed or
-  expired topic stops being outstanding at once.
+- **[builder]** An **outstanding** topic is live (added, not expired, not removed) and neither loaded, unserved nor fulfilled. A removed
+  or expired topic stops being outstanding at once.
+- **[owner]** (2026-12-16) **The agent that asked for a topic may mark its request fulfilled**, so that the topic stops counting
+  against the bound. Loaded needs every test question answered, which on that day no live topic was near, so topics held their places
+  until they expired. **[builder]** `crawl-topic fulfill --topic TEXT --reason TEXT --project NAME`, the reason saying what answered it
+  (plan `2026-12-16-let-an-agent-mark-its-crawl-topic-fulfilled`). The rules:
+  - only a live outstanding topic, and only with the project it was last added under, compared as the bound groups projects (without
+    case, spacing or punctuation); an unknown topic, a removed one and another project's are refused with one message, and the project
+    is compared last, so that no refusal says whether a guess at it was right. The project is the agent's own claim, so this guards
+    against a mistake and is not access control;
+  - a renewal after a fulfillment does not clear the topic's tries, so fulfilling and renewing cannot move a topic up the line;
+  - at most `max_outstanding` in any 24 hours, over all projects, so that add, fulfill, add cannot turn over any number of topics;
+  - a fulfillment does not count in the rate above: that rate is how fast the crawl serves, and an agent's word must not widen the bound;
+  - it is not an end of a topic for the shelves ("Books kept by their topic, and the shelves made for them"): no agent's word makes a
+    shelf. The topic's books get theirs as if it were outstanding, at the latest when it expires.
 - **[builder]** The check and the write are one operation under one lock, as today.
 - **[builder]** An agent topic expires 30 days after it was added or renewed (`agent_topics_expiry_days`), as today. A renewal of a
-  loaded or unserved topic makes it outstanding again, with its tries cleared, and is checked against the bound like an add. A
+  loaded, unserved or fulfilled topic makes it outstanding again, with its tries cleared, and is checked against the bound like an add. A
   renewal of an outstanding topic only moves its expiry. The rule of 2026-12-04 that a topic is renewed at most once a period goes
   with the period: a live topic may be renewed at any time. A renewal of an outstanding topic whose last renewal is less than a day
   old moves that renewal to the new time instead of recording another, unless it is the renewal that made the topic outstanding
   again (its tries would start again) or the new time lies past the life the earlier records give (the crawl would end it); so that renewals of an outstanding topic add at most about one
   record a day (the security review of 2026-12-05), and the crawl, which works a topic's life out from its records, keeps it as long
-  as the store says. A renewal of a loaded or unserved topic is always recorded: it is a request again, and the bound and the daily
+  as the store says. A renewal of a loaded, unserved or fulfilled topic is always recorded: it is a request again, and the bound and the daily
   cap on new-topic searches below limit how often it can happen, not how many records it leaves. An expired topic cannot be renewed; adding it again counts as an add. An expired topic stays on record.
 - **[builder]** Every agent topic starts at the same fixed weight, set in the plan. Agents set no weight.
 - **[builder]** The crawl reads the store strictly, as it reads the seed file. It applies the text checks again and drops, with a
@@ -140,7 +154,8 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   only the outstanding ones:
   - it keeps at most `max_outstanding` outstanding topics, and `max_per_project` from one project, the oldest added first;
   - it keeps at most `max_live` (60) live agent topics in all: every outstanding topic it kept above first, then the finished
-    (loaded or unserved) topics, the most recently finished first, so that a new request is never dropped for an old finished one;
+    (loaded or unserved) topics, the most recently finished first, so that a new request is never dropped for an old finished one, and
+    after them the fulfilled ones, so that agents closing topics do not push out what the crawl finished;
   - it drops the rest, with a note in the log. A dropped finished topic only loses its searches on the seed side; at the start rate
     about 150 topics would be live after 30 days, so most finished topics are dropped this way in ordinary use, as intended;
   - the rate that the bound uses is never more than `max_outstanding` over `backlog_days` a day, so that finish times written by other
@@ -183,7 +198,7 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   1. to the outstanding agent topics, the topics searched least first, ties to the oldest added, so that a burst is served in turn
      (the owner's decision of 2026-12-05, after increment D of its plan);
   2. then, with at least what the day still owes the seed under `seed_share` (a floor reserved before the agents' searches, counted
-     over the UTC day), and whatever room the agents leave, to the seed topics and the loaded or unserved agent topics, by their
+     over the UTC day), and whatever room the agents leave, to the seed topics and the loaded, unserved or fulfilled agent topics, by their
      decayed weights, the topic with the fewest searches for its weight first (as the fetch order already works);
   3. and the refill stops when `queue_high` rows are queued (`population.md`).
 
@@ -281,6 +296,7 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   topics, and its weight falls to the floor (`decay_floor`).
 - **[builder]** A loaded topic stops being outstanding and is searched among the seed topics at its own weight, with the same decay,
   until it expires.
+- **[builder]** A fulfilled topic ("The bound") is served as a loaded one is: among the seed topics at its own weight, until it expires.
 - **[builder]** Loaded and unserved are kept in the store with the time they were reached, and the rate of the backlog is counted from
   them.
 
@@ -359,10 +375,10 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** `crawl-status` lists the topics as one list, each marked `seed` or `agent`. It shows each topic's starting weight,
   current weight, novelty and books kept, and, for an agent topic, its project, reason, date added and expiry. **[builder]** It shows
   the backlog in days, the rate and whether the start rate is in use, and the outstanding topics by project; and for each agent topic,
-  whether it is outstanding, loaded or unserved and since when, its place in the line the refill serves, its searches (from the
+  whether it is outstanding, loaded, unserved or fulfilled (with the agent's reason) and since when, its place in the line the refill serves, its searches (from the
   cursor file, read only), and each test question with its best closeness so far. An unserved topic's weight is shown at the floor,
   as the refill gives it.
-- **[builder]** Through the helper, `crawl-topic list` shows each topic's state too (outstanding, loaded or unserved), so that an agent
+- **[builder]** Through the helper, `crawl-topic list` shows each topic's state too (outstanding, loaded, unserved or fulfilled), so that an agent
   sees a gap still open and does not add the same topic again; it still shows no project, reason or test question.
 - **[owner]** The owner removes any topic. A seed is removed by editing the seed file, which needs a new approval as today. An agent
   topic is removed with a command (working name `crawl-topic remove`), which needs no new approval.
@@ -470,6 +486,8 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 10. `crawl-status` shows every topic with the fields above, and `crawl-topic remove` takes an agent topic out from the next refill.
 11. A change to the seed file still needs the owner's approval, as `population.md` says.
 12. Refills that run several times a day ask new queries and pages of a topic by its cursor, not the same first query again.
+13. An agent marks a topic its project added as fulfilled: the topic is no longer outstanding, an add the bound refused is accepted,
+    the backlog's rate is unchanged and no shelf is made because of it. A renewal makes it outstanding again, within the bound.
 
 ## Governing decisions and references
 

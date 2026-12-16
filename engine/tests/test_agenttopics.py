@@ -511,7 +511,7 @@ class Upgrade(StoreCase):
 
     def test_opened_first_by_the_command(self):
         self.add("Belief states")
-        self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
+        self.assertEqual(self.shape(), (3, ["events", "finishes", "fulfillments", "questions", "topics"]))
         states = {r["topic"]: (r["status"], r["state"]) for r in agenttopics.listing(self.root, now=T0)}
         self.assertEqual(states, {"Opponent modelling": ("live", "outstanding"), "Card games": ("expired", None),
                                   "Belief states": ("live", "outstanding")})
@@ -519,7 +519,7 @@ class Upgrade(StoreCase):
     def test_opened_first_by_the_crawl(self):
         got = agenttopics.for_refill(self.root, now=T0, bound=BOUND, seed=SEED, weight=5)
         self.assertEqual((got["outstanding"], got["unusable"]), (["Opponent modelling"], None))
-        self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
+        self.assertEqual(self.shape(), (3, ["events", "finishes", "fulfillments", "questions", "topics"]))
 
     def test_a_reading_that_may_not_write_reads_the_old_shape_as_it_is(self):
         before = self.bytes()
@@ -1099,7 +1099,200 @@ class ReviewRoundOneOfBOldShape(Upgrade):
 
     def test_opened_first_by_a_renewal(self):
         agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=T0)
-        self.assertEqual(self.shape(), (2, ["events", "finishes", "questions", "topics"]))
+        self.assertEqual(self.shape(), (3, ["events", "finishes", "fulfillments", "questions", "topics"]))
+
+
+class Fulfill(StoreCase):
+    """An agent marks its own request fulfilled (plan `2026-12-16-let-an-agent-mark-its-crawl-topic-fulfilled`, increment A)."""
+
+    def fulfill(self, topic, now=at(60), project="cribbage", bound=BOUND, reason="the Lanchester paper answers it"):
+        return agenttopics.fulfill(self.root, topic=topic, reason=reason, project=project, bound=bound, now=now)
+
+    def row(self, topic="Opponent modelling", now=at(6000)):
+        return {r["topic"]: r for r in agenttopics.listing(self.root, now=now)}[topic]
+
+    def fill(self):
+        for name in ("Opponent modelling", "Belief states", "Card games"):
+            self.add(name)
+
+    def refused(self, call, words):
+        with self.assertRaises(KbError) as caught:
+            call()
+        self.assertIn(words, str(caught.exception))
+        return str(caught.exception)
+
+    def test_a_fulfilled_topic_is_shown_so_and_makes_room_for_an_add(self):
+        self.fill()
+        self.refused(lambda: self.add("Endgame tables", now=at(30)), "outstanding agent topics are allowed")
+        self.assertEqual(self.fulfill("Opponent modelling")["state"], "fulfilled")
+        row = self.row()
+        self.assertEqual((row["status"], row["state"], row["fulfilled_reason"]), ("live", "fulfilled", "the Lanchester paper answers it"))
+        self.assertIsNone(self.row("Belief states")["fulfilled_reason"])
+        self.add("Endgame tables", now=at(120))
+
+    def test_a_fulfillment_does_not_count_in_the_rate(self):
+        for n in range(28):
+            self.add(f"Topic {n} closed", now=at(120 + 2 * n), bound=WIDE)
+            self.fulfill(f"Topic {n} closed", now=at(121 + 2 * n), bound=WIDE)
+        _rows, backlog = agenttopics.report(self.root, now=at(200), bound=dict(WIDE, start_rate=1))
+        self.assertEqual((backlog["rate"], backlog["at_start_rate"]), (1, True))
+        slow = dict(WIDE, start_rate=1)
+        for n in range(3):
+            self.add(f"Open topic {n}", now=at(300 + n), bound=slow)
+        self.refused(lambda: self.add("One too many", now=at(400), bound=slow), "over the 3 days")
+
+    def test_an_unknown_a_removed_and_another_projects_topic_get_one_refusal(self):
+        self.fill()
+        agenttopics.remove(self.root, topic="Card games", now=at(30))
+        said = {self.refused(call, "no agent topic of that name added by that project") for call in (
+            lambda: self.fulfill("Nothing here"), lambda: self.fulfill("Card games"), lambda: self.fulfill("Belief states", project="sc2bot"))}
+        self.assertEqual(len(said), 1)
+        self.assertEqual(self.row("Belief states")["state"], "outstanding")
+
+    def test_the_project_is_compared_without_case(self):
+        self.add("Opponent modelling")
+        self.assertEqual(self.fulfill("opponent  modelling", project="Cribbage")["topic"], "Opponent modelling")
+
+    def test_an_expired_topic_and_one_that_is_not_outstanding_are_refused(self):
+        self.fill()
+        self.refused(lambda: self.fulfill("Opponent modelling", now=at(31 * DAY)), "expired")
+        agenttopics.finish(self.root, topic="Belief states", state="loaded", now=at(30))
+        self.refused(lambda: self.fulfill("Belief states"), "it is loaded already")
+        self.fulfill("Opponent modelling")
+        self.refused(lambda: self.fulfill("Opponent modelling", now=at(120)), "it is fulfilled already")
+
+    def test_the_reason_is_checked(self):
+        self.add("Opponent modelling")
+        self.refused(lambda: self.fulfill("Opponent modelling", reason=""), "the reason is empty")
+        self.assertEqual(self.row()["state"], "outstanding")
+
+    def test_the_limit_is_over_any_24_hours(self):
+        for n in range(5):
+            self.add(f"Topic {n} closed", bound=WIDE)
+        for n in range(3):
+            self.fulfill(f"Topic {n} closed", now=at(60 + n))
+        self.refused(lambda: self.fulfill("Topic 3 closed", now=at(DAY - 10)), "in 24 hours")
+        self.fulfill("Topic 3 closed", now=at(DAY + 61))
+
+    def test_a_renewal_makes_it_outstanding_again_only_when_there_is_room(self):
+        self.fill()
+        self.fulfill("Opponent modelling")
+        self.add("Endgame tables", now=at(120))
+        self.refused(lambda: agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(180)), "outstanding agent topics are allowed")
+        self.assertEqual(self.row()["state"], "fulfilled")
+        self.fulfill("Belief states", now=at(240))
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(300))
+        self.assertEqual((self.row()["state"], self.row()["fulfilled_reason"]), ("outstanding", None))
+
+    def test_a_renewal_in_the_second_of_a_fulfillment_is_refused(self):
+        self.add("Opponent modelling")
+        self.fulfill("Opponent modelling")
+        self.refused(lambda: agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(60)), "this very second")
+
+    def test_the_crawl_cannot_finish_it_afterwards_and_cannot_fulfill(self):
+        self.add("Opponent modelling")
+        self.refused(lambda: agenttopics.finish(self.root, topic="Opponent modelling", state="fulfilled", now=at(30)), "loaded or unserved")
+        self.fulfill("Opponent modelling")
+        self.refused(lambda: agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(120)), "it is fulfilled already")
+        self.assertEqual(self.row()["state"], "fulfilled")
+
+    def test_a_crawl_run_that_began_before_the_fulfillment_cannot_finish_it(self):
+        self.add("Opponent modelling")
+        self.fulfill("Opponent modelling", now=at(3000))
+        self.refused(lambda: agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(60)), "fulfilled")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(3600))
+        agenttopics.finish(self.root, topic="Opponent modelling", state="loaded", now=at(3700))
+
+    def test_a_guessed_project_learns_nothing_from_a_topic_that_is_not_outstanding(self):
+        self.fill()
+        agenttopics.finish(self.root, topic="Belief states", state="loaded", now=at(30))
+        said = {self.refused(lambda p=p: self.fulfill("Belief states", project=p), "it is loaded already") for p in ("cribbage", "sc2bot")}
+        self.assertEqual(len(said), 1)
+        said = {self.refused(lambda p=p: self.fulfill("Card games", now=at(31 * DAY), project=p), "expired") for p in ("cribbage", "sc2bot")}
+        self.assertEqual(len(said), 1)
+
+    def test_a_guessed_project_learns_nothing_when_the_limit_is_reached(self):
+        bound = dict(WIDE, max_outstanding=1)
+        self.add("Opponent modelling", bound=WIDE)
+        self.add("Belief states", bound=WIDE)
+        self.fulfill("Opponent modelling", bound=bound)
+        said = {self.refused(lambda p=p: self.fulfill("Belief states", now=at(120), project=p, bound=bound), "in 24 hours") for p in ("cribbage", "sc2bot")}
+        self.assertEqual(len(said), 1)
+
+    def test_a_project_name_with_no_letter_or_digit_fulfills_nothing(self):
+        self.add("Opponent modelling", project="--")
+        self.refused(lambda: self.fulfill("Opponent modelling", project="."), "no agent topic of that name added by that project")
+
+    def test_a_renewal_after_a_fulfillment_does_not_clear_the_tries(self):
+        self.add("Opponent modelling")
+        self.fulfill("Opponent modelling")
+        agenttopics.renew(self.root, topic="Opponent modelling", bound=BOUND, now=at(300))
+        got = agenttopics.for_refill(self.root, now=at(600), bound=BOUND, seed=SEED, weight=5)
+        self.assertEqual(got["since"], {"Opponent modelling": int(T0.timestamp())})
+
+    def test_the_refill_reads_it_as_finished_and_drops_it_before_what_the_crawl_finished(self):
+        bound = dict(WIDE, max_live=2)
+        for name in ("Opponent modelling", "Belief states", "Card games"):
+            self.add(name, bound=bound)
+        agenttopics.finish(self.root, topic="Belief states", state="loaded", now=at(30))
+        agenttopics.finish(self.root, topic="Card games", state="unserved", now=at(40))
+        self.fulfill("Opponent modelling", bound=bound)
+        got = agenttopics.for_refill(self.root, now=at(600), bound=bound, seed=SEED, weight=5)
+        self.assertEqual((got["outstanding"], sorted(got["finished"])), ([], ["Belief states", "Card games"]))
+        got = agenttopics.for_refill(self.root, now=at(600), bound=WIDE, seed=SEED, weight=5)
+        self.assertEqual(got["states"]["Opponent modelling"]["state"], "fulfilled")
+
+    def test_the_shelf_step_is_not_told_it_ended(self):
+        from kb import shelfmake
+        self.add("Opponent modelling")
+        self.add("Belief states")
+        agenttopics.finish(self.root, topic="Belief states", state="loaded", now=at(30))
+        self.fulfill("Opponent modelling")
+        keys, why = shelfmake.ended_topics(self.root, at(600))
+        self.assertEqual((keys, why), ({agenttopics.key_of("Belief states")}, None))
+
+
+class FormatTwo(StoreCase):
+    """A store of the shape before fulfillments is read as it is by what may not write, and upgraded by the first write."""
+
+    def setUp(self):
+        super().setUp()
+        import sqlite3
+        self.add("Opponent modelling")
+        self.add("Belief states")
+        agenttopics.set_questions(self.root, topic="Opponent modelling", questions=["what is an opponent model"], now=at(10))
+        agenttopics.finish(self.root, topic="Belief states", state="loaded", now=at(30))
+        conn = sqlite3.connect(agenttopics.path_of(self.root))
+        conn.execute("DROP TABLE fulfillments")
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+        conn.close()
+
+    def bytes(self):
+        with open(agenttopics.path_of(self.root), "rb") as f:
+            return f.read()
+
+    def test_the_reads_that_may_not_write_read_it_as_it_is(self):
+        from kb import shelfmake, topickeep
+        before = self.bytes()
+        rows, backlog = agenttopics.report(self.root, now=at(600), bound=BOUND)
+        self.assertEqual(({r["topic"]: r["state"] for r in rows}, backlog["outstanding"]), ({"Opponent modelling": "outstanding", "Belief states": "loaded"}, 1))
+        self.assertEqual(len(agenttopics.command(self.root, {}, "list", now=at(600))["topics"]), 2)
+        got = agenttopics.for_refill(self.root, now=at(600), bound=BOUND, seed=SEED, weight=5, upgrade=False)
+        self.assertEqual((got["outstanding"], got["finished"], got["unusable"]), (["Opponent modelling"], ["Belief states"], None))
+        self.assertEqual(shelfmake.ended_topics(self.root, at(600)), ({agenttopics.key_of("Belief states")}, None))
+        import unittest.mock
+        with unittest.mock.patch("kb.store.Store"):
+            self.assertEqual(agenttopics.books(self.root, {"index_root": self.root}, topic="Belief states", now=at(600))["state"], "loaded")
+        keeper, why = topickeep.load(self.root, 0.5, at(600)) if hasattr(topickeep, "load") else (object(), None)
+        self.assertIsNone(why)
+        self.assertEqual(self.bytes(), before)
+
+    def test_the_first_write_upgrades_it_with_its_rows(self):
+        agenttopics.fulfill(self.root, topic="Opponent modelling", reason="answered", project="cribbage", bound=BOUND, now=at(60))
+        rows = {r["topic"]: r for r in agenttopics.listing(self.root, now=at(600))}
+        self.assertEqual({k: r["state"] for k, r in rows.items()}, {"Opponent modelling": "fulfilled", "Belief states": "loaded"})
+        self.assertEqual(rows["Opponent modelling"]["questions"], ["what is an opponent model"])
 
 
 class Closeness(StoreCase):

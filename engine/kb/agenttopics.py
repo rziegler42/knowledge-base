@@ -8,11 +8,13 @@ One SQLite file in the index root, outside what the crawl approval's digest cove
                  reason of its last add, when it was last added, when it expires, and when the owner removed it (or null)
       events     one row per add and per renewal, kept for good
       finishes   one row each time the crawl found a topic loaded (its books are available) or unserved (its searches find nothing)
+      fulfillments  one row each time the agent that asked for a topic said its request is served, with its reason
       questions  the test questions of a topic, which the crawl writes and reads back, each with its best closeness to an available
                  book (or null until it is measured)
 
 **States.** A topic is live from its add until it expires or the owner removes it. A live topic is outstanding until a finish later
-than its last add or renewal says it is loaded or unserved; a renewal makes a finished topic outstanding again. So the state is worked
+than its last add or renewal says it is loaded or unserved, or a fulfillment that late says it is fulfilled; a renewal makes a finished
+topic outstanding again. A fulfillment is an agent's word, so it does not count in the rate below and is not an end for the shelves. So the state is worked
 out from the events and the finishes, never stored apart from them, and a removed or expired topic stops being outstanding at once.
 
 **The bound.** An add, or a renewal of a finished topic, is refused when the outstanding topics with it would pass the backstop
@@ -40,14 +42,16 @@ from contextlib import closing
 from . import KbError, textutil
 
 FILE = os.path.join("crawl", "agent-topics.sqlite")
-FORMAT = 2
+FORMAT = 3
+MID_FORMAT = 2           # the shape before fulfillments (2026-12-16)
 OLD_FORMAT = 1           # the shape of 2026-12-04: topics and events only
 MAX_TOPIC = 300  # the limit of a seed topic (`crawltopics.MAX_TOPIC`)
 MAX_PROJECT = 80
 MAX_REASON = 500
 MAX_QUESTIONS = 10       # the ceiling of the plan's `test_questions`
 DAY = 86400
-FINISHED = ("loaded", "unserved")
+FINISHED = ("loaded", "unserved")    # what the crawl finds
+FULFILLED = "fulfilled"              # what the agent that asked says
 # The spec's defaults; the crawl and the `crawl-topic` command read the bound from the approved crawl plan (`crawlplan.agent_bound`).
 DEFAULT_BOUND = {"expiry_days": 30, "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 30,
                  "max_per_project": 15, "max_live": 60}
@@ -64,9 +68,14 @@ _NEW_TABLES = (
     "CREATE TABLE IF NOT EXISTS questions (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
     "question TEXT NOT NULL, at INTEGER NOT NULL, best REAL)",
 )
+_FULFILL_TABLE = (
+    "CREATE TABLE IF NOT EXISTS fulfillments (id INTEGER PRIMARY KEY, topic_id INTEGER NOT NULL REFERENCES topics(id), "
+    "at INTEGER NOT NULL, project TEXT NOT NULL, reason TEXT NOT NULL)",
+)
 _OLD_COLUMNS = {"topics": ["id", "topic", "key", "project", "reason", "added", "expires", "removed"],
                 "events": ["id", "topic_id", "kind", "at", "project", "reason"]}
-_COLUMNS = dict(_OLD_COLUMNS, finishes=["id", "topic_id", "state", "at"], questions=["id", "topic_id", "question", "at", "best"])
+_MID_COLUMNS = dict(_OLD_COLUMNS, finishes=["id", "topic_id", "state", "at"], questions=["id", "topic_id", "question", "at", "best"])
+_COLUMNS = dict(_MID_COLUMNS, fulfillments=["id", "topic_id", "at", "project", "reason"])
 
 # A mailbox: `@` before a name of at least three characters that starts with a letter (`admin@intranet`), so that a metric such as
 # `recall@k` or `nDCG@10` is not taken for one.
@@ -175,7 +184,8 @@ def _check_bound(bound):
 
 
 def _shape(conn):
-    """'empty' for a new file, 'ok' for one of this shape, 'old' for one of the 2026-12-04 shape; anything else is a refusal."""
+    """'empty' for a new file, 'ok' for one of this shape, 'mid' for one from before fulfillments, 'old' for one of the 2026-12-04 shape;
+    anything else is a refusal."""
     again = "the store of agent topics is not one this engine writes: move it aside and add the topics again"
     objects = conn.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
     version = conn.execute("PRAGMA user_version").fetchone()[0]
@@ -184,7 +194,7 @@ def _shape(conn):
     if any(kind in ("trigger", "view") for kind, _ in objects):
         raise KbError(again)
     tables = {name for kind, name in objects if kind == "table"}
-    for shape, format_, columns in (("ok", FORMAT, _COLUMNS), ("old", OLD_FORMAT, _OLD_COLUMNS)):
+    for shape, format_, columns in (("ok", FORMAT, _COLUMNS), ("mid", MID_FORMAT, _MID_COLUMNS), ("old", OLD_FORMAT, _OLD_COLUMNS)):
         if version == format_ and tables == set(columns):
             for table, names in columns.items():
                 info = conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -238,14 +248,14 @@ def _connect(index_root, create, read_only=False):
 
 def _write(index_root, act):
     """Run `act(conn)` in one immediate transaction, the file made if it is new and upgraded if it is of the 2026-12-04 shape. A
-    failure leaves the store as it was."""
+    failure leaves the store as it was. A store from before fulfillments is upgraded in the same way."""
     conn = _connect(index_root, create=True)
     with closing(conn):
         try:
             conn.execute("BEGIN IMMEDIATE")
             shape = _shape(conn)
             if shape != "ok":
-                for statement in (_OLD_SCHEMA if shape == "empty" else ()) + _NEW_TABLES:
+                for statement in (_OLD_SCHEMA if shape == "empty" else ()) + _NEW_TABLES + _FULFILL_TABLE:
                     conn.execute(statement)
                 conn.execute(f"PRAGMA user_version = {FORMAT}")
             _check_values(conn, "ok")
@@ -274,7 +284,7 @@ def _open_read(index_root, upgrade):
         except BaseException:
             conn.close()
             raise
-        if shape == "old" and upgrade:
+        if shape in ("old", "mid") and upgrade:
             conn.close()
             _write(index_root, lambda _conn: None)
             conn = _connect(index_root, create=False, read_only=True)
@@ -294,6 +304,10 @@ def _check_values(conn, shape):
         "OR typeof(project) != 'text' OR typeof(reason) != 'text' LIMIT 1").fetchone()
     if not bad and shape == "ok":
         bad = conn.execute(
+            "SELECT 1 FROM fulfillments WHERE typeof(topic_id) != 'integer' OR typeof(at) != 'integer' OR typeof(project) != 'text' "
+            "OR typeof(reason) != 'text' LIMIT 1").fetchone()
+    if not bad and shape in ("ok", "mid"):
+        bad = conn.execute(
             "SELECT 1 FROM finishes WHERE typeof(topic_id) != 'integer' OR typeof(at) != 'integer' OR state IS NULL "
             "OR state NOT IN ('loaded', 'unserved') LIMIT 1").fetchone() or conn.execute(
             "SELECT 1 FROM questions WHERE typeof(topic_id) != 'integer' OR typeof(question) != 'text' OR typeof(at) != 'integer' "
@@ -303,12 +317,26 @@ def _check_values(conn, shape):
 
 
 def _read_store(conn, shape):
-    """Every row of the store: (topics, events, finishes, questions). A store of the old shape has no finishes and no questions."""
+    """Every row of the store: (topics, events, finishes, questions). The finishes hold the fulfillments too, each with the state
+    `fulfilled`. A store of the old shape has no finishes and no questions, and one from before fulfillments has none of those."""
     rows = conn.execute("SELECT id, topic, key, project, reason, added, expires, removed FROM topics ORDER BY id").fetchall()
     events = conn.execute("SELECT id, topic_id, kind, at FROM events ORDER BY at, id").fetchall()
-    finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes ORDER BY at, id").fetchall() if shape == "ok" else []
-    questions = conn.execute("SELECT topic_id, question, best FROM questions ORDER BY id").fetchall() if shape == "ok" else []
+    finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes ORDER BY at, id").fetchall() if shape in ("ok", "mid") else []
+    if shape == "ok":
+        finishes += conn.execute("SELECT id, topic_id, 'fulfilled', at FROM fulfillments ORDER BY at, id").fetchall()
+    questions = conn.execute("SELECT topic_id, question, best FROM questions ORDER BY id").fetchall() if shape in ("ok", "mid") else []
     return rows, events, finishes, questions
+
+
+def _ends_of(conn, topic_id):
+    """What has ended a request for one topic, in a store of this shape: the crawl's finishes and the agent's fulfillments."""
+    return (conn.execute("SELECT id, topic_id, state, at FROM finishes WHERE topic_id = ?", (topic_id,)).fetchall()
+            + conn.execute("SELECT id, topic_id, 'fulfilled', at FROM fulfillments WHERE topic_id = ?", (topic_id,)).fetchall())
+
+
+def _served(finishes):
+    """The times at which the crawl finished a topic: what the rate is counted from. A fulfillment is not one."""
+    return [f[3] for f in finishes if f[2] in FINISHED]
 
 
 def _by_topic(events, finishes):
@@ -353,7 +381,7 @@ def _since(events, finishes, t):
     of the same life. A renewal of an outstanding topic only moves its expiry, so it leaves this time, and the topic's tries in the
     cursor of the refill, as they were (plan of 2026-12-05, increment C). The finishes are sorted once and looked up by bisection, so
     that the work grows with the rows, not with the renewals times the finishes (the security review after increment E)."""
-    times = sorted(f[3] for f in finishes)
+    times = sorted(_served(finishes))   # not a fulfillment: else an agent could clear its topic's tries by fulfilling and renewing it
     since = None
     for _id, _tid, kind, at in sorted((e for e in events if e[3] <= t), key=lambda e: (e[3], e[0])):
         if kind == "add":
@@ -393,7 +421,7 @@ def _check_room(conn, bound, t, project):
     outstanding = _outstanding(rows, events, finishes, t)
     n = len(outstanding) + 1
     mine = sum(1 for _id, p in outstanding if p == key_of(project)) + 1
-    rate = _rate([f[3] for f in finishes], bound, t)
+    rate = _rate(_served(finishes), bound, t)
     said = f"the backlog of agent topics would be {n / rate:.1f} days"
     if n > bound["max_outstanding"]:
         raise KbError(f"at most {bound['max_outstanding']} outstanding agent topics are allowed and {n - 1} are outstanding ({said}): "
@@ -462,7 +490,7 @@ def renew(index_root, *, topic, bound, now):
         if expires <= t:
             raise KbError("the topic has expired and cannot be renewed: add it again")
         events = conn.execute("SELECT id, topic_id, kind, at FROM events WHERE topic_id = ?", (topic_id,)).fetchall()
-        finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes WHERE topic_id = ?", (topic_id,)).fetchall()
+        finishes = _ends_of(conn, topic_id)
         if any(f[3] == t for f in finishes):
             raise KbError("the topic was finished this very second: renew it again in a moment")
         outstanding = _state(events, finishes, t)[0] == "outstanding"
@@ -515,12 +543,50 @@ def finish(index_root, *, topic, state, now):
         if removed is not None or expires <= t:
             raise KbError("the topic is not live: only a live topic is finished")
         events = conn.execute("SELECT id, topic_id, kind, at FROM events WHERE topic_id = ?", (topic_id,)).fetchall()
-        finishes = conn.execute("SELECT id, topic_id, state, at FROM finishes WHERE topic_id = ?", (topic_id,)).fetchall()
+        finishes = _ends_of(conn, topic_id)
+        last = max((e[3] for e in events), default=0)
+        # whatever `now` is: a crawl run takes its time when it starts, and an agent may have marked the topic fulfilled since
+        if any(f[2] == FULFILLED and f[3] >= last for f in finishes):
+            raise KbError("the topic is not outstanding: it is fulfilled already")
         current = _state(events, finishes, t)[0]
         if current != "outstanding":
             raise KbError(f"the topic is not outstanding: it is {current} already")
         conn.execute("INSERT INTO finishes (topic_id, state, at) VALUES (?, ?, ?)", (topic_id, state, t))
         return {"topic": text, "state": state, "at": _stamp(t)}
+
+    return _write(index_root, act)
+
+
+def fulfill(index_root, *, topic, reason, project, bound, now):
+    """An agent's: a live outstanding topic that `project` added is `fulfilled` from `now`, and stops being outstanding. At most
+    `max_outstanding` in any 24 hours, over all projects. An unknown topic, a removed one and another project's get the same refusal,
+    and the project is compared last, after everything that can refuse for another reason, so that no refusal says whether a guess at
+    who added a topic was right. The project is the caller's own claim, compared as the bound groups projects."""
+    reason = _check_field(reason, "reason", MAX_REASON)
+    project = _check_field(project, "project", MAX_PROJECT)
+    bound = _check_bound(bound)
+    t = _seconds(now)
+    key = key_of(topic) if isinstance(topic, str) else ""
+
+    def act(conn):
+        no_such = "there is no agent topic of that name added by that project"
+        row = conn.execute("SELECT id, topic, project, expires, removed FROM topics WHERE key = ?", (key,)).fetchone()
+        if row is None or row[4] is not None:
+            raise KbError(no_such)
+        topic_id, text, owner, expires, _removed = row
+        if expires <= t:
+            raise KbError("the topic has expired, so it is no longer a request")
+        events = conn.execute("SELECT id, topic_id, kind, at FROM events WHERE topic_id = ?", (topic_id,)).fetchall()
+        current = _state(events, _ends_of(conn, topic_id), t)[0]
+        if current != "outstanding":
+            raise KbError(f"the topic is not outstanding: it is {current} already")
+        recent = conn.execute("SELECT COUNT(*) FROM fulfillments WHERE at > ?", (t - DAY,)).fetchone()[0]
+        if recent >= bound["max_outstanding"]:
+            raise KbError(f"at most {bound['max_outstanding']} topics are marked fulfilled in 24 hours, and {recent} were: try again later")
+        if not key_of(project) or key_of(owner) != key_of(project):
+            raise KbError(no_such)
+        conn.execute("INSERT INTO fulfillments (topic_id, at, project, reason) VALUES (?, ?, ?, ?)", (topic_id, t, project, reason))
+        return {"topic": text, "state": FULFILLED, "at": _stamp(t)}
 
     return _write(index_root, act)
 
@@ -569,7 +635,7 @@ def set_closeness(index_root, *, topic, best, now):
     return _write(index_root, act)
 
 
-def _listed(data, t):
+def _listed(data, t, why):
     rows, events, finishes, questions = data
     ev, fin = _by_topic(events, finishes)
     asked, best = {}, {}
@@ -586,6 +652,7 @@ def _listed(data, t):
         out.append({"topic": text, "status": status, "state": state, "state_at": None if state_at is None else _stamp(state_at),
                     "project": project, "reason": reason, "added": _stamp(added), "expires": _stamp(expires),
                     "removed": None if removed is None else _stamp(removed), "renewals": [_stamp(r) for r in sorted(renewals)],
+                    "fulfilled_reason": why.get((topic_id, state_at)) if state == FULFILLED else None,
                     "questions": asked.get(topic_id, []), "closeness": best.get(topic_id, [])})
     return out
 
@@ -602,9 +669,10 @@ def _read_listing(index_root, t, upgrade, bound=None):
             try:
                 _check_values(conn, shape)
                 data = _read_store(conn, shape)
+                why = {(tid, at): reason for tid, at, reason in conn.execute("SELECT topic_id, at, reason FROM fulfillments")} if shape == "ok" else {}
             finally:
                 conn.execute("ROLLBACK")
-            rows = _listed(data, t)
+            rows = _listed(data, t, why)
         except sqlite3.Error as e:
             raise KbError(f"the store of agent topics cannot be read ({e})") from None
         except (OverflowError, OSError, ValueError):
@@ -631,7 +699,7 @@ def report(index_root, *, now, bound=None):
     _check_bound(bound)
     topics, events, finishes, _questions = data if data is not None else ([], [], [], [])
     n = len(_outstanding(topics, events, finishes, t))
-    rate = _rate([f[3] for f in finishes], bound, t)
+    rate = _rate(_served(finishes), bound, t)
     return rows, {"outstanding": n, "rate": round(rate, 2), "days": round(n / rate, 1), "backlog_days": bound["backlog_days"],
                   "max_outstanding": bound["max_outstanding"], "max_per_project": bound["max_per_project"],
                   "at_start_rate": rate <= bound["start_rate"]}
@@ -740,7 +808,8 @@ def _choose(out, rows, events, finishes, questions, t, bound, seed_keys, weight)
         else:
             kept.append(c)
             per[c["pkey"]] = per.get(c["pkey"], 0) + 1
-    done = sorted((c for c in live if c["state"] != "outstanding"), key=lambda c: (-c["at"], -c["id"]))
+    # what the crawl finished before what agents marked fulfilled, so that closing topics cannot push the crawl's out of the bound
+    done = sorted((c for c in live if c["state"] != "outstanding"), key=lambda c: (c["state"] == FULFILLED, -c["at"], -c["id"]))
     room = max(bound["max_live"] - len(kept), 0)
     for c in done[room:]:
         out["dropped"].append({"id": c["id"], "reason": "over the bound of live agent topics"})
@@ -954,18 +1023,20 @@ def books(index_root, cfg, *, topic, since=None, limit=DEFAULT_BOOKS, now):
 
 
 def command(index_root, cfg, action, *, topic=None, reason=None, project=None, since=None, limit=DEFAULT_BOOKS, now, kb_root=None):
-    """The `crawl-topic` command. `add` and `renew` take the bound from the approved crawl plan, and `add` compares against its
+    """The `crawl-topic` command. `add`, `renew` and `fulfill` take the bound from the approved crawl plan, and `add` compares against its
     approved seed topics, as the crawl does; with no approved plan (or one the engine's code or model settings no longer match) they
     are refused. `remove` and `list` need no approval."""
-    if action in ("add", "renew"):
+    if action in ("add", "renew", "fulfill"):
         from . import crawlapprove, crawlplan, crawltopics
         try:
             approved = crawlapprove.load_approved(index_root, cfg, kb_root)
         except crawlapprove.NotApproved as e:
-            raise KbError(f"agents add and renew topics only within an approved crawl plan: {e}") from None
+            raise KbError(f"agents add, renew and fulfill topics only within an approved crawl plan: {e}") from None
         bound = crawlplan.agent_bound(approved["plan"])
         if action == "renew":
             return renew(index_root, topic=topic, bound=bound, now=now)
+        if action == "fulfill":
+            return fulfill(index_root, topic=topic, reason=reason, project=project, bound=bound, now=now)
         seed = [t[0] for t in crawltopics.read_topics(approved["plan"]["topics"])]
         return add(index_root, topic=topic, reason=reason, project=project, seed=seed, bound=bound, now=now)
     if action == "remove":
@@ -975,4 +1046,4 @@ def command(index_root, cfg, action, *, topic=None, reason=None, project=None, s
         return {"topics": [{k: v for k, v in t.items() if k != "closeness"} for t in listing(index_root, now=now, upgrade=False)]}
     if action == "books":           # changes nothing; needs no approval, as `list`
         return books(index_root, cfg, topic=topic, since=since, limit=limit, now=now)
-    raise KbError("the action is add, renew, remove, list or books")
+    raise KbError("the action is add, renew, fulfill, remove, list or books")

@@ -1553,7 +1553,7 @@ reported with how many, and the first is named. A passage that is gone is "not f
 
 ## Crawl topics added by agents
 
-**The store and its commands** (`kb/agenttopics.py`; `python3 -m kb crawl-topic add|renew|remove|list`; the design is
+**The store and its commands** (`kb/agenttopics.py`; `python3 -m kb crawl-topic add|renew|fulfill|remove|list`; the design is
 `docs/specs/crawl-topics.md`, the decision `2026-12-04-agents-add-crawl-topics-within-a-bound`, the plan
 `2026-12-04-let-a-project-agent-add-crawl-topics-within-a-bound`, Increments B and C; the decision
 `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` and the plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`
@@ -1585,7 +1585,7 @@ plan (the `[agents]` keys).
   reason (at most 500 characters) and the project (at most 80) are refused if empty or holding a line break or control character.
   All three are cleaned of hidden characters. An expired topic may be added again, and that is an add.
   The seed topics compared against are the approved copy's, as the crawl uses them.
-- *The bound comes from the approved plan.* `add` and `renew` read the bound (`backlog_days`, `start_rate`, `rate_window_days`,
+- *The bound comes from the approved plan.* `add`, `renew` and `fulfill` read the bound (`backlog_days`, `start_rate`, `rate_window_days`,
   `max_outstanding`, `max_per_project`, `max_live`) and `agent_topics_expiry_days` from the approved crawl plan (`crawlapprove.load_approved`). With no approved plan they are refused, and
   so they are whenever the crawl itself would not run: after any change to the engine's code or the model settings, until the owner
   approves again. `remove` and `list` need no approval.
@@ -1607,6 +1607,12 @@ plan (the `[agents]` keys).
   `expired` or `removed`), its `state` (`outstanding`, `loaded` or `unserved`, for a live topic) and when it was reached, project,
   reason, when it was added, when it expires, when it was removed, its renewals and its test questions. It gives no closeness: the
   helper's reader refuses a number with a fraction, and `crawl-status` shows it. With no store it lists nothing and makes no file.
+- *fulfill* (`crawl-topic fulfill --topic TEXT --reason TEXT --project NAME`; plan
+  `2026-12-16-let-an-agent-mark-its-crawl-topic-fulfilled`). The project that added a live outstanding topic marks its request served:
+  the topic stops counting against the bound, stays live until it expires and is made outstanding again by `renew`. At most
+  `max_outstanding` in any 24 hours. It does not count in the rate of the backlog, and it is not an end for the shelves the system
+  makes. The store keeps it in a table of its own, so the store is of format 3 after the first write by this engine, and an older
+  engine refuses it.
 - *books* (`crawl-topic books --topic TEXT [--since YYYY-MM-DD] [--limit N]`; plan
   `2026-12-08-list-the-books-each-agent-topic-brought-in`). The books one agent topic brought in, read-only and with no approval, newest
   first by the book's `added`: each book's id, outcome (`kept` or `rejected`), rejection reason, state and date, and for an active book

@@ -142,4 +142,15 @@ states. No topic on the owner's store is marked fulfilled as a test.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built: the `fulfilled` state, its table (store format 3), `crawl-topic fulfill`, the state and reason in `crawl-status`, the sentence in the
+approval summary, the spec and the engine README. `shelfmake` is unchanged.
+
+Verification: the eight test modules the increment names, 1,054 tests, OK. The new tests failed before the code, and the tests for the
+review findings failed before their fixes. Nothing was run against the owner's store.
+
+Review: reviewer agent, one round, no blocking finding. Applied: a crawl run that took its time before a fulfillment can no longer finish
+the topic; the project is compared last, so no refusal confirms a guess at it; a renewal after a fulfillment keeps the topic's tries; a
+project name with no letter or digit matches nothing; the spec's wording of the comparison; `books` in the format 2 test. Left as is: a
+few docstrings and README lines that still list loaded and unserved as the finished states.

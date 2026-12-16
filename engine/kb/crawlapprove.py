@@ -225,7 +225,8 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"Topics: {sum(count for _w, count in sections.values())} topics: " + ", ".join(f"{count} in {_clean(name, 40)} at weight {weight}" for name, (weight, count) in sections.items()) + ".",
         f"Sources: OpenAlex: {_switch(plan['openalex'])}{' (with your key)' if plan['openalex'] and plan['openalex_key'] else ''}; arXiv: {_switch(plan['arxiv'])}; Wikipedia: {_switch(plan['wikipedia'])}; GitHub: {_switch(plan['github'])}; web search: {_switch(plan['web_search'])}{' (LangSearch)' if plan['web_search'] and plan['web_search_engine'] == 'langsearch' else ''}; "
         f"{plan['wander_share']} of a batch from citation links, to depth {plan['wander_depth']}, {plan['wander_per_work']} per work.",
-        f"Agent topics: agents in your project sessions may add and renew crawl topics without asking you, within the bound under Requests; "
+        f"Agent topics: agents in your project sessions may add and renew crawl topics without asking you, within the bound under Requests, "
+        f"and may mark a topic their project added as fulfilled, which frees its place in that bound (at most {plan['max_outstanding']} in any 24 hours, the same max_outstanding); "
         f"each lasts {plan['agent_topics_expiry_days']} days from its add or its last renewal, and starts at weight {plan['agent_topics_weight']}. "
         "Their text goes out as search words to the sources above and to the query model. They are kept apart from what this approval covers, "
         "so adding one does not stop the crawl; the crawl checks them again, and you remove one with crawl-topic remove. "
