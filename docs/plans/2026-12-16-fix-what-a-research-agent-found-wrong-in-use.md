@@ -230,3 +230,20 @@ The two new tests failed before the change.
 Review: reviewer agent, one round, no blocking finding. Deferred to the owner's todo list: the engine README's bullet on `card-show`.
 Noted and left as is: the helper cuts a reply from the end at 65,536 characters, so for a card whose text passed that limit it is now
 `support_check`, `partial` and `scan_status` that would be lost.
+
+### Increment D
+
+Measured, and nothing built: the rule was not met.
+
+Ten sub-problems, the first five books of the card search for each, 50 pairs, each labelled useful or not by the builder from a list that
+did not show the scores. Run read only on 2026-12-16 at commit `06e2d1f`, model `qwen3-embedding:4b`, 3,280 cards searched, none stale and
+none without a vector. Scores, to two decimals:
+
+- Useful (14): 0.45, 0.47, 0.55, 0.56, 0.57, 0.57, 0.58, 0.58, 0.59, 0.60, 0.60, 0.64, 0.65, 0.68.
+- Not useful (36): 0.39, 0.39, 0.42, 0.46, 0.46, 0.47, 0.47, 0.48, 0.48, 0.48, 0.49, 0.49, 0.49, 0.49, 0.50, 0.50, 0.51, 0.51, 0.51, 0.51,
+  0.51, 0.52, 0.53, 0.53, 0.53, 0.55, 0.55, 0.55, 0.56, 0.57, 0.61, 0.61, 0.62, 0.62, 0.65, 0.65.
+
+The rule asked for a mark that catches at least half of the results that are not useful (18 of 36) and at most one of the useful ones. A
+mark that catches at most one useful result catches 5 of the 36; one just under 0.53 catches about two thirds and already takes two useful
+results. The two groups overlap across most of their range, so the score does not tell an agent that a result is weak. One labeller, 50
+pairs.
