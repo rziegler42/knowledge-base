@@ -689,6 +689,35 @@ class WhatIsReadTest(VectorsCase):
         self.assertTrue(t["citation"].endswith(" Section [Introduction]. Language: not recorded"), t["citation"])
 
 
+class ClosenessOfTest(unittest.TestCase):
+    """The closeness of named themes to the vectors of a walk's questions (plan `2026-12-16-fix-what-a-research-agent-found-wrong-in-use`, Increment E)."""
+
+    def test_the_largest_cosine_over_the_questions_and_the_usable_vectors_of_each_theme(self):
+        import sqlite3
+        import struct
+        conn = sqlite3.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("CREATE TABLE vectors (book_id TEXT, version_id TEXT, theme_id TEXT, field TEXT, text_sha256 TEXT, vector BLOB)")
+        key = lambda n: ("01ARZ3NDEKTSV4RRFFQ69G5FAV", "v1", "t%d" % n)
+        by_theme = {key(n): {"hashes": {"summary": "s%d" % n, "method": "m%d" % n}} for n in (1, 2, 3, 4)}
+
+        def put(n, field, sha, numbers):
+            conn.execute("INSERT INTO vectors VALUES (?, ?, ?, ?, ?, ?)", (*key(n), field, sha, struct.pack("<2f", *numbers)))
+        put(1, "summary", "s1", (0.6, 0.8))
+        put(1, "method", "m1", (0.8, 0.6))          # two fields: the closer one counts
+        put(2, "summary", "s2", (0.0, 1.0))         # nearest to the second question
+        put(3, "summary", "old", (1.0, 0.0))        # stale: it takes no part, so theme 3 has no usable vector
+        put(4, "summary", "s4", (0.0, 0.0))         # unreadable as a direction: no usable vector
+        units = [[1.0, 0.0], [0.0, 1.0]]
+        got = themevectors.closeness_of(conn, 2, by_theme, units[:1], [key(n) for n in (1, 2, 3, 4)])
+        self.assertEqual(set(got), {key(1), key(2)})
+        self.assertAlmostEqual(got[key(1)], 0.8, places=6)
+        self.assertAlmostEqual(got[key(2)], 0.0, places=6)
+        both = themevectors.closeness_of(conn, 2, by_theme, units, [key(2)])
+        self.assertAlmostEqual(both[key(2)], 1.0, places=6)
+        self.assertEqual(both[key(2)], round(both[key(2)], 12))
+
+
 class CitationLineTest(unittest.TestCase):
     BASE = '"A title". https://example.org/a. Retrieved 2026-11-01. sha256 ' + "a" * 64
 

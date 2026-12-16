@@ -622,7 +622,7 @@ def _check_limits(limit, per_book):
 MAX_QUERIES = 20   # the most queries of one pass: the walk asks at most five; the state of each query grows with the themes
 
 
-def search_open(conn, cfg, rows, queries, limit=fulltext.DEFAULT_LIMIT, launcher=None, root=None, per_book=DEFAULT_PER_BOOK):
+def search_open(conn, cfg, rows, queries, limit=fulltext.DEFAULT_LIMIT, launcher=None, root=None, per_book=DEFAULT_PER_BOOK, units_out=None):
     """The search of `search` for each of `queries`, over a connection the caller holds open (`connect(..., readonly=True)`) and the theme
     rows it read on that same connection (`read_themes(conn)`), so that the rows and the vectors are of one file and the rows are read once.
     Returns one reply for each query, in order, each the one `search` gives for that query alone. Everything is checked before the first query is
@@ -649,12 +649,46 @@ def search_open(conn, cfg, rows, queries, limit=fulltext.DEFAULT_LIMIT, launcher
         if q is None:
             raise KbError("the vector for the query has no length")
         units.append(q)
+    if units_out is not None:   # the unit vectors of the queries, for a caller that scores more themes against them (the walk)
+        units_out.extend(units)
     by_theme = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in rows}
     stale, searched, pages = _pages(conn, entry["dimension"], by_theme, units, limit, per_book)
     without = sum(1 for key in by_theme if key not in searched)
     return [{"meaning": True, "model": meta["model"], "query_prefix": "query_prefix" in entry, "built": meta["built"], "themes_searched": len(searched),
              "stale": stale, "without_vector": without, "per_book": per_book, "held_back": held_back,
              "results": [result_of(by_theme[key], score, field) for score, key, field in page]} for page, held_back in pages]
+
+
+def closeness_of(conn, dimension, by_theme, units, keys):
+    """For each theme of `keys` that has a usable vector, the largest cosine between any of `units` (unit vectors of questions) and any of
+    the theme's vectors that the search would score, rounded to 12 places as the search's score is. A theme with no usable vector is not
+    in the answer. Only the rows of `keys` are read."""
+    out = {}
+    for key in keys:
+        row = by_theme.get(key)
+        if row is None:
+            continue
+        best = None
+        try:
+            found = conn.execute("SELECT field, text_sha256, vector FROM vectors WHERE book_id = ? AND version_id = ? AND theme_id = ?", key).fetchall()
+        except sqlite3.Error as e:
+            raise KbError(f"the file of theme vectors cannot be read ({e}): {_AGAIN}") from None
+        for field, sha, blob in found:
+            if row["hashes"].get(field) != sha:
+                continue
+            try:
+                unit = vectors._unit(unpack(blob, dimension))
+            except KbError:
+                continue
+            if unit is None:
+                continue
+            for q in units:
+                cosine = _cosine(q, unit)
+                if best is None or cosine > best:
+                    best = cosine
+        if best is not None:
+            out[key] = round(best, 12)
+    return out
 
 
 BLOCK_BYTES = 256 * 1024   # the 32-bit numbers of the vectors that the search scores at once with numpy: small, so that its memory stays as it was

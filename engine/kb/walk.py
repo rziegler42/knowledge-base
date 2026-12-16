@@ -176,7 +176,7 @@ def _step_extra(kind, step):
     return {}
 
 
-def select(links, starts, level="wide", steps=None, seen=(), drop=(), ordinary=None, limit=12, visible=None, kind=weave.KIND):
+def select(links, starts, level="wide", steps=None, seen=(), drop=(), ordinary=None, limit=12, visible=None, kind=weave.KIND, closer=None):
     """The leads for the starting themes. `links` are the rows of a weave; `starts` the keys to walk from; `seen` and `drop` keys; `ordinary` `{key: rank}` of the ordinary set (rank from 1);
     `visible` the set of keys the caller may see, or `None` for all. Every number is over the visible themes and over nothing else. Returns a dict:
     `follow_through` and `exploration` (the leads of each lane, in order), `held_back` (leads not shown, by reason: `book`, `start`, `limit`; and the themes the walk would have offered but for `seen` and
@@ -214,7 +214,12 @@ def select(links, starts, level="wide", steps=None, seen=(), drop=(), ordinary=N
     kept = {}
     for lane, leads in lanes.items():
         in_set = lambda lead: 0 if lead["ordinary_rank"] is None else 1
-        if lane == FOLLOW:
+        if lane == FOLLOW and closer is not None:          # with the questions' vectors: the leads nearest the question first, then as without them
+            near = closer([lead["key"] for lead in leads])
+            for lead in leads:
+                lead["question_closeness"] = near.get(lead["key"])
+            leads.sort(key=lambda lead: (in_set(lead), lead["question_closeness"] is None, -(lead["question_closeness"] or 0.0), -lead["weakest"], lead["ref"]))
+        elif lane == FOLLOW:
             leads.sort(key=lambda lead: (in_set(lead), -lead["weakest"], lead["ref"]))
         else:
             leads.sort(key=lambda lead: (in_set(lead), lead["last_band"], -lead["weakest"], lead["ref"]))
@@ -456,7 +461,11 @@ def _lead_shown(lead, by_key, titles, lane, kind=weave.KIND):
     weak = {"closeness": round(lead["weakest"] / SCALE, 2), "band": lead["weakest_band"], "band_name": BAND_NAMES[lead["weakest_band"]]}
     if kind == weave.FIT:
         weak["given"] = lead["weakest_given"]
-    return {"ref": lead["ref"], "lane": lane, "theme_title": titles(lead["key"]), "book_title": _shown(row["book_title"], TITLE_CLIP), "type": made["type"], "citation": _shown(row["citation"], CITATION_CLIP),
+    near = {}
+    if "question_closeness" in lead:    # a follow-through lead of a walk that had the questions' vectors: what the lane is ordered by
+        number = lead["question_closeness"]
+        near = {"question_closeness": None if number is None else round(number, 2)}
+    return {**near, "ref": lead["ref"], "lane": lane, "theme_title": titles(lead["key"]), "book_title": _shown(row["book_title"], TITLE_CLIP), "type": made["type"], "citation": _shown(row["citation"], CITATION_CLIP),
             "untrusted": True, "text": _marked(lines), "route": route, "steps": lead["steps"], "why": _marked(_why(kind, row, previous)),
             "explain": f"theme-links show {book} {theme_id} --version {version}" + ("" if kind == weave.KIND else f" --kind {kind}"),
             "novelty": {"ordinary_rank": lead["ordinary_rank"], "book_in_ordinary_results": lead["book_in_ordinary"]},
@@ -470,6 +479,13 @@ def _start_shown(key, titles, kind, matched):
     if kind == weave.FIT:
         shown["matched"] = matched
     return shown
+
+
+def _closer(conn, dimension, by_key, units):
+    """What `select` asks for the closeness of leads to the questions, or `None` when the search gave no question vectors (a stand-in search)."""
+    if not units:
+        return None
+    return lambda keys: themevectors.closeness_of(conn, dimension, by_key, units, keys)
 
 
 def _answers(questions, pages):
@@ -523,13 +539,15 @@ def theme_walk(index_root, cfg, store, questions, from_refs=(), seen_refs=(), dr
         links = [link for link in made["links"] if link[0] in by_key and link[1] in by_key]
         linked = set(build_graph(links, kind=kind))
         # with no stand-in, every question is searched in one pass over the file this connection holds, with the rows read on it above
-        searcher = search or _answers(questions, themevectors.search_open(conn, cfg, rows, questions, limit=SEARCH_LIMIT, launcher=launcher))
-    provider_only = [t["key"] for t in made["themes"] if t["needs_sha256"] == ""] if kind == weave.FIT else None
-    found = starting_themes(searcher, questions, linked, waiting=judged["new"] + judged["changed"], left_out=judged["left_out"], provider_only=provider_only)
-    if (found["model"], found["built"]) != (vmeta["model"], vmeta["built"]):
-        raise KbError("the file of theme vectors was replaced while the walk was running: ask again")
-    starts = sorted(set(known(from_keys))) if from_keys else found["starts"]
-    result = select(links, starts, level=level, steps=steps_used, seen=known(seen_keys), drop=known(drop_keys), ordinary=found["ordinary"], limit=limit, kind=kind)
+        units = []
+        searcher = search or _answers(questions, themevectors.search_open(conn, cfg, rows, questions, limit=SEARCH_LIMIT, launcher=launcher, units_out=units))
+        provider_only = [t["key"] for t in made["themes"] if t["needs_sha256"] == ""] if kind == weave.FIT else None
+        found = starting_themes(searcher, questions, linked, waiting=judged["new"] + judged["changed"], left_out=judged["left_out"], provider_only=provider_only)
+        if (found["model"], found["built"]) != (vmeta["model"], vmeta["built"]):
+            raise KbError("the file of theme vectors was replaced while the walk was running: ask again")
+        starts = sorted(set(known(from_keys))) if from_keys else found["starts"]
+        result = select(links, starts, level=level, steps=steps_used, seen=known(seen_keys), drop=known(drop_keys), ordinary=found["ordinary"], limit=limit, kind=kind,
+                        closer=_closer(conn, entry["dimension"], by_key, units))
     cache = {}
 
     def titles(key):

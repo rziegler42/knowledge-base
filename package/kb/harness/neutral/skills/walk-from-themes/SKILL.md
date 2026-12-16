@@ -137,6 +137,9 @@ Read the numbers and decide; the walk does not say which leads are good.
 
 - `weak_link.closeness` is a number from 0 to 1, larger is closer, and not a measure of whether the lead is right. A route is as
   strong as its weakest step, and a route of three steps is three chances to drift.
+- `question_closeness`, on a follow-through lead, is how close the lead's theme is to your nearest question; larger is closer. The lane
+  puts first the leads an ordinary search would not have found, and orders them by this number, because a route can be strong through a
+  word that has nothing to do with your question. Null means it could not be worked out.
 - `novelty.ordinary_rank` is the rank at which an ordinary search of your questions returned this theme, or null when it is not among the
   first 30. A null is what you are here for, except with `alike`, whose leads are of your own field and often in it. A low rank is a theme you would have found anyway. `book_in_ordinary_results` says whether any
   theme of its book was among those results.

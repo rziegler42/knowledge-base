@@ -268,6 +268,33 @@ class LaneTest(unittest.TestCase):
         got = {l["ref"]: l["ordinary_rank"] for l in r["follow_through"] + r["exploration"]}
         self.assertEqual((got[walk.ref_of(K("a"))], got[walk.ref_of(K("d"))], got[walk.ref_of(K("b"))]), (1, 4, None))
 
+    SPREAD = [("a", 0.70, 3), ("b", 0.90, 0), ("c", 0.80, 1), ("d", 0.80, 2), ("e", 0.95, 3)]
+
+    def test_follow_through_orders_by_the_closeness_to_the_question_then_the_weakest_link_then_ref(self):
+        near = {K("a"): 0.8, K("b"): 0.5, K("c"): 0.6, K("d"): 0.6}          # c and d tie on both numbers; e has no usable vector
+        r = self.fan(self.SPREAD, closer=lambda keys: {k: near[k] for k in keys if k in near})
+        self.assertEqual(refs(r["follow_through"]), [walk.ref_of(K(x)) for x in "acdbe"])
+        self.assertEqual([l["question_closeness"] for l in r["follow_through"]], [0.8, 0.6, 0.6, 0.5, None])
+        r = self.fan([("a", 0.80, 3), ("b", 0.90, 3)], closer=lambda keys: {k: 0.6 for k in keys})
+        self.assertEqual(refs(r["follow_through"]), [walk.ref_of(K(x)) for x in "ba"])
+
+    def test_the_ordinary_set_still_comes_first_and_exploration_is_not_touched(self):
+        asked = []
+
+        def closer(keys):
+            asked.extend(keys)
+            return {k: (0.9 if k == K("b") else 0.1) for k in keys}
+        r = self.fan([("a", 0.70, 3), ("b", 0.90, 0), ("x", 0.60, 3), ("y", 0.55, 0)], ordinary={K("b"): 1}, closer=closer)
+        self.assertEqual(refs(r["follow_through"]), [walk.ref_of(K(x)) for x in "ab"])
+        self.assertEqual(refs(r["exploration"]), [walk.ref_of(K(x)) for x in "yx"])
+        self.assertEqual(sorted(asked), [K("a"), K("b")])
+        self.assertNotIn("question_closeness", r["exploration"][0])
+
+    def test_with_no_question_vectors_the_order_is_by_the_weakest_link(self):
+        r = self.fan(self.SPREAD)
+        self.assertEqual(refs(r["follow_through"]), [walk.ref_of(K(x)) for x in "ebcda"])
+        self.assertNotIn("question_closeness", r["follow_through"][0])
+
     def test_the_book_flag(self):
         s = K("s")
         rows = [link(s, K("a", 1), 0.9, 3), link(s, K("b", 1), 0.8, 3)]
@@ -1590,14 +1617,25 @@ class WalkOnePassTest(WalkCase):
                     with self.subTest(questions=len(questions), no_numpy=no_numpy, kw=kw), \
                             (unittest.mock.patch.dict(sys.modules, {"numpy": None}) if no_numpy else contextlib.nullcontext()):
                         _, patch = self.embedding()
-                        with patch:
+                        with patch, unittest.mock.patch.object(walk, "_closer", lambda *a: None):   # a stand-in search gives no question vectors
                             self.assertEqual(self.walked(questions, **kw), self.walked(questions, search=self.each_alone, **kw))
 
     def test_the_output_is_the_one_with_the_stand_in_of_the_tests(self):
         _, patch = self.embedding()
-        with patch:
+        with patch, unittest.mock.patch.object(walk, "_closer", lambda *a: None):   # a stand-in search gives no question vectors
             got = self.walked([self.QUESTION])
         self.assertEqual(got, self.walk())   # the stand-in asks the fake bridge, which answers the question with the same vector
+
+    def test_each_follow_through_lead_shows_its_closeness_to_the_question(self):
+        sent, patch = self.embedding()
+        with patch:
+            out = self.walked([self.QUESTION], level="medium")
+        self.assertEqual(sent, [("query", [self.QUESTION])])            # no model call is added
+        self.assertTrue(out["follow_through"])
+        for lead in out["follow_through"]:
+            self.assertIsInstance(lead["question_closeness"], float)
+        for lead in out["exploration"]:
+            self.assertNotIn("question_closeness", lead)
 
     def test_each_question_is_sent_alone_and_in_order(self):
         sent, patch = self.embedding()
@@ -1702,7 +1740,8 @@ class WalkCommandTest(WalkCase):
         self.assertEqual(self.embedded, [])
 
     def test_the_command_gives_what_the_function_gives(self):
-        code, out, _ = self.kb("theme-walk", "--question", self.QUESTION, "--level", "medium", "--limit", "7")
+        with unittest.mock.patch.object(walk, "_closer", lambda *a: None):   # the function below is asked through a stand-in search, which gives no question vectors
+            code, out, _ = self.kb("theme-walk", "--question", self.QUESTION, "--level", "medium", "--limit", "7")
         self.assertEqual(code, 0)
         want = walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], level="medium", limit=7, search=self.ask)
         self.assertEqual(json.loads(out), json.loads(json.dumps(want)))
@@ -1757,7 +1796,7 @@ class WalkCommandTest(WalkCase):
         path = self.make_launcher()
         seen = []
 
-        def fake_search(conn, cfg, rows, queries, limit=None, launcher=None, root=None, per_book=None):   # the walk searches all its questions in one pass
+        def fake_search(conn, cfg, rows, queries, limit=None, launcher=None, root=None, per_book=None, units_out=None):   # the walk searches all its questions in one pass
             seen.extend((query, launcher) for query in queries)
             raise KbError("stop here")
         with unittest.mock.patch.object(themevectors, "search_open", fake_search):

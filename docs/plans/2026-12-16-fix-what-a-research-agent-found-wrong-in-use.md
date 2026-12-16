@@ -1,6 +1,6 @@
 # Fix what a research agent found wrong in use
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-16
 Candidate: none (corrections that follow from the findings of a research agent that used the library on a real project; no roadmap direction changes)
 Specs: library.md, card.md, theme-walk.md, reading.md
@@ -247,3 +247,47 @@ The rule asked for a mark that catches at least half of the results that are not
 mark that catches at most one useful result catches 5 of the 36; one just under 0.53 catches about two thirds and already takes two useful
 results. The two groups overlap across most of their range, so the score does not tell an agent that a result is weak. One labeller, 50
 pairs.
+
+### Increment E
+
+Measured, the rule was met, and the order was built: the follow-through lane is ordered by the lead's closeness to the question first and
+shows it as `question_closeness`; tests; the theme walk spec and the walk-from-themes skill.
+
+Measurement: read only on 2026-12-16 at commit `06e2d1f`, model `qwen3-embedding:4b`, 34,105 themes, level `medium`, default limit; the
+weave of same mechanism built 2026-12-16 11:44 UTC and that of same problem 2026-12-14 00:19 UTC. The new order was made by replacing the
+lane's sort key in a copy of `select` in memory, with the same key as was then built. The leads of both orders were labelled useful or
+not by the builder from one shuffled list per walk that did not say which order a lead came from. First five follow-through leads, `+`
+useful:
+
+1. Same mechanism, credit or blame for earlier contributors when only the outcome is known. Useful: 1, then 1.
+   - Before: - Centrality measures; - Navigation and structure of random graphs; - Network transitivity and clustering; - Emerging trends
+     in network engineering; + Meta-Actor-Critic algorithm for time allocation.
+   - After: + Meta-Actor-Critic algorithm for time allocation; - Author Citation Network; - Software development best practices;
+     - Expectation States Theory; - Version Control Systems.
+2. Same mechanism, share a limited supply so that large requests are not forever postponed. Useful: 1, then 3.
+   - Before: + Network Protocols; - Information Asymmetry and Signaling; - Comparison of GNU Radio and OSSIE Frameworks;
+     - Software-Defined Networking and Cloud Computing; - Daemonic Flow Control.
+   - After: - Memory access and request management; + Linear Allocation for Queueing Systems; + Network Protocols; + Scaled MaxWeight
+     policies for supply units; - Memory Allocation Schemes.
+3. Same problem, measure progress on a task that is failed almost every time. Useful: 0, then 1.
+   - Before: - Performance comparison of different learning algorithms; - Comparison of Genetic Programming and Reinforcement Learning for
+     Behavior Trees; - Probabilistic and Bayesian Machine Learning; - Evaluation of Robot Policies in Simulation and Real World;
+     - Procedural generation for platformer difficulty.
+   - After: - Performance of general-purpose decision-making methods; - Mathematical Rigor and Narrow Focus; - Evaluation of Robot Policies
+     in Simulation and Real World; - Attack Feasibility Aggregation; + Curriculum Learning Strategy.
+4. Same problem, survive an early attack while building up capacity for later. Useful: 0, then 1.
+   - Before: - Testing for Performance Evaluation; - Secure Design Principles; - Messenger Game; - Combat Systems; - Zero-day Attack
+     Detection.
+   - After: - Contingency Games; + Spatial Reasoning and Terrain Analysis; - Military Science and Warfare; - Safety Analysis; - Pass-alive
+     Defense Vulnerability.
+
+Sum 2 before and 6 after, no walk lost one. The owner had not read the two orders when the change was built. Fit together and alike take
+the new order and were not measured.
+
+Verification: `-m unittest engine.tests.test_walk engine.tests.test_themevectors engine.tests.test_package`, 602 tests, OK, 148 skipped;
+`engine.tests.test_package` again after the last wording changes to the skill, 242 tests, OK, 148 skipped. The new tests failed before the
+change. Three existing tests compare a walk that embeds its questions with a walk through a stand-in search, which has no question
+vectors; they now turn the new order off on the embedding side.
+
+Review: reviewer agent, one round. Applied: this record; the skill said the order of the ordinary-search leads backwards and gave the
+number a range it does not have; the spec stated the old order first; the spec now names the kinds measured. None rejected.

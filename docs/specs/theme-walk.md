@@ -128,8 +128,16 @@ though the cap of 3 leads of one start in a lane may hold some back (below). A w
 An agent spends effort as a portfolio: a few leads it can follow with some confidence, and a few it samples for the chance of something it would not have thought of. The leads are therefore in two lanes, never
 blended into one ranking:
 
-- **Follow-through lane:** leads whose route's weakest link has closeness at or above a threshold (**0.66**, from the exploratory cut of the evidence; provisional and tuned on use), ordered by the closeness of the
-  weakest link, highest first.
+- **Follow-through lane:** leads whose route's weakest link has closeness at or above a threshold (**0.66**, from the exploratory cut of the evidence; provisional and tuned on use), ordered by the lead's closeness to the
+  question, larger first, then by the closeness of the weakest link, highest first (plan `2026-12-16-fix-what-a-research-agent-found-wrong-in-use`,
+  increment E). The closeness to the question is the largest cosine between any of the walk's
+  questions and any usable vector of the lead's theme, shown on the lead as `question_closeness` (null for a lead with no usable
+  vector, which comes last). The threshold that decides the lane, the caps and the exploration lane are unchanged, and no model call is
+  added. Ordered by the weakest link alone, links that are close to each other through one shared word filled the first places. Evidence:
+  four walks at `medium` on the owner's library (34,105 themes), both orders labelled by the builder from a shuffled list that did not say
+  which order a lead came from: 2 useful leads in the first five of the four walks in the old order, 6 in the new, and no walk lost one.
+  Four walks and one labeller are a small sample, two of same mechanism and two of same problem; walks of fit together and alike take
+  the same order and were not measured.
 - **Exploration lane:** the other leads, ordered by the band of the last link, the farthest first, then by the closeness of the weakest link, highest first. A weak link is offered here at its rank and is never dropped
   (the owner, 2026-11-13).
 - Each lane has its share of `--limit` (**[my call]** two thirds and one third, rounded up for the first); a lane with fewer leads gives its places to the other, and the header says how many each held.
