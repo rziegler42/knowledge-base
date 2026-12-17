@@ -1926,7 +1926,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work"])
-        self.assertEqual(module["version"], "0.1.3")
+        self.assertEqual(module["version"], "0.1.4")
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
