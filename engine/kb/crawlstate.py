@@ -112,14 +112,19 @@ def _takeable(domain, used, refusals, plan):
 
 def takeable_count(conn, plan, now):
     """The number of queued rows that `reserve` could take now, one after the other, if the day's fetch, filed and batch ceilings allowed it: queued, with a site, due (`next_try`), at a site that is
-    not stopped for the day, and for each site no more rows than the site may still give today (`per_domain_per_day` less what it has given). Reads and changes nothing."""
+    not stopped for the day, and for each site no more rows than the site may still give today (`per_domain_per_day` less what it has given). A row queued for a request for one work is not counted. Reads and changes nothing."""
     _plan_numbers(plan, "per_domain_per_day", "domain_refusals")
     stamp = _stamp(now)
     day = crawlplan.day_of(now, plan["timezone"])
     used = _used_today(conn, day)
     refusals = crawlguard.refusals_today(conn, plan, now)
+    made = made_rows(conn)
+    waiting = {}
+    for ident, domain in conn.execute("SELECT id, domain FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?)", (stamp,)).fetchall():
+        if ident not in made:
+            waiting[domain] = waiting.get(domain, 0) + 1
     total = 0
-    for domain, rows in conn.execute("SELECT domain, COUNT(*) FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?) GROUP BY domain", (stamp,)).fetchall():
+    for domain, rows in waiting.items():
         if _takeable(domain, used, refusals, plan):
             total += min(rows, plan["per_domain_per_day"] - used.get(domain, 0))
     return total
@@ -162,7 +167,74 @@ def _seed_share(plan):
     return share
 
 
-def reserve(conn, plan, now, run, filed, outstanding=frozenset()):
+# The requests for one specific work (`crawlworks`). The link from a request to the row that serves it is a counter whose number is the row's id, under a day that is no day: the queue's table stays as it is, and nothing
+# recognises a request by what a row says. `work:<request>` is every link; `work_made:<request>` says that the row was queued for the request, so it is taken for no other reason.
+LINK_DAY = "request"
+REQUEST_FETCHES = "fetch_request"   # the counter of the plan's day: the fetches of requested rows, which are not in `fetch`
+LOOKUPS = "work_lookup"             # and the requests looked up
+
+
+def link_work(conn, request, ident, made):
+    """Record that the candidate `ident` serves the request; `made` when the row was queued for it."""
+    ident = _id(ident)
+    if not isinstance(request, str) or not re.fullmatch(r"[0-9a-f]{16}", request):
+        raise KbError("a request is named by its id")
+    with _transaction(conn):
+        for key, value in ((f"work:{request}", ident), (f"work_made:{request}", ident if made else 0)):      # 0 is no row's id
+            conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE SET n = excluded.n", (LINK_DAY, key, value))
+
+
+def work_links(conn):
+    """`{request id: (candidate id, whether the row was made for it)}`."""
+    found = dict(conn.execute("SELECT key, n FROM counters WHERE day = ?", (LINK_DAY,)).fetchall())
+    return {key[5:]: (n, found.get(f"work_made:{key[5:]}") == n) for key, n in found.items() if key.startswith("work:") and type(n) is int}
+
+
+def made_rows(conn):
+    """The ids of the rows that were queued for a request, open or not."""
+    return frozenset(row for row, made in work_links(conn).values() if made)
+
+
+def made_queued(conn):
+    """How many queued rows were queued for a request. They are not the crawl's own to take, so what decides a refill does not count them."""
+    made = made_rows(conn)
+    return sum(1 for ident in made if conn.execute("SELECT 1 FROM candidates WHERE id = ? AND status = 'queued'", (ident,)).fetchone())
+
+
+def hold_work(conn, plan, now, request):
+    """Do not look the request up again on this day of the plan: its lookup gave nothing that could be used now."""
+    with _transaction(conn):
+        conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, 1) ON CONFLICT(day, key) DO UPDATE SET n = 1", (crawlplan.day_of(now, plan["timezone"]), f"work_wait:{request}"))
+
+
+def work_held(conn, plan, now, request):
+    return _count(conn, crawlplan.day_of(now, plan["timezone"]), f"work_wait:{request}") > 0
+
+
+def move_work_links(conn, old, new, made):
+    """The work of the rows `old` is now to come from the row `new` (another copy of it): their links name it, as made for their requests only when `made` says the row is new."""
+    new = _id(new)
+    with _transaction(conn):
+        for request, (ident, was_made) in work_links(conn).items():
+            if ident not in old:
+                continue
+            conn.execute("UPDATE counters SET n = ? WHERE day = ? AND key = ?", (new, LINK_DAY, f"work:{request}"))
+            if was_made and made:
+                conn.execute("UPDATE counters SET n = ? WHERE day = ? AND key = ?", (new, LINK_DAY, f"work_made:{request}"))
+
+
+def reserve_lookup(conn, plan, now):
+    """Take one unit of the day's `request_lookups_per_day`: true if there was one, false at the ceiling."""
+    _plan_numbers(plan, "request_lookups_per_day")
+    day = crawlplan.day_of(now, plan["timezone"])
+    with _transaction(conn):
+        if _count(conn, day, LOOKUPS) >= plan["request_lookups_per_day"]:
+            return False
+        _bump(conn, day, LOOKUPS)
+        return True
+
+
+def reserve(conn, plan, now, run, filed, outstanding=frozenset(), requested=frozenset(), held=frozenset()):
     """Take the next queued candidate for `run`: `(row, "")`, or `(None, why)` with `why` one of `fetches_per_day`, `filed_total`, `batch`, `nothing_queued`.
 
     **The order is the topics in turn, in proportion to their weights**: the next row comes from the topic (a topic and its weight) whose fetches so far, divided by its weight, are the smallest, so that over time a topic's
@@ -175,7 +247,11 @@ def reserve(conn, plan, now, run, filed, outstanding=frozenset()):
     **Outstanding agent topics first** (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment D): a row of a topic in `outstanding` (the texts of
     the outstanding agent topics) is taken before any other, among themselves in the order above, except that the seed side keeps `seed_share` of the plan's day of fetches when it has a row to take: the seed side takes
     the turn while its fetches of the day (the day's fetches less the counter `fetch_agent`) are under `seed_share` of the day's fetches with this one, as the refill counts searches, so that wherever a day ends the seed has
-    had at least its share (the day's first fetch is the seed's). The seed side is every other row, wandered rows and rows of agent topics no longer outstanding included, in the order above."""
+    had at least its share (the day's first fetch is the seed's). The seed side is every other row, wandered rows and rows of agent topics no longer outstanding included, in the order above.
+
+    **Requested rows first of all** (`crawlworks.rows`): a row in `requested` serves an open request for one specific work and is taken before any other, the oldest first, while the plan's day has had fewer than
+    `requests_per_day` of them. It is counted in `fetch_request` and not in `fetch`, so it takes nothing from `fetches_per_day` or the seed share; the batch, `filed_total` and its site's limits are the same for it. A row in
+    `requested` or in `held` is never taken in the ordinary order."""
     _plan_numbers(plan, "fetches_per_day", "per_domain_per_day", "batch", "filed_total", "domain_refusals")
     stamp = _stamp(now)
     if not isinstance(run, str) or not _RUN.fullmatch(run):
@@ -186,7 +262,9 @@ def reserve(conn, plan, now, run, filed, outstanding=frozenset()):
     share = _seed_share(plan) if outstanding else None
     day = crawlplan.day_of(now, plan["timezone"])
     with _transaction(conn):
-        if _count(conn, day, "fetch") >= plan["fetches_per_day"]:
+        apart = frozenset(requested) | frozenset(held)
+        asking = requested and _count(conn, day, REQUEST_FETCHES) < plan.get("requests_per_day", crawlplan.PLAN["requests_per_day"][2])
+        if not asking and _count(conn, day, "fetch") >= plan["fetches_per_day"]:
             return None, "fetches_per_day"
         if filed >= plan["filed_total"]:
             return None, "filed_total"
@@ -194,11 +272,22 @@ def reserve(conn, plan, now, run, filed, outstanding=frozenset()):
             return None, "batch"
         used = _used_today(conn, day)
         refusals = crawlguard.refusals_today(conn, plan, now)
+        if asking:
+            for ident in sorted(requested):
+                found = conn.execute("SELECT domain FROM candidates WHERE id = ? AND status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?)", (ident, stamp)).fetchone()
+                if found is None or not _takeable(found[0], used, refusals, plan):
+                    continue
+                conn.execute("UPDATE candidates SET status = 'fetching', tries = tries + 1, run_id = ?, updated = ? WHERE id = ?", (run, stamp, ident))
+                _bump(conn, day, REQUEST_FETCHES)
+                _bump(conn, day, f"fetch:{found[0]}")
+                return _row(conn, ident), ""
+            if _count(conn, day, "fetch") >= plan["fetches_per_day"]:
+                return None, "fetches_per_day"
         fetched = {(topic, weight): n for topic, weight, n in conn.execute("SELECT topic, COALESCE(weight, 0), COUNT(*) FROM candidates WHERE tries > 0 GROUP BY topic, COALESCE(weight, 0)")}
         best = {True: None, False: None}                                  # the best row of the outstanding agent topics, and of the seed side
         cur = conn.execute("SELECT id, domain, topic, COALESCE(weight, 0), added, depth FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?)", (stamp,))
         for ident, domain, topic, weight, added, depth in cur:
-            if not _takeable(domain, used, refusals, plan):
+            if ident in apart or not _takeable(domain, used, refusals, plan):
                 continue                                                  # (a row that cannot be taken now does not take its topic's turn)
             if isinstance(weight, int) and not isinstance(weight, bool) and weight > 0:
                 key = (0, fractions.Fraction(fetched.get((topic, weight), 0), weight), -weight, str(added), depth, ident)

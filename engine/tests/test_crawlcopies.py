@@ -231,6 +231,39 @@ class Rows(Case):
         self.assertEqual(unquote(url), "https://api.openalex.org/works?filter=openalex:" + "|".join(f"W{n}" for n in range(1, 21)) + "&per_page=20&select=id,locations")
 
 
+class RequestLinks(Case):
+    """The link of a request for one work follows the copy queued after a refusal (plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C)."""
+    REQUEST = "0123456789abcdef"
+
+    def test_the_link_of_a_made_row_moves_to_the_new_copy(self):
+        for status in ("queued", "failed"):
+            with self.subTest(status=status):
+                self.setUp()
+                old = self.row(status=status)
+                crawlstate.link_work(self.conn, self.REQUEST, old, made=True)
+                self.run_pass(Get({"W1": [place(PMC)]}))
+                [copy] = self.copies()
+                self.assertEqual(crawlstate.work_links(self.conn), {self.REQUEST: (copy["id"], True)})
+
+    def test_to_a_copy_the_queue_already_held_it_moves_as_a_row_not_made_for_it(self):
+        old = self.row(status="queued")
+        crawlstate.link_work(self.conn, self.REQUEST, old, made=True)
+        cur = self.conn.execute("INSERT INTO candidates(identity_key, address, source, status, added, updated) VALUES (?,?,'web-search','queued',?,?)", (PMC, PMC, TODAY, TODAY))
+        self.run_pass(Get({"W1": [place(PMC)]}))
+        self.assertEqual(crawlstate.work_links(self.conn), {self.REQUEST: (cur.lastrowid, False)})
+
+    def test_with_no_copy_the_link_stays(self):
+        old = self.row(status="queued")
+        crawlstate.link_work(self.conn, self.REQUEST, old, made=True)
+        self.run_pass(Get({"W1": [place(RECORD)]}))
+        self.assertEqual(crawlstate.work_links(self.conn), {self.REQUEST: (old, True)})
+
+    def test_a_copy_for_a_row_with_no_request_is_linked_to_nothing(self):
+        self.row(status="queued")
+        self.run_pass(Get({"W1": [place(PMC)]}))
+        self.assertEqual(crawlstate.work_links(self.conn), {})
+
+
 class SourceFaults(Case):
     def test_a_refusal_or_a_bad_answer_changes_no_row_and_no_mark_and_turns_the_source_off(self):
         for get, day_long in ((Get(status=403), True), (Get(body=b"not json"), True), (Get(body=b'{"results": 3}'), True),

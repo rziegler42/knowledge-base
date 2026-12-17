@@ -350,6 +350,10 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
         weed(reason, score, None, None)
         return _result("rejected", False, score, shelf, reason)
     title, text = converted_text(store, book_id, version_id)
+    from . import crawlworks
+    requested = row in crawlworks.rows(conn, store.cfg["index_root"])[0]          # an agent asked for this work and the request is open: the verdicts of nearness below are not applied to it, and every other one is
+    if requested:
+        keeper = None
     started = time.monotonic()
     notes, trace, nearness = [], {}, None
     try:
@@ -371,7 +375,14 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
     if not ok and nearness is not None and keeper.keeps and nearness >= keeper.cut and _keep_by_topic(store, book_id, nearness, score, shelf):
         line("ok", f"score {score:.3f} shelf {shelf}, kept by its topic at {nearness:.3f}", len(text), seconds)
         return dict(_result("kept", True, score, shelf), via="topic", closeness=nearness)
-    if ok and trace.get("made") is True and _keep_by_made_shelf(store, book_id, score, shelf):
+    if requested and not ok and score is not None:          # a score means the text is a document; only its nearness to a shelf was short
+        if _left_on_holding(store, book_id):
+            with catalog.lock(store.cfg["index_root"]):
+                store.set_shelf(book_id, "default")
+        crawlbooks.record_judged(store, book_id, score, shelf, True, via="request")
+        line("ok", f"score {score:.3f} shelf {shelf}, kept as a requested work", len(text), seconds)
+        return dict(_result("kept", True, score, shelf), via="request")
+    if ok and trace.get("made") is True and not requested and _keep_by_made_shelf(store, book_id, score, shelf):
         line("ok", f"score {score:.3f} shelf {shelf}, a shelf the system made: it waits on holding", len(text), seconds)
         return dict(_result("kept", True, score, shelf), via="made-shelf")
     if ok:

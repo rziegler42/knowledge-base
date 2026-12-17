@@ -21,7 +21,8 @@ from engine.tests.test_shelfmatch import schema_data
 from engine.tests.test_shelfvectors import MEASURED, ShelfCase
 from engine.tests.test_store import StoreCase
 
-from kb import KbError, agenttopics, convert, crawlbooks, crawljudge, crawlplan, crawlqueue, libshelves, shelfmatch, shelfvectors, stages, topickeep
+from kb import agentworks as agenttopics_works
+from kb import KbError, agenttopics, convert, crawlbooks, crawljudge, crawlplan, crawlqueue, crawlstate, libshelves, shelfmatch, shelfvectors, stages, topickeep
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -624,6 +625,59 @@ class RecordCase(StoreCase):
         if not folder.exists():
             return []
         return [json.loads(line) for path in sorted(folder.iterdir()) for line in path.read_text().splitlines()]
+
+
+class RequestedWorkTest(RecordCase):
+    """A book whose row serves a request for one work is not judged by its nearness to a shelf (plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C)."""
+
+    def linked(self, text, **kw):
+        book, version, row = self.crawl_book(text, **kw)
+        crawlstate.link_work(self.conn, "0123456789abcdef", row, made=True)
+        patcher = mock.patch.object(agenttopics_works, "open_requests", return_value=[{"id": "0123456789abcdef"}])
+        self.opened = patcher.start()
+        self.addCleanup(patcher.stop)
+        return book, version, row
+
+    def test_after_the_owner_removed_the_request_it_is_judged_as_any_book(self):
+        book, version, _ = self.linked(document("gene-editing", 0.2))
+        self.opened.return_value = []
+        got, _ = self.judge_book(book, version)
+        self.assertEqual(got["outcome"], "rejected")
+
+    def test_it_is_kept_under_the_threshold_and_its_score_is_recorded(self):
+        book, version, row = self.linked(document("gene-editing", 0.2))
+        got, embed = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["ok"], got["via"]), ("kept", True, "request"))
+        (event,) = self.named(book, "crawl_judged")
+        self.assertEqual((event["ok"], event["shelf"], event["via"]), (True, "gene-editing", "request"))
+        self.assertAlmostEqual(event["score"], 0.2, places=9)
+        root = self.store.read_book(book)
+        self.assertEqual((root["state"], self.row(row)["status"], self.named(book, "crawl_rejected"), len(embed.calls)), ("active", "kept", [], 1))
+
+    def test_one_a_shelf_keeps_is_kept_as_any_book(self):
+        book, version, _ = self.linked(document("pid", 0.7))
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["shelf"], got.get("via")), ("kept", "pid", None))
+
+    def test_a_text_that_is_not_a_document_is_still_weeded(self):
+        book, version, row = self.linked("too short")
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], self.row(row)["status"], self.store.read_book(book)["state"]), ("rejected", "rejected", "weeded"))
+
+    def test_the_floor_of_a_topic_does_not_weed_it(self):
+        book, version, _ = self.linked(document("pid", 0.7), topic="work:0123456789abcdef")
+        keeper = mock.Mock(keeps=True, floor=0.99, cut=0.5)
+        keeper.key.return_value = "k"
+        keeper.closeness.return_value = 0.01
+        got = crawljudge.judge_book(self.store, self.conn, self.cfg, plan(), book, version, "r1", NOW, embed=FakeEmbed(), keeper=keeper)
+        self.assertEqual(got["outcome"], "kept")
+        keeper.closeness.assert_not_called()
+
+    def test_a_book_of_another_row_is_judged_as_before_whatever_its_topic_says(self):
+        self.linked(document("pid", 0.7))
+        book, version, _ = self.crawl_book(document("gene-editing", 0.2), topic="work:0123456789abcdef")
+        got, _ = self.judge_book(book, version)
+        self.assertEqual(got["outcome"], "rejected")
 
 
 class JudgeBookTest(RecordCase):

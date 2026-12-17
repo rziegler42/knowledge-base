@@ -1,0 +1,388 @@
+"""The requests for one specific work, served by a crawl run (`docs/specs/population.md`, "Requests for a work"; the plan
+`2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C).
+
+`run` is called at the refill point of every run, before the search for other copies and before the refill. It does two things to the open
+requests of `agentworks`:
+
+- **Ends what has finished.** A request that has a row in the queue ends with its book once the book is active and has its card, or with a
+  reason of `agentworks.ENDED` once the row or the book has ended.
+- **Looks up what has no row yet**, oldest first and within the plan's `request_lookups_per_day`. An arXiv id names its paper; a DOI or a
+  title is asked of OpenAlex. The work is compared with the books and the queue by what is known of it (its arXiv id, its DOI, its OpenAlex
+  id, every open address the answer lists; a title first with the titles of the active books) and, if neither holds it, the best copy is
+  queued. The row, new or found, is linked to the request by its id (`crawlstate.link_work`).
+
+`rows` says which queued rows are taken first and which are taken for no other reason; the fetch gives both to `crawlstate.reserve`. What
+is linked is a request's row whatever the row says, and nothing else is: a row's topic, query or address is text that others can choose.
+
+This module writes to the store of requests through `agentworks`, to the queue through `crawlqueue` and `crawlstate`, and reads the books.
+The only requests it makes are those of `srcopenalex` through the `get` it is given."""
+import datetime
+from urllib.parse import quote, urlsplit
+
+from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, identity, srcopenalex
+
+ARXIV_DOI = "10.48550/arxiv."
+_STAMP = "%Y-%m-%dT%H:%M:%SZ"
+_WAIT = object()         # nothing to record for the request at this run
+_FETCH_REASONS = {crawlfetch.TOO_LARGE: "the file is too large", crawlfetch.NO_PAPER: "no such work at the source", crawlfetch.PDF_REASON: "PDF files are not taken",
+                  crawlfetch.OWNER_BLOCK: "the address is blocked", crawlfetch.LIST_BLOCK: "the address is blocked", crawlfetch.UNUSABLE: "the address is blocked",
+                  crawlfetch.NOT_ALLOWED: "the address is blocked",
+                  crawlfetch.NOT_A_PDF: "the file could not be used", crawlfetch.NOT_A_PAGE: "the file could not be used", crawlfetch.NOT_TEXT: "the file could not be used"}
+
+
+def rows(conn, index_root):
+    """`(requested, held)`: the candidate ids that serve an open request, and those that were queued for a request that is open no more.
+    When the store cannot be read, no row is requested and every row made for a request is held."""
+    links = crawlstate.work_links(conn)
+    try:
+        open_ids = {r["id"] for r in agentworks.open_requests(index_root)}
+    except (KbError, OSError):
+        open_ids = set()
+    requested = frozenset(row for request, (row, _made) in links.items() if request in open_ids)
+    held = frozenset(row for request, (row, made) in links.items() if made and request not in open_ids) - requested
+    return requested, held
+
+
+def _version(store, book):
+    return store.read_book(book).get("current_version")
+
+
+def _of_book(store, book, rejected):
+    """What a book says of a request for its work: `("book", id)` when it is active, a reason when it has ended, and `rejected` as the
+    reason of a book that ended in a way no other line names."""
+    try:
+        root = store.read_book(book)
+        events = store.read_events(book)
+    except KbError:
+        return rejected
+    if root.get("state") == "active":
+        return ("book", book)
+    for event in reversed(events):
+        name = event.get("event") if isinstance(event, dict) else None
+        if name == "crawl_held":
+            return "held for the owner"
+        if name == "crawl_rejected":
+            return "could not be given a card" if rejected != "rejected earlier" and event.get("stage") == "card" else rejected
+    return rejected
+
+
+def _row(conn, ident):
+    cur = conn.execute("SELECT * FROM candidates WHERE id = ?", (ident,))
+    found = cur.fetchone()
+    return dict(zip([d[0] for d in cur.description], found)) if found else None
+
+
+def _outcome(conn, plan, store, now, row):
+    """What has become of a linked row: `_WAIT`, `("book", id)` or a reason."""
+    if row is None:
+        return "the fetch failed"
+    status, reason, book = row["status"], row["reason"] or "", row["book_id"]
+    if status in ("queued", "fetching"):
+        return _WAIT
+    if status == "blocked":
+        return "the address is blocked"
+    if status == "kept":
+        said = _of_book(store, book, "the file could not be used")
+        if isinstance(said, tuple):
+            version = _version(store, book)
+            return said if version and card.generations(store, book, version) else _WAIT
+        return said
+    if book:
+        return _of_book(store, book, "the file could not be used")
+    if crawlcopies.REFUSED.fullmatch(reason):
+        number = srcopenalex.work_number(row["source_id"])
+        if number is not None and row["source"] == "openalex" and plan["openalex"] and not crawlstate.copy_looked_up(conn, number, "permanent"):
+            return _WAIT                    # another open copy is still to be looked for (`crawlcopies` takes only that source's rows), and the link moves to it
+        return "the site refused"
+    if status == "rejected":
+        return _FETCH_REASONS.get(reason, "the file could not be used")
+    return "the fetch failed"
+
+
+def _carded(store, book):
+    version = _version(store, book)
+    return bool(version) and bool(card.generations(store, book, version))
+
+
+def _end(index_root, request, outcome, now):
+    if outcome is _WAIT:
+        return False
+    if isinstance(outcome, tuple):
+        agentworks.finish(index_root, request=request, book=outcome[1], now=now)
+    else:
+        agentworks.finish(index_root, request=request, reason=outcome, now=now)
+    return True
+
+
+def _already(row, store):
+    """What a row the queue already held says of a new request for its work: `_WAIT` when it can serve the request."""
+    if row["status"] in ("queued", "fetching"):
+        return _WAIT
+    if row["status"] == "blocked":
+        return "the address is blocked"
+    if row["book_id"]:
+        said = _of_book(store, row["book_id"], "rejected earlier")
+        return _WAIT if isinstance(said, tuple) and row["status"] == "kept" else said
+    return "rejected earlier"
+
+
+def _titles(store):
+    """`{title key: [ids of the active books of that title]}`."""
+    found = {}
+    for book in store.list_books():
+        try:
+            root = store.read_book(book)
+        except KbError:
+            continue
+        title = root.get("title")
+        if root.get("state") == "active" and isinstance(title, str):
+            found.setdefault(agentworks.title_key(title), []).append(book)
+    return found
+
+
+class _Lookup:
+    """One run's lookups: what they compare with and queue through."""
+
+    def __init__(self, conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep):
+        self.conn, self.plan, self.index_root, self.now, self.store, self.get = conn, plan, index_root, now, store, get
+        self.pdfs, self.canon, self.is_blocked, self.site_of, self.sleep = pdfs, canon_address, is_blocked, site_of, sleep
+        self.ident = identity.Identity(index_root)
+        self.titles = None
+        self.source_down = False
+        self.utc_day = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+    def canonical(self, address):
+        try:
+            return self.canon(address)
+        except (KbError, ValueError):
+            return None
+
+    def book_of(self, papers, addresses):
+        for paper in papers:
+            book = self.ident.lookup("arxiv", paper)
+            if book:
+                return book
+        for address in addresses:
+            canonical = self.canonical(address)
+            book = self.ident.lookup("url", canonical) if canonical else None
+            if book:
+                return book
+        return None
+
+    def row_of(self, papers, addresses, number):
+        keys = [f"arxiv:{p}" for p in papers] + [c for c in map(self.canonical, addresses) if c]
+        for key in keys:
+            found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key,)).fetchone()
+            if found:
+                return _row(self.conn, found[0])
+        if number:
+            found = self.conn.execute("SELECT id FROM candidates WHERE source_id = ? ORDER BY status IN ('queued', 'fetching') DESC, status = 'kept' DESC, id", (f"openalex:{number}",)).fetchone()
+            if found:
+                return _row(self.conn, found[0])
+        return None
+
+    def book_available(self, request, book):
+        """An active book of the work answers the request, unless the crawl is still working on it: then its row is linked and the
+        request waits for the card."""
+        if not _carded(self.store, book):
+            found = self.conn.execute("SELECT id FROM candidates WHERE book_id = ? AND status = 'kept' ORDER BY id", (book,)).fetchone()
+            if found:
+                crawlstate.link_work(self.conn, request, found[0], made=False)
+                return True
+        return _end(self.index_root, request, ("book", book), self.now)
+
+    def serves(self, row, copies):
+        """Whether a row of the work can bring the work itself: it is one of the copies that would be queued, or itself a PDF, a paper of
+        arXiv or an article of PubMed Central. A landing page is not."""
+        address = row["address"]
+        if str(row["identity_key"]).startswith("arxiv:") or srcopenalex.is_pmc_article(address) or urlsplit(address).path.lower().endswith(".pdf"):
+            return True
+        keys = {key or self.canonical(address) for _kind, address, key in copies}
+        return row["identity_key"] in keys or self.canonical(row["address"]) in keys
+
+    def held(self, request, papers, addresses, number=None, copies=None):
+        """True if the books or the queue hold the work: the request is then ended or linked."""
+        book = self.book_of(papers, addresses)
+        said = None
+        if book:
+            said = _of_book(self.store, book, "rejected earlier")
+            if isinstance(said, tuple) and _carded(self.store, book):
+                return _end(self.index_root, request, said, self.now)
+        row = self.row_of(papers, addresses, number)
+        if row is not None and copies is not None and row["status"] in ("queued", "fetching") and not self.serves(row, copies):
+            row = None
+            if not isinstance(said, tuple):
+                return False                        # a book a failed try at that page left behind says nothing of the work's copies
+        if row is not None:
+            said = _already(row, self.store)
+            if said is _WAIT:
+                crawlstate.link_work(self.conn, request, row["id"], made=False)
+            else:
+                _end(self.index_root, request, said, self.now)
+            return True
+        if book:
+            return self.book_available(request, book) if isinstance(said, tuple) else _end(self.index_root, request, said, self.now)
+        return False
+
+    def queue(self, request, copies, source_id):
+        usable = [c for c in copies if self.pdfs or c[0] == "pmc"]
+        if not usable:
+            return _end(self.index_root, request, "PDF files are not taken" if copies else "no open copy", self.now)
+        blocked = 0
+        limits = {"queued_total": self.plan["queued_total"], "queued_per_domain": self.plan["queued_per_domain"]}
+        for kind, address, key in usable:
+            canonical = self.canonical(address)
+            if canonical is None:
+                continue
+            if self.is_blocked(canonical):
+                blocked += 1
+                continue
+            candidate = {"address": address, "source": "arxiv" if kind == "arxiv" else "openalex"}
+            if source_id:
+                candidate["source_id"] = source_id
+            if key:
+                candidate["identity_key"] = key
+            said = crawlqueue.enqueue(self.conn, candidate, canon_address=self.canon, site_of=self.site_of, limits=limits,
+                                      now=self.now.astimezone(datetime.timezone.utc).strftime(_STAMP))
+            if said == "capped":
+                crawlstate.hold_work(self.conn, self.plan, self.now, request)
+                return False                       # no room now: the request waits until another day
+            if said in ("queued", "duplicate"):
+                found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key or canonical,)).fetchone()
+                if found:
+                    crawlstate.link_work(self.conn, request, found[0], made=said == "queued")
+                    return True
+        return _end(self.index_root, request, "the address is blocked" if blocked else "no open copy", self.now)
+
+    def ask(self, request, find):
+        """What OpenAlex answers, or `_WAIT` when it refuses. A refusal of the key or of the pace (401, 403, 429) is the source's: it ends
+        the asking for this run, and for the day as discovery's does. Any other may come of what this one request says, so only the
+        request waits, until another day: what an agent wrote does not turn the owner's source off."""
+        answered = []
+
+        def get(url, headers=None, timeout=None):
+            said = self.get(url, headers=headers, timeout=timeout)
+            answered.append(said[0])
+            return said
+
+        try:
+            return find(get)
+        except srcopenalex.SourceRefused as refused:
+            if not answered:                        # nothing came back: the request may be one that cannot be sent (an address over the client's limit), or the network is down
+                crawlstate.hold_work(self.conn, self.plan, self.now, request)
+                self.source_down = True
+                return _WAIT
+            if answered[-1] not in (401, 403, 429):
+                crawlstate.hold_work(self.conn, self.plan, self.now, request)
+                return _WAIT
+            if refused.for_day is not False:
+                crawlstate.note_source_off(self.conn, self.utc_day, crawlcopies.SOURCE_OFF)
+            self.source_down = True
+            return _WAIT
+        finally:
+            self.sleep(self.plan["gap_openalex_s"])
+
+    def one(self, request):
+        """Serve one open request that has no row. False when the day's lookups are used up."""
+        ident, kind, asked = request["id"], request["by"], request["asked"]
+        if crawlstate.work_held(self.conn, self.plan, self.now, ident):
+            return True
+        if kind == "title":
+            if self.titles is None:
+                self.titles = _titles(self.store)
+            books = self.titles.get(agentworks.title_key(asked), [])
+            if len(books) == 1:
+                self.book_available(ident, books[0])
+                return True
+            if books:
+                _end(self.index_root, ident, "no single work has this title", self.now)
+                return True
+        paper = asked if kind == "arxiv" else asked[len(ARXIV_DOI):] if kind == "doi" and asked.startswith(ARXIV_DOI) else None
+        if paper is not None:
+            try:
+                paper = agentworks.check("arxiv", paper)[0]
+            except KbError:
+                _end(self.index_root, ident, "no such work at the source", self.now)
+                return True
+            address = f"https://arxiv.org/abs/{paper}"
+            if self.held(ident, [paper], [address]):
+                return True
+            if not crawlstate.reserve_lookup(self.conn, self.plan, self.now):
+                return False
+            self.queue(ident, [("arxiv", address, f"arxiv:{paper}")], None)     # (a queue with no room holds this request for the day; the next is still looked up)
+            return True
+        doi_address = [f"https://doi.org/{quote(asked, safe='/')}"] if kind == "doi" else []
+        if doi_address:
+            book = self.book_of([], doi_address)
+            said = _of_book(self.store, book, "rejected earlier") if book else None
+            if isinstance(said, tuple):
+                self.book_available(ident, book)
+                return True
+        if not self.plan["openalex"] or self.source_down or crawlstate.source_off(self.conn, self.utc_day, crawlcopies.SOURCE_OFF):
+            return True
+        if crawlqueue.counts(self.conn)["queued"] >= self.plan["queued_total"]:
+            return True                             # no room for a row: no lookup is spent
+        if not crawlstate.reserve_lookup(self.conn, self.plan, self.now):
+            return False
+        if kind == "doi":
+            work = self.ask(ident, lambda get: srcopenalex.work_by_doi(asked, get))
+            if work is _WAIT:
+                return True
+            if work is None:
+                _end(self.index_root, ident, "no such work at the source", self.now)
+                return True
+        else:
+            found = self.ask(ident, lambda get: srcopenalex.works_by_title(asked, get))
+            if found is _WAIT:
+                return True
+            key = agentworks.title_key(asked)
+            same = [w for w in found if w["title"] is not None and agentworks.title_key(w["title"]) == key]
+            if len(same) != 1:
+                _end(self.index_root, ident, "no single work has this title", self.now)
+                return True
+            work = same[0]
+        addresses = work["addresses"] + doi_address + ([f"https://doi.org/{work['doi']}"] if work["doi"] and not doi_address else [])
+        if not self.held(ident, work["arxiv"], addresses, work["number"], work["copies"]):
+            self.queue(ident, work["copies"], f"openalex:{work['number']}")
+        return True
+
+
+def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is_blocked, site_of, sleep):
+    """One pass over the open requests. `open_store` opens the library, read only, and is called only when there is an open request; the
+    rest are what the refill queues and asks with. Returns None when no request is open, else `{"open", "ended"}`, the number that were open
+    and how many of them ended."""
+    open_now = agentworks.open_requests(index_root)
+    if not open_now:
+        return None
+    store = open_store()
+    links = crawlstate.work_links(conn)
+    lookup = _Lookup(conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep)
+    lookups_left = True
+    for request in open_now:
+        linked = links.get(request["id"])
+        if linked is not None:
+            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0])), now)
+        elif lookups_left:
+            try:
+                lookups_left = lookup.one(request)
+            except KbError:
+                if _still_open(index_root, request["id"]):
+                    raise
+    for request, (row, _made) in crawlstate.work_links(conn).items():        # a row found in this pass may already have finished
+        if request not in links and _still_open(index_root, request):
+            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row)), now)
+    left = {r["id"] for r in agentworks.open_requests(index_root)}
+    return {"open": len(open_now), "ended": sum(1 for r in open_now if r["id"] not in left)}
+
+
+def _still_open(index_root, request):
+    return any(r["id"] == request for r in agentworks.open_requests(index_root))
+
+
+def _end_quietly(index_root, request, outcome, now):
+    """End a request, unless the owner removed it since the pass began."""
+    try:
+        _end(index_root, request, outcome, now)
+    except KbError:
+        if _still_open(index_root, request):
+            raise

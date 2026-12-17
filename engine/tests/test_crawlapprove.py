@@ -1288,6 +1288,17 @@ class RequestSummary(Case):
             self.assertIn(words, line)
 
 
+class WorkRequestSummary(Case):
+    """The grant of requests for one specific work, in the summary the owner approves (plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C)."""
+
+    def test_the_summary_states_the_grant_its_ceilings_and_what_goes_out(self):
+        self.set_plan(PLAN_TEXT + "[agents]\nrequests_per_day = 6\nrequest_lookups_per_day = 17\nrequests_open = 12\n")
+        line = [l for l in self.approve()[0].splitlines() if l.startswith("Requests for a work:")][0]
+        for words in ("without asking you", "arXiv id", "DOI", "title", "goes to arXiv", "to OpenAlex", "6 ", "17 ", "12 ", "not counted in fetches_per_day",
+                      "however far it is from your shelves", "circuit breaker", "crawl-work remove", "requests_per_day", "request_lookups_per_day", "requests_open"):
+            self.assertIn(words, line)
+
+
 class DecaySummary(Case):
     def test_the_summary_states_the_decay_values(self):
         self.set_plan(PLAN_TEXT + "[decay]\ndecay_window = 12\ndecay_threshold = 0.8\ndecay_floor = 0.3\n")

@@ -438,7 +438,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     result = {"added": 0, "skipped": 0, "rejected": 0, "blocked": 0, "capped": False, "requests": {}, "refused": {}, "walked": 0,
               "refills": [], "searches": 0, "github_floor": {}, "github_skipped_queries": 0,
               "markdown": {"searches": 0, "queued": 0, "dropped": 0}}
-    queued = crawlqueue.counts(conn)["queued"]
+    from . import crawlstate                      # here: `crawlstate` reads the plan's keys, which are built from this module's
+    queued = crawlqueue.counts(conn)["queued"] - crawlstate.made_queued(conn)     # the rows queued for a request are not the crawl's own
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pass_through = {"canon_address": canon_address, "site_of": site_of, "now": now}
     off = {name for name in SOURCES if _counter(conn, key_day, f"source_off:{name}")}
@@ -669,7 +670,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     state["extra"] = claim == "again"      # set here: the searches for new topics above are the day's own
     wander_part = 0
     if (low or stalled_now) and not result["capped"]:
-        rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"], stalled_now)
+        rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"] - crawlstate.made_queued(conn), stalled_now)
         if rows:
             result["refills"].append("stalled" if stalled_now else "low")
             slots = _slots(rows)

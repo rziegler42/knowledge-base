@@ -245,10 +245,11 @@ def record_step_failed(store, book_id, step, reason, run):
 def record_judged(store, book_id, score, shelf, ok, via=None, closeness=None):
     """The judgement's verdict, recorded once (`False` if the book has one already): the best match's score and shelf, and whether it was enough. `via="topic"` says that a shelf did not keep the book and its
     topic did, with the book's `closeness` to the topic (a number from -1 to 1); `via="made-shelf"` says that a shelf the system made (`shelf`) kept it, and the book waits on `holding` to be moved there (the plan
-    `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`); the keys are written only then, and every reader of the event reads the keys it knows."""
+    `2026-12-07-hold-a-book-the-judge-keeps-by-a-made-shelf-so-it-reaches-that-shelf`); `via="request"` says that no shelf was close enough and the book is kept because an agent asked for this work
+    (`crawlworks`); the keys are written only then, and every reader of the event reads the keys it knows."""
     if not isinstance(ok, bool):
         raise KbError("a verdict is yes or no")
-    if via not in (None, "topic", "made-shelf") or (via is not None and not ok):
+    if via not in (None, "topic", "made-shelf", "request") or (via is not None and not ok):
         raise KbError("a verdict says how a book was kept only for a book that was kept")
     if (via == "topic") != (closeness is not None):
         raise KbError("a book kept by its topic says so with its closeness, and no other verdict has one")

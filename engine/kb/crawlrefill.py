@@ -28,7 +28,7 @@ from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, discover, models,
+from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, crawlworks, discover, models,
                srcopenalex,
                topiccursor, topicdecay, topicloaded, textutil, urlhaus, webaddr, webclient)
 
@@ -568,10 +568,24 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
             log.write("discover", "ok", reason=log.safe(f"open copies: {said['asked']} works looked up, {said['queued']} queued"), n=said["queued"], now=now)
         time.sleep(plan["gap_openalex_s"])
 
+    def works():
+        """The requests for one specific work (`crawlworks`): what has finished is ended and what is new is looked up, through OpenAlex's own `get`."""
+        said = crawlworks.run(ctx.conn, plan, ctx.index_root, now, open_store=open_store or (lambda: library_store.Store(ctx.cfg, write=False)),
+                              get=(gets or {}).get("openalex") or get, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
+                              is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), sleep=time.sleep)
+        if said is not None and said["ended"]:
+            log.write("discover", "ok", reason=f"requests for works: {said['ended']} of {said['open']} ended", n=said["ended"], now=now)
+
     cache = QueryCache(os.path.join(ctx.index_root, "crawl", CACHE_FILE))
     notes = _Notes(log, now, held)
     cursors = topiccursor.open_cursors(ctx.index_root, queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     try:
+        try:
+            works()
+        except _Stopped:
+            raise
+        except Exception as e:                  # a request is never a reason to lose the refill
+            log.write("discover", "failed", reason=log.safe(f"the requests for works could not be served ({type(e).__name__})"), now=now)
         if plan["openalex"]:
             try:
                 copies()

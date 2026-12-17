@@ -1,0 +1,751 @@
+"""A crawl run serving the requests for one specific work (`kb/crawlworks.py` and what it changes in the queue's state and the fetch; plan
+`2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C). Every store, queue and library here is made in a temporary folder, and
+OpenAlex is a fake."""
+
+import datetime
+import json
+import os
+import sqlite3
+import unittest
+from unittest import mock
+from urllib.parse import unquote, urlsplit
+
+from engine.tests import test_crawlfetch
+from kb import KbError, agentworks, card, crawlbooks, crawlfetch, crawlguard, crawlplan, crawlqueue, crawlrefill, crawlstate, crawlworks, srcopenalex, webaddr
+
+BOUND = {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30}
+TITLE = "Using Lanchester attrition laws for combat prediction in StarCraft"
+DOI = "10.1609/aiide.v11i1.12780"
+PDF = "https://repo.example.edu/1/paper.pdf"
+OTHER_PDF = "https://papers.example.org/2/paper.pdf"
+RECORD = "https://records.example.net/item/1"
+PMC = "https://pmc.ncbi.nlm.nih.gov/articles/PMC1234567/"
+DIGEST = test_crawlfetch.DIGEST
+
+
+def place(landing=None, pdf=None, is_oa=True):
+    return {"is_oa": is_oa, "landing_page_url": landing, "pdf_url": pdf}
+
+
+def work(number=1, doi=DOI, title=TITLE, locations=(place(RECORD, PDF),)):
+    return {"id": f"https://openalex.org/W{number}", "doi": f"https://doi.org/{doi}" if doi else None, "display_name": title, "locations": list(locations)}
+
+
+class Get:
+    """A fake OpenAlex: a DOI is answered with `by_doi`, a search with `found`, and every address asked for is kept."""
+
+    def __init__(self, by_doi=None, found=(), status=None, headers=None):
+        self.by_doi, self.found, self.status, self.headers, self.urls = by_doi or {}, list(found), status, headers or {}, []
+
+    def __call__(self, url, headers=None, timeout=None):
+        self.urls.append(url)
+        if self.status is not None:
+            return self.status, self.headers, b""
+        parts = urlsplit(url)
+        if parts.path.startswith("/works/doi:"):
+            answer = self.by_doi.get(unquote(parts.path[len("/works/doi:"):]))
+            return (404, {}, b"") if answer is None else (200, {}, json.dumps(answer).encode())
+        return 200, {}, json.dumps({"results": self.found}).encode()
+
+
+def site_of(host):
+    return webaddr.site_of(host, frozenset({"com", "org", "net", "edu", "gov", "test"}))
+
+
+class Case(test_crawlfetch.StepCase):
+    def setUp(self):
+        super().setUp()
+        self.plan.update(requests_per_day=10, request_lookups_per_day=30)
+        self.blocked_words = ()
+        self.slept = []
+
+    def ask(self, kind="doi", value=DOI, seconds=0):
+        now = self.now + datetime.timedelta(seconds=seconds)
+        return agentworks.add(self.index, kind=kind, value=value, reason="cited", project="sc2bot", bound=BOUND, now=now)["id"]
+
+    def serve(self, get=None, pdfs=True):
+        return crawlworks.run(self.conn, self.plan, self.index, self.now, open_store=lambda: self.store, get=get or Get(), pdfs=pdfs,
+                              canon_address=webaddr.canon_address,
+                              is_blocked=lambda a: "owner" if any(b in a for b in self.blocked_words) else None,
+                              site_of=site_of, sleep=self.slept.append)
+
+    def request(self, ident):
+        return next(r for r in agentworks.listing(self.index) if r["id"] == ident)
+
+    def ended(self, ident):
+        r = self.request(ident)
+        return r["state"], r["why"], r["book"]
+
+    def rows(self):
+        cur = self.conn.execute("SELECT * FROM candidates ORDER BY id")
+        return [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
+
+    def queued(self, address, status="queued", reason=None, book=None, source="openalex", source_id=None, key=None):
+        site = site_of(urlsplit(address).hostname)
+        stamp = "2026-11-16T09:00:00Z"
+        cur = self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, found_from, topic, domain, weight, status, reason, book_id, added, updated) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (key or address, address, source, source_id, "a query", "logic", site, 5, status, reason, book, stamp, stamp))
+        return cur.lastrowid
+
+    def book(self, key=None, state="active", title="A held work", events=()):
+        book = self.store.create_book(title=title, kind="preprint", auto_filed=True)
+        if key:
+            self.ident.register(key[0], key[1], book)
+        for name, data in events:
+            self.store.append_event(book, name, **data)
+        if state != "active":
+            self.store.set_state(book, state)
+        return book
+
+
+class Resolving(Case):
+    def test_an_arxiv_id_is_queued_as_the_paper_with_no_request_to_openalex(self):
+        ident = self.ask("arxiv", "2101.00001v2")
+        get = Get()
+        self.serve(get)
+        [row] = self.rows()
+        self.assertEqual((row["source"], row["identity_key"], row["address"], row["status"], row["topic"], row["weight"], row["found_from"]),
+                         ("arxiv", "arxiv:2101.00001", "https://arxiv.org/abs/2101.00001", "queued", None, None, None))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row["id"], True)})
+        self.assertEqual(get.urls, [])
+
+    def test_an_arxiv_doi_is_the_arxiv_paper(self):
+        self.ask("doi", "10.48550/arXiv.2101.00001")
+        get = Get()
+        self.serve(get)
+        self.assertEqual([r["identity_key"] for r in self.rows()], ["arxiv:2101.00001"])
+        self.assertEqual(get.urls, [])
+
+    def test_a_doi_with_an_open_pdf_is_queued_at_the_pdf_and_linked(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        [row] = self.rows()
+        self.assertEqual((row["address"], row["source"], row["source_id"]), (PDF, "openalex", "openalex:W1"))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row["id"], True)})
+        self.assertEqual(self.ended(ident), ("waiting", "its turn", None))
+
+    def test_the_doi_is_one_encoded_part_of_the_path_whatever_it_holds(self):
+        doi = "10.1234/x,open_access.is_oa:false|y?filter=a&b=c#d/../e"
+        self.ask("doi", doi)
+        get = Get()
+        self.serve(get)
+        [url] = get.urls
+        parts = urlsplit(url)
+        self.assertEqual((parts.scheme, parts.netloc, parts.fragment), ("https", "api.openalex.org", ""))
+        self.assertTrue(parts.path.startswith("/works/doi:10.1234%2F"))
+        self.assertNotIn("/", parts.path[len("/works/doi:"):])
+        self.assertEqual(parts.query, "select=id,doi,display_name,locations")
+
+    def test_nothing_of_the_project_or_the_reason_goes_out(self):
+        self.ask()
+        get = Get({DOI: work()})
+        self.serve(get)
+        for url in get.urls:
+            self.assertNotIn("sc2bot", url)
+            self.assertNotIn("cited", url)
+
+    def test_a_doi_openalex_does_not_know_is_no_such_work(self):
+        ident = self.ask()
+        self.serve(Get())
+        self.assertEqual(self.ended(ident), ("ended", "no such work at the source", None))
+
+    def test_an_answer_with_another_doi_is_no_such_work(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work(doi="10.1609/something-else")}))
+        self.assertEqual(self.ended(ident), ("ended", "no such work at the source", None))
+        self.assertEqual(self.rows(), [])
+
+    def test_a_work_with_only_a_landing_page_has_no_open_copy(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD)])}))
+        self.assertEqual(self.ended(ident), ("ended", "no open copy", None))
+        self.assertEqual(self.rows(), [])
+
+    def test_a_pdf_of_a_location_that_is_not_open_is_not_taken(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF, is_oa=False)])}))
+        self.assertEqual(self.ended(ident), ("ended", "no open copy", None))
+
+    def test_a_resolvers_address_is_not_a_copy(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, "https://doi.org/10.1/x.pdf")])}))
+        self.assertEqual(self.ended(ident), ("ended", "no open copy", None))
+
+    def test_arxiv_comes_before_pubmed_central_and_both_before_a_pdf(self):
+        self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, PDF), place(PMC), place("https://arxiv.org/abs/2101.00001")])}))
+        self.assertEqual([r["identity_key"] for r in self.rows()], ["arxiv:2101.00001"])
+
+    def test_pubmed_central_is_taken_with_pdf_files_off(self):
+        self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, PDF), place(PMC)])}), pdfs=False)
+        self.assertEqual([r["address"] for r in self.rows()], [PMC])
+
+    def test_with_pdf_files_off_a_work_that_is_only_a_pdf_ends_as_that(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work()}), pdfs=False)
+        self.assertEqual(self.ended(ident), ("ended", "PDF files are not taken", None))
+
+    def test_with_pdf_files_off_an_arxiv_id_ends_as_that(self):
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve(pdfs=False)
+        self.assertEqual(self.ended(ident), ("ended", "PDF files are not taken", None))
+
+    def test_a_blocked_copy_is_passed_over_for_the_next(self):
+        self.blocked_words = ("repo.example.edu",)
+        self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, PDF), place(None, OTHER_PDF)])}))
+        self.assertEqual([r["address"] for r in self.rows()], [OTHER_PDF])
+
+    def test_every_copy_blocked_ends_as_blocked(self):
+        self.blocked_words = ("repo.example.edu",)
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident), ("ended", "the address is blocked", None))
+
+    def test_a_queue_at_its_cap_leaves_the_request_waiting(self):
+        self.plan.update(queued_total=1)
+        self.queued("https://a.test/else")
+        ident = self.ask()
+        get = Get({DOI: work()})
+        self.serve(get)
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual(get.urls, [])
+
+    def test_a_removed_request_is_not_looked_up(self):
+        ident = self.ask()
+        agentworks.remove(self.index, request=ident, now=self.now)
+        get = Get({DOI: work()})
+        self.serve(get)
+        self.assertEqual((get.urls, self.rows()), ([], []))
+
+    def test_no_store_is_no_work_and_no_store_is_made(self):
+        self.assertIsNone(self.serve())
+        self.assertFalse(os.path.exists(agentworks.path_of(self.index)))
+
+
+class Titles(Case):
+    def test_exactly_one_work_of_the_title_is_queued(self):
+        ident = self.ask("title", TITLE)
+        get = Get(found=[work(title="using Lanchester attrition laws, for combat prediction in StarCraft."), work(2, title="Something else")])
+        self.serve(get)
+        self.assertEqual([r["address"] for r in self.rows()], [PDF])
+        self.assertIn(ident, crawlstate.work_links(self.conn))
+
+    def test_two_works_of_the_title_fetch_nothing(self):
+        ident = self.ask("title", TITLE)
+        self.serve(Get(found=[work(1), work(2, locations=[place(None, OTHER_PDF)])]))
+        self.assertEqual(self.ended(ident), ("ended", "no single work has this title", None))
+        self.assertEqual(self.rows(), [])
+
+    def test_no_work_of_the_title_fetches_nothing(self):
+        ident = self.ask("title", TITLE)
+        self.serve(Get(found=[work(title=TITLE + " revisited")]))
+        self.assertEqual(self.ended(ident), ("ended", "no single work has this title", None))
+
+    def test_the_title_is_one_encoded_value_of_the_search(self):
+        self.ask("title", "Attrition: laws & models, a|b")
+        get = Get()
+        self.serve(get)
+        [url] = get.urls
+        self.assertIn("search=Attrition%3A%20laws%20%26%20models%2C%20a%7Cb&", url)
+        self.assertNotIn("filter=", url)
+
+    def test_one_active_book_of_the_title_is_available_with_no_lookup(self):
+        book = self.book(title=TITLE.upper())
+        ident = self.ask("title", TITLE)
+        get = Get()
+        self.serve(get)
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(get.urls, [])
+
+    def test_several_active_books_of_the_title_are_no_single_work(self):
+        self.book(title=TITLE)
+        self.book(title=TITLE + ".")
+        ident = self.ask("title", TITLE)
+        get = Get()
+        self.serve(get)
+        self.assertEqual(self.ended(ident), ("ended", "no single work has this title", None))
+        self.assertEqual(get.urls, [])
+
+    def test_a_book_of_the_title_that_is_not_active_is_not_available(self):
+        self.book(title=TITLE, state="weeded")
+        ident = self.ask("title", TITLE)
+        self.serve(Get(found=[work()]))
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+
+class AlreadyHeld(Case):
+    def test_an_active_book_under_the_arxiv_id(self):
+        book = self.book(("arxiv", "2101.00001"))
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(self.rows(), [])
+
+    def test_an_active_book_under_another_open_address_of_the_doi(self):
+        book = self.book(("url", RECORD))
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, OTHER_PDF), place(RECORD, PDF)])}))
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(self.rows(), [])
+
+    def test_an_active_book_under_the_doi_address_needs_no_lookup(self):
+        book = self.book(("url", "https://doi.org/" + DOI))
+        ident = self.ask()
+        get = Get()
+        self.serve(get)
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(get.urls, [])
+
+    def test_a_weeded_book_is_never_available(self):
+        self.book(("arxiv", "2101.00001"), state="weeded")
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "rejected earlier", None))
+
+    def test_a_book_held_by_the_scan_is_held_for_the_owner(self):
+        self.book(("arxiv", "2101.00001"), state="weeded", events=[("crawl_held", {"kinds": ["javascript"]})])
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "held for the owner", None))
+
+
+class TheQueueAlreadyHasIt(Case):
+    def test_a_queued_row_of_the_paper_is_linked_and_no_row_is_added(self):
+        row = self.queued("https://arxiv.org/abs/2101.00001", source="arxiv", key="arxiv:2101.00001")
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_queued_row_of_the_same_openalex_work_is_linked(self):
+        row = self.queued(OTHER_PDF, source_id="openalex:W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+
+    def test_a_rejected_row_ends_the_request_as_rejected_earlier(self):
+        self.queued(PDF, status="rejected", reason="not a PDF")
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident), ("ended", "rejected earlier", None))
+
+    def test_a_blocked_row_ends_it_as_blocked(self):
+        self.queued(PDF, status="blocked", reason="owner")
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident), ("ended", "the address is blocked", None))
+
+    def test_a_kept_row_whose_book_is_active_is_available(self):
+        book = self.book()
+        self.queued(PDF, status="kept", book=book)
+        ident = self.ask()
+        with mock.patch.object(card, "generations", return_value=[1]), mock.patch.object(crawlworks, "_version", return_value="v1"):
+            self.serve(Get({DOI: work()}))
+            self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+
+
+class FromReview(Case):
+    """Cases the increment's review found."""
+
+    def test_an_active_book_with_no_card_whose_row_is_in_the_queue_is_waited_for(self):
+        book = self.book(("arxiv", "2101.00001"))
+        row = self.queued("https://arxiv.org/abs/2101.00001", status="kept", book=book, source="arxiv", key="arxiv:2101.00001")
+        ident = self.ask("arxiv", "2101.00001")
+        with mock.patch.object(crawlworks, "_version", return_value="v1"), mock.patch.object(card, "generations", return_value=[]):
+            self.serve()
+            self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+        with mock.patch.object(crawlworks, "_version", return_value="v1"), mock.patch.object(card, "generations", return_value=[1]):
+            self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+
+    def test_an_active_book_of_the_title_with_no_card_whose_row_is_in_the_queue_is_waited_for(self):
+        book = self.book()
+        title = self.store.read_book(book)["title"]
+        row = self.queued(PDF, status="kept", book=book)
+        ident = self.ask("title", title)
+        with mock.patch.object(crawlworks, "_version", return_value="v1"), mock.patch.object(card, "generations", return_value=[]):
+            self.serve()
+        self.assertEqual((self.ended(ident)[0], crawlstate.work_links(self.conn)), ("waiting", {ident: (row, False)}))
+
+    def test_a_refused_arxiv_copy_of_a_doi_ends_at_once(self):
+        ident = self.ask()
+        row = self.queued("https://arxiv.org/abs/2101.00001", status="failed", reason="failed 3 times: the site refused (HTTP 403)",
+                          source="arxiv", source_id="openalex:W1", key="arxiv:2101.00001")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def test_a_refused_row_ends_at_once_with_openalex_off(self):
+        self.plan.update(openalex=False)
+        ident = self.ask()
+        row = self.queued(PDF, status="failed", reason="failed 3 times: the site refused (HTTP 403)", source_id="openalex:W1")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def test_a_queued_landing_page_of_the_work_is_not_linked_and_the_copy_is_queued(self):
+        self.queued(RECORD, source_id="openalex:W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+        linked, made = crawlstate.work_links(self.conn)[ident]
+        self.assertEqual((made, [r["address"] for r in self.rows() if r["id"] == linked]), (True, [PDF]))
+
+    def test_a_queued_landing_page_of_a_work_with_no_copy_is_not_linked(self):
+        row = self.queued(RECORD, source_id="openalex:W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, None)])}))
+        self.assertEqual((self.ended(ident), crawlstate.work_links(self.conn), [(r["id"], r["status"]) for r in self.rows()]),
+                         (("ended", "no open copy", None), {}, [(row, "queued")]))
+
+    def test_a_book_a_failed_try_at_the_landing_page_left_does_not_end_the_request(self):
+        self.book(("url", RECORD), state="weeded", events=[("capture_failed", {})])
+        self.queued(RECORD, source_id="openalex:W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+        linked, made = crawlstate.work_links(self.conn)[ident]
+        self.assertEqual((self.ended(ident)[0], made, [r["address"] for r in self.rows() if r["id"] == linked]), ("waiting", True, [PDF]))
+
+    def test_a_request_that_could_not_be_sent_waits_a_day_and_does_not_turn_the_source_off(self):
+        ident = self.ask()
+        sent = []
+
+        def get(url, headers=None, timeout=None):
+            sent.append(url)
+            raise srcopenalex.SourceRefused("the address is over the limit")
+
+        self.serve(get)
+        self.serve(get)
+        self.assertEqual((len(sent), self.ended(ident)[0], crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex")), (1, "waiting", False))
+
+    def test_rows_queued_for_requests_do_not_count_as_rows_the_crawl_can_take(self):
+        before = crawlstate.takeable_count(self.conn, self.plan, self.now)
+        made = self.queued(PDF)
+        crawlstate.link_work(self.conn, "0123456789abcdef", made, made=True)
+        self.assertEqual((crawlstate.takeable_count(self.conn, self.plan, self.now), crawlstate.made_queued(self.conn)), (before, 1))
+        found = self.queued(OTHER_PDF)
+        crawlstate.link_work(self.conn, "fedcba9876543210", found, made=False)
+        self.assertEqual((crawlstate.takeable_count(self.conn, self.plan, self.now), crawlstate.made_queued(self.conn)), (before + 1, 1))
+
+    def test_a_request_whose_copy_the_queue_has_no_room_for_is_looked_up_once_a_day(self):
+        self.plan.update(queued_per_domain=0)
+        self.ask()
+        get = Get({DOI: work()})
+        self.serve(get)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 1)
+        self.later(days=1)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 2)
+
+    def test_an_odd_answer_to_one_request_does_not_turn_the_source_off(self):
+        for status in (400, 500):
+            with self.subTest(status=status):
+                self.setUp()
+                ident = self.ask()
+                get = Get(status=status)
+                self.serve(get)
+                self.assertFalse(crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex"))
+                self.assertEqual(self.ended(ident)[0], "waiting")
+                self.serve(get)
+                self.assertEqual(len(get.urls), 1)
+
+    def test_a_key_that_is_refused_still_turns_the_source_off(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                self.setUp()
+                self.ask()
+                self.serve(Get(status=status))
+                self.assertTrue(crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex"))
+
+
+class Lookups(Case):
+    def test_no_more_than_the_days_lookups_are_made(self):
+        self.plan.update(request_lookups_per_day=2)
+        for n in range(4):
+            self.ask("doi", f"10.1234/w{n}", seconds=n)
+        get = Get(by_doi={f"10.1234/w{n}": work(n + 1, doi=f"10.1234/w{n}", locations=[place(None, f"https://h{n}.test/p.pdf")]) for n in range(4)})
+        self.serve(get)
+        self.assertEqual(len(get.urls), 2)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 2)
+        self.later(days=1)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 4)
+
+    def test_a_lookup_that_ends_in_no_fetch_counts(self):
+        self.plan.update(request_lookups_per_day=1)
+        self.ask("doi", "10.1234/none")
+        self.ask("doi", "10.1234/other", seconds=1)
+        get = Get()
+        self.serve(get)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 1)
+
+    def test_a_refusal_for_the_day_leaves_them_waiting_and_turns_the_source_off(self):
+        ident = self.ask()
+        get = Get(status=429)
+        self.serve(get)
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertTrue(crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex"))
+        self.serve(get)
+        self.assertEqual(len(get.urls), 1)
+
+    def test_a_refusal_for_the_moment_is_tried_again_at_another_run(self):
+        ident = self.ask()
+        self.serve(Get(status=429, headers={"X-RateLimit-Remaining": "5"}))
+        self.assertFalse(crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex"))
+        self.serve(Get({DOI: work()}))
+        self.assertIn(ident, crawlstate.work_links(self.conn))
+
+    def test_with_openalex_off_in_the_plan_nothing_is_sent(self):
+        self.plan.update(openalex=False)
+        ident = self.ask()
+        get = Get({DOI: work()})
+        self.serve(get)
+        self.assertEqual((get.urls, self.ended(ident)[0]), ([], "waiting"))
+
+    def test_the_gap_of_openalex_is_kept_after_a_lookup(self):
+        self.plan.update(gap_openalex_s=1)
+        self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.slept, [1])
+
+
+class Settling(Case):
+    """What a linked row and its book became ends the request at a later run."""
+
+    def linked(self, status, reason=None, book=None, **kw):
+        ident = self.ask()
+        row = self.queued(kw.pop("address", PDF), status=status, reason=reason, book=book, **kw)
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        return ident
+
+    def test_a_queued_row_is_still_waited_for(self):
+        self.assertEqual(self.ended(self.linked("queued"))[0], "waiting")
+
+    def test_a_kept_book_with_no_card_is_still_waited_for(self):
+        self.assertEqual(self.ended(self.linked("kept", book=self.book()))[0], "waiting")
+
+    def test_a_kept_book_with_a_card_is_available(self):
+        book = self.book()
+        with mock.patch.object(card, "generations", return_value=[1]), mock.patch.object(crawlworks, "_version", return_value="v1"):
+            self.assertEqual(self.ended(self.linked("kept", book=book)), ("available", None, book))
+
+    def test_a_book_the_scan_held(self):
+        book = self.book(state="weeded", events=[("crawl_held", {"kinds": ["javascript"]})])
+        self.assertEqual(self.ended(self.linked("kept", book=book)), ("ended", "held for the owner", None))
+
+    def test_a_book_that_could_not_be_given_a_card(self):
+        book = self.book(state="weeded", events=[("crawl_rejected", {"reason": "x", "score": None, "stage": "card"})])
+        self.assertEqual(self.ended(self.linked("rejected", "x", book=book)), ("ended", "could not be given a card", None))
+
+    def test_a_book_weeded_at_another_step(self):
+        book = self.book(state="weeded", events=[("crawl_rejected", {"reason": "too short", "score": None, "stage": "judge"})])
+        self.assertEqual(self.ended(self.linked("rejected", "too short", book=book)), ("ended", "the file could not be used", None))
+
+    def test_a_duplicate_of_an_active_book_is_available(self):
+        book = self.book()
+        self.assertEqual(self.ended(self.linked("rejected", crawlfetch.ALREADY_HELD, book=book)), ("available", None, book))
+
+    def test_each_reason_of_a_fetch(self):
+        cases = [("rejected", crawlfetch.TOO_LARGE, "the file is too large"), ("rejected", crawlfetch.NOT_A_PDF, "the file could not be used"),
+                 ("rejected", crawlfetch.OWNER_BLOCK, "the address is blocked"), ("rejected", crawlfetch.LIST_BLOCK, "the address is blocked"),
+                 ("rejected", crawlfetch.NO_PAPER, "no such work at the source"), ("rejected", crawlfetch.PDF_REASON, "PDF files are not taken"),
+                 ("failed", "failed 3 times: timed out", "the fetch failed"), ("failed", "stalled; gave up after 3 tries", "the fetch failed"),
+                 ("blocked", "list:urlhaus", "the address is blocked")]
+        for n, (status, reason, said) in enumerate(cases):
+            with self.subTest(reason=reason):
+                ident = self.ask("doi", f"10.1234/case{n}", seconds=n)
+                row = self.queued(f"https://h{n}.test/p.pdf", status=status, reason=reason)
+                crawlstate.link_work(self.conn, ident, row, made=True)
+                self.serve()
+                self.assertEqual(self.ended(ident), ("ended", said, None))
+
+    def test_a_site_that_refused_for_good_ends_it_once_another_copy_was_looked_for(self):
+        ident = self.linked("failed", "failed 3 times: the site refused (HTTP 403)", source_id="openalex:W7")
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        crawlstate.mark_copy(self.conn, "W7")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def test_a_refused_row_with_no_openalex_work_ends_at_once(self):
+        ident = self.linked("failed", "failed 3 times: the site refused (HTTP 403)")
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+
+class Taking(Case):
+    """`reserve` with requested rows: first, under their own ceiling, and apart from the day's fetches."""
+
+    def take(self, requested=(), held=(), outstanding=frozenset()):
+        row, why = crawlstate.reserve(self.conn, self.plan, self.now, "run-1", 0, outstanding, frozenset(requested), frozenset(held))
+        return (row["id"] if row else None), why
+
+    def test_a_requested_row_is_taken_before_any_other_and_before_an_outstanding_topic(self):
+        self.plan.update(seed_share=0)
+        self.add("/a", topic="urgent")
+        wanted = self.add("/b", host="b.test", topic=None)
+        self.assertEqual(self.take([wanted], outstanding=frozenset({"urgent"}))[0], wanted)
+
+    def test_it_is_taken_when_the_days_fetches_are_used_up(self):
+        self.plan.update(fetches_per_day=1)
+        first = self.add("/a")
+        self.assertEqual(self.take()[0], first)
+        self.add("/b", host="b.test")
+        wanted = self.add("/c", host="c.test")
+        self.assertEqual(self.take([wanted])[0], wanted)
+        self.assertEqual(self.take(), (None, "fetches_per_day"))
+
+    def test_it_takes_nothing_from_the_days_fetches_or_the_agents_share_and_uses_its_site(self):
+        wanted = self.add("/c", host="c.test")
+        self.take([wanted], outstanding=frozenset({"verification"}))
+        counted = {key for (day, key) in self.counters()}
+        self.assertEqual(counted, {"fetch_request", "fetch:c.test"})
+
+    def test_past_the_requests_of_the_day_it_waits_and_is_not_taken_as_any_other_row(self):
+        self.plan.update(requests_per_day=1)
+        one, two = self.add("/a"), self.add("/b", host="b.test")
+        self.assertEqual(self.take([one, two])[0], one)
+        self.assertEqual(self.take([one, two]), (None, "nothing_queued"))
+        self.later(days=1)
+        self.assertEqual(self.take([one, two])[0], two)
+
+    def test_a_held_row_is_never_taken(self):
+        held = self.add("/a")
+        self.assertEqual(self.take(held=[held]), (None, "nothing_queued"))
+
+    def test_the_batch_the_filed_total_and_the_site_limit_apply(self):
+        wanted = self.add("/a")
+        self.plan.update(batch=1)
+        other = self.add("/b", host="b.test")
+        self.assertEqual(self.take()[0], wanted)
+        self.assertEqual(self.take([other]), (None, "batch"))
+        self.plan.update(batch=50, filed_total=1)
+        self.assertEqual(crawlstate.reserve(self.conn, self.plan, self.now, "run-1", 1, frozenset(), frozenset({other}))[1], "filed_total")
+        self.plan.update(filed_total=500, per_domain_per_day=1)
+        same = self.add("/again")
+        self.assertEqual(self.take([same], held=[other]), (None, "nothing_queued"))
+
+    def test_text_that_imitates_a_request_gets_nothing(self):
+        self.plan.update(fetches_per_day=1)
+        first = self.add("/a")
+        self.take()
+        ident = self.ask()
+        self.add("/b", host="b.test", topic=f"work:{ident}", found_from=f"request:{ident}")
+        requested, held = crawlworks.rows(self.conn, self.index)
+        self.assertEqual((requested, held), (frozenset(), frozenset()))
+        self.assertEqual(self.take(requested, held), (None, "fetches_per_day"))
+
+
+class WhichRows(Case):
+    def test_the_rows_of_open_requests_are_requested(self):
+        ident = self.ask()
+        row = self.add("/a")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.assertEqual(crawlworks.rows(self.conn, self.index), (frozenset({row}), frozenset()))
+
+    def test_a_row_made_for_a_request_the_owner_removed_is_held(self):
+        ident = self.ask()
+        row = self.add("/a")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        agentworks.remove(self.index, request=ident, now=self.now)
+        self.assertEqual(crawlworks.rows(self.conn, self.index), (frozenset(), frozenset({row})))
+
+    def test_a_row_that_was_there_already_goes_back_to_being_any_row(self):
+        ident = self.ask()
+        row = self.add("/a")
+        crawlstate.link_work(self.conn, ident, row, made=False)
+        agentworks.remove(self.index, request=ident, now=self.now)
+        self.assertEqual(crawlworks.rows(self.conn, self.index), (frozenset(), frozenset()))
+
+    def test_a_store_that_cannot_be_read_holds_the_rows_made_for_requests(self):
+        ident = self.ask()
+        row = self.add("/a")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        os.chmod(agentworks.path_of(self.index), 0o666)
+        self.assertEqual(crawlworks.rows(self.conn, self.index), (frozenset(), frozenset({row})))
+
+    def test_no_store_and_no_link_is_nothing(self):
+        self.assertEqual(crawlworks.rows(self.conn, self.index), (frozenset(), frozenset()))
+
+
+class Fetching(Case):
+    """The fetch step with a requested row."""
+
+    def link(self, row):
+        ident = self.ask()
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        return ident
+
+    def test_the_step_takes_it_when_the_days_fetches_are_used_up(self):
+        self.plan.update(fetches_per_day=1)
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES (?, 'fetch', 1)", (self.now.strftime("%Y-%m-%d"),))
+        row = self.add("/dead")
+        self.link(row)
+        self.run_step()
+        self.assertEqual(self.row(row)["tries"], 1)
+
+    def test_a_requested_rows_failure_is_not_given_to_the_breaker(self):
+        self.plan.update(consecutive_failures=1)
+        row = self.add("/dead")
+        self.link(row)
+        self.run_step()
+        self.assertEqual((crawlguard.load_state(self.index)[0]["history"], self.tripped), ([], []))
+
+    def test_an_ordinary_rows_failure_still_is_whatever_its_topic_says(self):
+        self.plan.update(consecutive_failures=1)
+        self.ask()
+        self.add("/dead", topic="work:request", found_from="request")
+        with self.assertRaises(crawlrun_BreakerTripped()):
+            self.run_step()
+
+    def test_a_refusal_of_a_requested_row_is_charged_to_its_site(self):
+        self.srv.routes["/no"] = test_crawlfetch.reply(403, body=b"no")
+        row = self.add("/no")
+        self.link(row)
+        with mock.patch.object(crawlfetch, "pdf_limit", return_value=1_000_000):
+            self.run_step()
+        self.assertEqual(self.counters().get((self.now.strftime("%Y-%m-%d"), "refusal:a.test")), 1)
+
+    def test_a_page_at_the_address_of_a_requested_copy_is_not_the_work(self):
+        self.doc("/abstract")
+        row = self.add("/abstract")
+        self.link(row)
+        with mock.patch.object(crawlfetch, "pdf_limit", return_value=1_000_000):
+            self.run_step()
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"], self.active_books()), ("rejected", crawlfetch.NOT_A_PDF, []))
+
+    def test_with_pdf_files_off_it_is_rejected_for_that_with_no_request(self):
+        row = self.add("/abstract")
+        self.link(row)
+        self.run_step()
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", crawlfetch.PDF_REASON))
+
+
+def crawlrun_BreakerTripped():
+    from kb import crawlrun
+    return crawlrun.BreakerTripped
+
+
+class Classify(unittest.TestCase):
+    def test_a_paper_arxiv_does_not_know_is_rejected_and_not_tried_again(self):
+        out = crawlfetch.classify(crawlfetch.capture_url.FetchError("paper not found at arXiv (the metadata answer has no entry)"))
+        self.assertEqual((out.kind, out.reason, out.retry), ("rejected", crawlfetch.NO_PAPER, False))
+        self.assertIn(crawlfetch.NO_PAPER, crawlfetch.REASONS)
+
+
+class TheRefillPoint(unittest.TestCase):
+    def test_the_refill_serves_requests_before_it_looks_for_copies_or_fills(self):
+        with open(crawlrefill.__file__, encoding="utf-8") as f:
+            text = f.read()
+        run = text[text.index("def _run("):]
+        self.assertLess(run.index("works()"), run.index("copies()\n            except"))
+        self.assertLess(run.index("works()"), run.index("discover.fill("))
+
+
+if __name__ == "__main__":
+    unittest.main()

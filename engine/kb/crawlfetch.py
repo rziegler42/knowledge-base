@@ -46,6 +46,7 @@ SITE_REFUSALS = (401, 403, 429, 451)
 PDF_REASON = "pdf not safe to convert"
 MAX_ARXIV_ID = 40                                    # a real id is at most 20 characters (`math.GT/0309136`); a longer one is not read as a paper's
 NOT_A_PDF = "not a PDF"
+NO_PAPER = "no such paper at arXiv"                     # arXiv answered that it has no paper of the id (`capture_arxiv.parse_atom`): final, as no later try will find one
 NOT_TEXT = "not text"                                  # a response of a text type that is not readable text (`capture_url.is_text`)
 PDFS_OFF = "PDF files are off for this run: the memory of a tool cannot be read here, so a limit of memory could not be enforced"
 REPOS_OFF = "repositories are off for this run: the memory of a tool cannot be read here, so their addresses are fetched as pages"
@@ -230,6 +231,8 @@ def classify(error):
             if status in SITE_REFUSALS:
                 return Outcome("refused", f"the site refused (HTTP {status})", False)
             return Outcome("failed", f"HTTP {status}", True)
+    if text == "paper not found at arXiv (the metadata answer has no entry)":
+        return Outcome("rejected", NO_PAPER, False)
     if text == "the response says it is a PDF but does not begin with %PDF-":
         return Outcome("rejected", NOT_A_PDF, False)
     if text.startswith("the response is larger than ") or text.startswith("the page is larger than ") or text.startswith("the text is larger than "):
@@ -268,7 +271,7 @@ HTTP_REASON = re.compile(r"HTTP [0-9]{3}")
 REFUSED_REASON = re.compile(r"the site refused \(HTTP [0-9]{3}\)")
 # Every fixed text that `classify` gives as a reason, except the two with a status (`HTTP_REASON`, `REFUSED_REASON`): the closed set. The list of an agent topic's fetches (`agenttopics.listed_reason`) shows only these
 REASONS = frozenset({
-    RESOLVE, CONNECT, CERTIFICATE, BROKEN, BAD_RESPONSE, TIMED_OUT, FETCH_FAILED, REDIRECT_REFUSED, ADDRESS_CHECK, NOT_A_PAGE, TOO_LARGE, NOT_A_PDF, NOT_TEXT, PDF_REASON,
+    RESOLVE, CONNECT, CERTIFICATE, BROKEN, BAD_RESPONSE, TIMED_OUT, FETCH_FAILED, REDIRECT_REFUSED, ADDRESS_CHECK, NOT_A_PAGE, TOO_LARGE, NOT_A_PDF, NO_PAPER, NOT_TEXT, PDF_REASON,
     NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED})
 
 
@@ -330,6 +333,9 @@ class _Run:
         self.counts = {}
         self.hop = None
         self.pdf_only = False      # set for each row: a repository copy, which must arrive as a PDF
+        self.requested = frozenset()   # the rows that serve an open request for one work (`crawlworks.rows`), and those taken for no other reason
+        self.held = frozenset()
+        self.asked_for = False     # set for each row: it is one of `requested`
 
     def now(self):
         return self.ctx.clock()
@@ -344,7 +350,9 @@ class _Run:
         crawlstate.finish(self.ctx.conn, self.ctx.plan, row["id"], status, reason, book, self.now(), refusal=refusal, run=self.ctx.run, count=count)
 
     def note(self, ok):
-        """Give one fetch that made a request to the breaker; a trip is the run's end."""
+        """Give one fetch that made a request to the breaker; a trip is the run's end. A requested row's fetch is not given: an agent names those works, and works that are not there must not stop the crawl."""
+        if self.asked_for:
+            return
         tripped = crawlguard.record_fetch(self.state, ok, self.ctx.plan)
         crawlguard.save_state(self.ctx.index_root, self.state)
         if tripped is not None:
@@ -401,8 +409,9 @@ class _Run:
 
     def one(self, row):
         """Take one candidate through the capture. A copy from a repository (`found_from` of a copy, an address that is not an article page of PubMed Central or a paper of arXiv) is taken as a PDF only:
-        the page that may stand behind a PDF address holds an abstract and not the work."""
-        self.pdf_only = (str(row["found_from"]).startswith("copy:") and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
+        the page that may stand behind a PDF address holds an abstract and not the work. So is the row of a requested work, whatever found it."""
+        self.asked_for = row["id"] in self.requested
+        self.pdf_only = ((self.asked_for or str(row["found_from"]).startswith("copy:")) and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
         if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or self.pdf_only or _path_is_pdf(row["address"])):
             return self.outcome(row, Outcome("rejected", PDF_REASON, False))
         try:
@@ -531,6 +540,8 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
         _sweep(ctx, library)
         outstanding = _outstanding(ctx)
         run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper, capture_repository)
+        from . import crawlworks                  # here, as `crawlworks` reads this module's reasons
+        run.requested, run.held = crawlworks.rows(ctx.conn, ctx.index_root)
         ended = "the step failed"
         try:
             ended = _loop(ctx, run, statvfs or os.statvfs, outstanding)
@@ -584,7 +595,7 @@ def _loop(ctx, run, statvfs, outstanding=frozenset()):
             crawlguard.check_disk(ctx.cfg["bulk_root"], ctx.index_root, ctx.plan, statvfs=statvfs)
         except KbError as e:
             return f"the disk floor refuses a fetch: {e}"
-        row, why = crawlstate.reserve(ctx.conn, ctx.plan, ctx.clock(), ctx.run, run.filed, outstanding)
+        row, why = crawlstate.reserve(ctx.conn, ctx.plan, ctx.clock(), ctx.run, run.filed, outstanding, run.requested, run.held)
         if row is None:
             return WHY_ENDED.get(why, why)
         run.one(row)

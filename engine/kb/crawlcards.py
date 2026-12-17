@@ -59,9 +59,17 @@ SETTINGS = "the models for cards are not set up"
 
 
 def _waiting(library, scan, approved):
-    """The crawl books that need a card, in the order found: unfinished, found under an approved plan, judged in, with no card for their current version."""
+    """The crawl books that need a card: unfinished, found under an approved plan, judged in, with no card for their current version. In the order found."""
     judged = {e["id"]: any(isinstance(x, dict) and x.get("event") == "crawl_judged" and x.get("ok") is True for x in e["events"]) for e in scan.entries}
     return [book for book in crawlbooks.crawl_books(library, approved, scan) if judged.get(book) and not _has_card(library, book)]
+
+
+def _requested_first(conn, index_root, scan, books):
+    """`books` with those of a work an open request asks for (`crawlworks.rows`) before the others, each part in its order."""
+    from . import crawlworks
+    requested = crawlworks.rows(conn, index_root)[0]
+    found = {e["id"]: e["found"].get("candidate") for e in scan.entries}
+    return sorted(books, key=lambda book: found.get(book) not in requested)
 
 
 def _has_card(library, book):
@@ -181,7 +189,7 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
 
     def _work(ctx, library, digests):
         scan = crawlbooks.scan_crawl_books(library)
-        todo = _waiting(library, scan, digests)
+        todo = _requested_first(ctx.conn, ctx.index_root, scan, _waiting(library, scan, digests))
         chosen, limit = [], None
         for book in todo:
             if len(chosen) >= cardstate.MAX_ITEMS:

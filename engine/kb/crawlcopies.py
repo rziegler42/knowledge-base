@@ -82,6 +82,9 @@ def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_addres
         for row in rows:
             if row["status"] == "queued":
                 crawlstate.give_up(conn, row["id"])
+        new = conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (identity_key or canonical,)).fetchone()
+        if new is not None:           # a request for the work is served by the copy from now
+            crawlstate.move_work_links(conn, {row["id"] for row in rows}, new[0], made=said == "queued")
         crawlstate.mark_copy(conn, number)
         return 1 if said == "queued" else 0
     crawlstate.mark_copy(conn, number, today if pdf_left else None)

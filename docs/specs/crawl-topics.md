@@ -401,8 +401,8 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** A request is open until the crawl ends it or the owner removes it. It ends with the id of an available book or with one
   reason from a fixed list in `agentworks.py`, so that nothing a server said is shown to an agent.
 - **[builder]** The bounds are plan keys in `[agents]`: `requests_open` (30) requests open at once, `request_lookups_per_day` (30) to be
-  looked up in a day, and `requests_per_day` (10) requested works to be fetched in a day. So far only `requests_open` is applied: the
-  crawl does not look requests up or fetch them yet (the plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C).
+  looked up in a day, and `requests_per_day` (10) requested works to be fetched in a day. How the crawl serves a request is in
+  `population.md`, "Requests for a work".
 
 ### Measured: novelty by topic on the library, 2026-12-04
 

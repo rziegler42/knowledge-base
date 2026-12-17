@@ -17,7 +17,7 @@ from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on th
 from engine.tests.test_cardmake import block
 from engine.tests.test_cardqueue import CARD, TEXT, QueueCase
 
-from kb import KbError, card, cardqueue, cardstate, crawlbooks, crawlcards, crawlguard, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate
+from kb import KbError, agentworks, card, cardqueue, cardstate, crawlbooks, crawlcards, crawlguard, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate
 
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=datetime.timezone.utc)
 DIGEST = "a" * 32
@@ -348,6 +348,15 @@ class Ceilings(Case):
         self.assertEqual([x["outcome"] for x in self.lines()], ["ok", "ok", "skipped"])
         self.assertEqual(self.lines()[-1]["reason"], "cards_per_day reached: no more cards today")
         self.assertEqual(self.names(books[2]), ["crawl_found", "crawl_judged"])           # waiting for the next run is not a failed try
+
+    def test_the_book_of_a_requested_work_gets_its_card_before_the_books_found_earlier(self):
+        self.crawl_plan["cards_per_day"] = 2
+        books = self.crawl_books(3)
+        crawlstate.link_work(self.conn, "0123456789abcdef", self.counter, made=True)        # the row of the book found last
+        with mock.patch.object(cardqueue, "plan", wraps=cardqueue.plan) as plan, mock.patch.object(agentworks, "open_requests", return_value=[{"id": "0123456789abcdef"}]):
+            self.run_step()
+        ids = plan.call_args.kwargs.get("book_ids") if "book_ids" in plan.call_args.kwargs else plan.call_args.args[2]
+        self.assertEqual(ids, [books[2], books[0]])
 
     def test_the_plan_is_given_exactly_the_books_that_got_a_unit(self):
         self.crawl_plan["cards_per_day"] = 2

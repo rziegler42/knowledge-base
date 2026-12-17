@@ -357,6 +357,72 @@ def copies(numbers, get):
     return found
 
 
+# One named work, for a request of an agent (`crawlworks`). What the agent wrote goes into the address fully encoded, in the path or in the value of `search`, and never into a `filter`, where `,`, `|` and `:` have a meaning.
+WORK_SELECT = "id,doi,display_name,locations"
+TITLE_RESULTS = 25
+
+
+def _described(work):
+    """`{"number", "doi", "title", "copies", "addresses", "arxiv"}` of one work of an answer, or None if it has no work id: its DOI in lower case without the resolver, its title, the copies that may be taken as the work
+    itself (an arXiv paper, the article page on PubMed Central, then the PDF of any open location that is not a resolver's address), every address of an open location, and the arXiv ids among them."""
+    source_id = _source_id(work)
+    if source_id is None:
+        return None
+    listed = work.get("locations")
+    open_ones = [w for w in listed if isinstance(w, dict) and w.get("is_oa") is True] if isinstance(listed, list) else []
+    arxiv, pmc, pdfs, addresses = [], [], [], []
+    for place in open_ones:
+        landing, pdf = _web(place.get("landing_page_url")), _web(place.get("pdf_url"))
+        for url in (landing, pdf):
+            if not url:
+                continue
+            addresses.append(url)
+            ident = _arxiv_id(url)
+            if ident:
+                arxiv.append(("arxiv", f"https://arxiv.org/abs/{ident}", f"arxiv:{ident}"))
+            elif is_pmc_article(url):
+                pmc.append(("pmc", url, None))
+        if pdf and not _arxiv_id(pdf) and (urlsplit(pdf).hostname or "").rstrip(".").removeprefix("www.") not in RESOLVERS:
+            pdfs.append(("pdf", pdf, None))
+    doi = work.get("doi")
+    doi = doi.lower().removeprefix("https://doi.org/") if isinstance(doi, str) and doi.lower().startswith("https://doi.org/") else None
+    title = work.get("display_name")
+    return {"number": source_id[len("openalex:"):], "doi": doi, "title": title if isinstance(title, str) else None,
+            "copies": list(dict.fromkeys(arxiv + pmc + pdfs)), "addresses": list(dict.fromkeys(addresses)),
+            "arxiv": list(dict.fromkeys(c[2][len("arxiv:"):] for c in arxiv))}
+
+
+def work_by_doi(doi, get):
+    """The work whose DOI is `doi` (in lower case), as `_described` gives it, or None when OpenAlex has none or answers with a work of another DOI. A refusal of the source is a `SourceRefused`."""
+    if not isinstance(doi, str) or not 1 <= len(doi) <= 300:
+        raise _refuse("a DOI is a text of 1 to 300 characters")
+    get = _get(get)
+    absent = []
+
+    def asked(url, headers=None, timeout=None):
+        status, answered, body = get(url, headers=headers, timeout=timeout)
+        if status == 404:           # this address says so of a DOI it does not know: an answer, and no refusal of the source
+            absent.append(True)
+            return 200, answered, b"{}"
+        return status, answered, body
+
+    data = _fetch(asked, _url(f"/works/doi:{quote(doi, safe='')}", [("select", WORK_SELECT, ",")]))
+    if absent:
+        return None
+    found = _described(data)
+    if found is None:
+        raise SourceRefused("the answer is not a work")
+    return found if found["doi"] == doi else None
+
+
+def works_by_title(title, get):
+    """The works that a search for `title` finds, as `_described` gives them (at most `TITLE_RESULTS`), open or not: the caller decides which titles are equal. A refusal of the source is a `SourceRefused`."""
+    text = _query(title)
+    url = _url("/works", [("search", text, ""), ("per_page", str(TITLE_RESULTS), ""), ("select", WORK_SELECT, ",")])
+    found = [_described(work) for work in _results(_fetch(_get(get), url), TITLE_RESULTS)]
+    return [work for work in found if work is not None]
+
+
 def _references(get, number):
     data = _fetch(get, _url(f"/works/{number}", [("select", "id,referenced_works", ",")]))
     if data.get("id") != f"https://openalex.org/{number}":

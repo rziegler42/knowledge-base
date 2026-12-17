@@ -247,3 +247,19 @@ stored in a form that failed the check on the next read, which made the whole st
 past the year 9999; a table with no primary key; and the spec's key table, governing decisions and wording about what is applied so far.
 Rejected: the secret and address checks on a DOI, because the plan specifies a DOI by its form and a real DOI can hold long mixed runs;
 the day's lookups bound what goes out, which is the risk the approved plan states under Risks and sensitive actions. Not done here: a second project that wants a work already asked for cannot follow that request.
+
+### Increment C
+
+Built as planned, in `crawlworks.py` and the modules the increment names. One file outside its affected areas: two lines of `discover.py`,
+so that rows queued for requests are not counted as rows the crawl can take, without which waiting requests stop the refill and requests
+take from the crawl's own fetches. Verification: the increment's line with `engine.tests.test_discover` added for that change, 1461 tests,
+OK. No live crawl run and no live lookup through this code; that is Increment E.
+
+Review: `reviewer` agent, three rounds of three. Applied, each with a test: a request ended as available before its book had a card; a
+refused arXiv copy found through a DOI waited forever; a queued landing page was linked in place of the listed PDF, also when the work
+listed no copy; waiting request rows suppressed the refill; a copy at a full site was looked up again at every run; an answer to one
+request, or a request that could not be sent, switched OpenAlex off for the day; the exemption from nearness outlived a removed request.
+Last round: no blocking findings. Not fixed here, deferred: a refused request waits forever while PDF files stay off; the landing page of
+a requested work can be kept beside its PDF; existing rows linked to requests still count as takeable; a requested book judged while the
+request store cannot be read is weeded; a rejected or held work can be fetched again when a landing page of it is also queued; a short
+outage holds requests until the next day.

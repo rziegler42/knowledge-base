@@ -244,6 +244,11 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"{plan['unserved_after']} searches in a row that queued nothing new. (The keys: queue_low, queue_high, max_pages in [limits]; "
         "seed_share, backlog_days, start_rate, rate_window_days, max_outstanding, max_per_project, max_live, test_questions, loaded_closeness, "
         "unserved_after in [agents].)",
+        f"Requests for a work: agents in your project sessions may ask for one specific work without asking you, naming it by its arXiv id, its DOI or its title and never by an address. "
+        f"An arXiv id goes to arXiv; a DOI or a title goes to OpenAlex{', with your key' if plan['openalex'] and plan['openalex_key'] else ''}, and nothing else of a request goes out. At most {plan['request_lookups_per_day']} requests are looked up in a day "
+        f"and {plan['requests_open']} are open at once. An open copy of the work is fetched before anything else, at most {plan['requests_per_day']} a day, not counted in fetches_per_day, under the same site limits, scan and size limits. "
+        "The work is kept however far it is from your shelves, and a fetch of one that fails does not count towards the circuit breaker. You remove a request with crawl-work remove. "
+        "(The keys, in [agents]: requests_per_day, request_lookups_per_day, requests_open.)",
         f"Decay: once a day each topic's weight, seed or agent, falls as its field fills: of its last {plan['decay_window']} kept books, those closer than "
         f"{plan['decay_threshold']} to a book held before them are not new, and its weight is its starting weight times the share that are new, never under "
         f"{plan['decay_floor']} of it. This changes only how many of the day's queries a topic gets. (The keys, in [decay]: decay_window, decay_threshold, decay_floor.)",
