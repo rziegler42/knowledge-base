@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-17-let-an-agent-ask-for-one-specific-paper.md:117-126, 151-159, 177-185",
+      "problem": "The plan never defines which requests an agent-facing `crawl-work list` may return. The request store includes `--project` and `--reason`, but Increment F only passes the unrestricted-looking list through the helper. This leaves one project able to receive another project's requested work and potentially its project/reason metadata, contrary to the goal's wording that an agent lists “its requests” and to the existing agent-topic interface's deliberate cross-project filtering.",
+      "severity": "major",
+      "suggestion": "Specify and test the agent-facing list contract: have the helper bind listing to the caller's project (or otherwise define the authorization boundary), return only that project's requests, omit stored reason and project fields, and use fixed, validated fields for all remaining output. Keep an owner-only unfiltered view in `crawl-status` if needed."
+    },
+    {
+      "id": "R2-F2",
+      "location": "docs/plans/2026-12-17-let-an-agent-ask-for-one-specific-paper.md:70-95, 77; docs/specs/population.md:25-27, 88-89",
+      "problem": "Criterion 1 promises that an open arXiv-paper request becomes a book, but the referenced population spec says PDFs are taken only when `pdf_max_mb` is above zero and gives zero as the crawl-plan default. The plan adds no request-specific PDF allowance or approved nonzero setting, so an otherwise valid arXiv request can be rejected solely under the documented default.",
+      "severity": "major",
+      "suggestion": "Reconcile the request feature with the crawl-plan PDF setting: either require and test an approved nonzero `pdf_max_mb` adequate for the trial/requested files, or explicitly make disabled/oversize PDFs a defined terminal outcome and narrow criterion 1 accordingly."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan is aligned with the named roadmap candidate overall, but it leaves an agent-facing request-list isolation gap and conflicts with the population spec's default-disabled PDF intake.",
+  "verdict": "changes_needed"
+}
