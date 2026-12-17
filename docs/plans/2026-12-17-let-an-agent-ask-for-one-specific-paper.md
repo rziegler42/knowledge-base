@@ -1,6 +1,6 @@
 # Let an agent ask for one specific paper
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-17
 Candidate: researcher-experience#ask-for-a-paper
 Specs: crawl-topics.md, population.md, knowledge-base.md
@@ -320,3 +320,11 @@ project and a request from it, which are the owner's and then the plan's last ch
 Review: `reviewer` agent, one round, no blocking findings. Applied: the helper groups project names without the characters the engine drops
 as hidden, with a test against the engine, and two sentences of the skill. Deferred: a list of hundreds of requests passes the helper's
 output cap, and the skill count in `engine/README.md`.
+
+### The plan as a whole
+
+On 2026-12-17 the owner upgraded sc2bot to package 0.1.3 and had its agent, in a new session, ask for arXiv `1703.10069` (BiCNet), which the
+library did not hold. The agent checked the library first, made the request at 18:06:56 UTC and listed that project's requests only. The
+request was waiting for its card at 18:17 and was available as book `01MA2K6ZXK3NYJVP5Y5X22V2GK` by 18:21, with no act of the owner after
+the request; `kb search` returns the book. An earlier prompt for a paper the library held made no request. No later change invalidated an
+increment's recorded verification; nothing was rerun.
