@@ -1,7 +1,7 @@
 # Researcher experience
 
 Status: Active
-Updated: 2026-12-16
+Updated: 2026-12-17
 
 ## Purpose
 
@@ -9,8 +9,9 @@ Remove the places where a research agent working on a real project has what it n
 get it, or gets it in a form that misleads it. The roadmap is made from how agents on two of the owner's projects, a cribbage program
 and a game bot, used the library.
 
-The finish line is that such an agent finds a method it cannot name, obtains a paper it can name, is told when a passage is missing
-what its argument rests on, and knows how to ask a theme walk, shown by each of the four in real use on one of those projects. The
+The finish line is that such an agent obtains a paper it can name, is told when a passage is missing what its argument rests on, and
+knows how to ask a theme walk, shown by each of the three in real use on one of those projects. A fourth, finding a method it cannot name,
+was dropped on 2026-12-17 (see `names-for-a-need`). The
 owner can then call the roadmap finished, or pause it, without that deciding anything about the other roadmaps.
 
 It is a roadmap of its own and not part of `novel-finds.md`, whose finish line is measured by a trial of how often a lead is new to
@@ -41,6 +42,10 @@ projects. It is mostly one agent over three days; the cribbage agent kept no suc
 - Boundary: in, proposing the names, searching them and showing them apart from the results by meaning. Out, changing how books are
   ranked by meaning, and judging whether a result answers the problem.
 - Trigger: the owner asks for a plan.
+- Dropped: on 2026-12-17, at the owner's word. Reason: the plan `2026-12-16-suggest-what-other-fields-call-a-problem` was built and
+  tried, and the trial found none of the 5 books with a known answer, by name or by meaning, with `gemma4:12b` as the model, so it
+  stopped before it reached any project. Step 4b of the skill `pose-a-problem` already has the agent think of the names itself and
+  search them, and the skill is installed in both projects. The candidate stays in the file.
 
 ### ask-for-a-paper: Let an agent ask for one specific work
 
