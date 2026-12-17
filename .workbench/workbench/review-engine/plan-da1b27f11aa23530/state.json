@@ -1,0 +1,145 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-17T18:48:30Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Named each limit with its value and what the reply says past it, with a test at each edge"
+    },
+    {
+      "at": "2026-12-17T18:48:30Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Defined the population, the sorted seeded draw of books and marks, and what happens with too few marks"
+    },
+    {
+      "at": "2026-12-17T18:48:30Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "Defined the field of each reply with its values and count scope, and added the spec edits as steps"
+    },
+    {
+      "at": "2026-12-17T18:48:30Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F4",
+      "reason": "Added a fixed point for the question, after C and before the code reaches the main tree, since no agent request runs it until then"
+    },
+    {
+      "at": "2026-12-17T18:50:01Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Stated that the question gates only the copy to the main tree and that tests, the sample run and timings run in the worktree"
+    }
+  ],
+  "format": 1,
+  "generation": 9,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-17-say-where-a-web-pages-formulas-were-lost.md",
+  "rounds": [
+    {
+      "at": "2026-12-17T18:48:06Z",
+      "bridge": "ask-codex",
+      "document_sha256": "2598ef898be9bf40327480214f9fcc6bc82ec3ef5a46bab3a7f2a8c6e631addf",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F4",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "62c0b6d23adb823b13ad9ff8f918dc6af4c86ab5b5dc0ad1106a812e411375a3",
+      "usage": {
+        "input_tokens": 201856,
+        "output_tokens": 2467,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-17T18:49:56Z",
+      "bridge": "ask-codex",
+      "document_sha256": "7a5d4d06f0ce05f4757a7bddd7a21a09074744f3f5082f382af4fc1cd128d5fb",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "bb3fb0d20f603ddec3bf76294499a72d9477b69d809db15a5de908cdbd608c30",
+      "usage": {
+        "input_tokens": 170879,
+        "output_tokens": 3139,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-17T18:50:17Z",
+      "bridge": "ask-codex",
+      "document_sha256": "bfd3a8e4228cf6969a2575b77057b7e95010c86a5ec4f9e65224d1ad49529ba5",
+      "file": "round-3.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "f364616f4c52669d034a4cfe26f7412669346d007de51bb50fae6eea18a11395",
+      "usage": {
+        "input_tokens": 132651,
+        "output_tokens": 288,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "3255cc1d4d89e54a8c178367a725fa8e46ae5ab3b19b9bafdce5bf8ff795a57c",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

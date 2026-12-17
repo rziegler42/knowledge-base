@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints — bounded child process; Increment A steps 1–2",
+      "problem": "The safety-critical limits are only called “fixed”: there are no values for source/text/input-output sizes, timeout, or the per-read mark cap. This leaves the implementation and its boundary tests unable to establish the claimed resource and availability guarantees.",
+      "severity": "major",
+      "suggestion": "Specify each limit and the exact reply fields/values produced when it is exceeded or the child fails; test those stated limits."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Completion criteria 3; Increment A step 3",
+      "problem": "The validation sample is not reproducible or necessarily feasible. “30 books drawn at random” and “100 marks drawn from them” give no population snapshot, selection method, seed, or rule when the sample contains fewer than 100 candidate marks.",
+      "severity": "major",
+      "suggestion": "Define the eligible population, deterministic sampling method and seed, what is sampled, and a fallback or minimum-population rule for the 100-mark review; record these with the required provenance."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increments A–D — affected specs and reply fields",
+      "problem": "The plan introduces externally visible read and search fields but never defines their field names, JSON shapes, count scope, or compatibility behavior. It also lists `docs/specs/library.md` and `docs/specs/knowledge-base.md` as affected without steps describing the corresponding contract updates. This makes the promised interface and spec changes indeterminate.",
+      "severity": "major",
+      "suggestion": "State the exact read/read-start and search response additions, their allowed values and per-window/result semantics, then add explicit spec-edit steps that describe those contracts."
+    },
+    {
+      "id": "R1-F4",
+      "location": "Risks and sensitive actions; docs/specs/knowledge-base.md, Assumptions and constraints",
+      "problem": "The named knowledge-base spec requires the owner to be asked about a security review when a plan introduces parsing or a subprocess. The plan identifies the untrusted-HTML child-process surface but only says a review is “worth asking for,” with no required checkpoint before Increment A begins.",
+      "severity": "major",
+      "suggestion": "Add a pre-A checkpoint to ask the owner whether to run the security review and record the answer before implementation starts."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan fits the roadmap candidate, but key safety limits, interface contracts, validation method, and the required security-review checkpoint need definition.",
+  "verdict": "changes_needed"
+}
