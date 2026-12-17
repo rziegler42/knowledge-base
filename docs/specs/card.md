@@ -195,7 +195,7 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   document prefix is refused, so vectors of two models are never mixed. The query is sent with the entry's query prefix, if it has
   one, and the reply says whether it did (`query_prefix`). It takes no shelf or book filter yet.
 - **[proposed]** Built in the engine: `problem-search -- SUB ...` puts a problem to the search by meaning as one to five
-  sub-problems (the caller restates and splits the problem; the engine calls no chat model). Each is searched as above and the reply
+  sub-problems (the caller restates and splits the problem; the engine calls no chat model unless `--names` is given, below). Each is searched as above and the reply
   holds each sub-problem's ranked books and one list in which each book appears once, with its best result without the card text
   (a reply over 61,000 characters is refused) and the sub-problems that returned it with the rank and score of each. **The engine
   sets nothing aside by field**: no card says which field a book belongs to (a shelf is not a field, and a card's shelf is the one its book had when the card was
@@ -205,6 +205,13 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   both groups under two headings and says so. An agent in a project reaches it through the `kb` helper (`wb run kb problem-search`), which sends
   the sub-problems to the embedding model of the config and to nothing else, and through the skill `pose-a-problem` that the package
   ships. A field label on cards, so that the engine could set a field aside, is not built.
+- **[proposed]** Built in the engine: `problem-search --names` adds a part `by_name` to the reply, for an answer that a field has a name
+  for and the description does not reach (plan `2026-12-16-suggest-what-other-fields-call-a-problem`). Once the searches by meaning have
+  succeeded, the sub-problems go in one call to the chat model of the task `problem-names` (`models.md`), which proposes up to three
+  names for each, and the engine runs the keyword search for each name. The two best different books that hold every word of a name are
+  shown with the names that found them, a title, an excerpt and a locator, and marked when the search by meaning had them too. The part
+  has one deadline, at most a minute and inside the seconds the caller gives with `--within`; a model or a word search that fails, or
+  no time, costs that part or a piece of it and nothing else. Without the option no chat model is called, whatever the config sets.
 - **[proposed]** The card as shown to a reader marks each kept topic, key idea, caveat and neutral limit, and each sentence of the
   summary and the neutral fields of a card that has them, `[stated]` or `[inferred]`,
   and a result says how many items of each mark its card has, or that the card was not checked (a card of the earlier form). The

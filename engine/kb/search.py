@@ -417,13 +417,14 @@ def _followed_by(conn, row_id):
     return after[1], conn.execute("SELECT substr(text, 1, ?) FROM blocks_fts WHERE rowid = ?", (SCAN_CHARS, after[0])).fetchone()[0]
 
 
-def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None, book=None, once=True):
+def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=None, partial=True, notes=None, book=None, once=True, deadline=None):
     """Ranked results for a query, at most `limit` (1 to 50) blocks, at most `MAX_BLOCKS_PER_BOOK` of any one book and none that repeats another of its book (`_cap`). The blocks of the books that are copies of a work (`_group`) are left out, and those books
     are listed in `copies` of the results of the leading book. A text that several books hold is one result (`once`, which the measuring tools turn off): the best one, with `also_in` (at most `MAX_ALSO_IN` of the other books) and `also_in_count` (how many others were seen with it among the rows looked at). `book` keeps the current version of one book only, with no limit of blocks a book and no `copies`. `kind` and `shelf` keep only the books of that kind or shelf, and `since` (a day, `YYYY-MM-DD`) only the books added on or
     after that UTC day; they combine. `partial` is whether to fall back to the blocks that hold some of the words when none holds them all. A text added to
     the list `notes` says what the caller should be told (the search stopped at its time limit with fewer works than the limit: the limit that comes while a larger window is
     fetched or capped gives the results of the window before; one that comes after the last window, in the reads that follow the loop of windows, gives its results with a note when
-    the reads end within `GRACE_SECONDS` of it; one that comes before the first window is capped, or a read that runs past the grace, is an error)."""
+    the reads end within `GRACE_SECONDS` of it; one that comes before the first window is capped, or a read that runs past the grace, is an error). `deadline` is a reading of
+    `time.monotonic` for a caller with a time limit of its own: the limit of the search and the grace after it both end there at the latest."""
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise KbError(f"the limit must be a whole number from 1 to {MAX_LIMIT}")
     words = words_of(query)
@@ -432,6 +433,8 @@ def search(index_root, query, limit=DEFAULT_LIMIT, kind=None, since=None, shelf=
     capped = book is None
     end = time.monotonic() + SEARCH_SECONDS
     grace_end = end + GRACE_SECONDS
+    if deadline is not None:
+        end, grace_end = min(end, deadline), min(grace_end, deadline)
     in_loop = False   # whether the limit came while a larger window was fetched or capped, and a note says so
     try:
         with closing(index.connect(index.path_of(index_root), readonly=True)) as conn:

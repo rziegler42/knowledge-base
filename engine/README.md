@@ -715,6 +715,10 @@ python3 -m kb card-show BOOK_ID [--version v1] [--generation 1] [--agent]
   uses, topics, adjacent topics, key ideas, the five neutral fields and caveats. A card with no model part says so. Every card is
   checked on reading: exact keys and types, text already clean, a source address only if it is a web address with no user name, and
   a hash check of the payload.
+- **Names for a problem.** `problem-search --names` also asks the chat model of the task `problem-names` what fields call each
+  sub-problem, searches the words of each name and adds the books found as `by_name`. The sub-problems go to that model, which must be on
+  the server of `card-embed`. `--within SECONDS` is the caller's time limit for the whole command; the part takes what is left of it, at
+  most a minute. Without `--names` no chat model is called.
 - **Partial and the extractors.** A conversion marked partial only because the two extractors of a page disagreed, with the longer output kept, does not make a card partial: a new card lists no such reason, and `card-search`, `problem-search` and `card-show` say `partial` false for an older card whose reasons are only of that kind, though its printed text still lists them. `card-search` by words finds either the British or the American spelling of a listed word.
 - **When a card is marked partial.** The mark means the card describes less of the work than the book holds, and its reasons are
   listed with it: there is no conversion of the text, the conversion is partial (the extractors disagree, or the text was cut), a
@@ -900,10 +904,11 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   ones set, of another format, with a trigger or a view, or with a row that is not what the engine writes; and refused if the model that answers for the
   query is not the one that made the vectors. It reads both files read-only and writes nothing. A closeness says how near a field is
   to the query and nothing of whether the field is right: see the `grounding` counts of the result.
-- **A problem put to the search** (`python3 -m kb problem-search [--limit N] [--launcher PATH] -- SUB_PROBLEM ...`) is for a caller that
+- **A problem put to the search** (`python3 -m kb problem-search [--limit N] [--launcher PATH] [--names] [--within SECONDS] -- SUB_PROBLEM ...`) is for a caller that
   has put a problem in general terms and split it into one to five sub-problems (each text of at most 1000 characters; the caller does
-  the restating and the splitting, the engine calls no chat model). Each is searched by meaning as above. **Each sub-problem goes to
-  the embedding model of the config, with its query prefix, and nothing else does.** Give them after `--`, so that one that starts with
+  the restating and the splitting). Each is searched by meaning as above. **Each sub-problem goes to
+  the embedding model of the config, with its query prefix, and nothing else does unless `--names` is given** (see "Names for a
+  problem"). Give them after `--`, so that one that starts with
   a dash is text. `--limit` (1 to 10, 5 by default) is the number of books asked of each sub-problem. It prints one object:
   `{"meaning": true, "model", "query_prefix", "cards_searched", "stale", "without_vector", "sub_problems", "books"}`. `sub_problems` lists,
   in the order given, `{"sub_problem": n, "books": [{"book_id", "version_id", "rank", "score"}]}`. `books` holds each book once, best

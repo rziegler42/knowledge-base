@@ -304,11 +304,16 @@ def main(argv=None):
     cx.add_argument("--limit", type=int, default=catalog.DEFAULT_LIMIT, help=f"at most this many results (1 to {catalog.MAX_LIMIT})")
     ps = sub.add_parser("problem-search", help="search by meaning for each of one to five sub-problems (a problem put in general terms and "
                         "split by the caller) and print each one's ranked books and one list of the books found; each sub-problem goes to "
-                        "the embedding model that the config sets for card-embed, with its query prefix, and to nothing else; needs "
+                        "the embedding model that the config sets for card-embed, with its query prefix, and, only with --names, to the chat "
+                        "model that the config sets for problem-names; needs "
                         "`card-vectors` run first; give the sub-problems after `--`")
     ps.add_argument("sub_problems", nargs="+", metavar="SUB_PROBLEM", help=f"a sub-problem, at most {problem.MAX_SUB_CHARS} characters")
     ps.add_argument("--limit", type=int, default=problem.DEFAULT_LIMIT, help=f"at most this many books from each sub-problem (1 to {problem.MAX_LIMIT})")
     ps.add_argument("--launcher", metavar="PATH", help="the absolute path of the workbench launcher (wb), for a caller whose PATH does not hold it")
+    ps.add_argument("--names", action="store_true", help="also ask the chat model set for problem-names what fields call each sub-problem, "
+                    "search the words of each name and add what is found as `by_name`; the sub-problems are sent to that model")
+    ps.add_argument("--within", type=int, metavar="SECONDS", help="how long the whole command may take, for a caller with a time limit: "
+                    "the part of --names takes what is left of it, at most a minute, and is left out when too little is left")
     tp = sub.add_parser("trial-problems", help="run a corpus of problems through four searches (the text, the cards by keyword, the cards by "
                         "meaning, and the problem search) and write a report of the place of each expected book; both files are held outside "
                         "the repository; the problem texts and the sub-problems of the corpus go to the embedding model's server and to "
@@ -615,7 +620,8 @@ def main(argv=None):
             return 0
         if args.command == "problem-search":
             cfg = config.load()
-            print(problem.render(problem.search(cfg["index_root"], cfg, args.sub_problems, limit=args.limit, launcher=args.launcher)))
+            print(problem.render(problem.search(cfg["index_root"], cfg, args.sub_problems, limit=args.limit, launcher=args.launcher,
+                                                names=args.names, within=args.within)))
             return 0
         if args.command == "cards":
             cfg = config.load()

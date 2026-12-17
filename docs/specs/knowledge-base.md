@@ -85,7 +85,9 @@ an MCP door onto the reading interface.
   exceptions, allowed by the owner** (the first on 2026-11-10, plan `2026-11-10-pose-a-problem-to-the-search-by-meaning`, which cites this line; the second on 2026-11-14,
   plan `2026-11-13-let-an-agent-walk-from-themes-along-the-links`, Increment E-A, where the owner answered "Yes, allow it" to the question whether `theme-walk` may send an
   agent's questions out through the helper): the helper arguments `problem-search` and `theme-walk` send the sub-problems or questions an agent wrote to the embedding
-  model that the owner's config names for the `card-embed` task, on the owner's server (on the owner's network, over plain HTTP: in the clear), and to nothing else; the
+  model that the owner's config names for the `card-embed` task (and `problem-search` with `--names`, a third exception that the owner allowed on
+  2026-12-16 by approving the plan `2026-12-16-suggest-what-other-fields-call-a-problem`, also to the chat model that the config names for
+  `problem-names`, on the same server; the helper does not give that option as of this writing), on the owner's server (on the owner's network, over plain HTTP: in the clear), and to nothing else; the
   destination is not chosen by the caller, and `search`, `read` and `card` still send nothing out. The workbench's own `knowledge-tools` spec is outside this project and is not changed here: it is the
   owner's to reconcile with this exception.
 - The workbench decision `2026-10-20-fixed-store-location` explains why a store's location must not be changeable by an option, an

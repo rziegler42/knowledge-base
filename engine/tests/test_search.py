@@ -3205,5 +3205,48 @@ class CommandLineTest(SearchCase):
         self.assertIn("refused", done.stderr)
 
 
+class DeadlineTest(unittest.TestCase):
+    """`search.search(deadline=...)`, for a caller with a time limit of its own (plan `2026-12-16-suggest-what-other-fields-call-a-problem`, Increment B)."""
+
+    def handler_at(self, deadline, now):
+        from unittest import mock
+        from kb import search as s
+        handlers = []
+
+        class Stop(Exception):
+            pass
+
+        class Conn:
+            def set_progress_handler(self, f, n):
+                handlers.append(f)
+
+            def close(self):
+                pass
+
+        def weigh(conn, terms):
+            raise Stop
+
+        clock = mock.patch.object(s, "time", mock.Mock(monotonic=lambda: now[0]))
+        clock.start()
+        self.addCleanup(clock.stop)
+        with mock.patch.object(s.index, "connect", lambda *a, **k: Conn()), mock.patch.object(s, "_weigh", weigh), self.assertRaises(Stop):
+            s.search("/nowhere", "anytime algorithm", deadline=deadline)
+        return handlers[0]
+
+    def test_a_search_started_close_to_the_deadline_is_stopped_at_it(self):
+        now = [1000.0]
+        stop = self.handler_at(1002.0, now)
+        now[0] = 1001.9
+        self.assertFalse(stop())
+        now[0] = 1002.1
+        self.assertTrue(stop())
+
+    def test_a_far_deadline_leaves_the_searchs_own_limit(self):
+        now = [1000.0]
+        stop = self.handler_at(5000.0, now)
+        now[0] = 1011.0
+        self.assertTrue(stop())
+
+
 if __name__ == "__main__":
     unittest.main()

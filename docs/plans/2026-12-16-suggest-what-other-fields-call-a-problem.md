@@ -201,3 +201,16 @@ No call to a real model.
 Review: `reviewer` agent, one exchange, no blocking finding. Applied: an overlong name no longer costs the others, and the schema asks
 for every sub-problem. Left as is: the watchdog's start and a kill can add some seconds to the given time, which the margin of
 Increment B is for; and the crawl goes on probing a model recorded as down while any task names it, this one included.
+
+### Increment B
+
+Built: `problem-search --names` and `--within`, the part `by_name`, and the deadline parameter of the keyword search.
+
+Verification: the four modules the increment names, 396 tests with the review fixes: 394 passed, and two that assert the text `ZQ` is
+absent from a reply failed because the book ids of that half minute held `ZQ`; both passed when run again, with no change. No call to a
+real model.
+
+Review: `reviewer` agent, one exchange, no blocking finding. Applied: the README and `card.md` no longer say the command calls no chat
+model; the spec does not claim the helper passes the option; a part of which nothing fits says it was left out; and the part is marked
+untrusted as a whole, since its names are model output. Left as is: a wait on a locked index can pass the deadline by up to 5 seconds,
+inside the margin; and the test that `trial-problems` asks for no names reads the code and runs no trial.

@@ -556,5 +556,15 @@ class CommandTest(FixtureCase):
         self.assertEqual(self.kb(self.write_corpus([problem_of("a", "t", ["No such title"])]), self.report_path()).returncode, 2)
 
 
+class NoNamesTest(unittest.TestCase):
+    """`trial-problems` asks for no names, whatever the config sets (plan `2026-12-16-suggest-what-other-fields-call-a-problem`, Increment B)."""
+
+    def test_the_trial_calls_problem_search_without_the_option(self):
+        import inspect
+        from kb import problem, problemtrial
+        self.assertIs(inspect.signature(problem.search).parameters["names"].default, False)
+        self.assertNotIn("names=", inspect.getsource(problemtrial))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,7 +9,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR
 from engine.tests.test_vectors import TABLE, SearchCase, with_embedding
 
-from kb import KbError, card, catalog, convert, problem, search, vectors
+from kb import KbError, card, catalog, convert, problem, problemnames, search, vectors
 
 MERGED_KEYS = {"book_id", "version_id", "generation", "is_current", "added", "score", "matched", "excerpt_field", "excerpt_mark", "partial", "grounding",
                "citation", "untrusted", "excerpt", "found_by"}
@@ -340,6 +340,144 @@ class LiftedPartialProblemTest(ProblemCase):
                 found = self.run_search(["Q-A"])
                 marks = [r["partial"] for r in _results(found) if r["book_id"] == self.one]
                 self.assertEqual(marks, [shown])
+
+
+def found(book, title="A title", version="v1"):
+    return {"book_id": book, "version_id": version, "title": title, "excerpt": search.MARKER + "\nsome text", "locator": {"block": 1}}
+
+
+class NamesTest(ProblemCase):
+    def run_named(self, names=None, reason=None, hits=None, within=None, subs=("Q-A", "Q-D"), fail=None):
+        self.asked, self.searched = [], []
+
+        def propose(cfg, sub_problems, seconds, launcher=None, root=None):
+            self.asked.append((list(sub_problems), seconds))
+            return names or {}, reason
+
+        def word_search(index_root, query, **kw):
+            self.searched.append((query, kw))
+            if fail and query == fail:
+                raise KbError("the index said something")
+            return (hits or {}).get(query, [])
+
+        with mock.patch.object(problemnames, "propose", propose), mock.patch.object(search, "search", word_search):
+            return self.run_search(list(subs), names=True, within=within)
+
+    def test_without_names_nothing_is_asked_for_and_the_reply_has_no_part_by_name(self):
+        with mock.patch.object(problemnames, "propose", side_effect=AssertionError("asked")):
+            self.assertNotIn("by_name", self.run_search(["Q-A"]))
+
+    def test_the_rest_of_the_reply_is_the_reply_without_names(self):
+        got = self.run_named({1: ["anytime algorithm"]}, hits={"anytime algorithm": [found("X")]})
+        got.pop("by_name")
+        self.assertEqual(got, self.run_search(["Q-A", "Q-D"]))
+
+    def test_a_book_found_under_a_name_is_shown_with_the_name_and_its_sub_problem(self):
+        got = self.run_named({2: ["anytime algorithm"]}, hits={"anytime algorithm": [found("X")]})["by_name"]
+        self.assertEqual(got["books"], [{"book_id": "X", "version_id": "v1", "title": "A title", "excerpt": search.MARKER + "\nsome text",
+                                         "locator": {"block": 1}, "untrusted": True, "in_books": False,
+                                         "found_by": [{"sub_problem": 2, "name": "anytime algorithm"}]}])
+
+    def test_a_book_that_the_search_by_meaning_returned_is_marked(self):
+        got = self.run_named({1: ["anytime algorithm"]}, hits={"anytime algorithm": [found(self.one)]})["by_name"]
+        self.assertTrue(got["books"][0]["in_books"])
+
+    def test_two_different_books_are_kept_for_a_name_even_when_one_book_has_two_blocks(self):
+        hits = {"anytime algorithm": [found("X"), found("X"), found("Y"), found("Z")]}
+        got = self.run_named({1: ["anytime algorithm"]}, hits=hits)["by_name"]
+        self.assertEqual([b["book_id"] for b in got["books"]], ["X", "Y"])
+
+    def test_a_book_found_under_two_names_is_shown_once_with_both(self):
+        hits = {"anytime algorithm": [found("X")], "deadline scheduling": [found("X")]}
+        got = self.run_named({1: ["anytime algorithm", "deadline scheduling"]}, hits=hits)["by_name"]
+        self.assertEqual([f["name"] for f in got["books"][0]["found_by"]], ["anytime algorithm", "deadline scheduling"])
+
+    def test_a_name_proposed_for_two_sub_problems_is_searched_once(self):
+        got = self.run_named({1: ["anytime algorithm"], 2: ["Anytime Algorithm"]}, hits={"anytime algorithm": [found("X")]})["by_name"]
+        self.assertEqual(len(self.searched), 1)
+        self.assertEqual([f["sub_problem"] for f in got["books"][0]["found_by"]], [1, 2])
+
+    def test_only_blocks_that_hold_every_word_are_asked_for_and_the_deadline_is_passed_on(self):
+        self.run_named({1: ["anytime algorithm"]})
+        kw = self.searched[0][1]
+        self.assertIs(kw["partial"], False)
+        self.assertIsNotNone(kw["deadline"])
+
+    def test_a_name_that_finds_nothing_is_said(self):
+        self.assertEqual(self.run_named({1: ["anytime algorithm"]})["by_name"]["found_nothing"], ["anytime algorithm"])
+
+    def test_a_word_search_that_fails_costs_that_name_only(self):
+        got = self.run_named({1: ["anytime algorithm", "deadline scheduling"]}, fail="anytime algorithm", hits={"deadline scheduling": [found("X")]})["by_name"]
+        self.assertEqual(got["not_searched"], [{"name": "anytime algorithm", "why": "the word search failed"}])
+        self.assertEqual([b["book_id"] for b in got["books"]], ["X"])
+
+    def test_no_word_search_is_started_after_the_deadline(self):
+        now = [1000.0]
+
+        def propose(cfg, sub_problems, seconds, launcher=None, root=None):
+            now[0] += 61
+            return {1: ["anytime algorithm"]}, None
+
+        with mock.patch.object(problem, "time", mock.Mock(monotonic=lambda: now[0])), mock.patch.object(problemnames, "propose", propose), \
+                mock.patch.object(search, "search", side_effect=AssertionError("searched")):
+            got = self.run_search(["Q-A"], names=True)["by_name"]
+        self.assertEqual(got["not_searched"], [{"name": "anytime algorithm", "why": "out of time"}])
+
+    def test_no_names_is_a_part_that_holds_only_the_reason(self):
+        self.assertEqual(self.run_named(reason="no model is set")["by_name"], {"reason": "no model is set"})
+
+    def test_the_part_gets_a_minute_when_no_limit_is_given(self):
+        self.run_named(reason="x")
+        self.assertEqual(self.asked[0], (["Q-A", "Q-D"], 60))
+
+    def test_the_part_gets_what_is_left_of_the_callers_limit_less_the_margin(self):
+        self.run_named(reason="x", within=50)
+        self.assertTrue(30 < self.asked[0][1] <= 40)
+
+    def test_with_too_little_time_left_nothing_is_asked(self):
+        got = self.run_named({1: ["anytime algorithm"]}, within=20)
+        self.assertEqual(self.asked, [])
+        self.assertIn("not enough time", got["by_name"]["reason"])
+
+    def test_a_limit_that_is_not_a_whole_number_of_seconds_is_refused_before_anything_is_sent(self):
+        for bad in (0, -1, 2.5, "60", True):
+            self.refused(["Q-A"], "seconds", names=True, within=bad)
+
+    def test_nothing_is_asked_for_when_the_search_by_meaning_fails(self):
+        self.plan(table=TABLE, bad_call=self.calls() + 1, bad_mode="short")
+        with self.assertRaises(KbError):
+            self.run_named({1: ["anytime algorithm"]})
+        self.assertEqual(self.asked, [])
+
+    def test_the_part_is_shortened_to_fit_and_says_by_how_much(self):
+        plain = len(problem.render(self.run_search(["Q-A", "Q-D"])))
+        hits = {"anytime algorithm": [found("X", "t" * 600), found("Y", "t" * 600)]}
+        with mock.patch.object(problem, "MAX_REPLY", plain + 1300):
+            got = self.run_named({1: ["anytime algorithm"]}, hits=hits)
+            problem.render(got)
+        self.assertEqual([b["book_id"] for b in got["by_name"]["books"]], ["X"])
+        self.assertEqual(got["by_name"]["left_out_to_fit"], 1)
+
+    def test_a_part_of_which_nothing_fits_says_that_it_was_left_out(self):
+        plain = len(problem.render(self.run_search(["Q-A", "Q-D"])))
+        with mock.patch.object(problem, "MAX_REPLY", plain + 80):
+            got = self.run_named(reason="r" * 500)
+        self.assertEqual(got["by_name"], {"reason": "left out to fit"})
+
+    def test_the_names_of_the_part_are_marked_untrusted(self):
+        self.assertIs(self.run_named({1: ["anytime algorithm"]})["by_name"]["untrusted"], True)
+
+    def test_a_reply_with_no_room_for_the_part_is_returned_without_it(self):
+        plain = self.run_search(["Q-A", "Q-D"])
+        with mock.patch.object(problem, "MAX_REPLY", len(problem.render(plain)) + 5):
+            self.assertEqual(self.run_named(reason="no model is set"), plain)
+
+
+class NamesCommandTest(CommandCase):
+    def test_the_command_with_names_and_no_task_set_says_why_there_are_none(self):
+        r = self.kb("--names", "--within", "300", "--", "Q-A")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("problem-names", json.loads(r.stdout)["by_name"]["reason"])
 
 
 def _results(value):
