@@ -74,7 +74,8 @@ class Case(test_crawlfetch.StepCase):
 
     def ended(self, ident):
         r = self.request(ident)
-        return r["state"], r["why"], r["book"]
+        state = "waiting" if r["state"] in ("fetching", "being read in") else r["state"]      # here only open or how it ended matters
+        return state, r["why"], r["book"]
 
     def rows(self):
         cur = self.conn.execute("SELECT * FROM candidates ORDER BY id")

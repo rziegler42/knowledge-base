@@ -1714,6 +1714,21 @@ plan (the `[agents]` keys).
   agent to read what a topic brought in before adding or renewing one, and to read a listed book's card first. **The package must be
   installed again in the workbench before `wb run kb crawl-topic books` exists.**
 
+### Requests for one specific work
+
+An agent can ask for one paper or other work by name (decision `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`, plan
+`2026-12-17-let-an-agent-ask-for-one-specific-paper`; the design is in `docs/specs/crawl-topics.md` and `docs/specs/population.md`, both
+under "Requests for a work").
+
+- *The command.* `python3 -m kb crawl-work add` with exactly one of `--arxiv ID`, `--doi DOI` or `--title TEXT`, and `--reason TEXT` and
+  `--project NAME`; `crawl-work list [--project NAME]`; and `crawl-work remove`, which is the owner's. An add needs an approved crawl plan.
+- *What `list` says of each request.* One state: `waiting` with what for (its turn, the day's lookups, the day's request fetches, the
+  site, room in the queue or in the library, a source that is off today, its card), `fetching`, `being read in`, `available` with the
+  book's id, `ended` with one reason of `agentworks.ENDED`, or `removed`. The words are fixed: nothing a server said is shown.
+- *In `crawl-status`.* The part `works` shows the open requests with those states, the ended and removed ones newest first, and the day's
+  lookups and request fetches against `request_lookups_per_day` and `requests_per_day`.
+- *The crawl.* Requests are looked up and ended at the refill point of every run (`kb/crawlworks.py`), and their fetches come first.
+
 ### Books kept by their topic, and shelves made for them
 
 An agent asks for a topic because the library lacks the subject, so the subject often has no shelf near it. The judge therefore has a second test for a row an agent topic brought in (a seed row is judged as before), and the crawl makes a shelf for what the test keeps. The rule of `docs/specs/crawl-topics.md`, "Books kept by their topic, and the shelves made for them", is built in these parts:

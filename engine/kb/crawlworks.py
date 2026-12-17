@@ -245,7 +245,7 @@ class _Lookup:
             said = crawlqueue.enqueue(self.conn, candidate, canon_address=self.canon, site_of=self.site_of, limits=limits,
                                       now=self.now.astimezone(datetime.timezone.utc).strftime(_STAMP))
             if said == "capped":
-                crawlstate.hold_work(self.conn, self.plan, self.now, request)
+                crawlstate.hold_work(self.conn, self.plan, self.now, request, room=True)
                 return False                       # no room now: the request waits until another day
             if said in ("queued", "duplicate"):
                 found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key or canonical,)).fetchone()

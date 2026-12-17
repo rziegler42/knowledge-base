@@ -75,7 +75,7 @@ MAX_RUN_BYTES = 128 * 1024 * 1024  # and the most bytes it reads in all
 GIB = 10 ** 9                     # a floor of the plan is in decimal gigabytes, as the runner's guard (`crawlguard.GB`) reads it
 # the values of the approved plan that the status uses, and no others
 PLAN_VALUES = ("fetches_per_day", "per_domain_per_day", "cards_per_day", "filed_total", "timezone", "bulk_floor_gb", "index_floor_gb",
-               "domain_refusals", "phishing_domains", "urlhaus_recent")
+               "domain_refusals", "phishing_domains", "urlhaus_recent", "requests_per_day", "request_lookups_per_day", "queued_total", "openalex")
 
 _TEXT_FIELDS = ("book", "host", "reason")
 MAX_COUNT = 2 ** 63 - 1           # the log writer's largest whole number
@@ -1024,6 +1024,30 @@ def _agent_store(index_root, now, bound):
     return agenttopics.report(index_root, now=now, bound=bound)
 
 
+def works_report(index_root, values, plan_day, now, store):
+    """The requests of agents for one specific work, read only: the open ones oldest first with where each is, the ended ones newest
+    first (up to 50 of each, with their totals), and the day's lookups and request fetches against the approved plan's ceilings."""
+    from . import agentworks
+    listed = agentworks.listing(index_root, plan=values if values and "timezone" in values else None, now=now, store=store)
+    fetches = lookups = 0
+    if listed:
+        opened = open_queue(index_root)
+        if opened.status == "ok":
+            try:
+                counted = dict(opened.conn.execute("SELECT key, n FROM counters WHERE day = ? AND key IN ('fetch_request', 'work_lookup')", (plan_day,)).fetchall())
+            finally:
+                opened.conn.close()
+            fetches, lookups = (counted.get(k) if type(counted.get(k)) is int else 0 for k in ("fetch_request", "work_lookup"))
+
+    def shown(r):
+        return {**{k: r[k] for k in ("id", "by", "added", "state", "why", "book")}, "asked": clean(r["asked"], 300), "project": clean(r["project"], 100)}
+
+    opened_now = [shown(r) for r in listed if r["state"] not in ("available", "ended", "removed")]
+    ended = [shown(r) for r in reversed(listed) if r["state"] in ("available", "ended", "removed")]
+    return {"open": opened_now[:MAX_LISTED], "open_total": len(opened_now), "ended": ended[:MAX_LISTED], "ended_total": len(ended),
+            "fetches_today": _against(fetches, _limit(values, "requests_per_day")), "lookups_today": _against(lookups, _limit(values, "request_lookups_per_day"))}
+
+
 def topics_report(index_root, plan, now):
     """Every crawl topic as one list (`docs/specs/crawl-topics.md`): the seed topics of the approved copy, then every agent topic ever added, each
     marked `seed` or `agent`, with its starting weight and its weight today, its novelty and books from the day's record of the decay, and, for an
@@ -1509,6 +1533,7 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
         "state": _part(state, index_root),
         "queue": _queue_part(index_root, plan_day, utc_day, bounds, values),
         "books": books,
+        "works": _part(works_report, index_root, values, plan_day, now, store),
         "last_run": last,
         "runs_today": runs,
         "idle_today": idle,

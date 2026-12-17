@@ -12,7 +12,7 @@ import threading
 import unittest
 from unittest import mock
 
-from kb import KbError, __main__ as cli, agentworks, config, crawlapprove, crawlplan
+from kb import KbError, __main__ as cli, agentworks, config, crawlapprove, crawlplan, crawlqueue, crawlstate
 
 T0 = datetime.datetime(2026, 12, 17, 12, 0, 0, tzinfo=datetime.timezone.utc)
 BOUND = {"requests_per_day": 2, "request_lookups_per_day": 5, "requests_open": 3}
@@ -245,6 +245,136 @@ class Listing(StoreCase):
         agentworks.finish(self.root, request=c["id"], reason="no open copy", now=at(3))
         self.assertEqual(agentworks.open_requests(self.root), [{"id": a["id"], "by": "arxiv", "asked": "2101.00001"},
                                                                {"id": b["id"], "by": "title", "asked": TITLE}])
+
+
+class States(StoreCase):
+    """Where an open request is, from its row and its book (increment D)."""
+    PLAN = {"timezone": "UTC", "requests_per_day": 2, "request_lookups_per_day": 5}
+
+    def queue(self):
+        conn = crawlqueue.connect(self.root)
+        self.addCleanup(conn.close)
+        return conn
+
+    def row(self, conn, status="queued", book=None, next_try=None, reason=None):
+        stamp = "2026-12-17T10:00:00Z"
+        return conn.execute("INSERT INTO candidates (identity_key, address, source, status, domain, reason, book_id, next_try, added, updated) VALUES (?,?,'arxiv',?,'arxiv.org',?,?,?,?,?)",
+                            ("arxiv:2101.00001", "https://arxiv.org/abs/2101.00001", status, reason, book, next_try, stamp, stamp)).lastrowid
+
+    def linked(self, **kw):
+        ident = self.add()["id"]
+        conn = self.queue()
+        crawlstate.link_work(conn, ident, self.row(conn, **kw), made=True)
+        return conn
+
+    def now_is(self, store=None, plan=PLAN):
+        [r] = agentworks.listing(self.root, plan=plan, now=T0, store=store)
+        return r["state"], r["why"]
+
+    def count(self, conn, key, n):
+        conn.execute("INSERT INTO counters (day, key, n) VALUES ('2026-12-17', ?, ?)", (key, n))
+
+    def test_with_no_queue_it_waits_for_its_turn(self):
+        self.add()
+        self.assertEqual(self.now_is(), ("waiting", "its turn"))
+
+    def test_with_the_days_lookups_used_up(self):
+        self.add()
+        self.count(self.queue(), "work_lookup", 5)
+        self.assertEqual(self.now_is(), ("waiting", "the day's lookups"))
+        self.assertEqual(self.now_is(plan=None), ("waiting", "its turn"))
+
+    def test_with_openalex_off_for_the_day_a_doi_waits_for_it_and_an_arxiv_id_does_not(self):
+        self.add("doi", "10.1234/abc")
+        self.add()
+        self.count(self.queue(), "source_off:openalex", 1)
+        self.assertEqual([r["why"] for r in agentworks.listing(self.root, plan=self.PLAN, now=T0)], ["a source that is off today", "its turn"])
+
+    def test_with_no_room_in_the_queue_today(self):
+        ident = self.add()["id"]
+        crawlstate.hold_work(self.queue(), self.PLAN, T0, ident, room=True)
+        self.assertEqual(self.now_is(), ("waiting", "room in the queue or in the library"))
+
+    def test_held_for_the_day_by_an_answer_waits_for_its_turn(self):
+        ident = self.add()["id"]
+        crawlstate.hold_work(self.queue(), self.PLAN, T0, ident)
+        self.assertEqual(self.now_is(), ("waiting", "its turn"))
+
+    def test_a_queued_row(self):
+        self.linked()
+        self.assertEqual(self.now_is(), ("waiting", "its turn"))
+
+    def test_a_queued_row_past_the_days_request_fetches(self):
+        self.count(self.linked(), "fetch_request", 2)
+        self.assertEqual(self.now_is(), ("waiting", "the day's request fetches"))
+
+    def test_a_queued_row_that_is_to_be_tried_later(self):
+        self.linked(next_try="2026-12-17T18:00:00Z", reason="the site refused (HTTP 429)")
+        self.assertEqual(self.now_is(), ("waiting", "the site"))
+
+    FULL = dict(PLAN, per_domain_per_day=3, domain_refusals=2, filed_total=50, queued_total=100, openalex=True)
+
+    def test_a_queued_row_whose_site_has_given_its_fetches_for_the_day(self):
+        self.count(self.linked(), "fetch:arxiv.org", 3)
+        self.assertEqual(self.now_is(plan=self.FULL), ("waiting", "the site"))
+
+    def test_a_queued_row_whose_site_is_stopped_for_the_day(self):
+        self.count(self.linked(), "refusal:arxiv.org", 2)
+        self.assertEqual(self.now_is(plan=self.FULL), ("waiting", "the site"))
+
+    def test_a_queued_row_when_the_library_has_no_room(self):
+        conn = self.linked()
+        stamp = "2026-12-17T10:00:00Z"
+        conn.execute("INSERT INTO candidates (identity_key, address, source, status, book_id, added, updated) VALUES ('https://x.test/1', 'https://x.test/1', 'arxiv', 'kept', 'b9', ?, ?)", (stamp, stamp))
+        self.assertEqual(self.now_is(plan=dict(self.FULL, filed_total=1)), ("waiting", "room in the queue or in the library"))
+
+    def test_a_request_not_looked_up_while_the_whole_queue_is_full(self):
+        self.add("doi", "10.1234/abc")
+        self.row(self.queue())
+        self.assertEqual(self.now_is(plan=dict(self.FULL, queued_total=1)), ("waiting", "room in the queue or in the library"))
+
+    def test_with_openalex_off_in_the_plan_a_doi_waits_for_it_and_a_doi_of_arxiv_does_not(self):
+        self.add("doi", "10.1234/abc")
+        self.add("doi", "10.48550/arxiv.2101.00001")
+        self.queue()
+        got = agentworks.listing(self.root, plan=dict(self.FULL, openalex=False), now=T0)
+        self.assertEqual([r["why"] for r in got], ["a source that is off today", "its turn"])
+
+    def test_a_row_being_fetched(self):
+        self.linked(status="fetching")
+        self.assertEqual(self.now_is(), ("fetching", None))
+
+    def test_a_kept_row_whose_book_is_not_judged_yet(self):
+        self.linked(status="kept", book="b1")
+        store = mock.Mock()
+        store.read_events.return_value = [{"event": "crawl_found"}]
+        self.assertEqual(self.now_is(store), ("being read in", None))
+
+    def test_a_kept_row_whose_book_waits_for_its_card(self):
+        self.linked(status="kept", book="b1")
+        store = mock.Mock()
+        store.read_events.return_value = [{"event": "crawl_judged", "ok": True}]
+        self.assertEqual(self.now_is(store), ("waiting", "its card"))
+
+    def test_a_kept_row_with_no_library_to_read(self):
+        self.linked(status="kept", book="b1")
+        self.assertEqual(self.now_is(), ("being read in", None))
+
+    def test_a_row_that_has_ended_and_whose_request_the_crawl_has_not_settled_yet(self):
+        self.linked(status="failed", reason="words a server chose")
+        [r] = agentworks.listing(self.root, plan=self.PLAN, now=T0)
+        self.assertEqual((r["state"], r["why"]), ("waiting", "its turn"))
+        self.assertNotIn("words a server chose", json.dumps(r))
+
+    def test_a_queue_that_cannot_be_read_leaves_the_list_working(self):
+        self.add()
+        with open(os.path.join(self.root, "crawl", "candidates.sqlite"), "wb") as f:
+            f.write(b"not a database")
+        self.assertEqual(self.now_is(), ("waiting", "its turn"))
+
+    def test_an_ended_request_needs_no_queue(self):
+        agentworks.finish(self.root, request=self.add()["id"], reason="no open copy", now=T0)
+        self.assertEqual(self.now_is(), ("ended", "no open copy"))
 
 
 class StoreFile(StoreCase):

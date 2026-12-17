@@ -201,10 +201,12 @@ def made_queued(conn):
     return sum(1 for ident in made if conn.execute("SELECT 1 FROM candidates WHERE id = ? AND status = 'queued'", (ident,)).fetchone())
 
 
-def hold_work(conn, plan, now, request):
-    """Do not look the request up again on this day of the plan: its lookup gave nothing that could be used now."""
+def hold_work(conn, plan, now, request, room=False):
+    """Do not look the request up again on this day of the plan: its lookup gave nothing that could be used now. `room` says that the
+    queue had no room for its copy, which is stored as 2 so that the list can say so."""
+    value = 2 if room else 1
     with _transaction(conn):
-        conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, 1) ON CONFLICT(day, key) DO UPDATE SET n = 1", (crawlplan.day_of(now, plan["timezone"]), f"work_wait:{request}"))
+        conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, ?) ON CONFLICT(day, key) DO UPDATE SET n = excluded.n", (crawlplan.day_of(now, plan["timezone"]), f"work_wait:{request}", value))
 
 
 def work_held(conn, plan, now, request):

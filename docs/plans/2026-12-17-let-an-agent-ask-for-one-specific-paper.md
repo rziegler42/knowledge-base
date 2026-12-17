@@ -263,3 +263,13 @@ Last round: no blocking findings. Not fixed here, deferred: a refused request wa
 a requested work can be kept beside its PDF; existing rows linked to requests still count as takeable; a requested book judged while the
 request store cannot be read is weeded; a rejected or held work can be fetched again when a landing page of it is also queued; a short
 outage holds requests until the next day.
+
+### Increment D
+
+Built as planned. Two small changes outside its affected areas: the hold of `crawlstate` records whether it was for room, so that the list
+can say so, and a test helper of `test_crawlworks` reads the new states. Verification: the increment's line with `engine.tests.test_crawlworks`
+and `engine.tests.test_crawlstate` added for those two, 607 tests, OK.
+
+Review: `reviewer` agent, two rounds. Applied, each with a test: a request waiting on its site's daily limit or a stopped site, on a full
+library, or on a full queue was listed as waiting for its turn, and a source switched off in the plan was not named. Last round: no blocking
+findings. Deferred: near `filed_total` the library's room is counted from the queue and can be named too early.

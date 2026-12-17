@@ -3122,6 +3122,35 @@ class StatusTest(StoreCase):
             for item in obj:
                 yield from self.strings(item)
 
+    def ask_for(self, value, **ending):
+        from kb import agentworks
+        ident = agentworks.add(self.index, kind="arxiv", value=value, reason="cited", project="sc2bot", now=self.NOW,
+                               bound={"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30})["id"]
+        if ending:
+            agentworks.finish(self.index, request=ident, now=self.NOW, **ending)
+        return ident
+
+    def test_the_requests_for_works_show_the_open_ones_the_days_counts_and_the_ended_ones(self):
+        self.approve()
+        self.breaker_ok()
+        w = self.queue()
+        w.execute("INSERT INTO counters (day, key, n) VALUES ('2026-11-16', 'fetch_request', 10)")
+        w.execute("INSERT INTO counters (day, key, n) VALUES ('2026-11-16', 'work_lookup', 4)")
+        waiting = self.ask_for("2101.00001")
+        self.ask_for("2101.00002", reason="no open copy")
+        self.ask_for("2101.00003", book="b1")
+        got = self.status(read_plan=self.reader(dict(self.VALUES, requests_per_day=10, request_lookups_per_day=30)))["works"]
+        self.assertEqual((got["fetches_today"], got["lookups_today"]), ({"n": 10, "limit": 10, "at_or_over": True}, {"n": 4, "limit": 30, "at_or_over": False}))
+        self.assertEqual([(r["id"], r["asked"], r["project"], r["state"], r["why"]) for r in got["open"]], [(waiting, "2101.00001", "sc2bot", "waiting", "its turn")])
+        self.assertEqual([(r["asked"], r["state"], r["why"], r["book"]) for r in got["ended"]], [("2101.00003", "available", None, "b1"), ("2101.00002", "ended", "no open copy", None)])
+        self.assertEqual((got["open_total"], got["ended_total"]), (1, 2))
+
+    def test_with_no_request_ever_made_the_part_is_empty_and_no_store_is_made(self):
+        self.approve()
+        got = self.status()["works"]
+        self.assertEqual((got["open"], got["ended"], got["open_total"], got["ended_total"]), ([], [], 0, 0))
+        self.assertFalse((self.root / "crawl" / "agent-works.sqlite").exists())
+
     def test_every_part_is_there_and_the_whole_is_plain_data(self):
         self.approve()
         self.breaker_ok()

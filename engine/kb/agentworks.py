@@ -330,15 +330,101 @@ def open_requests(index_root):
     return [{"id": r[1], "by": r[2], "asked": r[3]} for r in _read(index_root) if _is_open(r)]
 
 
-def listing(index_root, *, project=None):
-    """Every request ever made, oldest first, or with `project` that project's only (compared as the topic bound groups projects)."""
+def _whereabouts(index_root, plan, now, store):
+    """A function of an open request's id and kind that says where it is, as `(state, why)`: from the row the crawl linked to it, the
+    day's counters and the book, all read only. Of a row only its status and whether it is due are read, so nothing a server or a host
+    chose can come out. A queue or a book that cannot be read says less and fails nothing."""
+    from . import crawlguard, crawlplan, crawlstate, crawlstatus
+    links, rows, counted, refusals = {}, {}, {}, None
+    queued = filed = 0
+    day = utc = None
+    if now is not None:
+        utc = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
+        if plan is not None:
+            day = crawlplan.day_of(now, plan["timezone"])
+    opened = crawlstatus.open_queue(index_root)
+    if opened.status == "ok":
+        with closing(opened.conn) as conn:
+            try:
+                links = crawlstate.work_links(conn)
+                for ident, _made in links.values():
+                    found = conn.execute("SELECT status, book_id, next_try, domain FROM candidates WHERE id = ?", (ident,)).fetchone()
+                    if found:
+                        rows[ident] = found
+                counted = {(d, k): n for d, k, n in conn.execute("SELECT day, key, n FROM counters WHERE day IN (?, ?)", (day, utc)) if type(n) is int}
+                queued = conn.execute("SELECT COUNT(*) FROM candidates WHERE status = 'queued'").fetchone()[0]
+                filed = conn.execute("SELECT COUNT(DISTINCT book_id) FROM candidates WHERE book_id IS NOT NULL").fetchone()[0]
+                if day is not None and type(plan.get("domain_refusals")) is int:
+                    refusals = crawlguard.refusals_today(conn, plan, now)
+            except (sqlite3.Error, KbError):
+                links, rows, counted, refusals, queued, filed = {}, {}, {}, None, 0, 0
+
+    def at_ceiling(key, ceiling):
+        return day is not None and type(plan.get(ceiling)) is int and counted.get((day, key), 0) >= plan[ceiling]
+
+    def full(n, ceiling):
+        return plan is not None and type(plan.get(ceiling)) is int and n >= plan[ceiling]
+
+    def site_waits(domain):
+        if not isinstance(domain, str):
+            return False
+        return at_ceiling(f"fetch:{domain}", "per_domain_per_day") or (refusals is not None and crawlguard.site_stopped(refusals, domain, plan))
+
+    def judged(book):
+        if store is None:
+            return False
+        try:
+            events = store.read_events(book)
+        except (KbError, OSError):
+            return False
+        return any(isinstance(e, dict) and e.get("event") == "crawl_judged" and e.get("ok") is True for e in events)
+
+    def of(ident, kind, asked):
+        link = links.get(ident)
+        row = rows.get(link[0]) if link else None
+        if link is None:
+            if at_ceiling("work_lookup", "request_lookups_per_day"):
+                return "waiting", "the day's lookups"
+            if counted.get((day, f"work_wait:{ident}")) == 2 or full(queued, "queued_total"):
+                return "waiting", "room in the queue or in the library"
+            of_openalex = kind == "title" or (kind == "doi" and not asked.startswith("10.48550/arxiv."))
+            if of_openalex and (counted.get((utc, "source_off:openalex"), 0) > 0 or (plan is not None and plan.get("openalex") is False)):
+                return "waiting", "a source that is off today"
+            return "waiting", TURN
+        if row is None:
+            return "waiting", TURN
+        status, book, next_try, domain = row
+        if status == "fetching":
+            return "fetching", None
+        if status == "kept":
+            return ("waiting", "its card") if book and judged(book) else ("being read in", None)
+        if status == "queued":
+            if isinstance(next_try, str) and now is not None and next_try > _stamp(int(now.timestamp())):
+                return "waiting", "the site"
+            if full(filed, "filed_total"):
+                return "waiting", "room in the queue or in the library"
+            if at_ceiling("fetch_request", "requests_per_day"):
+                return "waiting", "the day's request fetches"
+            if site_waits(domain):
+                return "waiting", "the site"
+        return "waiting", TURN                  # (a row that has ended: the crawl's next run ends the request with its reason)
+
+    return of
+
+
+def listing(index_root, *, project=None, plan=None, now=None, store=None):
+    """Every request ever made, oldest first, or with `project` that project's only (compared as the topic bound groups projects).
+    An open request's state and what it waits for are worked out (`_whereabouts`): `plan` gives the day and its ceilings, `now` the time
+    and `store` the library, and without one of them the reasons that need it are not given."""
     mine = None
     if project is not None:
         mine = agenttopics.key_of(_field(project, "project", agenttopics.MAX_PROJECT))
         if not mine:
             raise KbError("the project holds at least one letter or digit")
     out = []
-    for _seq, ident, kind, asked, _key, owner, reason, added, removed, _ended_at, ended, book in _read(index_root):
+    found = _read(index_root)
+    where = _whereabouts(index_root, plan, now, store) if any(_is_open(r) for r in found) else None
+    for _seq, ident, kind, asked, _key, owner, reason, added, removed, _ended_at, ended, book in found:
         if mine is not None and agenttopics.key_of(owner) != mine:
             continue
         if removed is not None:
@@ -348,7 +434,7 @@ def listing(index_root, *, project=None):
         elif ended is not None:
             state, why = "ended", ended
         else:
-            state, why = "waiting", TURN
+            state, why = where(ident, kind, asked)
         out.append({"id": ident, "by": kind, "asked": asked, "project": owner, "reason": reason, "added": _stamp(added),
                     "removed": None if removed is None else _stamp(removed), "state": state, "why": why, "book": book})
     return out
@@ -367,5 +453,15 @@ def command(index_root, cfg, action, *, kind=None, value=None, reason=None, proj
     if action == "remove":
         return remove(index_root, request=request, now=now)
     if action == "list":
-        return {"requests": listing(index_root, project=project)}
+        from . import crawlapprove
+        from . import store as library_store
+        try:
+            plan = crawlapprove.load_approved(index_root, cfg, kb_root)["plan"]
+        except (KbError, OSError):
+            plan = None                     # no approved plan: the states that need its day and ceilings are not told apart
+        try:
+            library = library_store.Store(cfg, write=False)
+        except (KbError, OSError, KeyError):
+            library = None
+        return {"requests": listing(index_root, project=project, plan=plan, now=now, store=library)}
     raise KbError("the action is add, list or remove")
