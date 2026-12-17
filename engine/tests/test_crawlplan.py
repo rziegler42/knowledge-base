@@ -81,6 +81,7 @@ class Defaults(Files):
             "phishing_domains": True, "urlhaus_recent": False, "phishing_domains_format": "domains", "refresh_hours": 12, "list_max_mb": 50, "list_min_share": 0.5, "list_max_change": 0.3,
             "urlhaus_keep_days": 30, "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
             "agent_topics_expiry_days": 30, "agent_topics_weight": 5,
+            "requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "shelf_group_min": 3, "shelf_wait_days": 30, "shelf_near": 0.45, "shelf_group_closeness": 0.6,
             "threshold": None, "topic_keep_closeness": None, "topic_floor_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "repo_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
@@ -630,6 +631,22 @@ class AgentKeys(Files):
         self.assertEqual(len(names), 2)
         self.assertTrue(all(crawlplan.PLAN[k][0] == "agents" for k in names))
         self.assertEqual(len(set(crawlplan.PLAN)), len(crawlplan.PLAN))
+
+
+class WorkRequestKeys(Files):
+    """The bounds of the requests for one specific work (plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment B)."""
+
+    def test_the_keys_are_read_and_are_the_bound(self):
+        plan = self.read("[agents]\nrequests_per_day = 4\nrequest_lookups_per_day = 12\nrequests_open = 7\n")
+        self.assertEqual(crawlplan.work_bound(plan), {"requests_per_day": 4, "request_lookups_per_day": 12, "requests_open": 7})
+        self.assertEqual(crawlplan.work_bound(self.read("")), {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30})
+
+    def test_a_bad_value_or_section_is_refused(self):
+        for text in ("[agents]\nrequests_per_day = 0\n", "[agents]\nrequests_per_day = 101\n", "[agents]\nrequest_lookups_per_day = 0\n",
+                     "[agents]\nrequest_lookups_per_day = 1001\n", "[agents]\nrequests_open = 0\n", "[agents]\nrequests_open = 1001\n",
+                     "[limits]\nrequests_per_day = 10\n"):
+            with self.subTest(text=text), self.assertRaises(KbError):
+                self.read(text)
 
 
 class RequestKeys(Files):

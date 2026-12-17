@@ -319,6 +319,7 @@ The keys and their defaults (all in the crawl plan, all under its approval):
 | `unserved_after` | `[agents]` | 3 | **[builder]** |
 | `max_pages` | `[limits]` | 5 | **[builder]** pages of each query before a topic's cursor starts again |
 | `agent_topics_expiry_days`, `agent_topics_weight` | `[agents]` | 30, 5 | as today |
+| `requests_per_day`, `request_lookups_per_day`, `requests_open` | `[agents]` | 10, 30, 30 | **[owner]** the bounds of requests for a work |
 
 `agent_topics_per_period`, `agent_topics_period_days`, `agent_topics_share` and `discover_target` go. A plan that still names them is
 refused with a message that names their successors, so that an old plan is not read as if they still held. A plan whose `queue_low`
@@ -385,6 +386,23 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
   sees a gap still open and does not add the same topic again; it still shows no project, reason or test question.
 - **[owner]** The owner removes any topic. A seed is removed by editing the seed file, which needs a new approval as today. An agent
   topic is removed with a command (working name `crawl-topic remove`), which needs no new approval.
+
+### Requests for a work
+
+- **[owner]** An agent may ask for one specific work, named by its arXiv id, its DOI or its title, and never by an address (the decision
+  `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`). A request is not a topic: it starts no search for other works.
+- **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store
+  and, like it, outside the approval's digest. `crawl-work add --arxiv|--doi|--title ... --reason ... --project ...` makes one, within an
+  approved crawl plan; `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.
+- **[builder]** An arXiv id is stored without its version. A DOI is printable ASCII of at most 200 characters, stored in lower case. A
+  title passes the text checks of a topic. Two requests are for the same work when they name it by the same kind and the value is equal,
+  for a title without case, spacing or punctuation. A work with a request open is not asked for again, and a work whose request the owner
+  removed is not asked for again by the same name.
+- **[builder]** A request is open until the crawl ends it or the owner removes it. It ends with the id of an available book or with one
+  reason from a fixed list in `agentworks.py`, so that nothing a server said is shown to an agent.
+- **[builder]** The bounds are plan keys in `[agents]`: `requests_open` (30) requests open at once, `request_lookups_per_day` (30) to be
+  looked up in a day, and `requests_per_day` (10) requested works to be fetched in a day. So far only `requests_open` is applied: the
+  crawl does not look requests up or fetch them yet (the plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C).
 
 ### Measured: novelty by topic on the library, 2026-12-04
 
@@ -497,6 +515,7 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - Decisions: `2026-12-04-agents-add-crawl-topics-within-a-bound` (accepted 2026-12-04). It overrides part of `population.md`.
   `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` (accepted 2026-12-05) supersedes its bound and its fixed share.
   `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` (accepted 2026-12-06) overrides, for a book an agent topic brought in, the same judge for every book.
+  `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` (accepted 2026-12-17) lets an agent ask for one specific work.
 - Roadmap: `library-growth#agent-topics`.
 - Related specs: `population.md` (the crawl plan, the topics file, the approval), `shelf.md` (shelves and scouts; the holding shelf and the shelves the system makes),
   `knowledge-base.md` (the library's purpose).

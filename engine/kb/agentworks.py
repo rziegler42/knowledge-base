@@ -1,0 +1,371 @@
+"""The requests of agents for one specific work, within a bound (`docs/specs/crawl-topics.md`, "Requests for a work"; the decision
+`2026-12-17-agents-ask-for-a-specific-work-within-a-bound`; the plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`).
+
+An agent names a work by its arXiv id, its DOI or its title. One SQLite file in the index root holds the requests, outside what the crawl
+approval's digest covers, so that asking does not stop the crawl:
+
+    crawl/agent-works.sqlite
+      requests   one row per request ever made: its id (random, so that no id is used twice, also not after the file is moved aside),
+                 what it names a work by and the value as it is stored, its key (what two requests are compared by), the project and the
+                 reason, when it was added, when the owner removed it (or null), and, once the crawl has ended it, when, with the book
+                 that holds the work or one reason of `ENDED`
+
+**States.** A request is open from its add until the crawl ends it or the owner removes it. It ends once: with the id of an available
+book, or with a reason from a fixed list, so that no text a server chose is kept here or shown to an agent.
+
+**The bound.** An add is refused when `requests_open` requests are open, when the same work is already asked for under the same kind of
+name, and when the owner removed that request.
+
+What an agent writes is checked when it is stored (`check`) and again when the store is read, since a title or a DOI is later sent to
+OpenAlex. Every write is one transaction (`BEGIN IMMEDIATE`) on a file that is not a link and that no one but its owner can write, so two
+adds at once cannot both take the last place. Times are whole seconds since the epoch, in UTC."""
+
+import datetime
+import os
+import re
+import secrets
+import sqlite3
+import unicodedata
+import urllib.parse
+from contextlib import closing
+
+from . import KbError, agenttopics, capture_arxiv, textutil
+
+FILE = os.path.join("crawl", "agent-works.sqlite")
+FORMAT = 1
+KINDS = ("arxiv", "doi", "title")
+MAX_ARXIV_ID = 40        # as `crawlfetch.MAX_ARXIV_ID`: a legacy id has no length of its own
+MAX_DOI = 200
+MAX_TIME = 253402300800  # the first second of the year 10000, which no stamp can show
+MAX_ROWS = 100_000      # requests ever made: far past use, and keeps a read bounded
+# Why a request will not come. The whole list: an agent is shown these words and no others.
+ENDED = ("no open copy", "no single work has this title", "no such work at the source", "the site refused", "the address is blocked",
+         "the fetch failed", "PDF files are not taken", "the file is too large", "the file could not be used", "held for the owner",
+         "could not be given a card", "rejected earlier")
+# What an open request waits for. The whole list, likewise.
+WAITING = ("its turn", "the day's lookups", "the day's request fetches", "the site", "room in the queue or in the library",
+           "a source that is off today", "its card")
+TURN = WAITING[0]
+
+# A DOI is a prefix of `10.` and digits, a slash and a suffix. Printable ASCII only: it is sent out in an address.
+_DOI = re.compile(r"10\.[0-9]{4,9}/[!-~]+")
+_ID = re.compile(r"[0-9a-f]{16}")
+_BOOK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}")
+
+_SCHEMA = (
+    "CREATE TABLE requests (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, asked TEXT NOT NULL, key TEXT NOT NULL, "
+    "project TEXT NOT NULL, reason TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER, ended_at INTEGER, ended TEXT, book TEXT)",
+)
+_COLUMNS = ["seq", "id", "kind", "asked", "key", "project", "reason", "added", "removed", "ended_at", "ended", "book"]
+_OTHER_SHAPE = "the store of requests for works is not one this engine writes: move it aside and ask again"
+
+
+def path_of(index_root):
+    return os.path.join(os.fspath(index_root), FILE)
+
+
+def _stamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _seconds(now):
+    if not isinstance(now, datetime.datetime) or now.tzinfo is None:
+        raise KbError("the time is a datetime with a time zone")
+    return int(now.timestamp())
+
+
+def title_key(text):
+    """A title without case, spacing or punctuation, compatibility forms folded: what two titles are compared by, here and against what
+    OpenAlex answers and what the books are called. Accents stay, and so do `+` and `#`, which tell `C++` and `C#` from `C`."""
+    text = unicodedata.normalize("NFC", unicodedata.normalize("NFKC", str(text)).casefold())
+    return "".join(c for c in text if c.isalnum() or c in "+#" or unicodedata.category(c).startswith("M"))
+
+
+def _settled(read, raw):
+    """`read(raw)`, read again until it no longer changes: a check normalises and then removes hidden characters, which can leave a
+    letter and its accent next to each other for the next reading to compose, and what is stored must pass its own check."""
+    text = read(raw)
+    for _ in range(4):
+        again = read(text)
+        if again == text:
+            return text
+        text = again
+    raise KbError("the text does not settle into one form: write it plainly")
+
+
+def check(kind, raw):
+    """`(asked, key)`: the value as it is stored and what two requests are compared by, or a refusal that says why without repeating
+    the value."""
+    if kind == "arxiv":
+        refusal = "not an arXiv id: give one like 2101.00001 or cs/0112017, and no address"
+        if not isinstance(raw, str) or len(raw) > MAX_ARXIV_ID + 16:
+            raise KbError(refusal)
+        try:
+            paper = capture_arxiv.parse_id(raw)[0]      # without its version: the crawl takes the latest
+        except KbError:
+            raise KbError(refusal) from None
+        if len(paper) > MAX_ARXIV_ID:
+            raise KbError(refusal)
+        return paper, paper
+    if kind == "doi":
+        if not isinstance(raw, str) or len(raw) > MAX_DOI or not _DOI.fullmatch(raw):
+            raise KbError(f"not a DOI: give one like 10.1234/abc.56, of at most {MAX_DOI} characters, with no address or prefix before it")
+        doi = raw.lower()                               # a DOI is the same in any case
+        return doi, doi
+    if kind == "title":
+        try:
+            title = _settled(agenttopics.check_topic, raw)   # the text checks of a topic, and its length
+        except KbError as e:
+            raise KbError(str(e).replace("a topic", "a title").replace("the topic", "the title").replace(": name a field in general words", "")) from None
+        key = title_key(title)
+        if not key:
+            raise KbError("a title holds at least one letter or digit")
+        return title, key
+    raise KbError("a work is asked for by its arXiv id, its DOI or its title")
+
+
+def _check_bound(bound):
+    keys = ("requests_per_day", "request_lookups_per_day", "requests_open")
+    if not isinstance(bound, dict) or set(bound) != set(keys) or not all(type(v) is int and v >= 1 for v in bound.values()):
+        raise KbError("the bound is " + ", ".join(keys) + ", each a whole number from 1")
+    return bound
+
+
+def _field(raw, name, limit):
+    return _settled(lambda text: agenttopics._check_field(text, name, limit), raw)
+
+
+def _connect(index_root, create):
+    path = path_of(index_root)
+    if os.path.islink(path):
+        raise KbError("the store of requests for works is a link, which is not followed")
+    made = False
+    if not os.path.lexists(path):
+        if not create:
+            return None
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileExistsError:        # another writer made it first: it is checked as any file that exists
+            pass
+        else:
+            os.close(fd)
+            made = True
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise KbError("the store of requests for works is not a plain file")
+    if made:
+        os.chmod(path, 0o600, follow_symlinks=False)
+    else:
+        st = os.stat(path, follow_symlinks=False)
+        if st.st_uid != os.getuid() or st.st_mode & 0o022:
+            raise KbError("the store of requests for works belongs to someone else or can be written by someone other than its owner, so it is not used")
+        if create and st.st_mode & 0o077:
+            os.chmod(path, st.st_mode & 0o700, follow_symlinks=False)     # no one else reads it either
+    try:
+        if create:
+            return sqlite3.connect(path, timeout=30, isolation_level=None)
+        return sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=30, isolation_level=None)
+    except sqlite3.Error as e:
+        raise KbError(f"the store of requests for works cannot be opened ({e})") from None
+
+
+def _shape(conn):
+    """'empty' for a new file, 'ok' for one of this shape; anything else is a refusal."""
+    objects = conn.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if not objects and version == 0:
+        return "empty"
+    if version != FORMAT or objects != [("table", "requests")]:
+        raise KbError(_OTHER_SHAPE)
+    info = conn.execute("PRAGMA table_info(requests)").fetchall()
+    if [r[1] for r in info] != _COLUMNS or not (info[0][2].upper() == "INTEGER" and info[0][5] == 1):
+        raise KbError(_OTHER_SHAPE)        # the first column is the table's key, so no two rows share one
+    return "ok"
+
+
+def _valid(row):
+    _seq, ident, kind, asked, key, project, reason, added, removed, ended_at, ended, book = row
+    if not isinstance(ident, str) or not _ID.fullmatch(ident) or type(added) is not int or not 0 <= added < MAX_TIME:
+        return False
+    for t in (removed, ended_at):
+        if t is not None and (type(t) is not int or not 0 <= t < MAX_TIME):
+            return False
+    if ended_at is None:
+        if ended is not None or book is not None:
+            return False
+    elif (ended is None) == (book is None):
+        return False
+    if ended is not None and ended not in ENDED:
+        return False
+    if book is not None and (not isinstance(book, str) or not _BOOK.fullmatch(book)):
+        return False
+    try:
+        return (check(kind, asked) == (asked, key) and _field(project, "project", agenttopics.MAX_PROJECT) == project
+                and _field(reason, "reason", agenttopics.MAX_REASON) == reason)
+    except KbError:
+        return False
+
+
+def _rows(conn):
+    """Every row, oldest first, each checked: a store that holds one this engine would not have written is not used."""
+    rows = conn.execute("SELECT " + ", ".join(_COLUMNS) + " FROM requests ORDER BY seq LIMIT ?", (MAX_ROWS + 1,)).fetchall()
+    if len(rows) > MAX_ROWS or not all(_valid(r) for r in rows):
+        raise KbError(_OTHER_SHAPE)
+    return rows
+
+
+def _write(index_root, act):
+    """Run `act(conn, rows)` in one immediate transaction, the file made if it is new. A failure leaves the store as it was."""
+    conn = _connect(index_root, create=True)
+    with closing(conn):
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if _shape(conn) == "empty":
+                for statement in _SCHEMA:
+                    conn.execute(statement)
+                conn.execute(f"PRAGMA user_version = {FORMAT}")
+            result = act(conn, _rows(conn))
+            conn.execute("COMMIT")
+            return result
+        except sqlite3.Error as e:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise KbError(f"the store of requests for works cannot be used ({e})") from None
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+
+
+def _read(index_root):
+    """Every row of the store, read only; a missing store has none and is not made."""
+    try:
+        conn = _connect(index_root, create=False)
+        if conn is None:
+            return []
+        with closing(conn):
+            conn.execute("BEGIN")                    # one snapshot: the shape check and the read see the same file
+            try:
+                return [] if _shape(conn) == "empty" else _rows(conn)
+            finally:
+                conn.execute("ROLLBACK")
+    except sqlite3.Error as e:
+        raise KbError(f"the store of requests for works cannot be read ({e})") from None
+
+
+def _is_open(row):
+    return row[8] is None and row[9] is None
+
+
+def add(index_root, *, kind, value, reason, project, bound, now):
+    """Ask for one work, open from now. Returns the request's id, what it asks for and when it was made."""
+    asked, key = check(kind, value)
+    reason = _field(reason, "reason", agenttopics.MAX_REASON)
+    project = _field(project, "project", agenttopics.MAX_PROJECT)
+    bound = _check_bound(bound)
+    t = _seconds(now)
+
+    def act(conn, rows):
+        same = [r for r in rows if (r[2], r[4]) == (kind, key)]
+        if any(r[8] is not None for r in same):
+            raise KbError("the owner removed a request for this work: only the owner can ask for it again")
+        if any(_is_open(r) for r in same):
+            raise KbError("a request for this work is already open")
+        opened = sum(1 for r in rows if _is_open(r))
+        if opened >= bound["requests_open"]:
+            raise KbError(f"at most {bound['requests_open']} requests for works are open at once and {opened} are open: try again when one has ended")
+        if len(rows) >= MAX_ROWS:
+            raise KbError("the store of requests for works is full: the owner can move it aside")
+        ident = secrets.token_hex(8)
+        conn.execute("INSERT INTO requests (id, kind, asked, key, project, reason, added) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                     (ident, kind, asked, key, project, reason, t))
+        return {"id": ident, "by": kind, "asked": asked, "added": _stamp(t)}
+
+    return _write(index_root, act)
+
+
+def _named(rows, request):
+    row = next((r for r in rows if r[1] == request), None)
+    if row is None:
+        raise KbError("there is no request of that id")
+    return row
+
+
+def remove(index_root, *, request, now):
+    """The owner's: the crawl does nothing more for the request. Its record stays, and an agent cannot ask for the work again by the
+    same name."""
+    t = _seconds(now)
+
+    def act(conn, rows):
+        row = _named(rows, request)
+        if row[8] is not None:
+            raise KbError("the request was removed already")
+        conn.execute("UPDATE requests SET removed = ? WHERE seq = ?", (t, row[0]))
+        return {"id": row[1], "removed": _stamp(t)}
+
+    return _write(index_root, act)
+
+
+def finish(index_root, *, request, now, reason=None, book=None):
+    """The crawl's: the request has ended, with the id of the book that holds the work or with one reason of `ENDED`."""
+    if (reason is None) == (book is None):
+        raise KbError("a request ends with a book or with a reason")
+    if reason is not None and reason not in ENDED:
+        raise KbError("the reason a request ended is one of the fixed list")
+    if book is not None and (not isinstance(book, str) or not _BOOK.fullmatch(book)):
+        raise KbError("a book is named by its id")
+    t = _seconds(now)
+
+    def act(conn, rows):
+        row = _named(rows, request)
+        if not _is_open(row):
+            raise KbError("only an open request is ended")
+        conn.execute("UPDATE requests SET ended_at = ?, ended = ?, book = ? WHERE seq = ?", (t, reason, book, row[0]))
+
+    _write(index_root, act)
+
+
+def open_requests(index_root):
+    """The crawl's: the open requests, oldest first, each as `{"id", "by", "asked"}`. The project and the reason are left out, as
+    nothing of them goes out."""
+    return [{"id": r[1], "by": r[2], "asked": r[3]} for r in _read(index_root) if _is_open(r)]
+
+
+def listing(index_root, *, project=None):
+    """Every request ever made, oldest first, or with `project` that project's only (compared as the topic bound groups projects)."""
+    mine = None
+    if project is not None:
+        mine = agenttopics.key_of(_field(project, "project", agenttopics.MAX_PROJECT))
+        if not mine:
+            raise KbError("the project holds at least one letter or digit")
+    out = []
+    for _seq, ident, kind, asked, _key, owner, reason, added, removed, _ended_at, ended, book in _read(index_root):
+        if mine is not None and agenttopics.key_of(owner) != mine:
+            continue
+        if removed is not None:
+            state, why, book = "removed", None, None
+        elif book is not None:
+            state, why = "available", None
+        elif ended is not None:
+            state, why = "ended", ended
+        else:
+            state, why = "waiting", TURN
+        out.append({"id": ident, "by": kind, "asked": asked, "project": owner, "reason": reason, "added": _stamp(added),
+                    "removed": None if removed is None else _stamp(removed), "state": state, "why": why, "book": book})
+    return out
+
+
+def command(index_root, cfg, action, *, kind=None, value=None, reason=None, project=None, request=None, now, kb_root=None):
+    """The `crawl-work` command. `add` takes its bound from the approved crawl plan, and with no approved plan (or one the engine's code
+    or model settings no longer match) it is refused. `remove` and `list` need no approval."""
+    if action == "add":
+        from . import crawlapprove, crawlplan
+        try:
+            approved = crawlapprove.load_approved(index_root, cfg, kb_root)
+        except crawlapprove.NotApproved as e:
+            raise KbError(f"agents ask for a work only within an approved crawl plan: {e}") from None
+        return add(index_root, kind=kind, value=value, reason=reason, project=project, bound=crawlplan.work_bound(approved["plan"]), now=now)
+    if action == "remove":
+        return remove(index_root, request=request, now=now)
+    if action == "list":
+        return {"requests": listing(index_root, project=project)}
+    raise KbError("the action is add, list or remove")

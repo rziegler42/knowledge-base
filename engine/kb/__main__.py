@@ -293,6 +293,22 @@ def main(argv=None):
     ctb.add_argument("--since", metavar="YYYY-MM-DD", default=None, help="only books added on or after this UTC date")
     ctb.add_argument("--limit", type=int, default=agenttopics.DEFAULT_BOOKS,
                      help=f"at most this many books, 1 to {agenttopics.MAX_BOOKS} (default {agenttopics.DEFAULT_BOOKS})")
+    said = ("the requests of agents for one specific work, within a bound (docs/specs/crawl-topics.md): add or list them, or, the owner's alone, "
+            "remove one; the store is crawl/agent-works.sqlite in the index root; prints one JSON object")
+    cwp = sub.add_parser("crawl-work", help=said, description=said)
+    cwsub = cwp.add_subparsers(dest="action", required=True)
+    cwa = cwsub.add_parser("add", help="ask the crawl for one work, named by its arXiv id, its DOI or its title: an id goes to arXiv and a DOI or a title "
+                                       "to OpenAlex, so write nothing private; refused past the most requests open at once")
+    cwn = cwa.add_mutually_exclusive_group(required=True)
+    cwn.add_argument("--arxiv", metavar="ID", help="the paper's arXiv id, such as 2101.00001")
+    cwn.add_argument("--doi", metavar="DOI", help="the work's DOI, such as 10.1234/abc.56, and no address")
+    cwn.add_argument("--title", metavar="TITLE", help="the work's whole title, at most 300 characters; it is found only if one work has exactly this title")
+    cwa.add_argument("--reason", required=True, help=f"why it is wanted, at most {agenttopics.MAX_REASON} characters")
+    cwa.add_argument("--project", required=True, help=f"the project that wants it, at most {agenttopics.MAX_PROJECT} characters")
+    cwl = cwsub.add_parser("list", help="every request ever made, with what became of it")
+    cwl.add_argument("--project", default=None, help="only the requests of this project")
+    cwr = cwsub.add_parser("remove", help="the owner's: the crawl does nothing more for the request; its record stays")
+    cwr.add_argument("--id", required=True, help="the request's id, as list shows it")
     cx = sub.add_parser("card-search", help="keyword search of the cards; every word of the query must match in one card")
     cx.add_argument("query")
     cx.add_argument("--book", metavar="BOOK_ID", help="only the cards of this book")
@@ -565,6 +581,16 @@ def main(argv=None):
             out = agenttopics.command(cfg["index_root"], cfg, args.action, topic=getattr(args, "topic", None), reason=getattr(args, "reason", None),
                                       project=getattr(args, "project", None), since=getattr(args, "since", None),
                                       limit=getattr(args, "limit", agenttopics.DEFAULT_BOOKS), now=datetime.datetime.now(datetime.timezone.utc))
+            print(json.dumps(out, indent=1))
+            return 0
+        if args.command == "crawl-work":
+            import datetime
+            from . import agentworks
+            cfg = config.load()
+            kind = next((k for k in agentworks.KINDS if getattr(args, k, None) is not None), None)
+            out = agentworks.command(cfg["index_root"], cfg, args.action, kind=kind, value=getattr(args, kind) if kind else None,
+                                     reason=getattr(args, "reason", None), project=getattr(args, "project", None), request=getattr(args, "id", None),
+                                     now=datetime.datetime.now(datetime.timezone.utc))
             print(json.dumps(out, indent=1))
             return 0
         if args.command == "topic-sample":

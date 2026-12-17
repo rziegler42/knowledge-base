@@ -235,3 +235,15 @@ identifier before a fetch; a list scoped to the caller's project; disabled and o
 
 The record `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` was written as `Proposed`, shown to the owner and accepted as
 written on 2026-12-17. Verification: `wb run code-work check`, no problems.
+
+### Increment B
+
+Built as planned: `agentworks.py` with its store, the `crawl-work` command and the three plan keys. One choice the plan left open: a work
+whose request the owner removed cannot be asked for again by the same name, as with a removed topic. Verification:
+`engine/.venv/bin/python -m unittest engine.tests.test_agentworks engine.tests.test_crawlplan`, 120 tests, OK.
+
+Review: `reviewer` agent, two rounds; the second found nothing in the fixes. Applied: a title, reason or project with a hidden character between a letter and its accent was
+stored in a form that failed the check on the next read, which made the whole store unusable (reproduced by a test first); a stored time
+past the year 9999; a table with no primary key; and the spec's key table, governing decisions and wording about what is applied so far.
+Rejected: the secret and address checks on a DOI, because the plan specifies a DOI by its form and a real DOI can hold long mixed runs;
+the day's lookups bound what goes out, which is the risk the approved plan states under Risks and sensitive actions. Not done here: a second project that wants a work already asked for cannot follow that request.

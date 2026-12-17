@@ -87,6 +87,10 @@ PLAN.update({
     "test_questions": ("agents", "int", 5, 1, 10),              # test questions written for each agent topic
     "loaded_closeness": ("agents", "share_over_zero", 0.7, 0, 1),   # a test question is answered by a card at least this close (a guess, to be measured)
     "unserved_after": ("agents", "int", 3, 1, 100),             # searches in a row that queued nothing new before a topic is unserved
+    # the requests for one specific work (`docs/specs/crawl-topics.md`, "Requests for a work")
+    "requests_per_day": ("agents", "int", 10, 1, 100),          # requested works fetched in a day of the plan, counted apart from fetches_per_day
+    "request_lookups_per_day": ("agents", "int", 30, 1, 1000),  # requests looked up at arXiv or OpenAlex in a day, whether or not they end in a fetch
+    "requests_open": ("agents", "int", 30, 1, 1000),            # requests open at once; an add past it is refused
     # the decay of topic weights as a field fills (`docs/specs/crawl-topics.md`; the owner's numbers after increment A of its plan)
     "decay_window": ("decay", "int", 10, 1, 1000),               # a topic's last kept books that its novelty is measured on
     "decay_threshold": ("decay", "number", 0.85, 0, 1),          # a book closer than this to an earlier book is not new
@@ -280,6 +284,11 @@ def agent_bound(plan):
     return {"expiry_days": plan["agent_topics_expiry_days"], "backlog_days": plan["backlog_days"], "start_rate": plan["start_rate"],
             "rate_window_days": plan["rate_window_days"], "max_outstanding": plan["max_outstanding"], "max_per_project": plan["max_per_project"],
             "max_live": plan["max_live"]}
+
+
+def work_bound(plan):
+    """The bounds of the requests for one specific work, as `agentworks` takes them."""
+    return {key: plan[key] for key in ("requests_per_day", "request_lookups_per_day", "requests_open")}
 
 
 def decay_settings(plan):
