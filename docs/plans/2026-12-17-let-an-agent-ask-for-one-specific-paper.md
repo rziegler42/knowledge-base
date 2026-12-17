@@ -273,3 +273,12 @@ and `engine.tests.test_crawlstate` added for those two, 607 tests, OK.
 Review: `reviewer` agent, two rounds. Applied, each with a test: a request waiting on its site's daily limit or a stopped site, on a full
 library, or on a full queue was listed as waiting for its turn, and a source switched off in the plan was not named. Last round: no blocking
 findings. Deferred: near `filed_total` the library's room is counted from the queue and can be named too early.
+
+### Security review, before Increment E
+
+Run on the owner's word after Increment D, by the `security-reviewer` agent on a copy: no critical or high finding, four medium, four low.
+The owner asked for the four medium to be fixed, each with a test: a title too long to stand in a search address is refused at the add; no
+answer to a request's lookup switches OpenAlex off for the day; an arXiv id and its arXiv DOI are one work and the row of a removed request
+is not linked again; a title is matched only against books the crawl did not find or found at arXiv or through OpenAlex. Verification: the
+modules of Increments C and D with `test_agentworks` and `test_discover`, 1900 tests, OK. The same agent re-ran its demonstrations: nothing
+blocking. Deferred: the four low findings and the narrower cases it named.

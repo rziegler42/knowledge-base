@@ -126,17 +126,29 @@ def _already(row, store):
     return "rejected earlier"
 
 
-def _titles(store):
-    """`{title key: [ids of the active books of that title]}`."""
+def _titled_as_a_work(conn, events):
+    """Whether a book's title may be taken for the title of the work: a book the crawl did not find, or one it found at arXiv or through
+    OpenAlex. The title of a web page is whatever its author wrote."""
+    found = next((e for e in events if isinstance(e, dict) and e.get("event") == "crawl_found"), None)
+    if found is None or found.get("source") in ("arxiv", "openalex"):
+        return True
+    ident = found.get("candidate")
+    row = _row(conn, ident) if type(ident) is int else None
+    return row is not None and srcopenalex.work_number(row["source_id"]) is not None
+
+
+def _titles(conn, store):
+    """`{title key: [ids of the active books of that title]}`, of the books whose title may be taken for a work's."""
     found = {}
     for book in store.list_books():
         try:
             root = store.read_book(book)
+            title = root.get("title")
+            if root.get("state") != "active" or not isinstance(title, str) or not _titled_as_a_work(conn, store.read_events(book)):
+                continue
         except KbError:
             continue
-        title = root.get("title")
-        if root.get("state") == "active" and isinstance(title, str):
-            found.setdefault(agentworks.title_key(title), []).append(book)
+        found.setdefault(agentworks.title_key(title), []).append(book)
     return found
 
 
@@ -150,6 +162,18 @@ class _Lookup:
         self.titles = None
         self.source_down = False
         self.utc_day = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
+        removed = agentworks.removed_ids(index_root)
+        self.withdrawn = frozenset(row for request, (row, _made) in crawlstate.work_links(conn).items() if request in removed)
+        rows = [_row(conn, ident) for ident in self.withdrawn]
+        self.withdrawn_works = frozenset(n for n in (srcopenalex.work_number(r["source_id"]) for r in rows if r) if n is not None)
+
+    def link(self, request, ident, made):
+        """Link the row to the request, unless a request the owner removed was served by it: the removal holds, whatever name the work
+        is asked for by."""
+        if ident in self.withdrawn:
+            _end(self.index_root, request, "held for the owner", self.now)
+        else:
+            crawlstate.link_work(self.conn, request, ident, made=made)
 
     def canonical(self, address):
         try:
@@ -187,7 +211,7 @@ class _Lookup:
         if not _carded(self.store, book):
             found = self.conn.execute("SELECT id FROM candidates WHERE book_id = ? AND status = 'kept' ORDER BY id", (book,)).fetchone()
             if found:
-                crawlstate.link_work(self.conn, request, found[0], made=False)
+                self.link(request, found[0], made=False)
                 return True
         return _end(self.index_root, request, ("book", book), self.now)
 
@@ -209,6 +233,9 @@ class _Lookup:
             if isinstance(said, tuple) and _carded(self.store, book):
                 return _end(self.index_root, request, said, self.now)
         row = self.row_of(papers, addresses, number)
+        if number in self.withdrawn_works or (row is not None and row["id"] in self.withdrawn):
+            _end(self.index_root, request, "held for the owner", self.now)
+            return True
         if row is not None and copies is not None and row["status"] in ("queued", "fetching") and not self.serves(row, copies):
             row = None
             if not isinstance(said, tuple):
@@ -216,7 +243,7 @@ class _Lookup:
         if row is not None:
             said = _already(row, self.store)
             if said is _WAIT:
-                crawlstate.link_work(self.conn, request, row["id"], made=False)
+                self.link(request, row["id"], made=False)
             else:
                 _end(self.index_root, request, said, self.now)
             return True
@@ -250,14 +277,14 @@ class _Lookup:
             if said in ("queued", "duplicate"):
                 found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key or canonical,)).fetchone()
                 if found:
-                    crawlstate.link_work(self.conn, request, found[0], made=said == "queued")
+                    self.link(request, found[0], made=said == "queued")
                     return True
         return _end(self.index_root, request, "the address is blocked" if blocked else "no open copy", self.now)
 
     def ask(self, request, find):
-        """What OpenAlex answers, or `_WAIT` when it refuses. A refusal of the key or of the pace (401, 403, 429) is the source's: it ends
-        the asking for this run, and for the day as discovery's does. Any other may come of what this one request says, so only the
-        request waits, until another day: what an agent wrote does not turn the owner's source off."""
+        """What OpenAlex answers, or `_WAIT` when it refuses. **A request never turns the source off for the day**, whatever the answer: an
+        agent wrote what was asked, and the day's switch stops the owner's discovery. A refusal of the key or of the pace (401, 403, 429)
+        ends the asking for this run; any refusal holds the request until another day, except a 429 that shows budget left."""
         answered = []
 
         def get(url, headers=None, timeout=None):
@@ -276,7 +303,7 @@ class _Lookup:
                 crawlstate.hold_work(self.conn, self.plan, self.now, request)
                 return _WAIT
             if refused.for_day is not False:
-                crawlstate.note_source_off(self.conn, self.utc_day, crawlcopies.SOURCE_OFF)
+                crawlstate.hold_work(self.conn, self.plan, self.now, request)
             self.source_down = True
             return _WAIT
         finally:
@@ -289,7 +316,7 @@ class _Lookup:
             return True
         if kind == "title":
             if self.titles is None:
-                self.titles = _titles(self.store)
+                self.titles = _titles(self.conn, self.store)
             books = self.titles.get(agentworks.title_key(asked), [])
             if len(books) == 1:
                 self.book_available(ident, books[0])

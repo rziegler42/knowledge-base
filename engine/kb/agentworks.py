@@ -36,6 +36,7 @@ FORMAT = 1
 KINDS = ("arxiv", "doi", "title")
 MAX_ARXIV_ID = 40        # as `crawlfetch.MAX_ARXIV_ID`: a legacy id has no length of its own
 MAX_DOI = 200
+MAX_SEARCH = 1500        # a title as it stands in a search address, percent-encoded: with the rest of the address and the owner's key it stays under `webaddr.MAX_ADDRESS`
 MAX_TIME = 253402300800  # the first second of the year 10000, which no stamp can show
 MAX_ROWS = 100_000      # requests ever made: far past use, and keeps a read bounded
 # Why a request will not come. The whole list: an agent is shown these words and no others.
@@ -122,6 +123,17 @@ def check(kind, raw):
             raise KbError("a title holds at least one letter or digit")
         return title, key
     raise KbError("a work is asked for by its arXiv id, its DOI or its title")
+
+
+def _work_of(kind, key):
+    """What two requests are of the same work by: the kind of name and its key, except that the DOI arXiv gives a paper, with or
+    without a version, is that paper's id."""
+    if kind == "doi" and key.startswith("10.48550/arxiv."):
+        try:
+            return "arxiv", capture_arxiv.parse_id(key[len("10.48550/arxiv."):])[0]
+        except KbError:
+            pass
+    return kind, key.lower() if kind == "arxiv" else key
 
 
 def _check_bound(bound):
@@ -259,13 +271,15 @@ def _is_open(row):
 def add(index_root, *, kind, value, reason, project, bound, now):
     """Ask for one work, open from now. Returns the request's id, what it asks for and when it was made."""
     asked, key = check(kind, value)
+    if kind == "title" and len(urllib.parse.quote(asked, safe="")) > MAX_SEARCH:       # (here and not in `check`, which also judges what is already stored)
+        raise KbError("the title is too long to search for: give the start of it, or the work's DOI or arXiv id")
     reason = _field(reason, "reason", agenttopics.MAX_REASON)
     project = _field(project, "project", agenttopics.MAX_PROJECT)
     bound = _check_bound(bound)
     t = _seconds(now)
 
     def act(conn, rows):
-        same = [r for r in rows if (r[2], r[4]) == (kind, key)]
+        same = [r for r in rows if _work_of(r[2], r[4]) == _work_of(kind, key)]
         if any(r[8] is not None for r in same):
             raise KbError("the owner removed a request for this work: only the owner can ask for it again")
         if any(_is_open(r) for r in same):
@@ -328,6 +342,11 @@ def open_requests(index_root):
     """The crawl's: the open requests, oldest first, each as `{"id", "by", "asked"}`. The project and the reason are left out, as
     nothing of them goes out."""
     return [{"id": r[1], "by": r[2], "asked": r[3]} for r in _read(index_root) if _is_open(r)]
+
+
+def removed_ids(index_root):
+    """The crawl's: the ids of the requests the owner removed."""
+    return frozenset(r[1] for r in _read(index_root) if r[8] is not None)
 
 
 def _whereabouts(index_root, plan, now, store):

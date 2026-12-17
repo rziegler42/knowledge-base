@@ -377,6 +377,31 @@ class States(StoreCase):
         self.assertEqual(self.now_is(), ("ended", "no open copy"))
 
 
+class FromSecurityReview(StoreCase):
+    def test_a_title_too_long_to_send_is_refused_when_it_is_asked_for(self):
+        self.refused("title", " ".join(["研究論文"] * 58), "too long to search for")
+        self.add("title", " ".join(["研究論文"] * 20))
+
+    def test_a_removed_arxiv_paper_cannot_be_asked_for_by_its_arxiv_doi(self):
+        agentworks.remove(self.root, request=self.add()["id"], now=at(1))
+        for doi in ("10.48550/arXiv.2101.00001", "10.48550/arxiv.2101.00001v2"):
+            self.refused("doi", doi, "the owner removed a request for this work")
+
+    def test_a_removed_arxiv_doi_cannot_be_asked_for_by_the_id_or_another_version(self):
+        agentworks.remove(self.root, request=self.add("doi", "10.48550/arXiv.2101.00001")["id"], now=at(1))
+        self.refused("arxiv", "2101.00001", "the owner removed a request for this work")
+        self.refused("doi", "10.48550/arXiv.2101.00001v3", "the owner removed a request for this work")
+
+    def test_an_open_arxiv_paper_is_not_asked_for_twice_under_its_doi(self):
+        self.add()
+        self.refused("doi", "10.48550/arXiv.2101.00001", "already open")
+
+    def test_another_doi_is_another_work(self):
+        agentworks.remove(self.root, request=self.add()["id"], now=at(1))
+        self.add("doi", "10.48550/arXiv.2101.00002")
+        self.add("doi", "10.1234/2101.00001")
+
+
 class StoreFile(StoreCase):
     def path(self):
         return agentworks.path_of(self.root)

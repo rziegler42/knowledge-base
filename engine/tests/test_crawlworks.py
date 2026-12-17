@@ -454,13 +454,85 @@ class FromReview(Case):
                 self.serve(get)
                 self.assertEqual(len(get.urls), 1)
 
-    def test_a_key_that_is_refused_still_turns_the_source_off(self):
-        for status in (401, 403):
+class FromSecurityReview(Case):
+    """Cases the security review of the feature found."""
+
+    def off(self):
+        return crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex")
+
+    def test_a_refused_lookup_never_turns_the_source_off_for_the_day(self):
+        for status in (401, 403, 429):
             with self.subTest(status=status):
                 self.setUp()
-                self.ask()
+                ident = self.ask()
                 self.serve(Get(status=status))
-                self.assertTrue(crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex"))
+                self.assertFalse(self.off())
+                self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_a_refusal_ends_the_runs_lookups_and_holds_that_request_for_the_day(self):
+        self.ask()
+        self.ask("doi", "10.1234/second", seconds=1)
+        get = Get(status=403)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 1)
+        self.serve(get)
+        self.assertEqual(len(get.urls), 2)
+        self.assertIn("second", unquote(get.urls[1]))
+
+    def removed_with_row(self, address, **kw):
+        first = self.ask("doi", "10.1234/first")
+        row = self.queued(address, **kw)
+        crawlstate.link_work(self.conn, first, row, made=True)
+        agentworks.remove(self.index, request=first, now=self.now)
+        return row
+
+    def test_the_row_of_a_removed_request_is_not_linked_again(self):
+        row = self.removed_with_row("https://arxiv.org/abs/2101.00001", source="arxiv", key="arxiv:2101.00001")
+        ident = self.ask("arxiv", "2101.00001", seconds=1)
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "held for the owner", None))
+        self.assertEqual(crawlworks.rows(self.conn, self.index), (frozenset(), frozenset({row})))
+
+    def test_another_copy_of_the_work_of_a_removed_request_is_not_queued(self):
+        self.removed_with_row(OTHER_PDF, source_id="openalex:W1")
+        ident = self.ask(seconds=1)
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident), ("ended", "held for the owner", None))
+        self.assertEqual(len(self.rows()), 1)
+
+    def crawled(self, source, source_id=None):
+        book = self.book(title=TITLE)
+        row = self.queued("https://blog.example.org/an-explainer", status="kept", book=book, source=source, source_id=source_id)
+        self.store.append_event(book, "crawl_found", candidate=row, source=source, found_from=None, topic=None, run="r1", plan_digest="a" * 32)
+        return book
+
+    def test_a_crawled_web_page_of_the_title_is_not_the_work(self):
+        self.crawled("web-search")
+        ident = self.ask("title", TITLE)
+        get = Get(found=[work(title=TITLE)])
+        with mock.patch.object(crawlworks, "_version", return_value="v1"), mock.patch.object(card, "generations", return_value=[1]):
+            self.serve(get)
+        self.assertEqual(len(get.urls), 1)
+        linked, made = crawlstate.work_links(self.conn)[ident]
+        self.assertEqual((self.ended(ident)[0], made, [r["address"] for r in self.rows() if r["id"] == linked]), ("waiting", True, [PDF]))
+
+    def test_two_crawled_web_pages_of_the_title_do_not_end_the_request(self):
+        self.book(title=TITLE, events=[("crawl_found", {"source": "web-search"})])
+        self.book(title=TITLE, events=[("crawl_found", {"source": "web-search"})])
+        ident = self.ask("title", TITLE)
+        self.serve(Get(found=[work(title=TITLE)]))
+        self.assertIn(ident, crawlstate.work_links(self.conn))
+
+    def test_a_crawled_book_of_the_title_from_arxiv_or_openalex_is_the_work(self):
+        for source, source_id in (("arxiv", None), ("openalex", "openalex:W9")):
+            with self.subTest(source=source):
+                self.setUp()
+                book = self.crawled(source, source_id)
+                ident = self.ask("title", TITLE)
+                get = Get()
+                with mock.patch.object(crawlworks, "_version", return_value="v1"), mock.patch.object(card, "generations", return_value=[1]):
+                    self.serve(get)
+                self.assertEqual((self.ended(ident), get.urls), (("available", None, book), []))
 
 
 class Lookups(Case):
@@ -486,12 +558,11 @@ class Lookups(Case):
         self.serve(get)
         self.assertEqual(len(get.urls), 1)
 
-    def test_a_refusal_for_the_day_leaves_them_waiting_and_turns_the_source_off(self):
+    def test_a_refusal_for_the_day_leaves_the_request_waiting_until_another_day(self):
         ident = self.ask()
         get = Get(status=429)
         self.serve(get)
         self.assertEqual(self.ended(ident)[0], "waiting")
-        self.assertTrue(crawlstate.source_off(self.conn, self.now.strftime("%Y-%m-%d"), "source_off:openalex"))
         self.serve(get)
         self.assertEqual(len(get.urls), 1)
 
