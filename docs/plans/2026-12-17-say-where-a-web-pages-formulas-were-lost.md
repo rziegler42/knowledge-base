@@ -1,6 +1,6 @@
 # Say where a web page's formulas were lost
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-17
 Candidate: researcher-experience#mark-garbled-equations
 Specs: library.md, knowledge-base.md
@@ -273,3 +273,21 @@ the library's path is refused. A second round found the fixes sound except for t
 could outlive the command when the page was slow to re-read, which was then fixed. Not changed: nothing is remembered between reads, so a page
 built to be slow costs up to 2 seconds on each read of it (in the spec); the parent buffers the output of a child without a limit, which
 needs a compromised child; the page is not compared with its stored hash.
+
+The security fixes crossed the increments, so the commits follow the files and not the first split: the final `formulas.py`, which includes the
+search annotation of C, is in A's commit; B's, C's and D's code and skill are in their own; the documents went in two commits.
+
+### The plan as a whole
+
+Each increment's recorded verification stands: the last run of `test_formulas`, `test_read`, `test_search`, `test_search_once` and
+`test_package` on the final code was 691 tests, OK, and `test_formulas` with `test_read` was run again on the main tree, 133 tests, OK. The
+crawl approval was voided by the engine files and the owner made it again.
+
+The check with an agent, in the project sc2bot after the owner upgraded and rendered kb 0.1.4. A first question about target priority, and a
+second about focus fire, did not reach the chapter (the first answered from the model's own knowledge, the second found a PDF paper, which is
+not checked). A third, asking what the books say about Lanchester models with mixed forces and target allocation, found the chapter. The
+agent was shown `[formula flattened]` in MacKay's ranking rule and `[formula missing]` for the chapter's equations, and the read's count of 17
+formulas it could not place. Its answer said that the formula is not seen, that it was working from the prose around it, that it could not
+say the exact form or the direction of the inequality, and that someone should look at the formula in the source; it did not go out to an
+address. It did then recommend using a ratio of kill rates in the bot, which is a reading of the prose and not of the formula; the skill does
+say to report that, and it did. That is the check of the plan as a whole; criteria 1 and 2 were met on the owner's library in B and C. This is one run.
