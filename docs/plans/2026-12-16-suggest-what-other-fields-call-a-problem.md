@@ -190,4 +190,14 @@ model; a deadline parameter for the keyword search. None rejected.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built: the optional task `problem-names` and `kb/problemnames.py`. Beyond the task itself, `models.call` and `models.run_job` take an
+optional `wait`, the most seconds the engine waits for the bridge.
+
+Verification: the four modules the increment names, 583 tests, OK; run again with Increment B and the review fixes, within 959 tests, OK.
+No call to a real model.
+
+Review: `reviewer` agent, one exchange, no blocking finding. Applied: an overlong name no longer costs the others, and the schema asks
+for every sub-problem. Left as is: the watchdog's start and a kill can add some seconds to the given time, which the margin of
+Increment B is for; and the crawl goes on probing a model recorded as down while any task names it, this one included.

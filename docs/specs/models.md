@@ -200,6 +200,9 @@ rules, which this spec depends on.
   shelves (`kb.placement`, `python3 -m kb place-propose`). Like `card-more` it may be left unset, and the command then says so and does nothing. It
   must name the measured chat model (`gemma4:12b`) with thinking off; another entry is refused, as is a model the bridge reports as another, and the
   reason is the same as for `place-embed`: another model needs a new measurement. The book texts are sent to the `place-embed` entry as documents.
+- **[proposed]** Built in the engine: the kind of work `problem-names` names the chat entry that proposes, for the sub-problems of a
+  `problem-search --names`, the names under which fields write about them (`kb.problemnames`). The entry must name the same server as the
+  entry of `card-embed`; on another server it is not asked. One call, within the time the search has left for it. Unset, there are no names.
 - **[proposed]** Built in the engine: the kind of work `crawl-query` names the chat entry that turns one of the owner's topics into a few web
   search queries for the unattended crawl (`kb.crawlqueries`; `population.md`, "Discovery"). Like `place` it may be left unset, and the crawl then
   makes its queries without a model: the topic and one or two plain variants of it. The entry is not measured and any chat entry may be named. The

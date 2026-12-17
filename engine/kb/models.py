@@ -124,11 +124,12 @@ def _entry(name, e):
 
 
 REQUIRED_TASKS = ("card-notes", "card", "card-check")  # the kinds of model work that a card needs; the engine attaches no model to any of them
-OPTIONAL_TASKS = ("card-more", "theme", "theme-check", "place", "crawl-query", "shelf-name")  # the kinds that may be left unset: the work is then not done, and that is said.
+OPTIONAL_TASKS = ("card-more", "theme", "theme-check", "place", "crawl-query", "shelf-name", "problem-names")  # the kinds that may be left unset: the work is then not done, and that is said.
 # `theme` makes the themes of a book (`themeextract`) and `theme-check` checks what a description says against the excerpt
 # (`themecheck`); a card needs neither. `place` chooses the home shelf of a book among the five nearest (`placement`).
 # `crawl-query` turns an owner's topic into search queries for the unattended crawl (`crawlqueries`); left unset, the queries are made
 # from the topic alone. `shelf-name` names a shelf that the crawl makes for the books of a topic (`shelfname`); left unset, the name is the topic's own text
+# `problem-names` proposes the names that fields use for a sub-problem, for `problem-search --names` (`problemnames`); left unset, there are no names
 TASKS = REQUIRED_TASKS + OPTIONAL_TASKS
 EMBED_TASKS = ("card-embed", "place-embed")  # the kinds of work that turn text into vectors: each names an entry of the kind embedding, no card task may
 # `place-embed` makes the vectors of the shelves of the schema (`shelfvectors`); the placement of a book uses the vectors of one model only, the one that was measured
@@ -516,10 +517,11 @@ def _schema_path(root, name):
     return "/".join(parts)
 
 
-def call(cfg, name, prompt, launcher=None, root=None, schema=None):
+def call(cfg, name, prompt, launcher=None, root=None, schema=None, wait=None):
     """Send `prompt` to the model listed as `name` and return {"model", "reply", "usage"} as the bridge reported them. The
     reply is the model's text, untrusted and not yet checked for the shape a job expects. `schema` is the file name of a
-    schema in the engine's schema folder, which the bridge hands to the server so that it shapes its reply."""
+    schema in the engine's schema folder, which the bridge hands to the server so that it shapes its reply. `wait` is the most
+    seconds the engine waits for the bridge, for a caller with a deadline of its own; it shortens the entry's limit and never lengthens it."""
     entries = registry(cfg)
     if cfg.get("models_on") is not True:
         raise KbError("model work is off: set models_on to true in the config to turn it on")
@@ -532,6 +534,8 @@ def call(cfg, name, prompt, launcher=None, root=None, schema=None):
     relative = _schema_path(root, schema) if schema is not None else None
     argv = _argv(_launcher(launcher), entries[name], relative)
     limit = entries[name].get("timeout", DEFAULT_TIMEOUT) + GRACE
+    if wait is not None:
+        limit = min(limit, wait)
     code, out, err, why = _run(argv, data, root, limit)
     if why == "output":
         raise KbError(f"the bridge printed too much (over {MAX_OUT} bytes); the call was stopped")
@@ -845,10 +849,10 @@ class AnswerRefused(KbError):
         self.reply, self.record, self.job = reply, record, job
 
 
-def run_job(cfg, name, prompt, job, launcher=None, root=None):
+def run_job(cfg, name, prompt, job, launcher=None, root=None, wait=None):
     """Make one call for `job` and return {"untrusted": True, "values": ..., "record": ...}: the checked values, and the record of
     how they were made (the model the server reported, the registry name, the prompt version, the date and the token counts)."""
-    got = call(cfg, name, prompt, launcher=launcher, root=root, schema=job.schema)
+    got = call(cfg, name, prompt, launcher=launcher, root=root, schema=job.schema, **({} if wait is None else {"wait": wait}))
     record = {"model": got["model"], "registry": name, "prompt_version": job.prompt_version,
               "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
               "input_tokens": got["usage"]["input_tokens"], "output_tokens": got["usage"]["output_tokens"]}

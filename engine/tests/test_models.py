@@ -968,7 +968,7 @@ class TaskTest(Base):
 
     def test_the_kinds_of_work_are_named_in_the_engine_with_no_model(self):
         self.assertEqual(set(models.TASKS), {"card-notes", "card", "card-check", "card-more", "theme", "theme-check", "place",
-                                             "crawl-query", "shelf-name"})
+                                             "crawl-query", "shelf-name", "problem-names"})
         self.assertEqual(set(models.REQUIRED_TASKS), {"card-notes", "card", "card-check"})
 
     def test_crawl_query_is_an_optional_chat_task_that_the_crawl_may_leave_unset(self):

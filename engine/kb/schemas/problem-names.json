@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "sub_1": {"type": "array", "items": {"type": "string"}},
+    "sub_2": {"type": "array", "items": {"type": "string"}},
+    "sub_3": {"type": "array", "items": {"type": "string"}},
+    "sub_4": {"type": "array", "items": {"type": "string"}},
+    "sub_5": {"type": "array", "items": {"type": "string"}}
+  },
+  "required": ["sub_1", "sub_2", "sub_3", "sub_4", "sub_5"],
+  "additionalProperties": false
+}
