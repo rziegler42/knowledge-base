@@ -231,4 +231,7 @@ identifier before a fetch; a list scoped to the caller's project; disabled and o
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+The record `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` was written as `Proposed`, shown to the owner and accepted as
+written on 2026-12-17. Verification: `wb run code-work check`, no problems.

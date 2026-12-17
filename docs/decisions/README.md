@@ -39,6 +39,7 @@ A status line that says who accepted a record names that person by their git ide
 | `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` | Accepted; its point 4 ("No duplicates") superseded by `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf`; the sentence of point 1 that lets a shelf alone pass a book superseded by `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic` |
 | `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf` | Accepted |
 | `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic` | Accepted |
+| `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` | Accepted |
 
 ## Contents
 
