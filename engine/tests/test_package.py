@@ -1926,7 +1926,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work"])
-        self.assertEqual(module["version"], "0.1.4")
+        self.assertEqual(module["version"], "0.1.5")
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
@@ -2177,6 +2177,18 @@ class WalkSkillTests(ReadTheCardFirst, unittest.TestCase):
     def test_it_says_that_what_is_written_is_sent_out_in_the_clear_and_what_to_leave_out(self):
         for phrase in ("general terms", "is sent out", "in the clear", "owner's server", "no secret", "private text", "one line"):
             self.assertIn(phrase, self.lower)
+
+    def test_step_one_says_to_write_the_questions_as_a_mechanism_and_not_as_a_situation(self):
+        """The plan `2026-12-17-tell-agents-to-phrase-a-theme-walk-as-a-mechanism`. Step 1 alone is looked at: the word "mechanism" is all through the rest of the skill
+        (`same-mechanism`), so a hit elsewhere would not show that the advice is there."""
+        one = section(self.body, 1)
+        for phrase in ("what happens mechanically", "as a situation", "as a mechanism", "situation:", "mechanism:", "one observation", "not a measured rule"):
+            self.assertIn(phrase, one)
+        for phrase in ("general terms", "no secret", "private text", "one line"):   # what step 1 said before stays
+            self.assertIn(phrase, one)
+        advice = one[one.index("what happens mechanically"):]
+        for forbidden in ("`", "'", '"', "$", "--seen", "--from", "retry"):   # the examples are questions, and a question holds none of these; the advice adds no call or option
+            self.assertNotIn(forbidden, advice.split("situation:")[1].split("this is advice from one observation")[0], f"{forbidden!r} in the examples")
 
     def test_it_says_a_call_stopped_at_the_helpers_limit_is_a_fault_for_the_owner_and_not_to_ask_again(self):
         """The plan `2026-12-03-make-the-theme-search-fast-enough-for-the-walk`, Increment C."""

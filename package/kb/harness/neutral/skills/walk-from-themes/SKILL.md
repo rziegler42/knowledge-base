@@ -17,6 +17,17 @@ costly, what is unknown. Leave out the name of a field, a product, a person, a f
 field uses. Write one to five questions: the problem, a restatement of it, and its sub-problems. Each question is one line of text of
 at most 1000 characters, with no line break and no control character, and holds one idea.
 
+Write each question as what happens mechanically, not as the situation you are in or the choice you are facing. A walk matches how things work in
+themes made from books, not what someone is in the middle of, so a question about what acts on what, what limits it and what changes is
+nearer to a theme than a question about your case. A mechanism is written in general terms too, with no name from your project. The same
+problem written both ways:
+
+- Situation: my service is slow on Mondays and I have to decide whether to add servers or change how requests are handled
+- Mechanism: a shared resource is claimed faster than it is released, requests wait behind it, and the wait grows without bound, so what keeps such a queue from growing
+
+This is advice from one observation: a problem asked of a walk as a situation gave nothing, and the same problem asked as a mechanism gave a
+lead from another field that found a real fault. It is not a measured rule.
+
 **What you write is sent out.** The questions go over the owner's network, in the clear, to the owner's server and its embedding model,
 and may be kept in its logs. They are the only text this call sends. Put in them no secret, no credential, no private text from the
 project and nothing you were not meant to repeat. If the problem cannot be put in general terms without such text, do not call it; tell

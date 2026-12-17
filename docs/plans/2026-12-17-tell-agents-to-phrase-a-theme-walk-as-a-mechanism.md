@@ -1,6 +1,6 @@
 # Tell agents to phrase a theme walk as a mechanism
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-17
 Candidate: researcher-experience#phrase-a-walk
 Specs: theme-walk.md
@@ -117,4 +117,17 @@ the clause gone the change adds no call and no option. Round 2, no findings. Not
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built as planned. The test came first and failed on its first phrase (`what happens mechanically` not found in step 1); after the skill
+edit it passed. Verification: `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench engine/.venv/bin/python -m unittest
+engine.tests.test_package` from the repository root, 266 tests, OK, run again after the review fixes. Package 0.1.5.
+
+Review: `reviewer` agent, one exchange, no blocking findings. Applied: the phrase "the decision you want" became "the choice you are
+facing", since step 1 says what has to be decided or found and the two could read as opposed; the test's check for forbidden characters
+now covers the two examples only and says what it found. Not applied: the two examples stay in a bare list under their labels, which
+carry the difference. The skill's text was read through once as an agent would: the examples hold no instruction, command or
+character that step 2 forbids in a question, and the paragraph adds no call or option.
+
+Not run, as the plan says: any use by an agent. The owner upgrades a project to 0.1.5, asks a problem as a situation and sees how the
+questions are written; the effect of the advice is not measured.

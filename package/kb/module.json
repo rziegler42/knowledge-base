@@ -1,6 +1,6 @@
 {
   "name": "kb",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "Search the owner's library by keyword or by meaning, walk from themes along the weave, read a card or a passage, and add a crawl topic or ask for a paper within the owner's bound.",
   "provides": [
