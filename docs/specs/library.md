@@ -374,6 +374,51 @@ pipeline runs, or the models; they have their own specs.
 - **[agreed]** A quick run is the everyday default. A deep run also invokes the integrity check, and may take a long time on a
   large library.
 
+### Formulas lost from a web page
+
+A conversion of a web page can lose its formulas: one is dropped whole, or written out as its characters in a row without its subscripts or
+fractions, or comes through as readable TeX, by the markup and the converter. `kb.formulas` says which, at the time a text is shown. Nothing
+is stored, and no conversion, index or card changes.
+
+- A formula is a MathML `math` element of the stored page, with or without a namespace prefix. A formula that is a picture, or is written
+  some other way, is not seen, and PDF files are not looked at.
+- It is placed by the page's text on either side of it, spacing left out: the words on each side must occur once in the conversion, and what
+  stands between them must read in exactly one way as the formulas of that place. Nothing there is `missing`; the formula's own characters
+  are `flattened` if its markup has a subscript, superscript, fraction, root, or an over or under part, and kept otherwise; its TeX is kept.
+  Anything else is not placed and gets no mark. Formulas with fewer than 16 characters of text between them are read together, at most 40 at
+  once; up to 24 characters of the page after them may be missing from the conversion, as an equation number often is. Text the page hides is
+  not text of the page, and a hidden formula whose characters also stand beside it as visible text is not placed.
+- The page is hostile input and the comparison runs in a child process (`formulas_child.py`, `python -I -S`, no environment, no file opened).
+  A page over 8 MiB, a conversion's text over 4 MiB, more than 2,000 formulas, elements nested past 200, a formula or a `head` that does not
+  end, an answer over 512 KiB, a child that
+  fails, takes over 2 seconds or grows past 300 MB of resident memory (looked at every 50 ms, since macOS enforces no address-space limit), and an answer that fails the parent's check of
+  it are all "not checked", and the text is shown as it is. The child also ends itself after 5 seconds, for a parent that died, and a search ends a child that its worker left behind when the wait is over. The stored page's folder must lie inside the library. Nothing is remembered between calls: a page built to be slow
+  costs up to the 2 seconds on every read of it, each `next` included.
+
+`read` and `read-start` put `[formula missing]` and `[formula flattened]` into the text they return, at most 100 to a read, and add the field `formulas` for a conversion of a web page:
+`{"checked": true, "missing": n, "flattened": n, "not_placed": n}`, the first two counting the formulas of the window returned and the third those of the whole conversion, or
+`{"checked": false}`. A formula that stood right before a block is shown, and counted, by every read that begins at the block, however its locator names the place, so a read that goes
+on from a window which ended right after the formula shows it a second time. Offsets, `next` and locators are those of the stored text. A page can write
+the words of a mark itself. On the 30 books below, `read-start` of each, timed with the check and then with it patched out, in one process with Python 3.15 on the code of the commit
+that adds this paragraph, took 0.06 seconds longer at the median and 0.15 at the most, against 0.01 without.
+
+The `search` command adds the field `formulas` to each result from a conversion of a web page, after the search has made its results: `"lost"` when a missing or flattened formula is placed in
+the result's block or right beside it, `"none"` when the page was checked and none is, `"not checked"` otherwise, which includes the bulk root being away and the one second allowed for all
+results together running out. One page gets at most 0.25 seconds of that second, and a conversion of more than 1,000,000 characters is not loaded by a search at all (a read checks it), since loading it is outside every limit. The work is on a thread that the command waits for half a second past it and no longer, so a bulk root
+that does not answer costs a search at most 1.5 seconds and its results are still printed. The answer is about the whole
+block, so on a long block the formula may be far from the excerpt. `"none"` is not a promise. The search itself is unchanged and reads the index only. On the owner's library, on the code
+of the commit that adds this paragraph, with Python 3.15, the field took 0.53, 0.31, 0.65 and 0.18 seconds on searches of 10 results for `probability distribution function`,
+`nash equilibrium strategy`, `entropy of a system` and `random graph degree`.
+
+Evidence: measured on 2026-12-17, read only, on the owner's library, with the code of the commit that adds this section on `93eaecb`,
+Python 3.15, conversions by `trafilatura` 2.3.1-kb1. Of the active books with a web page as their current version's source, 344 held MathML.
+Of 30 drawn from them (ids sorted, `random.Random(20261217).sample`), all were checked, in 0.06 seconds at the median and 0.15 at the most.
+They held 1,338 formulas: 1,096 (81.9%) were placed, all of them missing, and 242 were not: 147 because the words before them were not found
+once, 41 the words after, 42 because something else stood between the words and 12 because the words on the two sides were too far apart.
+100 marks drawn with the same seed were read beside their pages: all 100 stood where a formula had been dropped. None of the 100 was
+`flattened` and none of the 30 books was converted by `kb-html-std`; the first was read on the chapter of the incident the plan describes, a
+page with prefixed MathML, and both are held by tests through the real extractors. The ids drawn are in the plan's Result.
+
 ### Actions and their levels
 
 - **[proposed]** This table gathers rules stated in other specs, so the owner can see every action, who may call it and at what

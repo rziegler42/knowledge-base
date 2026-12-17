@@ -213,4 +213,63 @@ review question placed before the copy to the main tree and gating only that. No
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built as planned: `formulas.py`, its child and their tests. Verification: `engine/.venv/bin/python -m unittest engine.tests.test_formulas`,
+38 tests, OK, and the read-only run on the owner's library recorded in `library.md`. Criterion 3 is met: 81.9% placed, 100 of 100 marks right.
+344 books were eligible and these 30 were drawn:
+
+`01M6Y2TA636W8ZTASZ0BM5JFD6` `01M6Y38D17H953T4CJEC5R282S` `01M72RZ06V3JF52J3ZAZA428N2` `01M72S0FSJS7KNK5CFWM45XQK9` `01M72S1MXQXAB106HVMB18R9GR`
+`01M73ERZYCMVQ86408QQB33HP7` `01M73ETSB7WCHPK7QF4KN9JKWD` `01M7PEFEDNJTF9CRE2RFMGK55G` `01M7PQNMJPNWACC420QK5N8XSP` `01M7PTW25BAAGZQTHP8FJVQN1S`
+`01M7QC0R854HPPXKR4YRX3E5N8` `01M7QD27J6SE3EG2WG8XAE4860` `01M7T5Z8JEE83MB850YCKH418A` `01M7VZFNTQWM6NMQJK1H7Y2M26` `01M7W6AF2DTYANPWY7ZHXCQGX4`
+`01M83QH1ECEZ0CZB51BBWR2R5A` `01M83V0B9QBPH0FVWT8NC9C3JW` `01M84A05H9V98VBCN1FW27JMAC` `01M84X3NTQRVGYF6KY0M3QJGG6` `01M853PKTMN9SWDWDW5NY4W181`
+`01M868A6SZ840VGMMVY3GXQFBR` `01M86A4XGV4CCR88B63STRGKYV` `01M86B7X76C91QQ7ZMA3G1YC7X` `01M8ASAHYJ8N1X0GXG5R9BJYES` `01M8T762Y4Z8CVMDGBV543YA3T`
+`01M8T8BZ7FRBTVS5S1ZBBS1HJW` `01M8T9YYXSC12XZDCZ66YGPCA7` `01M8V8FTSFVC85ZZP14J6RVE4H` `01M95NTD178TXN2EGC50TK5001` `01M9ARMV8JEV3B7T6WQKPN8BJW`
+
+Review: `reviewer` agent, one exchange. Applied: an answer whose kind was not text raised instead of reading as not checked (test added); a
+hidden copy of a formula that stands as visible text could get a false mark, and a page whose head never ended read as having no formulas
+(both fixed with tests); the measurement was run again on the fixed code and all 100 marks read; the ids, the misses by cause and two placing
+rules were recorded; the child's two limits are named in one place.
+
+### Increment B
+
+Built as planned. Verification: `engine/.venv/bin/python -m unittest engine.tests.test_formulas engine.tests.test_read`, OK. On the owner's
+library, read only, the passage of the incident shows both marks as criterion 1 says, and on the 30 books a read took 0.06 seconds longer at
+the median and 0.15 at the most. One difference from the constraints: the counts of a window include a formula that stood right before the
+block the window begins at, since that is where a displayed formula is.
+
+Review: `reviewer` agent, one exchange. Applied: a read at a locator of the offset kind, which is what a search gives for a page with no
+headings, did not show the formula above its block (test added); tests for following `next` and for a locator of an earlier conversion; the
+README and the provenance of the timing. Carried to the security review question: a page built to be slow costs up to 2 seconds on each
+read of it, and any page that holds the letters `math` starts the child.
+
+### Increment C
+
+Built as planned: `formulas.annotate`, called by the `search` command after `search.search`. Verification:
+`engine/.venv/bin/python -m unittest engine.tests.test_formulas engine.tests.test_search engine.tests.test_search_once`, 325 tests, OK. On the
+owner's library, read only, the search for the passage of the incident returns it as `lost`, and the field took 0.18 to 0.65 seconds on four
+searches of 10 results. Those searches were over the whole library and not confined to the 30 drawn books, which a search cannot be.
+
+Review: `reviewer` agent, one exchange, no blocking findings. Applied: a flattened formula right before a block counts as lost, as the
+constraints say (test added), and the documents say what the second does and does not bound and that the answer is about the whole block.
+Carried to the security review question: a search now opens stored pages, and one slow page among the results can use the whole second,
+leaving the later results not checked.
+
+### Increment D
+
+Built as planned: the section of the skill, the spec sentence and package 0.1.4. Verification: `engine.tests.test_package` with
+`KB_WORKBENCH_CHECKOUT` set, 265 tests, OK.
+
+Review: `reviewer` agent, one exchange, no blocking findings. Applied: the skill limits and marks as untrusted the look at the cited address,
+says that a page can print the words of a mark, and, with the README and the spec, says beside a passage where it said before it.
+
+Security review, on the owner's word, before the copy to the main tree: `security-reviewer` agent, no critical or high finding, four medium and five
+low. Fixed, each with a test: a stalled bulk root held up a search (the work is on a thread that the command waits for a second and a half
+for, and a child it leaves behind is killed); a captured page could make the child take over a gigabyte (the child is watched and killed at
+300 MB); one slow page could use the whole second of a search (a page gets a quarter of it, and a search does not load a conversion over a
+million characters); the skill sent an agent to an address that a page can choose (the skill now says not to go out to one, and to tell the
+owner which passage); the child has a time limit of its own and resets the alarm signal; the page is looked for after decoding; a link inside
+the library's path is refused. A second round found the fixes sound except for the skill wording, which was then taken out, and a child that
+could outlive the command when the page was slow to re-read, which was then fixed. Not changed: nothing is remembered between reads, so a page
+built to be slow costs up to 2 seconds on each read of it (in the spec); the parent buffers the output of a child without a limit, which
+needs a compromised child; the page is not compared with its stored hash.
