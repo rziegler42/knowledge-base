@@ -13,6 +13,7 @@ from . import discover
 from . import agenttopics, crawlapprove, crawlguard, crawlrun, crawlschedule
 from . import problem
 from . import problemtrial
+from . import formulas
 from . import vectors
 from .store import Store
 
@@ -755,6 +756,7 @@ def main(argv=None):
         if args.command == "search":
             notes = []
             found = search.search(config.load()["index_root"], args.query, limit=args.limit, kind=args.kind, since=args.since, shelf=args.shelf, book=args.book, notes=notes)
+            formulas.annotate(found)
             print(json.dumps(found, indent=1))
             for note in notes:
                 print(note, file=sys.stderr)

@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import math
 import os
@@ -5,6 +7,7 @@ import random
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from contextlib import closing
@@ -14,6 +17,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_convert import ConvertCase, blocks_text, h, p
 from engine.tests.test_convert_run import PROBE, approve
 
+from kb import __main__, formulas
 from kb import __version__, KbError, approvals, convert, convert_run, headingrule, index, locator, process, read, scan, search, spelling, stages, textutil
 
 
@@ -3246,6 +3250,123 @@ class DeadlineTest(unittest.TestCase):
         stop = self.handler_at(5000.0, now)
         now[0] = 1011.0
         self.assertTrue(stop())
+
+
+class FormulaFieldTest(SearchCase):
+    """The field the `search` command adds about a web page's lost formulas. What was found is given by hand; finding it is `test_formulas`."""
+
+    def setUp(self):
+        super().setUp()
+        self.books = self.library()
+        self.book, self.version = self.books["ocelot"]
+        self.text = convert.load_in_use(self.store, self.book, self.version)[1].text
+        stored = mock.patch.object(formulas, "_stored_page", return_value=b"<math><mi>x</mi></math>")   # the fake converters' pages are not HTML
+        self.page = stored.start()
+        self.addCleanup(stored.stop)
+
+    def annotated(self, query, found, **kw):
+        results = self.search(query)
+        with mock.patch.object(formulas, "check", return_value=found):
+            formulas.annotate(results, **kw)
+        return results
+
+    def marks(self, *marks):
+        return formulas.Checked(tuple(marks), 0)
+
+    def test_a_block_that_holds_a_lost_formula(self):
+        at = self.text.index("hunts") + 5
+        self.assertEqual(self.annotated("hunts night", self.marks(("missing", at, at)))[0]["formulas"], "lost")
+        self.assertEqual(self.annotated("hunts night", self.marks(("flattened", at - 5, at)))[0]["formulas"], "lost")
+
+    def test_a_formula_that_stood_right_before_the_block(self):
+        before = len(self.text[:self.text.index("It eats small")].rstrip())
+        self.assertEqual(self.annotated("small mammals birds", self.marks(("missing", before, before)))[0]["formulas"], "lost")
+        self.assertEqual(self.annotated("small mammals birds", self.marks(("flattened", before - 3, before)))[0]["formulas"], "lost")
+
+    def test_a_formula_in_another_block(self):
+        at = self.text.index("hunts") + 5
+        self.assertEqual(self.annotated("small mammals birds", self.marks(("missing", at, at)))[0]["formulas"], "none")
+
+    def test_a_page_with_no_marks(self):
+        self.assertEqual(self.annotated("hunts night", self.marks())[0]["formulas"], "none")
+
+    def test_a_page_that_could_not_be_checked(self):
+        self.assertEqual(self.annotated("hunts night", formulas.NOT_CHECKED)[0]["formulas"], "not checked")
+
+    def test_a_result_that_is_not_from_a_web_page_gets_no_field(self):
+        self.assertNotIn("formulas", self.annotated("syzygy", self.marks())[0])
+
+    def test_nothing_else_of_a_result_changes(self):
+        plain = self.search("hunts night")
+        results = self.annotated("hunts night", self.marks())
+        for result in results:
+            result.pop("formulas", None)
+        self.assertEqual(results, plain)
+
+    def test_the_time_run_out(self):
+        self.assertEqual(self.annotated("hunts night", self.marks(), seconds=0)[0]["formulas"], "not checked")
+
+    def test_the_bulk_root_away(self):
+        results = self.search("hunts night")
+        with mock.patch.object(formulas.Store, "open", side_effect=KbError("the drive is not there")):
+            formulas.annotate(results)
+        self.assertEqual(results[0]["formulas"], "not checked")
+
+    def test_work_that_does_not_come_back_does_not_hold_the_results(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        results = self.search("hunts night")
+        with mock.patch.object(formulas, "_of_result", side_effect=lambda *a: release.wait(30)), mock.patch.object(formulas, "SEARCH_GRACE", 0.1):
+            began = time.monotonic()
+            formulas.annotate(results, seconds=0.2)
+        self.assertLess(time.monotonic() - began, 5)
+        self.assertEqual(results[0]["formulas"], "not checked")
+
+    def test_one_page_gets_a_slice_of_the_time_and_not_all_of_it(self):
+        results = self.search("hunts night")
+        with mock.patch.object(formulas, "check", return_value=self.marks()) as check:
+            formulas.annotate(results)
+        self.assertLessEqual(check.call_args.kwargs["seconds"], formulas.SEARCH_PAGE_SECONDS)
+
+    def test_a_page_with_no_formula_markup_loads_no_conversion(self):
+        self.page.return_value = b"<p>plain</p>"
+        results = self.search("hunts night")
+        with mock.patch.object(convert, "load_conversion", side_effect=AssertionError):
+            formulas.annotate(results)
+        self.assertEqual(results[0]["formulas"], "none")
+
+    def test_a_conversion_too_large_to_check_is_not_loaded(self):
+        results = self.search("hunts night")
+        with mock.patch.object(formulas, "MAX_TEXT_BYTES", 3), mock.patch.object(convert, "load_conversion", side_effect=AssertionError) as load:
+            formulas.annotate(results)
+        load.assert_not_called()
+        self.assertEqual(results[0]["formulas"], "not checked")
+
+    def test_a_conversion_over_the_search_cap_is_not_loaded_though_a_read_would_check_it(self):
+        results = self.search("hunts night")
+        with mock.patch.object(formulas, "SEARCH_MAX_CHARS", 3), mock.patch.object(convert, "load_conversion", side_effect=AssertionError):
+            formulas.annotate(results)
+        self.assertEqual(results[0]["formulas"], "not checked")
+
+    def test_a_child_left_behind_when_the_wait_ends_is_killed(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        left = mock.Mock(**{"poll.return_value": None})
+        results = self.search("hunts night")
+
+        def stuck(*args):
+            formulas._live.append(left)
+            release.wait(30)
+        with mock.patch.object(formulas, "_of_result", side_effect=stuck), mock.patch.object(formulas, "SEARCH_GRACE", 0.1):
+            formulas.annotate(results, seconds=0.1)
+        left.kill.assert_called()
+        formulas._live.remove(left)
+
+    def test_the_search_command_adds_the_field(self):
+        out = io.StringIO()
+        with mock.patch.object(formulas, "check", return_value=self.marks()), contextlib.redirect_stdout(out):
+            self.assertEqual(__main__.main(["search", "hunts night"]), 0)
+        self.assertEqual(json.loads(out.getvalue())[0]["formulas"], "none")
 
 
 if __name__ == "__main__":
