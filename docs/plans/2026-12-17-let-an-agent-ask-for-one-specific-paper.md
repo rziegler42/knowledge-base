@@ -282,3 +282,28 @@ answer to a request's lookup switches OpenAlex off for the day; an arXiv id and 
 is not linked again; a title is matched only against books the crawl did not find or found at arXiv or through OpenAlex. Verification: the
 modules of Increments C and D with `test_agentworks` and `test_discover`, 1900 tests, OK. The same agent re-ran its demonstrations: nothing
 blocking. Deferred: the four low findings and the narrower cases it named.
+
+### Increment E
+
+The trial set, written on 2026-12-17 at `e33a7db` before any request was made. Each open copy was known from OpenAlex's record of the work,
+read without a key; no book of the library has the work's title and no queue row holds the addresses checked.
+
+1. arXiv id `1706.04599`, On Calibration of Modern Neural Networks. Open copy at arXiv. cribbage asked for calibration as a topic.
+2. Title, Model-Agnostic Meta-Learning for Fast Adaptation of Deep Networks. Open copies at PMLR and arXiv. cribbage asked for meta-learning.
+3. Title, A Distributional Perspective on Reinforcement Learning. Open copies at PMLR and arXiv. cribbage asked for the method.
+4. DOI `10.1109/tciaig.2013.2286295`, A Survey of Real-Time Strategy Game AI Research and Competition in StarCraft. Open PDF at HAL, no arXiv copy. For sc2bot.
+5. DOI `10.1126/science.aam6960`, DeepStack. Open copy at arXiv. For cribbage, imperfect-information play.
+
+Beside the five: DOI `10.1609/aiide.v11i1.12780`, the Stanescu paper (Using Lanchester Attrition Laws for Combat Prediction in StarCraft), for
+sc2bot. It has an open PDF, but the crawl fetched its page before and rejected the book as under the nearest shelf's threshold, so the
+expected end is "rejected earlier" without a fetch. It does not count towards the five.
+
+Run: the six requests were made with `crawl-work add` at 14:06 UTC and read with `crawl-work list` 25 minutes later, when all six had ended.
+1, 2 and 3 were fetched from arXiv, filed 6, 8 and 10 minutes after the request, and available. 5 was available as a book held since
+2026-11-08 under a slightly different title, so it shows the comparison by identifier and no fetch. 4 ended "the file could not be used":
+its row was refused as not a PDF, and the same address, read once each way afterwards, gave the PDF to a plain user agent and an HTML page
+to the browser user agent the crawl sends. The Stanescu request ended "rejected earlier", as expected. `kb search` returned each of the three fetched books. Time to available was
+not measured more closely than the read at 25 minutes. Criterion 6 is met. The result is in `population.md`. No test run: no code changed.
+
+Review: `reviewer` agent, one round, no blocking findings. Applied: the HAL cause is stated as a later observation, "brought in" for
+"fetched", the search check, and what was measured of the time.
