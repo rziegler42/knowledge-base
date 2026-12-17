@@ -214,3 +214,12 @@ Review: `reviewer` agent, one exchange, no blocking finding. Applied: the README
 model; the spec does not claim the helper passes the option; a part of which nothing fits says it was left out; and the part is marked
 untrusted as a whole, since its names are model output. Left as is: a wait on a locked index can pass the deadline by up to 5 seconds,
 inside the margin; and the test that `trial-problems` asks for no names reads the code and runs no trial.
+
+### Increment C
+
+Run as written, with `gemma4:12b` as the model. 0 of the 5 known books were found, by name or by meaning; the part took under 5 seconds
+each time. Completion criterion 4 is not met, so by step 4 the work stops here and Increment D is not started. The texts, the book ids
+and the result are in `card.md`, "Searching the catalog". What happens next is the owner's decision.
+
+Review: `reviewer` agent, one exchange, two blocking findings, both applied: a sentence that judged two misses was taken out, and the
+number of books in `by_name` was added. Also applied: the seconds per pair, the provenance, and that repeated pairs were not counted.

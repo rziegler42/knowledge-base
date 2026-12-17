@@ -212,6 +212,24 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   shown with the names that found them, a title, an excerpt and a locator, and marked when the search by meaning had them too. The part
   has one deadline, at most a minute and inside the seconds the caller gives with `--within`; a model or a word search that fails, or
   no time, costs that part or a piece of it and nothing else. Without the option no chat model is called, whatever the config sets.
+- **Evidence: `--names` with `gemma4:12b` found none of five known books** (2026-12-16; engine at `af469b5`, the owner's library,
+  `tasks.problem-names` set to the entry for `gemma4:12b` with thinking off, `card-embed` on `qwen3-embedding:4b`, Python 3.15). The
+  sub-problems are ones a game bot project's agent logged when it searched this library. The book that counts for each was found by word
+  search and a read, and texts and books were fixed before the first run. Each was one sub-problem, run without `--names` and with it, at
+  the default limit, between crawl runs; the runner repeats a pair that a crawl run or a changed list spoils and did not count repeats,
+  and what is reported is the accepted pair, whose two lists by meaning held the same books in the same order. None of the five books
+  was in either list by meaning or in `by_name`.
+
+  | Sub-problem | Book that counts, not found | Names proposed that found books | Books in `by_name` | Seconds |
+  |---|---|---|---|---|
+  | Telling whether a change to a system helps when the system fails its task almost every time, so that success or failure alone carries very little information | Linear Model and Extensions, `01M7VNTCVXA5BVN5FHXRJZWAB4` | imbalanced class problem, precision-recall curve | 4 | 4.1 |
+  | Scheduling the production of things that need money, facilities and earlier things to exist first, with lead times, when several requesters compete for the same income | Build Order Optimization in StarCraft, `01M7TPRF3VCENVG1HAJMFC33WT` | job-shop scheduling, project scheduling, resource-constrained project scheduling | 6 | 3.9 |
+  | A decision loop is fast on average but must answer before a fixed deadline every cycle, and a small share of cycles take several times longer | The αμ Search Algorithm for the Game of Bridge, `01M7TPRFWAFG32FREB4137SM39` | hard real-time scheduling, response time analysis, worst-case execution time | 6 | 3.8 |
+  | Finding by testing the failures that appear only when many parts that are each correct run together | Software Engineering for AI-Based Systems: A Survey, `01M9FKT9TRTKMPPWAWRS78F19S` | integration testing, software testing, system testing | 5, one of them also in the list by meaning | 3.9 |
+  | An agent committing to a long term goal and deciding when to reconsider it without switching back and forth | An Introduction to Utility Theory, `01M7TPRFBXD6ZZD1VH22B3TWYH` | exploration-exploitation trade-off, multi-armed bandit, regret minimization | 6 | 4.7 |
+
+  It is one model on five sub-problems. The books found under the names were not read and not judged, and another book than the one that
+  counts may answer a sub-problem.
 - **[proposed]** The card as shown to a reader marks each kept topic, key idea, caveat and neutral limit, and each sentence of the
   summary and the neutral fields of a card that has them, `[stated]` or `[inferred]`,
   and a result says how many items of each mark its card has, or that the card was not checked (a card of the earlier form). The
