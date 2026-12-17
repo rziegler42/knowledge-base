@@ -307,3 +307,16 @@ not measured more closely than the read at 25 minutes. Criterion 6 is met. The r
 
 Review: `reviewer` agent, one round, no blocking findings. Applied: the HAL cause is stated as a later observation, "brought in" for
 "fetched", the search check, and what was measured of the time.
+
+### Increment F
+
+`crawl-work add` and `crawl-work list --project` through the helper, with `remove` refused; the skill `ask-for-a-paper`; package 0.1.3; README
+and `knowledge-base.md`. This closes the security review's low finding about listing and removal for an agent in a project. Also in the helper:
+its copy of the engine's fetch reasons gains "no such paper at arXiv", which Increment C added to the engine; until a project upgrades, its
+0.1.2 helper fails a `crawl-topic books` reply that holds that reason. Verification: `engine.tests.test_package` with
+`KB_WORKBENCH_CHECKOUT` set, so that the helper's tests and the one against the real engine run, 265 tests, OK. Not run: an upgrade of a
+project and a request from it, which are the owner's and then the plan's last check.
+
+Review: `reviewer` agent, one round, no blocking findings. Applied: the helper groups project names without the characters the engine drops
+as hidden, with a test against the engine, and two sentences of the skill. Deferred: a list of hundreds of requests passes the helper's
+output cap, and the skill count in `engine/README.md`.

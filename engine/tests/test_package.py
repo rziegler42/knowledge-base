@@ -1775,8 +1775,148 @@ class CrawlTopicThroughTheRealEngineTests(HelperCase):
         self.refused("crawl-topic", "remove", "--topic", "Belief-state search for games with hidden information", words="owner")
 
 
+def work_row(**changes):
+    row = {"id": "19644448cded07c8", "by": "arxiv", "asked": "1706.04599", "project": "games", "reason": "private reason", "added": "2026-12-17T14:06:27Z",
+           "removed": None, "state": "available", "why": None, "book": BOOK}
+    row.update(changes)
+    return row
+
+
+class CrawlWorkTests(HelperCase):
+    """Increment F of the plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`: the helper passes `crawl-work add` and `crawl-work list --project`
+    to the engine, refuses `remove` and a list with no project, and shows of a request only the fields of completion criterion 7, each checked."""
+
+    def listing(self, *rows):
+        self.control({"stdout": json.dumps({"requests": list(rows)})})
+        return self.run_helper("crawl-work", "list", "--project", "games")
+
+    def test_add_passes_each_kind_of_name_in_a_fixed_argument_list(self):
+        self.control({"stdout": "{}"})
+        for option, value in (("--arxiv", "1706.04599"), ("--doi", "10.1126/science.aam6960"), ("--title", "-A title that starts with a dash")):
+            code, out, err = self.run_helper("crawl-work", "add", "--reason", "--help", option, value, "--project", "games")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(self.calls()[-1]["argv"], ["crawl-work", "add", "%s=%s" % (option, value), "--reason=--help", "--project=games"])
+
+    def test_add_takes_exactly_one_name_and_checks_every_text_before_the_engine_is_started(self):
+        rest = ("--reason", "y", "--project", "z")
+        self.refused("crawl-work", "add", *rest, words="exactly one")
+        self.refused("crawl-work", "add", "--arxiv", "1706.04599", "--title", "A title", *rest, words="exactly one")
+        self.refused("crawl-work", "add", "--title", "A title", "--reason", "y", words="needs --project")
+        self.refused("crawl-work", "add", "--title", "A title", "--project", "z", words="needs --reason")
+        self.refused("crawl-work", "add", "--title", "A title", *rest, "extra", words="usage")
+        self.refused("crawl-work", "add", "--url", "https://example.org/a.pdf", *rest, words="not an option")
+        for option, limit in (("--arxiv", 56), ("--doi", 200), ("--title", 300)):
+            for bad in ("", " ", "x" * (limit + 1), "a\nb", "a" + chr(0x202e) + "b"):
+                with self.subTest(option=option, bad=bad[:12]):
+                    self.refused("crawl-work", "add", option, bad, *rest, words=option)
+
+    def test_remove_and_any_other_action_are_refused(self):
+        self.refused("crawl-work", "remove", "--id", "19644448cded07c8", words="owner")
+        self.refused("crawl-work", "drop", words="usage")
+        self.refused("crawl-work", words="usage")
+
+    def test_a_list_needs_the_project_and_takes_nothing_else(self):
+        self.refused("crawl-work", "list", words="needs --project")
+        self.refused("crawl-work", "list", "--project", " ", words="--project")
+        self.refused("crawl-work", "list", "--project", "games", "--id", "x", words="not an option")
+        self.refused("crawl-work", "list", "--project", "games", "extra", words="usage")
+
+    def test_a_list_asks_the_engine_for_that_project_and_shows_only_the_fields_of_the_criterion(self):
+        code, out, err = self.listing(work_row(), work_row(by="title", asked="A waiting paper", state="waiting", why="its turn", book=None),
+                                      work_row(by="doi", asked="10.1234/abc", state="ended", why="no open copy", book=None),
+                                      work_row(state="being read in", book=None), work_row(state="fetching", book=None))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls()[-1]["argv"], ["crawl-work", "list", "--project=games"])
+        for shown in ("1706.04599", "2026-12-17T14:06:27Z", '"available"', BOOK, "A waiting paper", '"its turn"', '"no open copy"', '"being read in"', '"fetching"'):
+            self.assertIn(shown, out)
+        for hidden in ("private reason", "games", "project", "19644448cded07c8", '"id"', '"reason"'):
+            self.assertNotIn(hidden, out)
+
+    def test_a_removed_request_is_shown_without_what_it_asked_for(self):
+        code, out, err = self.listing(work_row(by="title", asked="Leaked private words", state="removed", removed="2026-12-18T10:00:00Z", book=None))
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("Leaked private words", out)
+        self.assertIn('"removed"', out)
+
+    def test_a_request_of_another_project_fails_the_whole_reply(self):
+        code, out, err = self.listing(work_row(), work_row(project="secret-project-name", asked="2101.00001"))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("failed: "), err)
+        for hidden in ("secret-project-name", "2101.00001", "1706.04599"):
+            self.assertNotIn(hidden, out + err)
+
+    def test_the_project_is_compared_as_the_engine_groups_projects(self):
+        code, out, err = self.listing(work_row(project="Games"))
+        self.assertEqual((code, err), (0, ""))
+
+    def test_a_project_name_with_hidden_characters_is_grouped_as_the_engine_groups_it(self):
+        from kb import agenttopics
+        for name in ("games", "Games" + chr(0xfe0f), "ga" + chr(0x3164) + "mes", "Jeux d'échecs", "sc2bot" + chr(0xe0100), "C++ tools", "Ｇames"):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(self.helper.project_key(name), agenttopics.key_of(name))
+
+    def test_a_field_the_engine_would_not_print_fails_the_whole_reply(self):
+        bad = {
+            "a reason that is not listed": work_row(state="ended", why="secret-server-words", book=None),
+            "a waiting reason that is not listed": work_row(state="waiting", why="secret-server-words", book=None),
+            "an ending reason on a waiting request": work_row(state="waiting", why="no open copy", book=None),
+            "a state the engine never gives": work_row(state="secret-server-words"),
+            "a book that is a path": work_row(book="../../secret-server-words"),
+            "available with no book": work_row(book=None),
+            "a book on a request that ended": work_row(state="ended", why="no open copy"),
+            "a reason on an available request": work_row(why="no open copy"),
+            "a kind the engine never gives": work_row(by="address"),
+            "a date that is an address": work_row(added="https://example.org/?t=secret-server-words"),
+            "what was asked is not text": work_row(asked=7),
+            "what was asked holds a line break": work_row(asked="a\nsecret-server-words"),
+            "what was asked is too long": work_row(asked="x" * 301),
+            "a row that is not an object": "secret-server-words",
+        }
+        for name, row in bad.items():
+            with self.subTest(name):
+                code, out, err = self.listing(row)
+                self.assertEqual(code, 1)
+                self.assertTrue(err.startswith("failed: "), err)
+                self.assertNotIn("secret-server-words", out + err)
+        for text in ("not json secret-server-words", '{"requests": "secret-server-words"}', '{"other": []}'):
+            with self.subTest(text=text):
+                self.control({"stdout": text})
+                code, out, err = self.run_helper("crawl-work", "list", "--project", "games")
+                self.assertEqual(code, 1)
+                self.assertNotIn("secret-server-words", out + err)
+
+    def test_a_long_list_shows_the_newest_and_says_how_many_it_left_out(self):
+        code, out, err = self.listing(*[work_row(by="title", asked="Paper number %d" % n) for n in range(103)])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn('"left_out": 23', out)
+        self.assertIn('"Paper number 102"', out)
+        self.assertNotIn('"Paper number 22"', out)
+
+    def test_the_lists_of_reasons_are_the_engines(self):
+        from kb import agentworks
+        self.assertEqual(self.helper.WORK_ENDED, agentworks.ENDED)
+        self.assertEqual(self.helper.WORK_WAITING, agentworks.WAITING)
+
+
+class CrawlWorkThroughTheRealEngineTests(CrawlTopicThroughTheRealEngineTests):
+    """Criterion 7 against the engine of this checkout: a request made through the helper is listed for its project and for no other."""
+
+    test_an_add_through_the_helper_is_in_the_next_refill_of_the_crawl_and_the_list_shows_it_without_its_project = None      # the parent's: only its setup is wanted
+
+    def test_each_project_is_shown_its_own_requests(self):
+        for project, paper in (("boardgames", "2101.00001"), ("robots", "2101.00002")):
+            code, out, err = self.run_helper("crawl-work", "add", "--arxiv", paper, "--reason", "a words search found nothing", "--project", project)
+            self.assertEqual((code, err), (0, ""), out)
+        code, out, err = self.run_helper("crawl-work", "list", "--project", "boardgames")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("2101.00001", out)
+        self.assertIn('"waiting"', out)
+        self.assertNotIn("2101.00002", out)
+        self.assertNotIn("words search", out)
+
+
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_eight_commands(self):
+    def test_the_package_declares_one_module_with_the_nine_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1785,7 +1925,8 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic"])
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work"])
+        self.assertEqual(module["version"], "0.1.3")
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
@@ -2532,6 +2673,46 @@ class SuggestTopicsSkillTests(unittest.TestCase):
         self.assertNotIn("\x1b", self.text)
         for name in os.listdir(os.path.dirname(TOPICS_SKILL)):
             self.assertEqual(name, "SKILL.md")
+
+
+PAPER_SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package", "kb", "harness", "neutral", "skills",
+                           "ask-for-a-paper", "SKILL.md")
+
+
+class AskForAPaperSkillTests(unittest.TestCase):
+    """The skill that tells an agent how to ask the owner's crawl for one work (Increment F of the plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`)."""
+
+    def setUp(self):
+        with open(PAPER_SKILL, encoding="utf-8") as f:
+            self.text = f.read()
+        self.head, _, body = self.text.partition("\n---\n")
+        self.lower = " ".join(body.lower().split())
+
+    def test_the_skill_is_a_neutral_skill_with_a_name_and_a_description(self):
+        fields = dict(line.split(": ", 1) for line in self.head.splitlines()[1:])
+        self.assertEqual(sorted(fields), ["description", "name"])
+        self.assertEqual(fields["name"], "ask-for-a-paper")
+        self.assertTrue(30 <= len(fields["description"]) <= 300)
+
+    def test_it_says_to_search_first_and_to_ask_only_for_a_work_that_would_change_the_work(self):
+        for phrase in ("search the library first", "wb run kb search", "would change what you do", "if it is there, read it and ask for nothing"):
+            self.assertIn(phrase, self.lower)
+
+    def test_it_gives_the_calls_and_says_what_is_sent_out(self):
+        for phrase in ("wb run kb crawl-work add --arxiv '", "wb run kb crawl-work add --doi '", "wb run kb crawl-work add --title '", "wb run kb crawl-work list --project '",
+                       "a doi or a title is sent to openalex", "the reason and the project are not sent out", "single quotes, never double quotes", "never an address"):
+            self.assertIn(phrase, self.lower)
+
+    def test_it_says_when_to_look_again_and_what_each_end_means(self):
+        for phrase in ("within half an hour", "can take a day or more", "do not wait for it", "go on with your work", "rejected earlier", "no open copy", "the file could not be used",
+                       "tell the owner", "never reword", "only the owner removes a request"):
+            self.assertIn(phrase, self.lower)
+
+    def test_it_holds_no_control_character_no_escape_and_no_other_file_beside_it(self):
+        self.assertNotIn("\x1b", self.text)
+        self.assertNotIn("<<library-data", self.text)
+        self.assertIsNone(re.search(re.escape(chr(92)) + "u[0-9a-fA-F]{4}", self.text))
+        self.assertEqual(os.listdir(os.path.dirname(PAPER_SKILL)), ["SKILL.md"])
 
 
 class NoTypedEscapeInSkillsTests(unittest.TestCase):

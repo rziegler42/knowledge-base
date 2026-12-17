@@ -1,8 +1,8 @@
 {
   "name": "kb",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
-  "description": "Search the owner's library by keyword or by meaning, walk from themes along the weave, read a card or a passage, and add a crawl topic within the owner's bound.",
+  "description": "Search the owner's library by keyword or by meaning, walk from themes along the weave, read a card or a passage, and add a crawl topic or ask for a paper within the owner's bound.",
   "provides": [
     "kb:knowledge-search"
   ],
@@ -22,7 +22,8 @@
         "problem-search",
         "theme-walk",
         "card",
-        "crawl-topic"
+        "crawl-topic",
+        "crawl-work"
       ]
     }
   }

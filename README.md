@@ -63,7 +63,7 @@ the date the document gives, and nothing in the repository holds the data behind
   other fields the caller sets aside the books of the problem's own field, for a question in a field the library is mainly about it
   keeps them as the answer, and when it cannot tell it keeps both groups and says so (step 5 of the skill `pose-a-problem`).
 - **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `compare`, `card`,
-  `problem-search`, `theme-walk` and `crawl-topic` to an agent in a project you install it into, and four skills that tell the agent how to use them:
+  `problem-search`, `theme-walk`, `crawl-topic` and `crawl-work` to an agent in a project you install it into, and five skills that tell the agent how to use them:
   - `pose-a-problem`: put a problem in general terms, split it, set aside the books of its own field or keep them, as the owner asked
     (step 5 of the skill), give a reason from the matched text, read the book's card first and then a passage before relying on it;
   - `find-a-passage`: search by words, read the passage back and quote it with its citation (and `card` for what a book is about);
@@ -77,7 +77,11 @@ the date the document gives, and nothing in the repository holds the data behind
     loaded, unserved or fulfilled) and dates and never its project or reason (and a removed topic with no text). An agent that got what its
     project asked for marks the topic fulfilled with `crawl-topic fulfill`, which frees its place in the bound, and
     `remove` is refused: only you remove a topic, with `python3 -m kb crawl-topic remove`. `python3 -m kb crawl-status` shows every
-    topic, yours and the agents', with its project, reason and weights (`docs/specs/crawl-topics.md`).
+    topic, yours and the agents', with its project, reason and weights (`docs/specs/crawl-topics.md`);
+  - `ask-for-a-paper`: when the work needs one paper the library does not hold, ask your crawl for it with `wb run kb crawl-work add`, by
+    its arXiv id, its DOI or its title, and see what became of it with `crawl-work list --project <name>`, which shows that project's
+    requests only. A DOI or a title is sent to OpenAlex. `remove` is refused: only you remove a request, with
+    `python3 -m kb crawl-work remove --id <id>`; `python3 -m kb crawl-work list` shows you all of them.
 
   The package must be installed again in a project before its agents get a changed skill or helper. The package finds the engine only
   through `~/.config/knowledge-base/helper.json`, which you make. For `theme-walk` its `python` needs
@@ -88,7 +92,7 @@ the date the document gives, and nothing in the repository holds the data behind
   check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
   make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
   anything out at once: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else.
-  `crawl-topic add`, `renew` and `fulfill` are the three that write, to the crawl's store of agent topics. After an add or a renewal,
+  `crawl-topic add`, `renew` and `fulfill` write to the crawl's store of agent topics, and `crawl-work add` to its store of requests for a paper. After an add or a renewal,
   from its next run the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
   has on. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
   (`docs/specs/theme-walk.md`, "Reported, not measured").
