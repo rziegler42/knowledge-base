@@ -229,6 +229,8 @@ summary.
   `%25`, and `read` takes them back; the agent copies the locator as given and decodes nothing in a command. It does not ask the agent to type an escape,
   because the harness turns a typed backslash-u escape into the character it stands for (found by the first live test of the skills,
   2026-11-20). The same holds for the `anchor` of a theme in a result, whose `start` and `end` are locators.
+- **[proposed]** A read of a web page marks where the page's formulas were lost in conversion, a search result says whether its passage lost
+  one (`library.md`), and the skill `find-a-passage` says what an agent does before it builds on such a passage.
 
 ### Curation side
 
