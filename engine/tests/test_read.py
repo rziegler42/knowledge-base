@@ -11,7 +11,7 @@ from engine.tests.test_convert import blocks_text, h, p
 from engine.tests.test_convert_run import approve
 from engine.tests.test_search import HARBOUR, HOSTILE_HEADING, OCELOT, TIDES, SearchCase, holds_marker, page, paper, strings_in
 
-from kb import KbError, approvals, convert, locator, process, read, search, stages
+from kb import KbError, approvals, convert, formulas, locator, process, read, search, stages
 
 WORDS = " ".join(f"word{n}" for n in range(400))  # a long block of distinct words
 LONG = page(h("Long"), *[p(f"Paragraph {n} says {WORDS[:120]} and then ends here.") for n in range(30)])
@@ -28,6 +28,147 @@ class ReadCase(SearchCase):
     def tokens(self, result):
         body = result["text"].split("\n")[1:-1]
         return " ".join(body).split()
+
+
+_PAD = "The survey of the northern ridge went on for the whole of that season without much to report."
+_PARTS = (f"Opening words of the account. {_PAD}", "The equations for the mixed force are",
+          "where the terms are kill rates of each side in turn.", f"Closing words of the account. {_PAD}")
+FORMULA_TEXT = page(h("Rates"), *[p(part) for part in _PARTS])   # what the fake converter hands back
+FORMULA_HTML = ("<html><body><h1>Rates</h1><p>%s</p><p>%s</p><div><math><msub><mi>r</mi><mi>k</mi></msub></math></div><p>%s</p><p>%s</p></body></html>" % _PARTS).encode()
+
+
+class FormulaReadTest(ReadCase):
+    """Marks where a web page's formulas were lost. What was found is given by hand here; finding it is `test_formulas`."""
+
+    def setUp(self):
+        super().setUp()
+        self.approve_all()
+        self.book, self.version = self.add_book("Rates", "web page", "page.html", FORMULA_TEXT)
+        process.process(self.store)
+        self.ref, self.conversion, _ = convert.load_in_use(self.store, self.book, self.version)
+        text = self.conversion.text
+        self.after_are = text.index("force are") + len("force are")
+        self.kills = text.index("kill rates")
+
+    def found(self, *marks, not_placed=0):
+        return mock.patch.object(formulas, "check", return_value=formulas.Checked(tuple(marks), not_placed))
+
+    def start(self, **kw):
+        return read.start(self.store, self.book, **kw)
+
+    def test_a_missing_formula_is_marked_where_it_stood(self):
+        with self.found(("missing", self.after_are, self.after_are), not_placed=3):
+            r = self.start()
+        self.assertIn("force are [formula missing]", r["text"])
+        self.assertLess(r["text"].index("[formula missing]"), r["text"].index("where the terms"))
+        self.assertEqual(r["formulas"], {"checked": True, "missing": 1, "flattened": 0, "not_placed": 3})
+
+    def test_a_flattened_formula_is_marked_after_it(self):
+        with self.found(("flattened", self.kills, self.kills + 10)):
+            r = self.start()
+        self.assertIn("kill rates [formula flattened] of each side", r["text"])
+        self.assertEqual((r["formulas"]["missing"], r["formulas"]["flattened"]), (0, 1))
+
+    def test_a_mark_is_kept_apart_from_a_word_that_follows_it(self):
+        with self.found(("flattened", self.kills, self.kills + 4)):
+            self.assertIn("kill [formula flattened] rates", self.start()["text"])
+        with self.found(("flattened", self.kills, self.kills + 2)):
+            self.assertIn("ki [formula flattened] ll rates", self.start()["text"])
+
+    def test_offsets_and_the_end_are_those_of_the_stored_text(self):
+        with self.found(("missing", self.after_are, self.after_are)):
+            marked = self.start()
+        with self.found():
+            plain = self.start()
+        for field in ("offset", "end", "total", "next", "locator"):
+            self.assertEqual(marked[field], plain[field], field)
+        self.assertEqual(marked["text"].replace(" [formula missing]", ""), plain["text"])
+
+    def test_a_read_that_begins_at_the_block_after_a_displayed_formula_shows_it_first(self):
+        block = next(b for b in self.conversion.blocks if "where the terms" in b.text)
+        with self.found(("missing", self.after_are, self.after_are)):
+            r = read.read(self.store, self.book, locator.make(self.ref, self.conversion, block.index))
+        self.assertTrue(r["text"].startswith(f"{read.MARKER}\n[formula missing]\n\nwhere the terms"), r["text"])
+
+    def test_reading_on_from_inside_the_text_does_not_repeat_a_mark_from_before(self):
+        start = self.conversion.text.index("kill rates")
+        with self.found(("missing", self.after_are, self.after_are)):
+            r = read.read(self.store, self.book, locator.at_offset(self.ref, self.conversion, start))
+        self.assertNotIn("[formula", r["text"])
+        self.assertEqual(r["formulas"]["missing"], 0)
+
+    def test_an_offset_locator_at_the_start_of_the_block_shows_it_too(self):
+        # what a search gives for a page with no headings, and for the first piece of a long block
+        start = self.conversion.text.index("where the terms")
+        with self.found(("missing", self.after_are, self.after_are)):
+            r = read.read(self.store, self.book, locator.at_offset(self.ref, self.conversion, start))
+        self.assertTrue(r["text"].startswith(f"{read.MARKER}\n[formula missing]\n\nwhere the terms"), r["text"])
+        self.assertEqual(r["formulas"]["missing"], 1)
+
+    def test_following_next_over_the_text_shows_every_mark(self):
+        with self.found(("missing", self.after_are, self.after_are), ("flattened", self.kills, self.kills + 10)):
+            r = self.start(chars=130)
+            seen = [r["text"]]
+            while r["next"] is not None:
+                r = read.read(self.store, self.book, r["next"], version_id=self.version, chars=130)
+                seen.append(r["text"])
+        self.assertGreater(len(seen), 1)
+        joined = "\n".join(seen)
+        self.assertIn("[formula missing]", joined)
+        self.assertEqual(joined.count("[formula flattened]"), 1)
+
+    def test_a_mark_after_the_window_is_not_shown_and_one_at_its_end_is(self):
+        with self.found(("missing", self.after_are, self.after_are), ("flattened", self.kills, self.kills + 10)):
+            body = self.conversion.text[:self.after_are]
+            shown, about = read._with_formulas(self.store, self.book, self.version, {}, self.ref, self.conversion, 0, body, True)
+        self.assertTrue(shown.endswith("force are [formula missing]"))
+        self.assertEqual((about["missing"], about["flattened"]), (1, 0))
+
+    def test_past_the_cap_the_counts_stay_whole(self):
+        marks = [("missing", self.after_are, self.after_are)] * (formulas.MAX_MARKS + 2)
+        with self.found(*marks):
+            r = self.start()
+        self.assertEqual(r["text"].count("[formula missing]"), formulas.MAX_MARKS)
+        self.assertEqual(r["formulas"]["missing"], formulas.MAX_MARKS + 2)
+
+    def test_a_page_that_could_not_be_checked_reads_as_it_is_and_says_so(self):
+        with mock.patch.object(formulas, "check", return_value=formulas.NOT_CHECKED):
+            r = self.start()
+        self.assertEqual(r["formulas"], {"checked": False})
+        self.assertNotIn("[formula", r["text"])
+
+    def test_an_error_in_the_check_does_not_cost_the_read(self):
+        with mock.patch.object(formulas, "check", side_effect=TypeError("boom")):
+            r = self.start()
+        self.assertEqual((r["status"], r["formulas"]), ("found", {"checked": False}))
+
+    def test_the_marks_are_placed_in_the_conversion_that_is_read(self):
+        with mock.patch.object(formulas, "check", return_value=None) as check:
+            self.start()
+        self.assertEqual(check.call_args.args[4], self.ref)
+        self.assertIs(type(check.call_args.args[5]), type(self.conversion))
+
+    def test_a_locator_of_an_earlier_conversion_is_marked_in_that_conversions_text(self):
+        record = next(c for c in self.store.read_version(self.book, self.version)["conversions"] if c["tool"] == "kb-html-std")
+        ref = {k: record[k] for k in ("tool", "version", "generation")}
+        other = convert.load_conversion(self.store, self.book, self.version, record)
+        self.assertNotEqual(ref, self.ref)
+        with mock.patch.object(formulas, "check", return_value=None) as check:
+            read.read(self.store, self.book, locator.make(ref, other, 1), version_id=self.version)
+        self.assertEqual(check.call_args.args[4], ref)
+
+    def test_from_the_stored_page_to_the_mark_with_nothing_patched(self):
+        with mock.patch.object(formulas, "_page", return_value=FORMULA_HTML):   # the fake converter's input is not HTML
+            r = self.start()
+        self.assertIn("force are [formula missing]", r["text"])
+        self.assertEqual(r["formulas"], {"checked": True, "missing": 1, "flattened": 0, "not_placed": 0})
+
+    def test_a_page_with_no_formula_markup_reads_byte_for_byte_as_stored(self):
+        book, version = self.add_book("Plain", "web page", "page.html", page(h("Plain"), p("Nothing but words here, and no sums at all.")))
+        process.process(self.store)
+        text = convert.load_in_use(self.store, book, version)[1].text
+        r = read.start(self.store, book)
+        self.assertEqual(r["text"], f"{read.MARKER}\n{text.rstrip()}\n{read.END_MARKER}")
 
 
 class ReadTest(ReadCase):

@@ -16,12 +16,14 @@ own text, so the first and last lines are the ones that count). `next` is a loca
 at the end, so reading on is following `next`. The citation line names the book, the source address, the date it was retrieved
 and the hash of the file that was captured; everything in it comes from records and is cleaned.
 
+The text of a web page has `[formula missing]` and `[formula flattened]` put in where a formula of the page was lost in conversion, and the answer says how many (`formulas`; see `kb.formulas`).
+
 Nothing returned, and no message of a refusal, holds a path to the library."""
 import json
 import re
 from urllib.parse import urlsplit
 
-from . import KbError, convert, locator, stages, textutil
+from . import KbError, convert, formulas, locator, stages, textutil
 from .search import MARKER
 
 END_MARKER = "[end of untrusted text]"
@@ -137,6 +139,33 @@ def _completeness(version, ref):
             "compared": bool(check.get("compared")), "reasons": [textutil.clean(str(x), 500) for x in reasons[:10]], "extractors_differ": differ}
 
 
+def _with_formulas(store, book_id, version_id, version, ref, conversion, start, body, at_block):
+    """`(the window's text with a mark at each formula that was lost, the reply's field about them or None)`. The offsets of the reply stay those of the stored text. A formula belongs to
+    the window its mark ends in; a read that begins at a block also gets the ones that stood right before the block, where a displayed formula usually was."""
+    try:
+        found = formulas.check(store, book_id, version_id, version, ref, conversion)
+        if found is None:
+            return body, None
+        if found is formulas.NOT_CHECKED:
+            return body, {"checked": False}
+        text, end = conversion.text, start + len(body)
+        before = len(text[:start].rstrip()) if at_block else None
+        counts, places = {"missing": 0, "flattened": 0}, []
+        for kind, _from, to in found.marks:
+            if start < to <= end or (kind == "missing" and to == before and to > 0):
+                counts[kind] += 1
+                places.append((kind, max(to - start, 0)))
+        out, last = [], 0
+        for kind, at in places[:formulas.MAX_MARKS]:
+            out.append(body[last:at])
+            out.append(formulas.MARKS[kind] + "\n\n" if at == 0 else " " + formulas.MARKS[kind] + (" " if body[at:at + 1].isalnum() else ""))
+            last = at
+        out.append(body[last:])
+        return "".join(out), {"checked": True, **counts, "not_placed": found.not_placed}
+    except Exception:  # nothing about a formula may cost the agent its read
+        return body, {"checked": False}
+
+
 def _read(store, book_id, loc, version_id, chars):
     root = store.read_book(book_id)
     if root.get("state") != "active":
@@ -190,10 +219,12 @@ def _read(store, book_id, loc, version_id, chars):
     start = loc["at"]["offset"] if found["status"] == "found" and loc["kind"] == "offset" else block.start
     end, following = textutil.window(conversion.text, start, chars)
     body = conversion.text[start:end].rstrip()
+    shown, about = _with_formulas(store, book_id, version_id, version, ref, conversion, start, body,
+                                  at_block=any(b.start == start for b in conversion.blocks))
     return {
-        **base, "status": found["status"], "matches": found["matches"],
+        **base, **({} if about is None else {"formulas": about}), "status": found["status"], "matches": found["matches"],
         "locator": locator.shown(loc if found["status"] == "found" else locator.make(ref, conversion, block.index)),
-        "text": f"{MARKER}\n{body}\n{END_MARKER}", "offset": start, "end": start + len(body), "total": len(conversion.text),
+        "text": f"{MARKER}\n{shown}\n{END_MARKER}", "offset": start, "end": start + len(body), "total": len(conversion.text),
         "next": None if following is None else locator.at_offset(ref, conversion, following),
     }
 
