@@ -1,6 +1,6 @@
 # Suggest what other fields call a problem
 
-Status: Proposed
+Status: Superseded
 Created: 2026-12-16
 Candidate: researcher-experience#names-for-a-need
 Specs: card.md, knowledge-base.md, library.md, models.md
@@ -223,3 +223,8 @@ and the result are in `card.md`, "Searching the catalog". What happens next is t
 
 Review: `reviewer` agent, one exchange, two blocking findings, both applied: a sentence that judged two misses was taken out, and the
 number of books in `by_name` was added. Also applied: the seconds per pair, the provenance, and that repeated pairs were not counted.
+
+### Closed
+
+Closed as superseded on 2026-12-17, on the owner's word, without Increment D. Step 4b of the skill `pose-a-problem` already has the agent
+think of the names itself and search them, and it is installed in both projects the roadmap draws on.
