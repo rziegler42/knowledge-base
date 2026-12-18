@@ -184,6 +184,18 @@ Built in a worktree, copied to main; the crawl stayed stopped and was not touche
 
 **Not run:** the whole engine suite.
 
-### Increments C to F
+### Increment C — done (2026-12-18)
+
+New `kb/crawlwalled.py`, `crawl-walled` registered in `kb/__main__.py`, new `tests/test_crawlwalled.py`. Built straight in the main tree, not in a worktree: the crawl was stopped and its approval already void from Increments A and B. The command opens the queue with `crawlstatus.open_queue` (`mode=ro`), reads the books' events and root files and the spec, and writes nothing and makes no request (a test patches the socket, and compares the queue file's bytes before and after). Output: the counts first, one line for each listed work (address, title, topic, site, state), then one line for each site (walls, first day, walls with no day, `new`).
+
+**Verification as run** (repository root, engine venv, `KB_WORKBENCH_CHECKOUT` set): `python -W error::ResourceWarning -m unittest engine.tests.test_crawlwalled engine.tests.test_crawlstate engine.tests.test_crawlapprove engine.tests.test_package`: 489 tests, OK (the last two because they list the commands). One run of `python -m kb crawl-walled` on the live queue: 0 bot-check rows (none exist until Increment D reopens the old ones), no site, and the line saying the spec does not exist yet.
+
+**Review (the `reviewer` agent, one round):** no blocking findings. Applied: (1) a copy that ended `failed` or `blocked` is no copy, so a work whose only copy was refused or was a bot check too is listed (once for the work; both walls are still counted for their sites), where the first version hid it; (4) a spec heading names its site by its first word, so ``### `example.org` (Anubis)`` matches. Accepted as known: (2) the command has no public suffix list at hand, so a site under `co.uk` is named by its last two labels, where the crawl names it by the list; the effect is small for the usual hosts and is the same fallback the tests of the crawl use; Increment E's spec should write a site as one bare registrable domain. A copy that ended `rejected` (a shelf's reason, say) counts as a copy: the work was fetched.
+
+**Differences from the plan's text.** The plan said "a wall row whose lookup queued a copy is not listed"; it is now "whose lookup queued a copy that has not failed". Nothing else changed.
+
+**Not run:** the whole engine suite.
+
+### Increments D to F
 
 Not started.

@@ -294,6 +294,9 @@ def main(argv=None):
     ctb.add_argument("--since", metavar="YYYY-MM-DD", default=None, help="only books added on or after this UTC date")
     ctb.add_argument("--limit", type=int, default=agenttopics.DEFAULT_BOOKS,
                      help=f"at most this many books, 1 to {agenttopics.MAX_BOOKS} (default {agenttopics.DEFAULT_BOOKS})")
+    said = ("the works whose page was a bot check and that have no other copy, and the sites that served a bot check (docs/plans/2026-12-18-find-another-copy-when-a-page-is-a-bot-check.md); "
+            "read only: it writes nothing and makes no request")
+    sub.add_parser("crawl-walled", help=said, description=said)
     said = ("the requests of agents for one specific work, within a bound (docs/specs/crawl-topics.md): add or list them, or, the owner's alone, "
             "remove one; the store is crawl/agent-works.sqlite in the index root; prints one JSON object")
     cwp = sub.add_parser("crawl-work", help=said, description=said)
@@ -583,6 +586,11 @@ def main(argv=None):
                                       project=getattr(args, "project", None), since=getattr(args, "since", None),
                                       limit=getattr(args, "limit", agenttopics.DEFAULT_BOOKS), now=datetime.datetime.now(datetime.timezone.utc))
             print(json.dumps(out, indent=1))
+            return 0
+        if args.command == "crawl-walled":
+            from . import crawlwalled
+            cfg = config.load()
+            sys.stdout.write(crawlwalled.command(cfg["index_root"], Store.open(write=False), os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))))
             return 0
         if args.command == "crawl-work":
             import datetime
