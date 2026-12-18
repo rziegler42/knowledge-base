@@ -2,7 +2,7 @@
 
 A book is judged **once**, on the **converted text of its stored version** (`converted_text`: the stage `converted` is done and the conversion in use is read as `index` reads it), in two parts
 that are loose, as `docs/specs/shelf.md` asks of relevance. **The text must be a real document** (`is_document`): at least the plan's `min_chars` characters (counted after white space is made one
-space and the ends are cut), and not an error page, a login page or a menu. **Its best match among the home shelves of the schema (and the shelves the system made, `libshelves`) must reach the plan's `threshold`**: the title (cut to 300 characters)
+space and the ends are cut), and not a bot check (a short page of wall wording, tested first), an error page, a login page or a menu. **Its best match among the home shelves of the schema (and the shelves the system made, `libshelves`) must reach the plan's `threshold`**: the title (cut to 300 characters)
 and the first 1,500 characters of the text, made plain, are embedded as one document by the existing embedding entry of the task `place-embed` (the measured model, as `placement` uses it) and
 compared by cosine with the vectors of the home shelves (`shelfvectors.load`, `shelfmatch.place`): a topic shelf or a custom shelf, never a domain, a field or a subfield. The best match is the
 `score` and its `shelf`; a score **at or over** the threshold keeps the book. The topics of the plan are not part of the test.
@@ -30,6 +30,7 @@ MAX_TEXT = 1500                      # characters of the converted text that are
 MAX_TITLE = 300                      # characters of the title that are embedded
 JOIN = "\n\n"                        # between the title and the text
 NOT_LONG_ENOUGH = "the text is too short to be a document"
+BOT_CHECK = "the page is a bot check"
 ERROR_PAGE = "the page is an error page"
 LOGIN_PAGE = "the page is a login page"
 MENU_PAGE = "the page is a menu or a list of links"
@@ -43,6 +44,10 @@ ERROR_PHRASES = ("page not found", "404 not found", "error 404", "404 error", "4
                  "service unavailable", "bad gateway", "gateway timeout", "too many requests", "something went wrong", "this page does not exist", "this page doesn't exist",
                  "this page is not available", "page you requested", "verify you are human", "enable javascript", "enable cookies", "unusual traffic", "request blocked",
                  "are you a robot")
+# A bot check is a page a site gives instead of the work, to see whether the visitor is a program (`docs/plans/2026-12-18-find-another-copy-when-a-page-is-a-bot-check.md`). Wall wording only: a page that says
+# just "access denied" is an error page, and a text that asks to verify a human stays with the error phrases above. The rule is the first one, before the minimum length: a wall is often shorter than `min_chars`.
+BOT_CHECK_MAX_CHARS = 2000           # a bot check is a short page: a text over this many characters (after white space is made one space) is never one ...
+BOT_CHECK_PHRASES = ("not a bot", "proof of work", "checking your browser", "captcha", "security check")      # ... and one with any of these words is (each is in the walls of the stored library: the count of the plan's Result)
 LOGIN_MAX_CHARS = 3000               # a login page is a short page
 LOGIN_MARKERS = ("sign in", "log in", "login", "password", "username", "forgot", "create an account", "remember me", "two-factor", "email address")
 LOGIN_MIN_MARKERS = 3                # different markers
@@ -93,16 +98,19 @@ def _is_menu(text, plain):
 
 
 def is_document(text, plan):
-    """`(True, None)` if `text` is a real document, else `(False, the reason)`: too short (under `min_chars` after white space is made one space), an error page (an error phrase in its first 300
+    """`(True, None)` if `text` is a real document, else `(False, the reason)`: **a bot check first** (a text of at most `BOT_CHECK_MAX_CHARS` characters with a word of `BOT_CHECK_PHRASES`, which is a bot check
+    even when it is shorter than `min_chars`), too short (under `min_chars` after white space is made one space), an error page (an error phrase in its first 300
     characters, in a text of at most 2,000), a login page (three different login words in a text of at most 3,000), or a menu or a list of links (eight or more blocks, 80% of them of at most 40
     characters and none over 200; or fewer than two sentence endings in a text of at most 3,000 characters). The rules are applied in that order."""
     minimum = _min_chars(plan)
     if not isinstance(text, str):
         raise KbError("the text to judge is text")
     plain = " ".join(text.split())
+    lower = plain.lower()
+    if plain and len(plain) <= BOT_CHECK_MAX_CHARS and any(phrase in lower for phrase in BOT_CHECK_PHRASES):
+        return False, BOT_CHECK
     if len(plain) < minimum:
         return False, NOT_LONG_ENOUGH
-    lower = plain.lower()
     if len(plain) <= ERROR_MAX_CHARS and any(phrase in lower[:ERROR_SCAN] for phrase in ERROR_PHRASES):
         return False, ERROR_PAGE
     if len(plain) <= LOGIN_MAX_CHARS and sum(marker in lower for marker in LOGIN_MARKERS) >= LOGIN_MIN_MARKERS:

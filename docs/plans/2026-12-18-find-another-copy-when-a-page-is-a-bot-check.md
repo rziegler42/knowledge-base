@@ -1,6 +1,6 @@
 # Find another copy when a page is a bot check, and list the paper for the owner only when none is left
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-18
 Candidate: none (a correction that follows from a finding: bot-check pages were judged as papers; the finding is below)
 Specs: population
@@ -158,4 +158,20 @@ Confirmed unless a later increment changed its inputs: the recorded verification
 
 ## Result
 
-Empty until work starts.
+### Increment A — done (2026-12-18)
+
+Built in a worktree and copied to main; the crawl was stopped (stop file in place) and was not touched. `kb/crawljudge.py`: `BOT_CHECK` ("the page is a bot check"), `BOT_CHECK_MAX_CHARS` (2000), `BOT_CHECK_PHRASES` ("not a bot", "proof of work", "checking your browser", "captcha", "security check"), and a first rule in `is_document`, on the text with its white space made one space and before the minimum-length check. `ERROR_PHRASES` is unchanged, so a short page that says only "access denied" stays an error page.
+
+**Verification as run** (repository root, `KB_WORKBENCH_CHECKOUT` set, engine venv): `python -m unittest engine.tests.test_crawljudge engine.tests.test_crawlrejudge engine.tests.test_crawlrejudged`: 210 tests, OK (the new tests failed first on the missing names). They cover each phrase alone, the bound at exactly 2000 and 2001, a wall shorter than `min_chars`, an empty text, the rule before the error and login rules, a long text about captchas, and the verdict through `judge` (no score, no model call, no shelf vectors read) and `judge_book` (weeded with the fixed reason, a requested work too).
+
+**The measurement** (read only, the stored converted text of the 3,119 crawl rows that have text, `is_document` of the worktree with `min_chars` 400): **88 bot checks**, 85 rejected rows and 3 kept books. By phrase (a text can hold several): "not a bot" 80, "proof of work" 80, "captcha" 22, "checking your browser" 4, "security check" 2. By the site that answered (registrable domains grouped): `hal.science` and its sub-sites 36, `ojs.aaai.org` 5, `tuprints.ulb.tu-darmstadt.de` 3, `aaltodoc.aalto.fi` 3, then a long tail of one or two each (`scholarspace.manoa.hawaii.edu`, `dspace.vut.cz`, `cds.cern.ch`, `trepo.tuni.fi`, `liu.diva-portal.org`, `academiccommons.columbia.edu` and others). **False hits: none.** The 7 texts that do not hold the Anubis wording were read: each is a short wall (a "Checking your browser" page, a "Security Check" page, a Koha OPAC "Checking your browser, one moment" page, a university's "excess or unusual web requests" page with a captcha, a shop's "before accessing" page, a Latvian/English security-check page). The 93 of the Goal used a broader list; this count replaces it (the four "access denied" pages and the "please wait while" pages are no longer counted).
+
+**Differences from the plan's text, and why.** (1) The plan's step 2 listed "verify you are human" and "just a moment" as examples; "verify you are human" stays with the error phrases because an existing test pins it as an error page, and "just a moment", "attention required" and "ddos protection" are not in the stored library, so they were dropped: nothing measured supports them. A Cloudflare interstitial that says only "Just a moment" is therefore not caught until a measurement shows one. (2) The 3 kept books of the count are walls that scored over the shelf threshold (0.458, 0.558 and 0.458 on a shelf of the schema; read from their `crawl_judged` events), not requested works: they stand in the library as books and are what Increment D names for `withdraw-kept` (rows 3047, 3736 and 4435 of the queue). A short wall that a request had linked used to be kept by the request rule when it had a score; with no shelf measured now it is weeded (a test holds it), and Increment B must test a requested row too. (3) Step 3: `logged` has no closed list of reasons, so nothing was added there. For an agent, a judge-weeded book shows its fixed reason through `agenttopics._shown_reason` (the sentence has no number with a fraction), while a queue row with the new reason, after Increment B, shows as `OTHER_REASON` through `listed_reason`; left so.
+
+**Review (the `reviewer` agent, one round):** no blocking findings, four not blocking. Applied: a test for each phrase alone and for the bound at 2000 and 2001, a test through `judge` and `judge_book`, the unmeasured phrases dropped. Accepted as a known risk: the bound of 2000 characters and the ordinary words "captcha", "proof of work" and "security check" could catch a short abstract page about those topics; none of the 3,119 texts is one, and the plan's check of a site's pages (Increment E) is the place to see it if it happens. Not done: requiring two phrases for the broad words, which the measurement does not call for.
+
+**Not run:** the whole engine suite (nothing outside `crawljudge` calls `is_document`).
+
+### Increments B to F
+
+Not started.

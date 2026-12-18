@@ -216,6 +216,65 @@ class TextRulesTest(unittest.TestCase):
         self.assertEqual(self.check("\n\n".join(["Home."] * 9 + [long_block]), min_chars=10), (False, crawljudge.MENU_PAGE))
         self.assertEqual(self.check("\n\n".join(["Home."] * 9 + ["y" * 200 + "."]), min_chars=10), (True, None))
 
+    ANUBIS = ("Making sure you're not a bot!\n\nLoading...\n\nThis is a measure against bots and malicious requests similar to a CAPTCHA. However, instead of having to do work "
+              "yourself, your browser is given a calculation task that it has to solve to ensure that it is a valid client. This concept is called Proof of Work. The task is "
+              "calculated in a few seconds and you are granted access to the website.\n\nPlease note that the site requires modern JavaScript features.")
+
+    def test_a_bot_check_is_not_a_document_and_has_its_own_fixed_reason(self):
+        self.assertEqual(crawljudge.BOT_CHECK, "the page is a bot check")          # one fixed sentence: no text of the page is in it
+        self.assertGreaterEqual(len(self.ANUBIS), 400)
+        self.assertEqual(self.check(self.ANUBIS), (False, crawljudge.BOT_CHECK))
+        cloudflare = "Checking your browser before accessing the website. This process is automatic. Your browser will redirect shortly. " * 3
+        self.assertEqual(self.check(cloudflare), (False, crawljudge.BOT_CHECK))
+        captcha = "Please complete the CAPTCHA below to continue to the repository. " + "This helps us keep the service open for people. " * 12
+        self.assertEqual(self.check(captcha), (False, crawljudge.BOT_CHECK))
+
+    def test_every_phrase_of_the_list_alone_is_a_bot_check(self):
+        for phrase in crawljudge.BOT_CHECK_PHRASES:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(self.check(f"{phrase.capitalize()}. " + "The page is shown while the visit is looked at. " * 12), (False, crawljudge.BOT_CHECK))
+                self.assertEqual(self.check(phrase.upper()), (False, crawljudge.BOT_CHECK))
+
+    def test_the_bound_is_2000_characters_after_white_space_is_made_one_space(self):
+        def of_length(n, phrase="captcha"):
+            text = (phrase + ". " + "Lorem ipsum dolor sit amet. " * 200)[:n - 1] + "x"
+            self.assertEqual(len(" ".join(text.split())), n)
+            return text
+        self.assertEqual(crawljudge.BOT_CHECK_MAX_CHARS, 2000)
+        self.assertEqual(self.check(of_length(2000)), (False, crawljudge.BOT_CHECK))
+        self.assertEqual(self.check(of_length(2001)), (True, None))
+        self.assertEqual(self.check("captcha " + "\n\n" * 500 + of_length(1980, phrase="more")), (False, crawljudge.BOT_CHECK))       # the white space is not counted
+
+    def test_a_bot_check_shorter_than_min_chars_is_still_a_bot_check_and_not_too_short(self):
+        short = "Checking your browser before accessing the site. Please wait."
+        self.assertLess(len(short), 400)
+        self.assertEqual(self.check(short), (False, crawljudge.BOT_CHECK))
+        self.assertEqual(self.check(self.ANUBIS, min_chars=5000), (False, crawljudge.BOT_CHECK))
+        self.assertEqual(self.check("\n\n   Making sure you're not a bot!  \n\n"), (False, crawljudge.BOT_CHECK))      # white space is made one space first
+        self.assertEqual(self.check(""), (False, crawljudge.NOT_LONG_ENOUGH))
+        self.assertEqual(self.check("   \n  "), (False, crawljudge.NOT_LONG_ENOUGH))
+
+    def test_a_bot_check_comes_before_the_error_login_and_menu_rules(self):
+        both = "Access denied. Making sure you're not a bot. Proof of Work. " + "Please wait a moment. " * 30
+        self.assertEqual(self.check(both), (False, crawljudge.BOT_CHECK))
+        login = "Sign in. Username. Password. Checking your browser before accessing the site."
+        self.assertEqual(self.check(login), (False, crawljudge.BOT_CHECK))
+
+    def test_a_page_that_only_says_access_denied_stays_an_error_page(self):
+        text = "Access denied. You do not have permission to view this page. " + "Go back to the home page and try again later. " * 12
+        self.assertEqual(self.check(text), (False, crawljudge.ERROR_PAGE))
+
+    def test_a_long_text_that_talks_about_captchas_is_not_a_bot_check(self):
+        text = "A CAPTCHA is a test that tells computers from people, and a proof of work is another. " + document(chars=crawljudge.BOT_CHECK_MAX_CHARS + 500, marker=False)
+        self.assertGreater(len(text), crawljudge.BOT_CHECK_MAX_CHARS)
+        self.assertEqual(self.check(text), (True, None))
+        wall_then_text = "Making sure you're not a bot! " + document(chars=crawljudge.BOT_CHECK_MAX_CHARS + 100, marker=False)
+        self.assertEqual(self.check(wall_then_text), (True, None))          # a text over the bound is never a bot check, whatever it says first
+
+    def test_a_short_real_page_with_no_wall_wording_is_not_a_bot_check(self):
+        abstract = "Combat prediction in StarCraft. We study attrition models and test them on replays. " * 6
+        self.assertEqual(self.check(abstract), (True, None))
+
     def test_the_rules_are_applied_in_the_order_short_error_login_menu(self):
         self.assertEqual(self.check("404 Not Found"), (False, crawljudge.NOT_LONG_ENOUGH))
         both = "404 Not Found. Sign in. Username. Password. " + "Back to the start. " * 30
@@ -398,6 +457,13 @@ class JudgeTest(unittest.TestCase):
                 self.assertEqual((ok, score, shelf, got, embed.calls), (False, None, None, reason, []))
                 self.mocks[1].assert_not_called()
                 self.mocks[0].assert_not_called()
+
+    def test_a_bot_check_is_rejected_with_its_fixed_reason_no_score_no_model_call_and_no_shelf_vectors_read(self):
+        wall = "Making sure you're not a bot! This is a measure against bots. Proof of Work. " * 3
+        (ok, score, shelf, got), embed = self.judge(wall)
+        self.assertEqual((ok, score, shelf, got, embed.calls), (False, None, None, crawljudge.BOT_CHECK, []))
+        self.mocks[1].assert_not_called()
+        self.mocks[0].assert_not_called()
 
     def test_an_empty_or_odd_threshold_refuses_before_anything_else(self):
         for bad in (None, True, False, "0.4", float("nan"), float("inf"), 1.01, -1.01, [0.4]):
@@ -664,6 +730,11 @@ class RequestedWorkTest(RecordCase):
         got, _ = self.judge_book(book, version)
         self.assertEqual((got["outcome"], self.row(row)["status"], self.store.read_book(book)["state"]), ("rejected", "rejected", "weeded"))
 
+    def test_a_bot_check_is_weeded_and_not_kept_as_a_requested_work(self):
+        book, version, row = self.linked("Making sure you're not a bot! Proof of Work. " * 4)
+        got, embed = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["reason"], embed.calls, self.store.read_book(book)["state"]), ("rejected", crawljudge.BOT_CHECK, [], "weeded"))
+
     def test_the_floor_of_a_topic_does_not_weed_it(self):
         book, version, _ = self.linked(document("pid", 0.7), topic="work:0123456789abcdef")
         keeper = mock.Mock(keeps=True, floor=0.99, cut=0.5)
@@ -722,6 +793,14 @@ class JudgeBookTest(RecordCase):
         (event,) = self.named(book, "crawl_rejected")
         self.assertEqual((event["reason"], event["score"], event["stage"]), (crawljudge.NOT_LONG_ENOUGH, None, "judge"))
         self.assertEqual((embed.calls, self.row(row)["status"], self.store.read_book(book)["state"]), ([], "rejected", "weeded"))
+
+    def test_a_bot_check_is_weeded_with_its_reason_and_no_score_and_no_model_call(self):
+        book, version, row = self.crawl_book("Checking your browser before accessing the site. Please wait.")
+        got, embed = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["ok"], got["score"], got["shelf"], got["reason"]), ("rejected", False, None, None, crawljudge.BOT_CHECK))
+        (event,) = self.named(book, "crawl_rejected")
+        self.assertEqual((event["reason"], event["score"], event["stage"]), (crawljudge.BOT_CHECK, None, "judge"))
+        self.assertEqual((embed.calls, self.store.read_book(book)["state"]), ([], "weeded"))
 
     def test_the_verdict_is_recorded_once_and_a_second_call_does_not_ask_the_model_again(self):
         book, version, _ = self.crawl_book(document("pid", 0.7))
