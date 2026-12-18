@@ -248,6 +248,10 @@ def main(argv=None):
                                                  "to the embedding models on your network); with --digest, the digest of that list, move exactly those books to the holding shelf, in your own terminal and only while no crawl run holds the run lock")
     rj.add_argument("--closeness", type=float, required=True, metavar="N", help="a number from 0 to 1: the closeness to the topic that keeps a book (the plan's topic_keep_closeness)")
     rj.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it moves the books")
+    rw = sub.add_parser("rewall-rejected", help="list the queue rows that were rejected on the page of a bot check, and the kept books that are bot checks (read only: it writes nothing, calls no model and makes no request); with --digest, "
+                                                "the digest of that list, make exactly those rows the refusal that another open copy is looked for after, in your own terminal and only while no crawl run holds the run lock; "
+                                                "a book is never changed, and a kept book that is a bot check is only named, for withdraw-kept")
+    rw.add_argument("--digest", metavar="DIGEST", help="the `digest` that the list you read printed; it reopens the rows")
     wk = sub.add_parser("withdraw-kept", help="list the kept books of agent topics that you name and that are under a closeness to their topic that you give (read only: it writes nothing, and it sends the books' texts and the "
                                               "topics' questions to the embedding models on your network); with --digest, the digest of that list, put exactly those books away (the event crawl_withdrawn, the queue row rejected, the state removed), "
                                               "in your own terminal; it never picks a book, and a named book that is not under the bound is skipped with the reason")
@@ -614,6 +618,12 @@ def main(argv=None):
             cfg = config.load()
             print(json.dumps(crawlrejudge.command(Store.open(write=args.digest is not None), cfg, datetime.datetime.now(datetime.timezone.utc), args.closeness, args.digest,
                                                   is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty()), indent=1))
+            return 0
+        if args.command == "rewall-rejected":
+            import datetime
+            from . import crawlrewall
+            print(json.dumps(crawlrewall.command(Store.open(write=args.digest is not None), datetime.datetime.now(datetime.timezone.utc), args.digest,
+                                                 is_tty=lambda: sys.stdin.isatty() and sys.stdout.isatty()), indent=1))
             return 0
         if args.command == "withdraw-kept":
             import datetime

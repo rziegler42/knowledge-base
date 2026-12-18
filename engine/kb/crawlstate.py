@@ -15,6 +15,7 @@ The transitions it makes, by the spec's statuses (`queued`, `fetching`, `kept`, 
 - `reject_kept`: `kept` to `rejected` (a candidate whose book was made and was then judged out).
 - `fail_kept`: `kept` to `failed` with the reason `BOT_CHECK_ROW` and the book kept (a candidate whose book was made and was then found to be a bot check: a refusal of the site that answered, so that another copy is looked for), and
   one `refusal:<site>` counted in the same transaction.
+- `reopen_rejected`: `rejected` to `failed` with the reason `BOT_CHECK_ROW`, counting no refusal (the owner's `crawlrewall`: a row rejected on the page of a bot check is made the refusal that `fail_kept` makes).
 - `requeue_kept`: `kept` to `queued`, untried, when the owner has the paper fetched in place of an abstract page (`crawlrefetch`).
 - Counters: `fetch`, `fetch:<site>`, `card`, `refusal:<site>`, each by the plan's `timezone` day (`crawlplan.day_of`). `reserve_card` and `note_refusal` write the last two, `charge_hop` counts a redirect's hop to another site in `hop:<site>`, apart from the units of `fetch:<site>` that candidates take; `ceilings` reads.
 
@@ -406,6 +407,19 @@ def fail_kept(conn, plan, ident, reason, site, now):
             raise KbError("only a kept candidate can end as a bot check")
         if isinstance(site, str) and len(site) <= 253 and _SITE.fullmatch(site):
             _bump(conn, day, f"refusal:{site}")
+
+
+def reopen_rejected(conn, ident, reason, now):
+    """`rejected` to `failed`, with the reason and nothing else: a row that was rejected on the page of a bot check (the owner's `crawlrewall`) becomes the refusal that `fail_kept` makes, so that `crawlcopies` looks for another
+    copy. No refusal is counted: the site was charged, or not, when the wall was seen, and a day long past is not counted again. `KbError` for a row that is not `rejected`, with nothing written. It takes no plan: nothing of the
+    plan is read."""
+    ident = _id(ident)
+    stamp = _stamp(now)
+    text = _reason(reason)
+    with _transaction(conn):
+        moved = conn.execute("UPDATE candidates SET status = 'failed', reason = ?, updated = ? WHERE id = ? AND status = 'rejected'", (text, stamp, ident))
+        if moved.rowcount != 1:
+            raise KbError("only a rejected candidate can be reopened")
 
 
 def requeue_kept(conn, ident, book, now):

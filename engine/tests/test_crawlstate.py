@@ -1194,5 +1194,48 @@ class FailKept(Case):
         self.assertEqual(self.table(), before)
 
 
+class ReopenRejected(Case):
+    """A rejected row whose book was a bot check becomes the refusal of `fail_kept` (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`, Increment D)."""
+
+    def rejected(self, name="a", domain="doi.org", book="BOOK"):
+        ident = self.add(name, domain=domain, status="rejected", tries=1)
+        self.conn.execute("UPDATE candidates SET book_id = ?, reason = 'the best shelf is x at 0.420, under the threshold 0.45' WHERE id = ?", (book, ident))
+        return ident
+
+    def test_the_row_ends_failed_with_the_reason_and_changes_nothing_else_and_charges_no_refusal(self):
+        ident = self.rejected()
+        before = self.row(ident)
+        crawlstate.reopen_rejected(self.conn, ident, crawlstate.BOT_CHECK_ROW, NOW)
+        after = self.row(ident)
+        self.assertEqual((after["status"], after["reason"], after["updated"]), ("failed", crawlstate.BOT_CHECK_ROW, stamp(NOW)))
+        self.assertEqual({k: v for k, v in after.items() if k not in ("status", "reason", "updated")}, {k: v for k, v in before.items() if k not in ("status", "reason", "updated")})
+        self.assertEqual(self.counters(), {})
+        self.assertFalse(self.conn.in_transaction)
+
+    def test_a_row_in_any_other_status_is_refused_and_nothing_is_written(self):
+        for status in ("queued", "fetching", "kept", "failed", "blocked"):
+            with self.subTest(status=status):
+                ident = self.add(f"s-{status}", status=status)
+                before = self.table()
+                with self.assertRaises(KbError):
+                    crawlstate.reopen_rejected(self.conn, ident, crawlstate.BOT_CHECK_ROW, NOW)
+                self.assertEqual(self.table(), before)
+        with self.assertRaises(KbError):
+            crawlstate.reopen_rejected(self.conn, 999999, crawlstate.BOT_CHECK_ROW, NOW)
+
+    def test_a_failure_in_the_middle_leaves_the_row_rejected(self):
+        ident = self.rejected()
+        before = self.table()
+        with self.assertRaises(sqlite3.OperationalError):
+            crawlstate.reopen_rejected(Failing(self.conn, 2), ident, crawlstate.BOT_CHECK_ROW, NOW)
+        self.assertEqual(self.table(), before)
+
+    def test_a_second_call_is_refused_because_the_row_is_no_longer_rejected(self):
+        ident = self.rejected()
+        crawlstate.reopen_rejected(self.conn, ident, crawlstate.BOT_CHECK_ROW, NOW)
+        with self.assertRaises(KbError):
+            crawlstate.reopen_rejected(self.conn, ident, crawlstate.BOT_CHECK_ROW, NOW)
+
+
 if __name__ == "__main__":
     unittest.main()

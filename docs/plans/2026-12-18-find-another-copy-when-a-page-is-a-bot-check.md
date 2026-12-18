@@ -196,6 +196,20 @@ New `kb/crawlwalled.py`, `crawl-walled` registered in `kb/__main__.py`, new `tes
 
 **Not run:** the whole engine suite.
 
-### Increments D to F
+### Increment D — done (2026-12-18)
+
+New `kb/crawlrewall.py`, `crawlstate.reopen_rejected` (and its line in the module's list), the `rewall-rejected` command in `kb/__main__.py`, new `tests/test_crawlrewall.py` and `ReopenRejected` in `tests/test_crawlstate.py`. Built in the main tree (the crawl stopped, its approval already void). The listing opens the queue read only, reads the library, calls no model and makes no request; `--digest D` takes the run lock, needs the owner's terminal, rebuilds the list inside the lock, refuses a digest that is not the list previewed, and turns exactly those rows from `rejected` to `failed` with `BOT_CHECK_ROW`. It changes no book, no kept row and no counter. The command is the owner's: **the apply has not been run.**
+
+**Verification as run** (repository root, engine venv, `KB_WORKBENCH_CHECKOUT` set): `python -W error::ResourceWarning -m unittest engine.tests.test_crawlrewall engine.tests.test_crawlstate engine.tests.test_crawlrejudge engine.tests.test_crawlrejudged engine.tests.test_crawlwithdraw engine.tests.test_crawlapprove engine.tests.test_package`: 553 tests, OK. A mutation (a wrong reason and the wall rule off) made 8 of the then 12 `crawlrewall` tests fail. **One preview on the real queue** (read only, 39 s): **83 rows to reopen, 3 kept books that are bot checks** (their ids are in the output, for `withdraw-kept`), 0 skipped.
+
+**Why 83 and 3, not the 85 and 3 of Increment A.** The two missing are row 2635 (`already held`, a duplicate row of the same book as row 75, which no crawl book names as its candidate) and row 75, whose converted text in use is a different wall ("We're running this quick check to keep automated scrapers from overloading the site ... This check needs JavaScript"): the first conversion that Increment A read held the Anubis wording, the one in use does not, so the rule of Increment A does not catch it and the command leaves it alone. That wall wording is not in the phrases list and one book does not call for adding it; it is on the todo list. The Goal's "91 and 2" came from the broader first measurement and is replaced by these numbers.
+
+**Differences from the plan's text.** (1) `reopen_rejected(conn, ident, reason, now)` has no `plan`: nothing of the plan is read. (2) The command is `rewall-rejected [--digest D]`, as `rejudge-rejected` is, and not `--apply --digest`. (3) The selection takes a book weeded by a rejection of **any stage**, and not only the judge: 11 of the 83 were rejected at the convert stage (a wall too short to convert) or the card stage, and the first version, limited to the judge, missed them. (4) `is_document` is called with `crawlplan.defaults()`: the wall rule runs before anything the plan changes, so a plan value cannot change the answer.
+
+**Review (the `reviewer` agent, one round):** no blocking findings. Applied: a test for a rejected row whose book has no rejection in force. Accepted as known: (a) a short abstract page of a security paper that holds "captcha" or "security check" would be reopened too, and its lookup for another copy is harmless; the owner reads the titles in the preview; (b) `rejudge-rejected` does not exclude a reopened wall book (it keeps its old shelf-fit rejection) and could rescue it to `holding` if its text embeds close to an agent topic, as before this increment; (c) `crawlreport` groups failed rows by `updated`, so reopened rows show as failures on the day of the reopening; (d) `reopen_rejected` leaves `tries` and `next_try` as they are, which a rejected row has already settled; (e) the apply is one transaction for each row and not for the whole list, so a stop in the middle leaves a part done and the next preview differs; (f) no test of the 20,000-book truncation.
+
+**Not run:** the whole engine suite; the apply on the real queue (the owner's).
+
+### Increments E to F
 
 Not started.
