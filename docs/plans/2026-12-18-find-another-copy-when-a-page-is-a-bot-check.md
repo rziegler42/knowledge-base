@@ -1,6 +1,6 @@
 # Find another copy when a page is a bot check, and list the paper for the owner only when none is left
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-18
 Candidate: none (a correction that follows from a finding: bot-check pages were judged as papers; the finding is below)
 Specs: population
@@ -222,6 +222,16 @@ New `docs/specs/walled-sites.md` (Draft; no code, no test). The count that decid
 
 **Not run:** nothing in this increment is code.
 
-### Increment F
+### Increment F — done (2026-12-18)
 
-Not started.
+`docs/specs/population.md`: the judgement bullet names the bot-check rule (the five phrases, the bound of 2,000 characters, tested first, the fixed reason, no score and no model call); in "Another copy after a refusal" a bullet says that a bot check is read as a refusal (the row `failed` with its book, the lookup, the site that served the wall never a copy's site, one refusal counted toward `domain_refusals` and none for a site that cannot be named or a resolver, what a request does) and a bullet names `crawl-walled`, `rewall-rejected` (the owner's apply) and the pointer to `walled-sites.md`. `engine/README.md`: two bullets after the abstract-refetch one; **the commit helper cut off the preview of that file (as it did for earlier plans), so it is committed on its own by the owner in a terminal, with the trailer `Plan: 2026-12-18-find-another-copy-when-a-page-is-a-bot-check#F`.** Neither file is under `engine/kb`, so the crawl was not touched by this increment, and `crawl-status` still reads the owner's later digest `9875fb35e9a4` as the one in force.
+
+**Review (the `reviewer` agent, one round):** no blocking findings; six points on what the first wording left out, all applied: the refusal is not counted for a site that cannot be named or for a resolver, and the third wall of a day stops a site at the default of 3; a request waits only for an OpenAlex row whose work is still to be looked up and otherwise ends `the site refused` at once; a second apply is refused with "no row is listed to reopen"; a work already looked up is not looked up again after a reopening; and which kinds of copy hide a work from the list. **Verification as run:** a read of both documents against the code by the reviewer and by me; `wb run code-work check`: no problems; `git diff --stat`: `docs/specs/population.md` and `engine/README.md` only.
+
+### The plan as a whole
+
+**Whole-plan verification.** Each increment's recorded verification stands; the plan's rerun line, `python -W error::ResourceWarning -m unittest` over `test_crawljudge`, `test_crawlcopies`, `test_crawlstate`, `test_crawlworks`, `test_crawlsteps`, `test_crawlwithdraw`, `test_crawlrejudge`, `test_crawlwalled` and `test_crawlrewall`: 641 tests, OK. The preview of the reopening command on the real queue was made after Increment D (83 rows, 3 kept books, 0 skipped); no code of `engine/kb` changed after it. The whole engine suite was not run.
+
+**What is not done, and is the owner's.** (1) The apply of `rewall-rejected` on the real queue (83 rows). (2) Reading the six walled sites' own pages in a browser (Increment E is met in part: every entry reads "not assessed"). (3) Removing the stop file and restarting the loop.
+
+**Other.** The wording of one wall (row 75) is not in the phrase list; it is on the todo list. No security review was run; the owner did not ask for one.
