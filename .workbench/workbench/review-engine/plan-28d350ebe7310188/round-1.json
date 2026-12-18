@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A — Outcome and steps 1–2",
+      "problem": "The proposed bot-check rule is placed after the existing minimum-length check. A short bot-check page below `min_chars` will therefore return `NOT_LONG_ENOUGH`, not `BOT_CHECK`, so it will still be rejected rather than routed through the refusal/copy-lookup path. This conflicts with the goal and completion criterion 1.",
+      "severity": "major",
+      "suggestion": "Normalize text, then evaluate the bounded bot-check rule before the minimum-length rule (or explicitly exempt bot-check matches from it), and add a test whose bot-check text is below `min_chars`."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment C, step 4; Increment D, steps 1–2; Completion criterion 4",
+      "problem": "The plan promises each walled site's actual first-wall day, but the proposed reopening changes old rows' `updated` timestamp. Increment C explicitly derives the day from `updated`, so after Increment D it can only report the reopening day for the preexisting bot-check rows, not when those sites first walled. Labeling that value in output does not meet the completion criterion.",
+      "severity": "major",
+      "suggestion": "Preserve an immutable wall timestamp when classifying or reopening a row, or derive the original date from a stable existing event, and have the summary use that value for its first-wall calculation."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two core behavior gaps: short bot checks bypass the new reason, and historical first-wall dates are lost on reopening.",
+  "verdict": "changes_needed"
+}

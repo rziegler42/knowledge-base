@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment C, step 4",
+      "problem": "The per-site summary is specified as reading wall rows, but it does not say to derive the site from the book's final address. A candidate row's `domain` can be a resolver such as `doi.org` or `handle.net`; Increment B explicitly avoids charging those resolvers because the repository that served the wall is the relevant site. Aggregating by the row domain would therefore misidentify the walled site and make the summary inconsistent with the refusal accounting.",
+      "severity": "major",
+      "suggestion": "Require the summary to derive each wall site from `webaddr.site_of` of the book's filed final address, with an explicit missing-address result, and add a resolver-to-repository test."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment E, step 2",
+      "problem": "The step excludes sites with only one or two measured walls, yet the Scope, Increment E outcome, and completion criterion 5 all require a proper-access record for every site in the measurement. Leaving those sites marked `new` does not meet that criterion.",
+      "severity": "major",
+      "suggestion": "Research and record every measured walled site in this increment, or narrow the scope, outcome, and completion criterion consistently before approval."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "Two material gaps remain: the summary can attribute walls to resolvers rather than the responding repository, and Increment E does not cover every measured site as promised.",
+  "verdict": "changes_needed"
+}

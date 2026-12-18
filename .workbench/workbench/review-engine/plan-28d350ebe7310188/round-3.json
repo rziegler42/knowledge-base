@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment D, steps 1–2; Increment B, step 3",
+      "problem": "Reopened wall rows do not preserve the refusing final site for copy exclusion. Increment D charges no refusal and updates the row timestamp, while crawlcopies._refusing_sites reads only the row's domain and refusal counters for its updated day or the lookup day. For an old wall behind doi.org or handle.net, the repository that actually served the wall is therefore absent, so the lookup can queue a copy at that same repository. This violates the plan and population spec's rule never to queue a copy at a refusing site.",
+      "severity": "major",
+      "suggestion": "Make copy exclusion derive the final refusing site from the stored wall book, including reopened rows, without charging historical walls to today's counters. Add a regression test for reopening an old resolver row and excluding a copy at its final repository."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One remaining gap lets reopened resolver rows select a copy at the repository that served the wall.",
+  "verdict": "changes_needed"
+}
