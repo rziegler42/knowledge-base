@@ -650,6 +650,72 @@ class Settling(Case):
         self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
 
 
+class BotChecks(Case):
+    """A row whose book was a bot check serves a request as a refusal does (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`, Increment B): the request waits for the lookup of another copy, and
+    ends `the site refused` once it was made; never `rejected earlier` and never `the file could not be used`."""
+    WALL = crawlstate.BOT_CHECK_ROW
+
+    def wall_row(self, source_id="openalex:W1", source="openalex", address=PDF):
+        book = self.book(state="weeded", events=[("crawl_rejected", {"reason": "the page is a bot check", "score": None, "stage": "judge"})])
+        return self.queued(address, status="failed", reason=self.WALL, book=book, source=source, source_id=source_id), book
+
+    def test_a_linked_wall_row_is_waited_for_until_the_lookup_is_made_and_then_ends_the_site_refused(self):
+        ident = self.ask()
+        row, _ = self.wall_row()
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        crawlstate.mark_copy(self.conn, "W1")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def test_a_linked_wall_row_that_is_not_openalex_ends_at_once_as_the_site_refused(self):
+        ident = self.ask()
+        row, _ = self.wall_row(source="arxiv", source_id=None)
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def test_a_wall_row_with_a_book_is_not_the_file_could_not_be_used(self):
+        ident = self.ask()
+        row, book = self.wall_row()
+        crawlstate.mark_copy(self.conn, "W1")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+        self.assertEqual(self.store.read_book(book)["state"], "weeded")
+
+    def test_a_request_made_after_the_row_ended_waits_while_a_lookup_is_still_to_be_made(self):
+        row, _ = self.wall_row(address=OTHER_PDF)
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+
+    def test_a_request_made_after_the_lookup_was_made_ends_the_site_refused_and_never_rejected_earlier(self):
+        self.wall_row(address=OTHER_PDF)
+        crawlstate.mark_copy(self.conn, "W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def test_the_wall_reason_is_read_with_the_failed_times_prefix_too(self):
+        row = self.queued(OTHER_PDF, status="failed", reason="failed 3 times: " + self.WALL, book=self.book(state="weeded"), source_id="openalex:W1")
+        crawlstate.mark_copy(self.conn, "W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+        self.assertEqual(self.rows()[0]["id"], row)
+
+    def test_a_book_that_is_not_a_wall_keeps_its_old_answer(self):
+        book = self.book(state="weeded", events=[("crawl_rejected", {"reason": "too short", "score": None, "stage": "judge"})])
+        ident = self.ask()
+        row = self.queued(PDF, status="rejected", reason="too short", book=book)
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the file could not be used", None))
+
+
 class Taking(Case):
     """`reserve` with requested rows: first, under their own ceiling, and apart from the day's fetches."""
 

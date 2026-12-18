@@ -173,12 +173,11 @@ def _found(events):
 
 
 def _reject_row(ctx, library, book_id, reason):
-    """Reject the candidate row of a book that was weeded: `kept` to `rejected` with the reason, and nothing if the row is not `kept` (it was done, or the book has no row)."""
+    """Reject the candidate row of a book that was weeded: `kept` to `rejected` with the reason, and nothing if the row is not `kept` (it was done, or the book has no row). The sweep of a death (`_finish_rejections`) brings
+    here the reason of a judgement too, so that a book weeded as a bot check, whose row was not ended before the stop, ends `failed` as `crawljudge._reject_row` ends it."""
     found = _found(library.read_events(book_id))
     number = found.get("candidate") if found else None
-    row = ctx.conn.execute("SELECT status FROM candidates WHERE id = ?", (number,)).fetchone()
-    if row is not None and row[0] == "kept":
-        crawlstate.reject_kept(ctx.conn, ctx.plan, number, reason, ctx.clock())
+    crawljudge._reject_row(ctx.conn, ctx.plan, number, reason, ctx.clock(), library, book_id, ctx.suffixes)
 
 
 def _rejection_reason(library, book_id):
@@ -390,6 +389,8 @@ def make_judge_step(judge=None, embed=None, open_store=None, statvfs=None, probe
         if unreadable:
             ctx.log.write("judge", "skipped", reason=unreadable, now=ctx.clock())
         extra = {} if keeper is None else {"keeper": keeper}              # (with the cut-off empty the call is the call it always was)
+        if ctx.suffixes:
+            extra["suffixes"] = ctx.suffixes                          # (the list that names the site of a bot check's address)
         try:
             for book_id in listed:
                 version = _ready_for_the_judge(library, book_id)

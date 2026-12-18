@@ -693,6 +693,104 @@ class RecordCase(StoreCase):
         return [json.loads(line) for path in sorted(folder.iterdir()) for line in path.read_text().splitlines()]
 
 
+class BotCheckRowTest(RecordCase):
+    """A book that is a bot check ends its row `failed`, not `rejected`, and charges the site that answered (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`, Increment B)."""
+    WALL = "Making sure you're not a bot! This is a measure against bots. Proof of Work. " * 3
+
+    def wall_book(self, final="https://repo.example.edu/handle/1/2", asked="https://doi.org/10.1/x", text=None, **kw):
+        book, version, row = self.crawl_book(self.WALL if text is None else text, **kw)
+        if final is not None:
+            self.store.append_event(book, "filed", address_asked=asked, address_final=final, sha256="0" * 64, retrieved="2026-11-16T05:00:00Z")
+        self.conn.execute("UPDATE candidates SET book_id = ? WHERE id = ?", (book, row))
+        return book, version, row
+
+    def full_row(self, row):
+        cur = self.conn.execute("SELECT * FROM candidates WHERE id = ?", (row,))
+        return dict(zip([d[0] for d in cur.description], cur.fetchone()))
+
+    def counters(self):
+        return dict(((day, key), n) for day, key, n in self.conn.execute("SELECT day, key, n FROM counters"))
+
+    def test_the_row_ends_failed_with_the_fixed_reason_its_book_weeded_with_its_own_event_reason(self):
+        book, version, row = self.wall_book()
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["reason"]), ("rejected", crawljudge.BOT_CHECK))
+        full = self.full_row(row)
+        self.assertEqual((full["status"], full["reason"], full["book_id"], full["next_try"]), ("failed", crawlstate.BOT_CHECK_ROW, book, None))
+        (event,) = self.named(book, "crawl_rejected")
+        self.assertEqual((event["reason"], event["stage"], self.store.read_book(book)["state"]), (crawljudge.BOT_CHECK, "judge", "weeded"))
+
+    def test_the_site_charged_is_the_one_of_the_final_address_and_never_the_resolver(self):
+        book, version, _ = self.wall_book()
+        self.judge_book(book, version)
+        self.assertEqual(self.counters(), {("2026-11-16", "refusal:example.edu"): 1})
+        self.assertNotIn(("2026-11-16", "refusal:doi.org"), self.counters())
+
+    def test_the_site_is_named_by_the_suffix_list_when_there_is_one(self):
+        from kb import webaddr
+        suffixes = webaddr.parse_suffixes(b"uk\nac.uk\n")
+        book, version, _ = self.wall_book(final="https://eprints.ox.ac.uk/1/")
+        embed = FakeEmbed()
+        crawljudge.judge_book(self.store, self.conn, self.cfg, plan(), book, version, "r1", NOW, embed=embed, suffixes=suffixes)
+        self.assertEqual(list(self.counters()), [("2026-11-16", "refusal:ox.ac.uk")])
+
+    def test_a_book_with_no_address_or_a_bad_one_charges_no_site_and_its_row_still_ends_failed(self):
+        for final in (None, "", "not an address", "https:///x", 5):
+            with self.subTest(final=final):
+                book, version, row = self.wall_book(final=None)
+                if final is not None:
+                    self.store.append_event(book, "filed", address_asked="https://doi.org/10.1/x", address_final=final, sha256="0" * 64, retrieved="2026-11-16T05:00:00Z")
+                self.judge_book(book, version)
+                self.assertEqual(self.full_row(row)["status"], "failed")
+        self.assertEqual(self.counters(), {})
+
+    def test_the_row_of_a_requested_work_ends_failed_too_and_keeps_its_link_to_the_request(self):
+        book, version, row = self.wall_book()
+        crawlstate.link_work(self.conn, "0123456789abcdef", row, made=True)
+        with mock.patch.object(agenttopics_works, "open_requests", return_value=[{"id": "0123456789abcdef"}]):
+            got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], self.full_row(row)["status"]), ("rejected", "failed"))
+        self.assertEqual(crawlstate.work_links(self.conn), {"0123456789abcdef": (row, True)})
+
+    def test_a_death_between_the_weeding_and_the_row_is_finished_the_next_run_as_failed_and_charged_once(self):
+        book, version, row = self.wall_book()
+        crawlbooks.record_rejected(self.store, book, crawljudge.BOT_CHECK, None, "judge")      # the event was written, the state and the row were not
+        self.assertEqual(self.full_row(row)["status"], "kept")
+        got, embed = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["reason"], embed.calls), ("already_rejected", crawljudge.BOT_CHECK, []))
+        self.assertEqual((self.full_row(row)["status"], self.counters()), ("failed", {("2026-11-16", "refusal:example.edu"): 1}))
+        self.judge_book(book, version)
+        self.assertEqual(self.counters(), {("2026-11-16", "refusal:example.edu"): 1})          # the row is no longer kept: nothing is charged again
+
+    def test_a_row_that_is_not_kept_is_left_alone(self):
+        book, version, row = self.wall_book()
+        self.conn.execute("UPDATE candidates SET status = 'rejected', reason = 'earlier' WHERE id = ?", (row,))
+        self.judge_book(book, version)
+        self.assertEqual((self.full_row(row)["status"], self.full_row(row)["reason"], self.counters()), ("rejected", "earlier", {}))
+
+    def test_a_reason_that_is_not_a_bot_check_still_rejects_its_row(self):
+        book, version, row = self.crawl_book("Short.")
+        self.conn.execute("UPDATE candidates SET book_id = ? WHERE id = ?", (book, row))
+        self.judge_book(book, version)
+        full = self.full_row(row)
+        self.assertEqual((full["status"], full["reason"], self.counters()), ("rejected", crawljudge.NOT_LONG_ENOUGH, {}))
+
+    def test_a_resolver_that_served_the_wall_itself_is_charged_nothing(self):
+        for final in ("https://doi.org/10.1/x", "https://dx.doi.org/10.1/x", "https://hdl.handle.net/1/2"):
+            with self.subTest(final=final):
+                book, version, row = self.wall_book(final=final)
+                self.judge_book(book, version)
+                self.assertEqual(self.full_row(row)["status"], "failed")
+        self.assertEqual(self.counters(), {})
+
+    def test_the_wall_site_is_read_from_the_filed_event_and_a_fault_is_none(self):
+        book, _, _ = self.wall_book()
+        self.assertEqual(crawljudge.wall_site(self.store, book), "example.edu")
+        self.assertIsNone(crawljudge.wall_site(self.store, "NOSUCHBOOK0000000000000000"))
+        other, _, _ = self.wall_book(final=None)
+        self.assertIsNone(crawljudge.wall_site(self.store, other))
+
+
 class RequestedWorkTest(RecordCase):
     """A book whose row serves a request for one work is not judged by its nearness to a shelf (plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C)."""
 

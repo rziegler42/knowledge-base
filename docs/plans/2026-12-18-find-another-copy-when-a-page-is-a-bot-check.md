@@ -172,6 +172,18 @@ Built in a worktree and copied to main; the crawl was stopped (stop file in plac
 
 **Not run:** the whole engine suite (nothing outside `crawljudge` calls `is_document`).
 
-### Increments B to F
+### Increment B — done (2026-12-18)
+
+Built in a worktree, copied to main; the crawl stayed stopped and was not touched. `crawlstate`: `BOT_CHECK_ROW` ("the site asked for a bot check") and `fail_kept` (`kept` to `failed`, book kept, one `refusal:<site>` bumped in the same transaction with `_bump`, never `note_refusal`). `crawljudge`: `wall_site` (registrable domain of `address_final` of the `filed` event, none for no address, a fault or a resolver: `RESOLVERS` is `doi.org` and `handle.net`) and `_reject_row` now maps `BOT_CHECK` to `fail_kept`; `judge_book` takes `suffixes`. `crawlcopies`: `REFUSED` reads the new reason (with or without `failed N times:`), `run` takes the optional `wall_site(row)` and `_refusing_sites` adds that site for every wall row, so a row of any day or a reopened one is excluded as one seen today. `crawlrefill` gives it `wall_site` from the library. `crawlworks`: `_outcome` tests the refusal reasons before the book, `_already(conn, plan, row, store)` answers `_WAIT` or `the site refused` for a failed wall row; no new request reason.
+
+**Difference from the plan's text.** Step 3 said `crawlsteps._reject_row` could not receive `BOT_CHECK`. It can: the sweep of a death (`_finish_rejections`, run by the judge and convert steps) passes the reason of any `crawl_rejected` event, a judgement's included. It now delegates to `crawljudge._reject_row`, and the judge step passes `ctx.suffixes`. A test holds the sweep (the row ends `failed`, the site is charged once, a second run charges nothing) and one holds that another stage's reason still rejects.
+
+**Verification as run** (repository root, engine venv, `KB_WORKBENCH_CHECKOUT` set): `python -m unittest` over `test_crawljudge`, `test_crawlcopies`, `test_crawlstate`, `test_crawlworks`, `test_crawlsteps`, `test_crawlwithdraw`, `test_crawlrefill`, plus `test_crawlrejudged`, `test_crawlrejudge`, `test_crawlcards` (they patch `crawlsteps.crawlstate`): 853 tests OK before the resolver change; after it `test_crawljudge`, `test_crawlsteps`, `test_crawlrefill`: 462 OK; six of the modules also under `-W error::ResourceWarning`: OK. The new tests of each module were seen to fail first or, where the code came first, to fail when the mapping (judge) or the `wall_site` wiring (refill) was removed.
+
+**Review (the `reviewer` agent, one round):** no blocking findings. Applied: a resolver that served the wall itself is charged nothing (test added). Accepted as known: (2) with no suffix list loaded (`ctx.suffixes` is set by the lists step) a site under `co.uk` falls back to the last two labels, as every site test of the crawl does; (3) a wall row shows to an agent as a fetch with `OTHER_REASON`, as Increment A said; (4) `fail_kept` needs `domain_refusals` of the plan and `reject_kept` needs `retries`: the real plan has both, and a refusal there leaves the recovery path to run again; (5) one read-only store is opened for each wall row of a lookup (at most 20 works).
+
+**Not run:** the whole engine suite.
+
+### Increments C to F
 
 Not started.

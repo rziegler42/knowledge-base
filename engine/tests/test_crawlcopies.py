@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 from engine.tests import test_crawlfetch
 
-from kb import crawlcopies, crawlqueue, crawlrefill, crawlstate, webaddr
+from kb import KbError, crawlcopies, crawlqueue, crawlrefill, crawlstate, webaddr
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -79,9 +79,10 @@ class Case(unittest.TestCase):
     def copies(self):
         return self.rows("found_from LIKE 'copy:%'")
 
-    def run_pass(self, get, now=NOW, pdfs=True, plan=PLAN, held=(), blocked=()):
+    def run_pass(self, get, now=NOW, pdfs=True, plan=PLAN, held=(), blocked=(), wall_site=None):
+        extra = {} if wall_site is None else {"wall_site": wall_site}
         return crawlcopies.run(self.conn, plan, get, now, pdfs=pdfs, canon_address=crawlrefill._without_keys(list(held)),
-                               is_blocked=lambda a: "owner" if any(b in a for b in blocked) else None, site_of=site_of)
+                               is_blocked=lambda a: "owner" if any(b in a for b in blocked) else None, site_of=site_of, **extra)
 
 
 class Choosing(Case):
@@ -156,6 +157,79 @@ class Choosing(Case):
         self.assertEqual((self.copies(), len(get.urls)), ([], 1))
         self.run_pass(get, now=NOW + datetime.timedelta(days=1))
         self.assertEqual(([c["identity_key"] for c in self.copies()], len(get.urls)), (["arxiv:2101.00001"], 2))
+
+
+WALL = "the site asked for a bot check"
+REPO = "example.edu"          # the registrable domain of `repo.example.edu`
+
+
+class BotChecks(Case):
+    """A row whose book was a bot check is a refusal (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`, Increment B)."""
+
+    def wall(self, number="W1", day=EARLIER, source="openalex", address=None):
+        ident = self.row(number=number, status="failed", reason=WALL, address=address or "https://doi.org/10.1/wall", source=source, day=day)
+        self.conn.execute("UPDATE candidates SET reason = ?, book_id = 'BOOK', tries = 1 WHERE id = ?", (WALL, ident))      # the reason is the fixed one, with no `failed N times`
+        return ident
+
+    def of_repo(self, row):
+        return REPO
+
+    def test_the_reason_is_read_as_a_refusal_with_and_without_the_failed_times_prefix(self):
+        self.assertEqual(crawlcopies.REFUSED.fullmatch(WALL) is not None, True)
+        self.assertIsNotNone(crawlcopies.REFUSED.fullmatch("failed 3 times: " + WALL))
+        for other in ("the site asked for a bot check and more", "the site asked", "rejected: " + WALL, ""):
+            self.assertIsNone(crawlcopies.REFUSED.fullmatch(other))
+
+    def test_a_wall_row_of_an_openalex_work_gets_one_copy_queued_and_stays_failed_with_its_book(self):
+        old = self.wall()
+        said = self.run_pass(Get({"W1": [place(PMC)]}), wall_site=self.of_repo)
+        self.assertEqual((said["asked"], said["queued"]), (1, 1))
+        self.assertEqual([c["address"] for c in self.copies()], [PMC])
+        row = self.one(old)
+        self.assertEqual((row["status"], row["reason"], row["book_id"]), ("failed", WALL, "BOOK"))
+
+    def test_a_wall_row_that_is_not_openalex_gets_no_lookup(self):
+        self.wall(source="arxiv")
+        self.conn.execute("UPDATE candidates SET source_id = NULL")
+        get = Get({"W1": [place(PMC)]})
+        self.assertIsNone(self.run_pass(get, wall_site=self.of_repo))
+        self.assertEqual((self.copies(), get.urls), ([], []))
+
+    def test_a_wall_row_is_asked_about_once(self):
+        self.wall()
+        get = Get({"W1": [place(PMC)]})
+        self.run_pass(get, wall_site=self.of_repo)
+        self.assertIsNone(self.run_pass(get, wall_site=self.of_repo))
+        self.assertEqual(len(get.urls), 1)
+
+    def test_no_copy_is_at_the_site_that_served_the_wall_for_a_row_of_today_of_last_week_and_a_reopened_one(self):
+        for label, day, counter in (("today, counted", TODAY, TODAY), ("last week, not counted", EARLIER, None), ("reopened, not counted", TODAY, None)):
+            with self.subTest(label=label):
+                self.setUp()
+                self.wall(day=day)                                              # the first address is a resolver: doi.org
+                if counter:
+                    self.conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, 1)", (counter, f"refusal:{REPO}"))
+                self.run_pass(Get({"W1": [place(pdf=PDF), place(pdf=PDF.replace("repo.example.edu", "other.example.org"))]}), wall_site=self.of_repo)
+                self.assertEqual([c["address"] for c in self.copies()], ["https://other.example.org/1/paper.pdf"])
+
+    def test_without_the_stored_site_the_repository_would_have_been_taken_and_that_is_what_the_function_prevents(self):
+        self.wall()
+        self.run_pass(Get({"W1": [place(pdf=PDF)]}))
+        self.assertEqual([c["address"] for c in self.copies()], [PDF])          # no `wall_site` given: the old behaviour for the other reasons
+
+    def test_a_wall_site_that_is_none_or_fails_excludes_nothing_and_does_not_stop_the_lookup(self):
+        for fn in (lambda row: None, lambda row: "", lambda row: (_ for _ in ()).throw(KbError("no book"))):
+            with self.subTest(fn=fn):
+                self.setUp()
+                self.wall()
+                self.run_pass(Get({"W1": [place(pdf=PDF)]}), wall_site=fn)
+                self.assertEqual([c["address"] for c in self.copies()], [PDF])
+
+    def test_the_function_is_asked_only_about_wall_rows(self):
+        self.row()                                                              # an HTTP refusal
+        asked = []
+        self.run_pass(Get({"W1": [place(PMC)]}), wall_site=lambda row: asked.append(row["id"]) or REPO)
+        self.assertEqual(asked, [])
 
 
 class Rows(Case):

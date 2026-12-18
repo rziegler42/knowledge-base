@@ -13,6 +13,8 @@ The transitions it makes, by the spec's statuses (`queued`, `fetching`, `kept`, 
 - `block`: `queued` to `blocked`.
 - `give_up`: `queued` to `failed`, when another copy of the row's work is being fetched; `mark_copy` writes the counter `copy:<work>` (`crawlcopies`).
 - `reject_kept`: `kept` to `rejected` (a candidate whose book was made and was then judged out).
+- `fail_kept`: `kept` to `failed` with the reason `BOT_CHECK_ROW` and the book kept (a candidate whose book was made and was then found to be a bot check: a refusal of the site that answered, so that another copy is looked for), and
+  one `refusal:<site>` counted in the same transaction.
 - `requeue_kept`: `kept` to `queued`, untried, when the owner has the paper fetched in place of an abstract page (`crawlrefetch`).
 - Counters: `fetch`, `fetch:<site>`, `card`, `refusal:<site>`, each by the plan's `timezone` day (`crawlplan.day_of`). `reserve_card` and `note_refusal` write the last two, `charge_hop` counts a redirect's hop to another site in `hop:<site>`, apart from the units of `fetch:<site>` that candidates take; `ceilings` reads.
 
@@ -28,6 +30,7 @@ STALE_MINUTES = 30
 WAIT_HOURS = (1, 6, 24)
 REFUSAL_WAIT_HOURS = 24
 REASON_MAX = 300
+BOT_CHECK_ROW = "the site asked for a bot check"      # the reason of a row whose book was a bot check (`fail_kept`); `crawlcopies` reads it as a refusal
 BOOK_MAX = 120
 FINISH_STATUSES = ("kept", "rejected", "failed")
 _RUN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
@@ -386,6 +389,23 @@ def reject_kept(conn, plan, ident, reason, now):
         moved = conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, updated = ? WHERE id = ? AND status = 'kept'", (text, stamp, ident))
         if moved.rowcount != 1:
             raise KbError("only a kept candidate can be rejected after its book was made")
+
+
+def fail_kept(conn, plan, ident, reason, site, now):
+    """`kept` to `failed`, with the reason and with the book kept: a candidate whose book was made and then found to be a bot check (`BOT_CHECK_ROW`), which is a refusal of the site that answered with it and not a rejection of the work,
+    so that `crawlcopies` may look for another copy. **One refusal of `site` is counted for the plan's day in the same transaction** (`refusal:<site>`, as `finish` counts one), with `_bump` and not `note_refusal`, which opens a
+    transaction of its own and cannot be nested; a `site` that is not a lower-case registrable name (or none) counts nothing and the row still ends. It changes nothing else and no other row."""
+    _plan_numbers(plan, "domain_refusals")
+    ident = _id(ident)
+    stamp = _stamp(now)
+    text = _reason(reason)
+    day = crawlplan.day_of(now, plan["timezone"])
+    with _transaction(conn):
+        moved = conn.execute("UPDATE candidates SET status = 'failed', reason = ?, next_try = NULL, updated = ? WHERE id = ? AND status = 'kept'", (text, stamp, ident))
+        if moved.rowcount != 1:
+            raise KbError("only a kept candidate can end as a bot check")
+        if isinstance(site, str) and len(site) <= 253 and _SITE.fullmatch(site):
+            _bump(conn, day, f"refusal:{site}")
 
 
 def requeue_kept(conn, ident, book, now):

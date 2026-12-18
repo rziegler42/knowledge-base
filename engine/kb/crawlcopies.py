@@ -13,7 +13,7 @@ from . import KbError, crawlplan, crawlqueue, crawlstate, srcopenalex
 
 BATCH = 20                  # the works of one request, and so of one run
 SOURCE_OFF = "source_off:openalex"       # the counter that discovery keeps for a source that refused today
-REFUSED = re.compile(r"(?:failed [0-9]+ times: )?(?:the site refused \(HTTP (?:401|403|429|451)\)|the site it leads to is stopped for the day)")
+REFUSED = re.compile(r"(?:failed [0-9]+ times: )?(?:the site refused \(HTTP (?:401|403|429|451)\)|the site it leads to is stopped for the day|" + re.escape(crawlstate.BOT_CHECK_ROW) + ")")
 HELD = ("queued", "fetching", "kept")    # a copy the queue already holds in one of these is as good as queued
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -36,9 +36,22 @@ def _eligible(conn, today):
     return works
 
 
-def _refusing_sites(conn, rows, zone, now):
-    """The sites no copy of these rows may be on: each row's own, and every site charged a refusal on the plan's day of a row's last change or of `now`."""
+def _is_wall(row):
+    return re.fullmatch(r"(?:failed [0-9]+ times: )?" + re.escape(crawlstate.BOT_CHECK_ROW), row["reason"] or "") is not None
+
+
+def _refusing_sites(conn, rows, zone, now, wall_site=None):
+    """The sites no copy of these rows may be on: each row's own, the site that served the wall of a bot-check row (`wall_site(row)`, read from what is stored, so that a row of any day and a row that was reopened are
+    excluded as one seen today), and every site charged a refusal on the plan's day of a row's last change or of `now`."""
     sites = {row["domain"] for row in rows}
+    for row in rows:
+        if wall_site is not None and _is_wall(row):
+            try:
+                site = wall_site(row)
+            except (KbError, ValueError, OSError):
+                site = None
+            if isinstance(site, str) and site:
+                sites.add(site)
     days = {crawlplan.day_of(now, zone)}
     for row in rows:
         try:
@@ -91,10 +104,10 @@ def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_addres
     return 0
 
 
-def run(conn, plan, get, now, *, pdfs, canon_address, is_blocked, site_of):
+def run(conn, plan, get, now, *, pdfs, canon_address, is_blocked, site_of, wall_site=None):
     """One pass, at most one request through `get` (a source's `get`). `now` is an aware time. `pdfs` says whether PDF files are taken; `canon_address`, `is_blocked` and `site_of` are the ones discovery
     queues with. Returns None when nothing was asked, else `{"asked": works, "queued": rows, "refused": reason or None}`; a refusal of OpenAlex changes no row and no mark of a work, and one for the
-    day is written as discovery writes it."""
+    day is written as discovery writes it. `wall_site(row)` (optional) gives the site that served the bot check of a row whose reason is `crawlstate.BOT_CHECK_ROW`, or none."""
     stamp = now.astimezone(datetime.timezone.utc).strftime(_STAMP)
     utc_day = stamp[:10]                                  # the day of the source's counter, as discovery counts it
     today = crawlplan.day_of(now, plan["timezone"])        # the day of a work put off, as the crawl counts its own
@@ -112,5 +125,5 @@ def run(conn, plan, get, now, *, pdfs, canon_address, is_blocked, site_of):
     queued = 0
     for number, rows in works.items():
         queued += _place(conn, plan, number, rows, found.get(number, []), stamp=stamp, today=today, pdfs=pdfs, canon_address=canon_address, is_blocked=is_blocked, site_of=site_of,
-                         sites=_refusing_sites(conn, rows, plan["timezone"], now))
+                         sites=_refusing_sites(conn, rows, plan["timezone"], now, wall_site))
     return {"asked": len(works), "queued": queued, "refused": None}

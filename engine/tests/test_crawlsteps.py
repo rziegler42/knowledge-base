@@ -14,7 +14,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR
 from engine.tests.test_crawlbooks import Case as BooksCase
 
-from kb import KbError, convert_run, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlrun, crawlsteps, scan, scan_tool, stages
+from kb import KbError, convert_run, crawlbooks, crawlguard, crawljudge, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate, crawlsteps, scan, scan_tool, stages
 
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=datetime.timezone.utc)
 PAGE = b"<html><head><title>A page</title></head><body>Some words on a page.</body></html>"
@@ -1004,6 +1004,23 @@ class Sweep(ConvertCase):
         before = self.lines()
         self.run_convert()
         self.assertEqual(self.lines(), before)
+
+    def test_a_book_weeded_as_a_bot_check_whose_row_was_not_ended_before_a_death_gets_its_row_failed_and_the_site_charged_once(self):
+        book = self.scanned_book()
+        self.store.append_event(book, "filed", address_asked="https://doi.org/10.1/x", address_final="https://repo.example.edu/h/1", sha256="0" * 64, retrieved="2026-11-16T05:00:00Z")
+        crawlbooks.record_rejected(self.store, book, crawljudge.BOT_CHECK, None, "judge")        # the event was written, the state and the row were not
+        self.run_convert()
+        row = self.row(book)
+        self.assertEqual((self.store.read_book(book)["state"], row[0], row[1]), ("weeded", "failed", crawlstate.BOT_CHECK_ROW))
+        self.assertEqual(self.conn.execute("SELECT key, n FROM counters").fetchall(), [("refusal:example.edu", 1)])
+        self.run_convert()
+        self.assertEqual(self.conn.execute("SELECT key, n FROM counters").fetchall(), [("refusal:example.edu", 1)])
+
+    def test_the_reasons_of_the_other_stages_still_reject_their_rows_and_charge_no_site(self):
+        book = self.scanned_book()
+        crawlbooks.record_rejected(self.store, book, crawlsteps.NO_CONVERTER, None, "convert")
+        self.run_convert()
+        self.assertEqual((self.row(book)[0], self.row(book)[1], self.conn.execute("SELECT count(*) FROM counters").fetchone()[0]), ("rejected", crawlsteps.NO_CONVERTER, 0))
 
     def test_a_held_or_unplaced_book_keeps_its_row_and_nothing_else_is_swept(self):
         held = self.scanned_book()

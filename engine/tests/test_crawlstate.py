@@ -1113,5 +1113,86 @@ class AgentRowsFirst(Case):
         self.assertEqual(self.counters(), {})
 
 
+class FailKept(Case):
+    """A kept row whose book was a bot check ends `failed` with a fixed reason, and the site that answered with the wall is charged one refusal, in one transaction
+    (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`, Increment B)."""
+
+    def kept(self, name="a", domain="doi.org", book="BOOK"):
+        ident = self.add(name, domain=domain, status="kept", tries=1)
+        self.conn.execute("UPDATE candidates SET book_id = ? WHERE id = ?", (book, ident))
+        return ident
+
+    def test_the_row_ends_failed_with_the_reason_keeps_its_book_and_charges_the_site_one_refusal(self):
+        ident = self.kept()
+        crawlstate.fail_kept(self.conn, self.plan, ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+        row = self.row(ident)
+        self.assertEqual((row["status"], row["reason"], row["book_id"], row["next_try"], row["tries"], row["updated"]), ("failed", crawlstate.BOT_CHECK_ROW, "BOOK", None, 1, stamp(NOW)))
+        self.assertEqual(self.counters(), {("2026-11-16", "refusal:hal.science"): 1})
+        self.assertEqual(crawlstate.BOT_CHECK_ROW, "the site asked for a bot check")
+
+    def test_the_site_is_the_one_given_and_not_the_domain_of_the_row(self):
+        ident = self.kept(domain="doi.org")
+        crawlstate.fail_kept(self.conn, self.plan, ident, crawlstate.BOT_CHECK_ROW, "ojs.aaai.org", NOW)
+        self.assertEqual(list(self.counters()), [("2026-11-16", "refusal:ojs.aaai.org")])
+
+    def test_no_site_and_a_value_that_is_not_a_site_name_charge_nothing_and_still_end_the_row(self):
+        for site in (None, "", "Not A Site", "x" * 300, 5, ["a.example"]):
+            with self.subTest(site=site):
+                ident = self.kept(name=f"n{abs(hash(repr(site)))}")
+                crawlstate.fail_kept(self.conn, self.plan, ident, crawlstate.BOT_CHECK_ROW, site, NOW)
+                self.assertEqual(self.row(ident)["status"], "failed")
+        self.assertEqual(self.counters(), {})
+
+    def test_only_a_kept_row_changes_and_nothing_is_written_for_another(self):
+        for status in ("queued", "fetching", "rejected", "failed", "blocked"):
+            with self.subTest(status=status):
+                ident = self.add(f"s-{status}", status=status)
+                before = self.table()
+                with self.assertRaises(KbError):
+                    crawlstate.fail_kept(self.conn, self.plan, ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+                self.assertEqual(self.table(), before)
+        with self.assertRaises(KbError):
+            crawlstate.fail_kept(self.conn, self.plan, 999999, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+
+    def test_the_row_and_the_count_are_one_transaction(self):
+        ident = self.kept()
+        before = self.table()
+        with self.assertRaises(sqlite3.OperationalError):
+            crawlstate.fail_kept(Failing(self.conn, 3), self.plan, ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)      # 1 BEGIN, 2 the row, 3 the count
+        self.assertEqual(self.table(), before)
+        self.assertEqual(self.row(ident)["status"], "kept")
+        crawlstate.fail_kept(self.conn, self.plan, ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+        self.assertEqual((self.row(ident)["status"], self.counters()), ("failed", {("2026-11-16", "refusal:hal.science"): 1}))
+
+    def test_it_can_run_inside_no_other_transaction_and_leaves_none_open(self):
+        ident = self.kept()
+        crawlstate.fail_kept(self.conn, self.plan, ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+        self.assertFalse(self.conn.in_transaction)
+
+    def test_the_day_is_the_plans_day(self):
+        ident = self.kept()
+        crawlstate.fail_kept(self.conn, plan(timezone="Pacific/Auckland"), ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)      # 12:00 UTC on the 16th is the 17th there
+        self.assertEqual(list(self.counters()), [("2026-11-17", "refusal:hal.science")])
+
+    def test_walls_count_toward_the_refusals_that_stop_a_site_for_the_day(self):
+        self.add("next", domain="hal.science")
+        for n in range(2):
+            crawlstate.fail_kept(self.conn, self.plan, self.kept(name=f"w{n}"), crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+        self.assertEqual(self.counters(), {("2026-11-16", "refusal:hal.science"): 2})
+        self.assertIsNotNone(self.reserve(run="run-a")[0])          # two walls: the site is still taken (`domain_refusals` is 3)
+        self.conn.execute("UPDATE candidates SET status = 'queued' WHERE identity_key = 'next'")
+        crawlstate.fail_kept(self.conn, self.plan, self.kept(name="w3"), crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+        self.assertEqual(self.reserve(run="run-b")[0], None)        # three: the site is stopped for the day
+
+    def test_a_plan_with_no_number_for_the_day_is_refused_before_anything_is_written(self):
+        ident = self.kept()
+        bad = plan()
+        del bad["timezone"]
+        before = self.table()
+        with self.assertRaises((KbError, KeyError)):
+            crawlstate.fail_kept(self.conn, bad, ident, crawlstate.BOT_CHECK_ROW, "hal.science", NOW)
+        self.assertEqual(self.table(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

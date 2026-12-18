@@ -262,6 +262,47 @@ class Copies(Case):
         self.assertIn(("refused", "openalex: status 403"), [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"])
 
 
+class WallCopies(Case):
+    """A row whose book was a bot check is looked up like a refused one, and no copy is queued at the site that served the wall (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`, Increment B)."""
+
+    class Library:
+        def __init__(self, final):
+            self.final = final
+
+        def read_events(self, book):
+            if self.final is None:
+                raise KbError("no such book")
+            return [{"event": "filed", "address_asked": "https://doi.org/10.1/x", "address_final": self.final}]
+
+    URL = Copies.URL
+
+    def setUp(self):
+        super().setUp()
+        self.fill_queue(5)  # no refill is due
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, domain, status, reason, book_id, added, updated) VALUES "
+                          "('k', 'https://doi.org/10.1/x', 'openalex', 'openalex:W1', 'doi.org', 'failed', 'the site asked for a bot check', 'BOOK', '2026-11-10T10:00:00Z', '2026-11-10T10:00:00Z')")
+        answer = {"results": [{"id": "https://openalex.org/W1", "locations": [{"is_oa": True, "landing_page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/"}]}]}
+        self.fetch.replies[self.URL] = (200, {"content-type": "application/json"}, json.dumps(answer).encode())
+
+    def step_with(self, final):
+        ctx = self.ctx()
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=lambda: self.Library(final))(ctx)
+        return ctx
+
+    def test_a_copy_is_queued_when_the_wall_came_from_another_site(self):
+        self.step_with("https://repo.example.edu/handle/1/2")
+        self.assertEqual(len(self.rows("WHERE found_from = 'copy:openalex:W1' AND status = 'queued'")), 1)
+
+    def test_no_copy_is_queued_at_the_site_that_served_the_wall_though_it_is_charged_no_counter_today(self):
+        self.step_with("https://pmc.ncbi.nlm.nih.gov/articles/PMC9/")
+        self.assertEqual(self.rows("WHERE found_from = 'copy:openalex:W1'"), [])
+        self.assertIn(("ok", "open copies: 1 works looked up, 0 queued"), [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"])
+
+    def test_a_library_that_cannot_be_read_does_not_stop_the_lookup(self):
+        self.step_with(None)
+        self.assertEqual(len(self.rows("WHERE found_from = 'copy:openalex:W1' AND status = 'queued'")), 1)
+
+
 class Client(Case):
     def probe(self, **replies):
         """A source that asks the shared client for each address it is given, so that the policy and the hook are seen."""

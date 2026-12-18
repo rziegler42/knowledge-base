@@ -28,7 +28,7 @@ from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, crawlworks, discover, models,
+from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawljudge, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, crawlworks, discover, models,
                srcopenalex,
                topiccursor, topicdecay, topicloaded, textutil, urlhaus, webaddr, webclient)
 
@@ -555,11 +555,21 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
             raise KbError("the model's reply is not text")
         return text
 
+    def wall_site(row):
+        """The site that served the bot check of a row (`crawljudge.wall_site`, from the book the row holds); none when the library cannot be opened or the row has no book."""
+        book = row.get("book_id")
+        if not isinstance(book, str) or not book:
+            return None
+        try:
+            return crawljudge.wall_site((open_store or (lambda: library_store.Store(ctx.cfg, write=False)))(), book, suffixes)
+        except (KbError, OSError, ValueError):
+            return None
+
     def copies():
         """Another open copy of the papers that a site refused, before the refill and the measure of the topics (`crawlcopies`); it is asked through OpenAlex's own `get`, and the gap of its
         requests is kept after it."""
         said = crawlcopies.run(ctx.conn, plan, (gets or {}).get("openalex") or get, now, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
-                               is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes))
+                               is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), wall_site=wall_site)
         if said is None:
             return
         if said["refused"]:

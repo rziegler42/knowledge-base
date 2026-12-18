@@ -23,8 +23,9 @@ import datetime
 import math
 import re
 import time
+from urllib.parse import urlsplit
 
-from . import KbError, catalog, convert, crawlbooks, crawlholding, crawllog, crawlstate, libshelves, models, placement, shelfmatch, shelfvectors, stages
+from . import KbError, catalog, convert, crawlbooks, crawlholding, crawllog, crawlstate, libshelves, models, placement, shelfmatch, shelfvectors, stages, webaddr
 
 MAX_TEXT = 1500                      # characters of the converted text that are embedded (the spec's rule)
 MAX_TITLE = 300                      # characters of the title that are embedded
@@ -254,14 +255,36 @@ def _result(outcome, ok=None, score=None, shelf=None, reason=None):
     return {"outcome": outcome, "ok": ok, "score": score, "shelf": shelf, "reason": reason}
 
 
-def _reject_row(conn, plan, row, reason, now):
-    """The queue row of a weeded book becomes `rejected` if it is still `kept`; true if it was changed."""
+RESOLVERS = frozenset({"doi.org", "handle.net"})          # sites that only lead to a work: a refusal charged to one would stop every DOI or handle row for the day
+
+
+def wall_site(store, book_id, suffixes=None):
+    """The site that answered with the page of a book: the registrable domain (`webaddr.site_of`, by the suffix list when there is one) of `address_final` of its `filed` event, and never a resolver the first address went
+    through. None for a book with no readable address, for a resolver (`RESOLVERS`, even when it served the page itself), and for any fault in reading it: a site that cannot be named is charged nothing."""
+    try:
+        filed = next((e for e in store.read_events(book_id) if isinstance(e, dict) and e.get("event") == "filed"), None)
+        address = filed.get("address_final") if filed else None
+        host = urlsplit(address).hostname if isinstance(address, str) else None
+        site = webaddr.site_of(host, suffixes) if host else None
+    except (KbError, ValueError, OSError, AttributeError, TypeError):
+        return None
+    return site if isinstance(site, str) and site and site not in RESOLVERS else None
+
+
+def _reject_row(conn, plan, row, reason, now, store=None, book_id=None, suffixes=None):
+    """The queue row of a weeded book becomes `rejected` if it is still `kept`; true if it was changed. **A bot check is not a rejection of the work** (plan `2026-12-18-find-another-copy-when-a-page-is-a-bot-check`): its
+    row becomes `failed` with `crawlstate.BOT_CHECK_ROW`, and the site that answered with the wall (`wall_site`, of the book given by `store` and `book_id`; none when they are not given) is charged one refusal, so that
+    `crawlcopies` looks for another copy. Every path that ends a row for the reason of its book (the judgement, its recovery, the sweep of `crawlsteps`, `crawlwithdraw`) comes here."""
     if type(row) is not int:
         return False
     found = conn.execute("SELECT status FROM candidates WHERE id = ?", (row,)).fetchone()
     if found is None or found[0] != "kept":
         return False
-    crawlstate.reject_kept(conn, plan, row, reason, now)
+    if reason == BOT_CHECK:
+        site = wall_site(store, book_id, suffixes) if store is not None and book_id is not None else None
+        crawlstate.fail_kept(conn, plan, row, crawlstate.BOT_CHECK_ROW, site, now)
+    else:
+        crawlstate.reject_kept(conn, plan, row, reason, now)
     return True
 
 
@@ -316,11 +339,11 @@ def _left_on_holding(store, book_id):
     return store.read_book(book_id).get("shelf") == crawlholding.HOLDING
 
 
-def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True, keeper=None):
+def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True, keeper=None, suffixes=None):
     """Take one crawl book through the judgement and its record. Returns `{"outcome", "ok", "score", "shelf", "reason"}`, `outcome` being `kept`, `rejected`, `retry`, `parked`, `already_kept`,
     `already_rejected` or `final`, and with `"via"` "topic" or "made-shelf" for a book kept on `holding`. Refused (`KbError`) before anything is read of the book or sent: an empty or odd threshold, a run that is not a name, a time with no zone; and, before the model is
     asked, a book that is not one the crawl filed, a version that is not converted, and an entry, shelf vectors or model that are not right. **With `charge=False` a model that fails is not charged to the book:** the
-    outcome is `model_failed` and nothing is recorded or written for the book (the caller asks whether the entry answers and then charges the try with `charge_failed_try`, or does not)."""
+    outcome is `model_failed` and nothing is recorded or written for the book (the caller asks whether the entry answers and then charges the try with `charge_failed_try`, or does not). `suffixes` is the suffix list that names the site of a bot check's address."""
     threshold = _threshold(plan)
     log = crawllog.Log(store.cfg["index_root"], run)
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
@@ -338,7 +361,7 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
         weeded = crawlbooks.weed(store, book_id, reason, score, "judge")
         if store.read_book(book_id).get("shelf") == crawlholding.HOLDING:          # a book set on `holding` by an earlier run that this run does not keep (the cut-off was raised, say) goes back to `default`
             store.set_shelf(book_id, "default")
-        moved = _reject_row(conn, plan, row, reason, now)
+        moved = _reject_row(conn, plan, row, reason, now, store, book_id, suffixes)
         if weeded or moved:
             line("rejected", reason, chars, seconds)
 
@@ -347,7 +370,7 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
         return _result("already_kept", True, _number(judged.get("score")), _name(judged.get("shelf")))
     if rejected is not None:
         earlier = _name(rejected.get("reason"))             # what an event holds is not trusted: a reason that is not text is none
-        if rejected.get("stage") == "judge" and _reject_row(conn, plan, row, earlier, now):
+        if rejected.get("stage") == "judge" and _reject_row(conn, plan, row, earlier, now, store, book_id, suffixes):
             line("rejected", earlier)
         return _result("already_rejected", False, _number(rejected.get("score")), None, earlier)
     if crawlbooks._has_terminal(events):

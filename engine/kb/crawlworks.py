@@ -72,6 +72,15 @@ def _row(conn, ident):
     return dict(zip([d[0] for d in cur.description], found)) if found else None
 
 
+def _refused(conn, plan, row):
+    """What a row that a site refused (or whose page was a bot check) says of a request for its work: `_WAIT` while another open copy is still to be looked for (`crawlcopies` takes only that source's rows), and the link
+    moves to the copy; else `the site refused`."""
+    number = srcopenalex.work_number(row["source_id"])
+    if number is not None and row["source"] == "openalex" and plan["openalex"] and not crawlstate.copy_looked_up(conn, number, "permanent"):
+        return _WAIT
+    return "the site refused"
+
+
 def _outcome(conn, plan, store, now, row):
     """What has become of a linked row: `_WAIT`, `("book", id)` or a reason."""
     if row is None:
@@ -87,13 +96,10 @@ def _outcome(conn, plan, store, now, row):
             version = _version(store, book)
             return said if version and card.generations(store, book, version) else _WAIT
         return said
+    if crawlcopies.REFUSED.fullmatch(reason):          # (before the book: a row of a bot check has its book, a row of an HTTP refusal has none)
+        return _refused(conn, plan, row)
     if book:
         return _of_book(store, book, "the file could not be used")
-    if crawlcopies.REFUSED.fullmatch(reason):
-        number = srcopenalex.work_number(row["source_id"])
-        if number is not None and row["source"] == "openalex" and plan["openalex"] and not crawlstate.copy_looked_up(conn, number, "permanent"):
-            return _WAIT                    # another open copy is still to be looked for (`crawlcopies` takes only that source's rows), and the link moves to it
-        return "the site refused"
     if status == "rejected":
         return _FETCH_REASONS.get(reason, "the file could not be used")
     return "the fetch failed"
@@ -114,12 +120,14 @@ def _end(index_root, request, outcome, now):
     return True
 
 
-def _already(row, store):
-    """What a row the queue already held says of a new request for its work: `_WAIT` when it can serve the request."""
+def _already(conn, plan, row, store):
+    """What a row the queue already held says of a new request for its work: `_WAIT` when it can serve the request. A row that ended as a bot check is a refusal (`_refused`), whatever its book says."""
     if row["status"] in ("queued", "fetching"):
         return _WAIT
     if row["status"] == "blocked":
         return "the address is blocked"
+    if row["status"] == "failed" and crawlcopies.REFUSED.fullmatch(row["reason"] or "") and row["book_id"]:
+        return _refused(conn, plan, row)
     if row["book_id"]:
         said = _of_book(store, row["book_id"], "rejected earlier")
         return _WAIT if isinstance(said, tuple) and row["status"] == "kept" else said
@@ -241,7 +249,7 @@ class _Lookup:
             if not isinstance(said, tuple):
                 return False                        # a book a failed try at that page left behind says nothing of the work's copies
         if row is not None:
-            said = _already(row, self.store)
+            said = _already(self.conn, self.plan, row, self.store)
             if said is _WAIT:
                 self.link(request, row["id"], made=False)
             else:
