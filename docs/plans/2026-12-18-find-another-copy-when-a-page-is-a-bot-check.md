@@ -210,6 +210,18 @@ New `kb/crawlrewall.py`, `crawlstate.reopen_rejected` (and its line in the modul
 
 **Not run:** the whole engine suite; the apply on the real queue (the owner's).
 
-### Increments E to F
+### Increment E — done in part (2026-12-18)
+
+New `docs/specs/walled-sites.md` (Draft; no code, no test). The count that decides the list is the listing of `rewall-rejected` on the real queue (83 rejected rows and 3 kept books, 86 books) grouped by the registrable domain of each book's final address: `hal.science` 39, `aaai.org` 5, `diva-portal.org` 4, `tu-darmstadt.de` 3, `aalto.fi` 3, `scholaris.ca` 3; each has an entry, headed by its domain, which `crawlwalled.known_sites` reads (checked on the real file). No resolver stands as a final address in the count. `kb.se`, named in the plan, has no wall in it.
+
+**What was read.** For each of the six sites, once each on 2026-12-18, the robots file at its standard place and the front page, with `curl` and a user agent that names no person, no cookie, no challenge, only the `https` address; the sub-site `utoronto.scholaris.ca` stood for `scholaris.ca`, whose own root answered 404. The robots files of `aaai.org`, `diva-portal.org`, `tu-darmstadt.de` and `scholaris.ca` were served and are recorded with their crawl delays (10 s, 5 s, 5 s; none for AAAI), disallowed paths, named sitemaps and, for the two DSpace sites, the software the file names; `aalto.fi` answered the robots file with HTTP 403; `hal.science` answered it with a redirect to an address that is itself the bot check. **Five of the six front pages are the bot check and the sixth answered HTTP 403, so no site page that links to a terms page or an interface could be read.** The sitemaps the robots files name were not read (they list pages, not a method).
+
+**The outcome is met only in part.** The spec says for every site what was looked for and what could not be read, and records what the sites do state; it does **not** say, for any site, whether a documented interface, a feed or a bulk service exists, and so gives no one-line assessment of whether a source is worth a plan (step 3): each entry reads "not assessed". That is the finding: the sites that serve a bot check serve it to the pages that would name the proper method too. The check is open for each of the six until the owner reads those pages in a browser and records what they say, or says how else they may be read (a reading of the interface documentation that the sites' own pages link to needs a client that gets past the wall, which the crawl will not be). This is on the todo list. The plan's rule of no guessed addresses was kept; it is also the reason the answer for HAL, 39 of the 86, is not here.
+
+**Verification as run:** every figure and claim of the spec read against the saved responses (sizes, crawl delays, refused robots counted, sitemaps, which pages were the bot check or a 403 or 404); `wb run code-work check`: no problems. **Review (the `reviewer` agent, one round):** no blocking findings. Applied: the `nbn-resolving.org` claim (the code does not list it as a resolver; the spec now says so), the full list of disallowed paths at `tu-darmstadt.de`, a statement that the sitemaps were not read and why, a statement of the user agent and of the `https` requests, and the wording that a source worth a plan becomes one only on the owner's word. A personal detail: the bot-check page of HAL held a network address of the owner; none is in the spec.
+
+**Not run:** nothing in this increment is code.
+
+### Increment F
 
 Not started.
