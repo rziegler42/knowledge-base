@@ -44,7 +44,7 @@ RULES_DIR = ".workbench/workbench/action-review/rules"
 PINS = {
     "rules/safe-git-commit.json": "aadf535a427596c4e1d47a7a1794343d6ef8cbf08f77ef016d72fbbacb309fee",
     "rules/safe-git-remove.json": "dd1ce89e628c0eaef5967aa01202f9f2e94da3490b89c3887f87160aec3af917",
-    "rubric/rubric.md": "5ac359f2eaf51fa3895b57f41d51f932c2fa810db508320db9580aef17c4ddbe",
+    "rubric/rubric.md": "e7f172c7c3d39cf46073fa18ff4b034af74c4274dc78e36eaaa1ea564e4a6f2a",
     "reply-schema.json": "ead8d9b7c80e962ad890685ef6c0c054bf10bb5b0796374c02cc59e336d3570a",
     # Not read by the review: the owner's shadow hook, which is copied out of the project, and the owner compares the copy's
     # hash with this one (plan `2026-10-29-action-review-shadow-hook`).
@@ -781,25 +781,99 @@ def _diff_sections(diff):
     return sections
 
 
-def diff_secret_kind(diff):
+def _file_options(path, entropy):
+    """The options of one file (`_scan_options`) with the level's `entropy`: the random-looking-token test runs only where the file
+    and the level both allow it. The option is merged here and never given to `secret_kind` a second time."""
+    options = _scan_options(path)
+    options["entropy"] = options["entropy"] and entropy
+    return options
+
+
+def diff_secret_kind(diff, entropy=True):
     """The kind of the first secret shape in the diff, else None. Each file is scanned under its own options; a diff
-    whose shape is not understood is scanned as a whole under none."""
+    whose shape is not understood is scanned as a whole under none. `entropy` false (the level `patterns-only`) skips the
+    random-looking-token test for every file; the patterns run as before."""
     sections = _diff_sections(diff)
     if sections is None:
-        return secret_kind(diff)
+        return secret_kind(diff, entropy=entropy)
     for path, text in sections:
         if path is None:
-            kind = secret_kind(text)
+            kind = secret_kind(text, entropy=entropy)
         elif REVIEW_FILE_PATH.fullmatch(path):
             # The first two lines of a section with a path are its header (`--- HEAD/<path>`, `+++ work/<path>`): the patterns read them,
             # the entropy test does not, since the name of a review directory can read as a random token. The rest is the file's own.
             first, second, rest = text.split("\n", 2)
-            kind = secret_kind(first + "\n" + second + "\n", entropy=False) or secret_kind(rest, **_scan_options(path))
+            kind = secret_kind(first + "\n" + second + "\n", entropy=False) or secret_kind(rest, **_file_options(path, entropy))
         else:
-            kind = secret_kind(text, **_scan_options(path))
+            kind = secret_kind(text, **_file_options(path, entropy))
         if kind:
             return kind
     return None
+
+
+# -- the level of the secret scan -----------------------------------------------------------------------------------
+# The owner's file `action-review/secret-scan.json` in the guarded store (plan `2026-12-19-secret-scan-level-per-project`): the level
+# `full` is the scan as it was and `patterns-only` skips the random-looking-token test, so a hash, a dated name or a long identifier
+# no longer declines a commit; the 15 patterns still run. Only the exact word `patterns-only` relaxes. A file the engine cannot trust
+# is `full` with one fixed note that quotes nothing. The home directory is the only thing that moves the file.
+SECRET_SCAN_FILE = "action-review/secret-scan.json"
+MAX_SECRET_SCAN = 16 * 1024
+SECRET_LEVELS = ("full", "patterns-only")
+SECRET_PROJECTS = 64
+PROJECT_ID = re.compile(r"[0-9a-f]{64}")
+SECRET_SCAN_NOTE = "secret scan setting: secret-scan.json %s; the scan stays full"
+
+
+def _level(value):
+    if not isinstance(value, str) or value not in SECRET_LEVELS:
+        raise ValueError("a level is full or patterns-only")
+    return value
+
+
+def _secret_scan_document(document):
+    """The default level and the dictionary of project levels of the parsed file, or `ValueError` for any other form."""
+    if not set(document) <= {"format", "default", "projects"} or type(document.get("format")) is not int \
+            or document["format"] != 1:
+        raise ValueError("the form is not format 1")
+    default = _level(document["default"]) if "default" in document else "full"
+    projects = document.get("projects", {})
+    if not isinstance(projects, dict) or len(projects) > SECRET_PROJECTS:
+        raise ValueError("projects is not an object of at most %d entries" % SECRET_PROJECTS)
+    if any(PROJECT_ID.fullmatch(key) is None for key in projects):
+        raise ValueError("a project id is not 64 lowercase hexadecimal digits")
+    return default, {key: _level(value) for key, value in projects.items()}
+
+
+def read_secret_level(root, notes):
+    """The level of the secret scan for the project at `root`: ``full`` or ``patterns-only``. A missing file, and a missing
+    folder in a store that opens, is `full` and says nothing; a store or a file that cannot be read, a file of another form
+    and a project whose id cannot be read are `full` with one fixed note appended to `notes`. The reason quotes nothing of
+    the file. Anything unexpected is raised, and ends the review as a failure and never as an approval."""
+    home = os.path.expanduser("~")
+    if not os.path.isabs(home):
+        notes.append(SECRET_SCAN_NOTE % "cannot be read")
+        return "full"
+    try:
+        with safefs.Root(os.path.join(home, ".config", "project-workbench"), "the guarded store") as store:
+            data = store.read_if_present(SECRET_SCAN_FILE, MAX_SECRET_SCAN)
+    except (safefs.SafeFsError, OSError):
+        notes.append(SECRET_SCAN_NOTE % "cannot be read")
+        return "full"
+    if data is None:
+        return "full"
+    try:
+        default, projects = _secret_scan_document(jsonstrict.parse_object(data, MAX_SECRET_SCAN))
+    except ValueError:
+        notes.append(SECRET_SCAN_NOTE % "is not in the form the engine accepts")
+        return "full"
+    if not projects:
+        return default
+    try:
+        identity = project.read_id(root)
+    except project.ProjectError:
+        notes.append(SECRET_SCAN_NOTE % "cannot be matched to this project")
+        return "full"
+    return projects.get(identity, default)
 
 
 def credential_path(path, names):
@@ -899,10 +973,11 @@ def _facts_complete(rule, document, positionals):
     return rule.action != "commit" or not _fact(document, "binary_paths", "texts")
 
 
-def _no_secret_lines(rule, document, positionals):
+def _no_secret_lines(rule, document, positionals, entropy=True):
     subject, body = _fact(document, "subject", "text"), _fact(document, "body", "text?")
     trailers, diff = _fact(document, "trailers", "texts"), _fact(document, "diff", "text")
-    return not (secret_kind("\n".join([subject, body or "", *trailers])) or diff_secret_kind(diff))
+    return not (secret_kind("\n".join([subject, body or "", *trailers]), entropy=entropy)
+                or diff_secret_kind(diff, entropy=entropy))
 
 
 def _confirm_present(rule, document, positionals):
@@ -963,20 +1038,23 @@ CHECK_FUNCTIONS = {
 }
 
 
-def run_checks(rule, document, positionals=None):
+def run_checks(rule, document, positionals=None, entropy=True):
     """The names, in the order of `CHECKS`, of the checks of the rule that the `describe` object fails. `positionals` are
     the paths the command names (`command_positionals`); the checks that compare the object with the command fail
     without them. An error code
     fails the check it maps to; a code that maps to no check of the rule, an object that is not ok and names no error,
     and a fact that is missing or of the wrong type fail `facts_complete`. A check of the rule with no function here
-    fails and names itself, so it can never pass by being unwritten."""
+    fails and names itself, so it can never pass by being unwritten. `entropy` is the level of the secret scan (false for
+    `patterns-only`); only `no_secret_lines` receives it, and only when it is false, so a check written with three
+    parameters is called as it always was."""
     failed, incomplete = set(), False
     for name in CHECKS:
         if name not in rule.checks:
             continue
         function = CHECK_FUNCTIONS.get(name)
         try:
-            passed = function is not None and function(rule, document, positionals)
+            options = {"entropy": False} if name == "no_secret_lines" and not entropy else {}
+            passed = function is not None and function(rule, document, positionals, **options)
         except Absent:
             passed, incomplete = False, True
         if not passed:
@@ -1302,11 +1380,12 @@ def ask_bridge(root, setting, prompt, seconds):
     return read_answer(got)
 
 
-def judge(root, rule, document, setting, rubric, seconds, positionals=None):
+def judge(root, rule, document, setting, rubric, seconds, positionals=None, entropy=True):
     """The `Judgement` for the `describe` object `document`. A failed code check, or a prompt too large for the bridge, is
     a decline that never calls it; otherwise the bridge is asked and its reply, checked against the rule, is the verdict.
-    `BridgeRefused` and `BridgeFailed` mean no verdict, and so no approval."""
-    failed = run_checks(rule, document, positionals)
+    `BridgeRefused` and `BridgeFailed` mean no verdict, and so no approval. The checks run again here with the same `entropy`
+    (the level of the secret scan) that `review` ran them with."""
+    failed = run_checks(rule, document, positionals, entropy)
     if failed:
         return code_decline(failed)
     try:
@@ -1407,14 +1486,15 @@ def review(text, cwd, notes, trace=None):
         trace["document"] = document
     try:
         positionals = command_positionals(rule, arguments)
-        failed = run_checks(rule, document, positionals)
+        entropy = read_secret_level(root, notes) != "patterns-only" if "no_secret_lines" in rule.checks else True
+        failed = run_checks(rule, document, positionals, entropy)
         if failed:
             judgement = code_decline(failed)
         else:
             setting = read_setting()
             rubric = read_rubric(root, rule)
             judgement = judge(root, rule, document, setting, rubric, REVIEW_SECONDS - (time.monotonic() - started),
-                              positionals)
+                              positionals, entropy)
     except (SettingError, RubricError) as exc:
         raise Refused(str(exc)) from None
     except BridgeRefused as exc:
