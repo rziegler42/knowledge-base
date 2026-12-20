@@ -1,7 +1,7 @@
 # Novel finds
 
 Status: Active
-Updated: 2026-12-13
+Updated: 2026-12-20
 
 ## Purpose
 
@@ -30,7 +30,14 @@ projects, a cribbage program.
   sample was small.
 - Links of the weaves already cross fields. On 2026-12-13, over the 2,818 of 3,164 books whose shelf gives them a field, about 59%
   of the links of same mechanism joined two fields, against 74% for pairs taken at random. Computer science was 46% of those books.
-- Nothing measures whether the library helps an agent find something new to it.
+- Three trials on 2026-12-19 and 2026-12-20, on the cribbage program and on two problems of a game bot, had the agent write down what
+  it knew before it searched. Of 94, 80 and 85 leads, 3, 0 and 0 were marked new to the agent, and none held up when the source was
+  read. Of the 84 leads that came from theme walks, 54 were off target.
+- Those trials do not show how often an agent new to the library finds something new. Both projects had used the library extensively,
+  so some of what it had taught them was already in their notes: 30 of the 58 ideas listed beforehand in one of the game bot's trials
+  came from the project's own files, and 13 of 59 in the other. The agent that wrote each list also marked the leads. The next trial
+  needs a project that has not used the library.
+- Outside such trials, nothing measures whether the library helps an agent find something new to it.
 
 That the way from a problem to a lead limits this more than the building of links does is an inference from these figures, not a
 measured result.
