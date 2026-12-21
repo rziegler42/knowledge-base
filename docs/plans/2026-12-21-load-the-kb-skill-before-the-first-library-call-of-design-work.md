@@ -16,8 +16,9 @@ of the plan `2026-12-21-ask-the-library-while-brainstorming-planning-and-decidin
 reached the owner's approval, and B's Result is where its counts and their provenance go; that plan says a change to the block that
 its session calls for is a new plan, which this is.
 
-When this plan is done, the block tells the agent, before its first library call in a drafting task, to load the kb skill that fits
-the question and follow its steps, the news check first. The specs and the README say so, and a test pins the sentence.
+When this plan is done, the block tells the agent, in a drafting task, to load each kb skill before its first call of that skill's
+commands and follow its steps, starting with the first command of the news check once in the session, with the block winning where it
+and a skill differ. The specs and the README say so, and a test pins the sentence.
 
 ## Scope
 
