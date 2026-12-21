@@ -1,6 +1,6 @@
 # Tell a project what became of its requests
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-21
 Candidate: useful-sources#tell-when-it-arrives
 Specs: crawl-topics.md, knowledge-base.md
@@ -388,4 +388,7 @@ calls, and its verification reruns the two modules that read it.
   - On the owner's word, the four files were copied into the main checkout, which voids the crawl approval until the owner approves
     the crawl again. Verification on the main checkout: `test_requestnews` 47 tests OK, `test_package` 285 tests OK;
     `wb run code-work check`: 143 plans, no problems.
-- **Increment C, done.**
+- **Increment C, done.** Committed as `88a01de`.
+- **The plan as a whole.** A's verification stands: C changes only `_key_letter` and `_is_key` in `requestnews.py`, which nothing
+  outside it calls, and C reran the two modules that read them. Status set to Completed. The three Deferred work entries and the
+  undone L3 were added to the owner's todo list (four items).
