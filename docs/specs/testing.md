@@ -134,6 +134,46 @@ Each group names what must hold. The other specs hold the detail.
   nothing else, and `--check` sends nothing. The plan `2026-11-10-trial-of-cross-field-search` states the reading of the numbers. It
   is not the standard transfer set above: it uses twelve synthetic problems against the library as it is, and the papers of the
   transfer set are not fetched.
+- **Evidence, the gap trial (2026-12-21).** `trial-problems CORPUS REPORT` at commit `64c0709`, embedding model `qwen3-embedding:4b`
+  (dimension 2560), query prefix sha256 `a85da2e2ee4c82dbe29ec78c652af7c45697ddf3a17b4cba0cfffee5d08747a0`, no document prefix (sha256
+  `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`, the empty text), model server version not recorded, 3,872 cards searched, 0 stale, 0 without a vector, the crawl paused by its stop file for the run.
+  The corpus (sha256 `75099243889d1dd4dc62c83eb61e06cc18d776ae2ea8848e9275ab0ce7d0fd0c`) holds 33 synthetic cases: the twelve of the
+  first trial (one home title of p09 removed, as it now names two books; home titles do not enter the scores below), ten new ones with an expected book and eleven new controls, the queries of each new case written by an agent given only
+  its text. The report's sha256 is `fc46dbc2c20c5e320b5c57d291889410a0703464e06cbca6b633dea4afd05e36`. Both are outside the repository.
+  The plan `2026-12-21-say-when-the-library-seems-to-lack-what-was-asked` records the vetting and how the cases were written.
+  Best problem-search score (P) and best card-meaning score (M) of each case, highest P first:
+
+  | Controls | P | M | | With an expected book | P | M |
+  |---|---|---|---|---|---|---|
+  | p12 stopping a trial early | 0.704 | 0.685 | | n08 game move by random play | 0.729 | 0.650 |
+  | p11 how much bread to bake | 0.681 | 0.595 | | p05 remember visited addresses | 0.690 | 0.535 |
+  | c03 depth of bulbs in clay | 0.583 | 0.393 | | p10 recomputed sub-results | 0.676 | 0.652 |
+  | c05 kiln temperature for a glaze | 0.566 | 0.396 | | n01 position from late readings | 0.668 | 0.592 |
+  | c14 tempo of a song | 0.562 | 0.468 | | p08 shortest route | 0.646 | 0.609 |
+  | c08 database after a power cut | 0.546 | 0.505 | | n03 rank by important links | 0.638 | 0.696 |
+  | c01 thickness of a violin top | 0.544 | 0.433 | | p01 order of islands to print | 0.628 | 0.599 |
+  | c10 recalculate dependent cells | 0.527 | 0.408 | | p02 tune a part by slow trials | 0.628 | 0.567 |
+  | c09 guess a mistyped word | 0.518 | 0.452 | | p09 do prices settle or cycle | 0.621 | 0.591 |
+  | c11 photograph into ink dots | 0.513 | 0.407 | | n04 skill from wins and losses | 0.619 | 0.697 |
+  | c02 when to split a hive | 0.491 | 0.564 | | p03 how much to bet unseen | 0.616 | 0.583 |
+  | c06 dog pulling on its lead | 0.478 | 0.326 | | c07 values in few registers | 0.612 | 0.552 |
+  | c04 stitches for shrinking wool | 0.464 | 0.377 | | n07 unit numbers rise and fall | 0.612 | 0.512 |
+  | | | | | p06 big steps then small | 0.595 | 0.501 |
+  | | | | | n05 staff a call centre | 0.592 | 0.617 |
+  | | | | | p04 model too big for memory | 0.591 | 0.675 |
+  | | | | | c12 merge offline edits | 0.582 | 0.525 |
+  | | | | | n02 routes that improve daily | 0.566 | 0.504 |
+  | | | | | p07 index over smooth keys | 0.559 | 0.586 |
+  | | | | | n06 muffins with no eggs | 0.538 | 0.432 |
+
+  The gaps are computed from the unrounded scores. The highest control is above the lowest case with an answer, by 0.167 in P (0.704 against 0.538) and by 0.253 in M (0.685 against
+  0.432); without p11 and p12, by 0.045 in P (0.583 against 0.538) and by 0.132 in M (0.564 against 0.432). Moved while vetting, before
+  the corpus was fixed: c07 and c12 from controls to cases with an answer, since the library holds a book on each, and c13 (reclaiming
+  memory) dropped, since its book has no title the trial can name. Limitations found after the run, from the first five books of each
+  control, the corpus unchanged: p11 and p12 are answered by books the library holds (the newsvendor model; the sequential probability
+  ratio test and sequential analysis), where the first trial, which searched 78 cards, gave them 0.397 and 0.428; c03, c08 and c14 are
+  partly answered (soil compaction; a book on relational databases; change-point detection). Twenty cases with an answer and thirteen
+  controls are few, and the cases are synthetic.
 - **[agreed]** The measures above test retrieval, and the purpose of the library is to help a research agent extrapolate to ideas that
   are not obvious (`2026-11-11-the-library-equips-a-research-agent-to-extrapolate`). A rank of a known book does not show that.
   Whether a find is novel or worth pursuing is the agent's and the owner's judgment and no automated measure replaces it.

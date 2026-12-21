@@ -208,4 +208,34 @@ Left for the owner: approval.
 
 ## Result
 
-Empty until work starts.
+### Increment A — measure (done)
+
+- **Corpus frozen before the measured run** (2026-12-21, its hash written here before the run began at 13:59:57Z): outside the
+  repository, mode 600, 36,395 bytes, **sha256 `75099243889d1dd4dc62c83eb61e06cc18d776ae2ea8848e9275ab0ce7d0fd0c`**.
+  33 cases: the first trial's 12 (p01 to p12), 8 new positives (n01 to n08; n02 and n07 answered from a distant field), and 13
+  new cases written as controls, of which 2 were moved to positives in vetting, leaving 11 new controls (c01 to c06 far from the library's
+  fields, c08 to c11 and c14 next to them) and 13 controls in all with p11 and p12.
+- **Blind writing:** each new case's keyword queries and sub-problems came from one subagent given only the problem text and steps 1
+  and 2 of `pose-a-problem`, told to use no tool and answer once; each used no tool, and no answer was discarded or asked for twice.
+- **Vetting of controls** (one keyword search per query and one problem search each): c07 (registers) moved to a positive, since a
+  keyword search finds *Basics of Compiler Design*; c12 (merging offline edits) moved to a positive, since the library holds
+  *Conflict-free replicated data type*; c13 (reclaiming memory) dropped, since the library holds a garbage-collector paper with no
+  title in the catalog, which the trial cannot name; c14 (tempo) written in its place and vetted. c08 (crash recovery) kept as a
+  control, a borderline one: its nearest books are on consensus between replicas (Paxos, TiKV), not on recovery after a crash.
+- **Deviation from step 2:** the first trial's 12 cases are copied unchanged except one home title of p09, "Mechanism design -
+  Wikipedia", removed because it now matches two books in the catalog and the trial refuses an ambiguous title; home titles do
+  not enter the best scores. n08's expected title "Monte Carlo tree search" was ambiguous in the same way and was replaced, before
+  the freeze, by the two other Monte Carlo tree search books the library holds.
+- **Before the run:** `wb run ask-ollama check` answered; `crawl.stop` placed 13:48:31Z, the crawl stopped and its lock free;
+  `card-vectors` made 8 vectors; `trial-problems --check` passed with 3,872 cards searched, 0 stale, 0 without a vector.
+- **The run** (13:59:57Z, exit 0): report outside the repository, sha256 `fc46dbc2c20c5e320b5c57d291889410a0703464e06cbca6b633dea4afd05e36`,
+  147 sentences sent to the embedding server; its corpus hash matches the frozen one. `crawl.stop` removed at 14:00:34Z.
+- **Scores:** in `testing.md`, under Evaluation, in full. The highest control is above the lowest case with an answer, in P by 0.167 and in
+  M by 0.253 (from unrounded scores); without p11 and p12 by 0.045 in P and 0.132 in M. No threshold separates them on this corpus.
+- **Review:** reviewer agent, round 1 of 3, no blocking findings. Applied: F1 (the gaps are stated as computed from unrounded scores;
+  0.704181 less 0.537502 is 0.1667), F2 (the query and document prefix hashes added to the evidence; the model server version is not
+  recorded), F3 (the p09 change named in the evidence), F4 (the corpus file name removed from this record), F5 (the freeze time stated
+  against the run start). F6 (p11 and p12 not vetted) needs no change: it is recorded above as a limitation for the owner in B.
+- **Limitations, the corpus unchanged:** p11 and p12, the first trial's controls, are answered by books the library holds (newsvendor
+  model; sequential probability ratio test). Step 3 vetted only the new controls, where it named every control; this was missed and
+  is recorded here rather than corrected after the run. c03, c08 and c14 are partly answered.
