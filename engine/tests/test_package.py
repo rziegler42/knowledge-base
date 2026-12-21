@@ -2038,6 +2038,24 @@ class NewsTests(HelperCase):
         self.assertEqual(code, 1)
         self.assertNotIn("ignoreprevious", out + err)
 
+    def test_a_cherokee_topic_passes_and_its_cursor_is_taken(self):
+        # increment C, the second security look: case folding maps Cherokee to its capitals, so a key can hold capital letters
+        topic = "\u13e3\u13b3\u13a9 syllabary"
+        key = "topic:loaded:" + self.helper.project_key(topic)
+        self.assertTrue(any(c.isupper() for c in key[13:]))
+        reply = news_reply()
+        reply["changes"][3] = dict(reply["changes"][3], topic=topic, key="expiry:" + key[13:])
+        code, out, err = self.news(reply)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertTrue(self.helper.news_cursor("2026-12-20T13:00:00Z/" + key))
+        self.assertFalse(self.helper.news_cursor("2026-12-20T13:00:00Z/topic:loaded:Ab"))
+
+    def test_the_helper_and_the_engine_take_the_same_characters_in_a_key(self):
+        from kb import requestnews
+        differ = [hex(o) for o in range(0x110000) if not 0xD800 <= o <= 0xDFFF
+                  and self.helper.key_letter(chr(o)) != requestnews._key_letter(chr(o))]
+        self.assertEqual(differ[:20], [])
+
     def test_the_reply_of_seen_is_checked(self):
         cursor = "2026-12-21T12:00:00Z"
         for reply in ({"project": "games", "seen": "2026-12-20T12:00:00Z"}, {"project": "other", "seen": cursor},

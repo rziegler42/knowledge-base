@@ -34,10 +34,11 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 import urllib.parse
 from contextlib import closing
 
-from . import KbError, agenttopics, agentworks
+from . import KbError, agenttopics, agentworks, textutil
 
 FILE = os.path.join("crawl", "request-looks.sqlite")
 FORMAT = 1
@@ -99,8 +100,20 @@ def _project(raw):
     return text, key
 
 
+def _key_letter(c):
+    """True for a character a topic key can hold: a letter or a digit that case folding leaves as it is, `+`, `#`, or a mark that is not a Latin
+    accent; never one that `textutil.clean` drops as hidden. As the helper's `key_letter`."""
+    if textutil._hidden(c):
+        return False
+    o = ord(c)
+    return (c.isalnum() and c.casefold() == c) or c in "+#" or (unicodedata.category(c).startswith("M") and not 0x300 <= o <= 0x36F)
+
+
 def _is_key(text):
-    """True when `text` is the key of a change: `topic:<state>:<topic key>`, `expiry:<topic key>` or `work:<request id>`."""
+    """True when `text` is the key of a change: `topic:<state>:<topic key>`, `expiry:<topic key>` or `work:<request id>`. A topic key is
+    checked by its characters and not by folding it again: `key_of` can leave two marks out of canonical order, so that the key of its
+    key differs, and such a cursor, which this engine gives, would be refused (plan `2026-12-21-tell-a-project-what-became-of-its-requests`,
+    increment C)."""
     if not isinstance(text, str):
         return False
     if _WORK.fullmatch(text):
@@ -108,7 +121,7 @@ def _is_key(text):
     for head in ("topic:loaded:", "topic:unserved:", "expiry:"):
         if text.startswith(head):
             rest = text[len(head):]
-            return bool(rest) and len(rest) <= MAX_TOPIC_KEY and agenttopics.key_of(rest) == rest
+            return bool(rest) and len(rest) <= MAX_TOPIC_KEY and all(_key_letter(c) for c in rest)
     return False
 
 

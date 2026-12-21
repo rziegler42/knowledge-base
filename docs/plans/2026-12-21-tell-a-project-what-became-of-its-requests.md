@@ -198,11 +198,41 @@ arrived, and then runs `wb run kb news --project '<project>' --seen <cursor>`.
 -m unittest engine.tests.test_package` from the repository root; `wb run code-work check` passes.
 **Evidence:** the one local commit, with the trailer `Plan: 2026-12-21-tell-a-project-what-became-of-its-requests#B`.
 
+### Increment C — The engine takes every cursor it gives
+
+**Outcome:** `request-news --seen` takes the cursor of every change the engine lists, including a topic whose key does not fold to
+itself, and the helper passes every change the engine lists, so that a project's paging never stops at such a change.
+**Dependencies:** A, B.
+**Affected areas:** `engine/kb/requestnews.py` (`_is_key`); `engine/tests/test_requestnews.py`; `package/kb/helper/kb` (`key_letter`);
+`engine/tests/test_package.py`; `docs/specs/crawl-topics.md` if its text on cursors needs it.
+**Steps:**
+1. Write the failing tests first in `test_requestnews.py`:
+   - a topic `Game theory` with U+05B4 and U+309B, finished in the window, is listed, and `--seen` takes the cursor of its change;
+   - with more changes than one reply holds and the cut falling on that change, paging by `--seen` lists every change once;
+   - a key with a space, `:`, `/`, an upper-case letter that case folding changes, a Latin accent (U+0301), a hidden character the engine
+     drops (U+3164, U+FE0F) or more than `MAX_TOPIC_KEY` characters is still refused, and so is a stored look holding one;
+   - a Cherokee topic, whose key holds capital letters because case folding maps Cherokee to them (the second security look at
+     Increment C), is paged through by `--seen` with the cut falling on it;
+   - over every code point, alone and between marks, each character of a key `key_of` makes from a topic `check_topic` accepts passes
+     the character check.
+   And in `test_package.py`: the helper passes a reply that lists a Cherokee change, and takes its cursor.
+2. In `_is_key`, check a topic key by its characters (the security look at Increment B, M1): each character a letter or a digit that
+   case folding leaves as it is (`c.casefold() == c`), `+`, `#`, or a mark that is not a Latin accent, and none the engine drops as
+   hidden. Do not fold the key again. Make the helper's `key_letter` the same rule, in place of its test for upper case.
+3. Build it in a worktree. Before copying it to the main checkout, tell the owner that the copy voids the crawl approval.
+
+**Verification:** from the repository root, `engine/.venv/bin/python -W error::ResourceWarning -m unittest engine.tests.test_requestnews`, and
+`KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench engine/.venv/bin/python -W error::ResourceWarning -m unittest
+engine.tests.test_package`, whose test against the real engine reads the changed check. Both run in the worktree and again on the main
+checkout after the copy. `wb run code-work check` passes.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-21-tell-a-project-what-became-of-its-requests#C`.
+
 ## Verification for the plan as a whole
 
 When B is done, A's tests are confirmed to stand. B changes no file under `engine/kb/`, so they are not rerun. Increment B's
-`test_package` run is the last check. No wider run is needed: the only function A changes that other code calls is
-`agentworks.listing`, whose callers' tests A's verification runs.
+`test_package` run is the last check of B. No wider run is needed: the only function A changes that other code calls is
+`agentworks.listing`, whose callers' tests A's verification runs. C changes only `_is_key`, which nothing outside `requestnews.py`
+calls, and its verification reruns the two modules that read it.
 
 ## Risks and sensitive actions
 
@@ -320,4 +350,42 @@ When B is done, A's tests are confirmed to stand. B changes no file under `engin
     cursor at `--seen`, which can stop paging when a cut reply ends at that change. The fix is in `engine/kb/`, outside Increment B, and
     voids the crawl approval. L3 (an older Python running the helper fails closed on newer characters) recorded, not fixed.
   - The verification line after these fixes: 283 tests, OK.
-- **Increment B, done.** The owner chose to commit it and to amend the plan with an Increment C for the engine's key check.
+- **Increment B, done.** The owner chose to commit it and to amend the plan with an Increment C for the engine's key check. Committed as
+  `e929569`.
+- **Plan amended with Increment C** and approved again on 2026-12-21 at level `ask`, region
+  `38d51174b20e9cf76a698883c9e1fbe860fe4dd7d063aa632a898b671805fbc2`, digest `3604492977737029bc26e999bdac1866`.
+- **Increment C, in progress (worktree).** Tests first: the paging test failed before the change, with `--seen` refusing the cursor the
+  engine gave. `_is_key` now checks a topic key by its characters, using `textutil._hidden` for the hidden characters. Verification in
+  the worktree: `test_requestnews` 45 tests OK, `test_package` 283 tests OK.
+  - Reviewer agent: no blocking findings. Applied: a test that plants a bad key in a stored look and sees the store refused (F1); the
+    engine's own hidden-character rule reused instead of a copy (F2); the test renamed, since the check now takes any key made of the
+    allowed characters, not only keys the engine builds (F3; no exposure: such a key only orders a look within one second). F4 (was the
+    amended plan approved) answered by the approval above.
+  - Second security look at the fix: one Medium finding. The rule refused a letter that is upper case, but case folding maps Cherokee to
+    its capitals, so a Cherokee topic's key was refused by the engine at `--seen` (paging stuck) and by the helper (the whole reply
+    failed); any agent could add such a topic under another project's name. Its second finding, a row written by the committed engine
+    locking the store once the check tightened, cannot occur: no store of looks exists in the owner's index yet. The owner chose to
+    amend Increment C to fix both the engine and the helper.
+- **Increment C amended** (the helper and its test added, the `casefold` rule, a Cherokee test and an every-code-point test) and approved
+  again on 2026-12-21 at level `ask`, region `04764e462832fc02633e9fe2592383ba8ff61faa2e5c1488f89f3c5c7fe8d6c6`, digest
+  `26844ead2f283198d6691b71f1a5587e`.
+  - Tests first: before the rule change, the engine's Cherokee paging test errored with the engine refusing its own cursor, the
+    every-code-point test failed listing U+13A0 onward, and the helper's Cherokee test failed. The engine's `_key_letter` and the
+    helper's `key_letter` now take a letter or digit that case folding leaves as it is.
+  - Verification in the worktree: `test_requestnews` 47 tests OK, `test_package` 284 tests OK.
+  - Review round 2 (reviewer agent): no blocking findings. Applied: a test that the helper and the engine take the same characters on
+    every code point (F1), and each character also on its own in the every-code-point test (F2). F3 (the worktree's copy of the plan
+    lacks C) noted: the commit takes the plan from the main checkout. F4 (the version stays 0.1.7 while the helper changes) left as
+    the plan has it, for the owner. After the fixes: `test_requestnews` 47 tests OK, `test_package` 285 tests OK.
+  - Second security look at the new rule: no Critical, High or Medium finding. Tested: every key the engine makes (every code point
+    in 12 positions, and 112,325 random topics) passes both rules; the two rules agree on every code point; every key the committed
+    engine accepted passes the new rules, so a store it wrote stays readable; the every-code-point test fails for the old rule and is
+    not vacuous. Two Low findings, recorded, not fixed:
+    - A rollback: the new rule also takes some keys the engine never builds (characters that NFKD changes). If an agent records such a
+      look and an older engine then reads the store, it refuses the whole store until the owner moves it aside. Reachable only after a
+      rollback. The fix suggested, also requiring a character to be NFKD-stable, changes the rule that step 2 states, so it is left out.
+    - The helper on an older Python refuses newer letters (L3, above); the fix does not make it worse.
+  - On the owner's word, the four files were copied into the main checkout, which voids the crawl approval until the owner approves
+    the crawl again. Verification on the main checkout: `test_requestnews` 47 tests OK, `test_package` 285 tests OK;
+    `wb run code-work check`: 143 plans, no problems.
+- **Increment C, done.**

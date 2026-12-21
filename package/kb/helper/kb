@@ -1016,13 +1016,13 @@ HIDDEN = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFF
 
 
 def key_letter(c):
-    """True for a character that a key the engine makes can hold: a letter or a digit that is not upper case, `+`, `#`, or a mark that is not a
+    """True for a character that a key the engine makes can hold: a letter or a digit that case folding leaves as it is, `+`, `#`, or a mark that is not a
     Latin accent; never a character the engine drops as hidden. A key is checked by its characters, not by folding it again: the engine's
     folding can leave two marks out of canonical order, and a key folded again would differ (the security look at increment B, M1)."""
     o = ord(c)
     if o in HIDDEN or 0x180B <= o <= 0x180F or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF:
         return False
-    return (c.isalnum() and not c.isupper()) or c in "+#" or (unicodedata.category(c).startswith("M") and not 0x300 <= o <= 0x36F)
+    return (c.isalnum() and c.casefold() == c) or c in "+#" or (unicodedata.category(c).startswith("M") and not 0x300 <= o <= 0x36F)
 
 
 def news_key(text):

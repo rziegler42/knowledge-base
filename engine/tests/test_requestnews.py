@@ -4,6 +4,7 @@ plan `2026-12-21-tell-a-project-what-became-of-its-requests`, increment A). Ever
 import datetime
 import json
 import os
+import sqlite3
 import stat
 import tempfile
 import unittest
@@ -351,6 +352,80 @@ class Paging(Case):
         change = self.news(1000)["changes"][0]
         self.assertGreater(len(change["key"]), 600)
         self.assertEqual(self.seen(f"{change['at']}/{change['key']}", 1000)["project"], "cribbage")
+
+    def test_a_topic_whose_key_does_not_fold_to_itself_is_paged_through(self):
+        # plan 2026-12-21-tell-a-project-what-became-of-its-requests, increment C: the security look at increment B, M1
+        odd = "Game theory \u05b4\u309b search"
+        key = agenttopics.key_of(odd)
+        self.assertNotEqual(agenttopics.key_of(key), key)          # the case: folding the key again changes it
+        self.topic(odd, 0)
+        self.finish(odd, "unserved", 100)
+        [change] = [c for c in self.news(1000)["changes"] if c["kind"] == "topic"]
+        self.assertEqual(change["key"], "topic:unserved:" + key)
+        self.seen(f"{change['at']}/{change['key']}", 1000)
+        self.assertEqual(self.news(1000)["changes"], [])
+        # the cut of a reply falling on such a change: 49 paper ends before it, so it is the 50th, and 10 after it
+        for i in range(49):
+            self.end(self.paper(f"2101.3{i:04d}", 0), 199, reason="no open copy")
+        self.topic(odd + " again", 0)
+        self.finish(odd + " again", "loaded", 200)
+        for i in range(10):
+            self.end(self.paper(f"2101.4{i:04d}", 0), 201, reason="no open copy")
+        first = self.news(1000)
+        self.assertTrue(first["more"])
+        self.assertEqual(first["changes"][-1]["kind"], "topic")
+        got, last = self.all_pages(1000)
+        self.assertEqual((len(got), len({c["key"] for c in got})), (60, 60))
+        self.assertFalse(last["more"])
+
+    def test_a_cherokee_topic_is_paged_through(self):
+        # increment C, the second security look: case folding maps Cherokee to its capitals, so a key can hold capital letters
+        cherokee = "\u13e3\u13b3\u13a9 syllabary"
+        key = agenttopics.key_of(cherokee)
+        self.assertTrue(any(c.isupper() for c in key))
+        for i in range(49):
+            self.end(self.paper(f"2101.5{i:04d}", 0), 199, reason="no open copy")
+        self.topic(cherokee, 0)
+        self.finish(cherokee, "loaded", 200)
+        for i in range(10):
+            self.end(self.paper(f"2101.6{i:04d}", 0), 201, reason="no open copy")
+        first = self.news(1000)
+        self.assertTrue(first["more"])
+        self.assertEqual(first["changes"][-1]["key"], "topic:loaded:" + key)
+        got, last = self.all_pages(1000)
+        self.assertEqual((len(got), len({c["key"] for c in got})), (60, 60))
+        self.assertFalse(last["more"])
+
+    def test_every_character_of_a_key_the_engine_makes_passes_the_check(self):
+        # every code point, alone and between two marks that folding leaves out of canonical order
+        bad = set()
+        for o in range(0x110000):
+            if 0xD800 <= o <= 0xDFFF:
+                continue
+            c = chr(o)
+            for topic in (c, "x" + c, "x\u05b4" + c + "\u309b"):
+                for k in agenttopics.key_of(topic):
+                    if not requestnews._key_letter(k):
+                        try:
+                            agenttopics.check_topic(topic)
+                        except KbError:
+                            continue
+                        bad.add((hex(o), hex(ord(k))))
+        self.assertEqual(sorted(bad)[:20], [])
+
+    def test_a_key_with_a_character_no_key_holds_is_refused_at_seen_and_in_the_store(self):
+        for rest in ("a b", "a:b", "a/b", "Ab", "e\u0301", "a\u3164b", "a\ufe0fb", "a" * (requestnews.MAX_TOPIC_KEY + 1)):
+            with self.subTest(rest=ascii(rest)[:30]):
+                self.assertFalse(requestnews._is_key("expiry:" + rest))
+                with self.assertRaises(KbError):
+                    self.seen(stamp(500) + "/expiry:" + rest, 1000)
+        self.seen(stamp(500), 1000)                                      # a store of looks with one row, then one planted with a bad key
+        with closing(sqlite3.connect(os.path.join(self.root, "crawl", "request-looks.sqlite"))) as conn:
+            conn.execute("UPDATE looks SET after = ?", ("expiry:a b",))
+            conn.commit()
+        with self.assertRaises(KbError) as caught:
+            self.news(1000)
+        self.assertIn("not one this engine writes", str(caught.exception))
 
     def test_changes_of_one_second_order_the_same_on_every_read(self):
         for i in range(5):
