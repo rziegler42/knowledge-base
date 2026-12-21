@@ -64,6 +64,11 @@ the date the document gives, and nothing in the repository holds the data behind
   keeps them as the answer, and when it cannot tell it keeps both groups and says so (step 5 of the skill `pose-a-problem`).
 - **Gives an agent in another project a way in.** The workbench package `kb` offers `wb run kb search`, `read`, `compare`, `card`,
   `problem-search`, `theme-walk`, `crawl-topic`, `crawl-work`, `used` and `news` to an agent in a project you install it into, and five skills that tell the agent how to use them.
+  It also puts a policy block in the project's `AGENTS.md` that says when design work asks the library: in a brainstorm, when finding
+  out what exists and what was tried; in a plan, before choosing a method and writing a verification; in a decision record, for the
+  alternatives; and for a roadmap candidate, whether its outcome is reached somewhere. Drafting a spec has no library step. These
+  rules hold only where the workbench's drafting skill allows a knowledge-search module, and the five skills give the soft counts of a
+  drafting task (`docs/specs/reading.md`, "In design work").
   Each skill first has the agent run `wb run kb news --project <name>` once, before its first library call of a session. That shows
   what became of the project's own crawl topics and paper requests since it last looked: a topic loaded, unserved or expired, with the
   books it brought in, a paper now in the library, a request that ended. The agent tells the user and then marks it seen with `--seen

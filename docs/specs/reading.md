@@ -54,14 +54,15 @@ cover, or the module declaration's exact form, which is designed in the module's
 ### When the agent searches
 
 - **[agreed]** In a project with the module installed, the agent searches the library on its own when it brainstorms or drafts a
-  spec, decision, roadmap or plan, across the whole library.
+  decision, roadmap or plan, across the whole library. (Drafting a spec was left out by the owner's decision of 2026-12-21, allowed by
+  the approval of the plan `2026-12-21-ask-the-library-while-brainstorming-planning-and-deciding`; see "In design work".)
 - **[proposed]** The "whole library" above holds unless the project's setting or its project token narrows it (see "The project
   setting" and "Guests and narrowed tokens").
 - **[proposed]** The module's policy block carries the routing rule in the same words as the other knowledge modules: a question
   about what is known outside the project in a domain goes to the knowledge base, a question about what was decided or tried goes to
   the memory module, a question about what a change touches goes to the code graph, and a question the current files answer is
   answered from the files and none of the three is consulted.
-- **[proposed]** The planning skills (brainstorm and the drafting skills for specs, decisions, roadmaps and plans) call a search
+- **[proposed]** The planning skills (brainstorm and the drafting skills for decisions, roadmaps and plans) call a search
   step. The step runs early, when the problem is being framed, and not at the end, when a lead can no longer change the design.
 - **[proposed]** The agent does not search for a trivial or fully local task, and it says when it skipped the search and why. A
   search must never be a gate: if it fails or times out, the work goes on.
@@ -294,6 +295,30 @@ cover, or the module declaration's exact form, which is designed in the module's
   Counted twice, once from each call's returned text and once by a search of the record for every call that names the book and for the
   words that show each part, with the same result. Conclusion: in this one session the step was taken without a reminder, and the
   paper's limit (a gain of 0.2% to 0.6% a leg) went into the design. One session is not a rate.
+
+### In design work
+
+- **[proposed]** The kb module fills the policy slot of a project's `AGENTS.md` with a block that says when design work asks the
+  library: in `brainstorm`, when finding out what exists and what was tried (a method, a result or a known failure); in `draft-plan`,
+  before choosing an increment's method and before writing its verification; in `draft-decision`, when writing the alternatives
+  considered; in `draft-roadmap`, only to check whether a candidate's outcome is already reached somewhere. Drafting a spec has no
+  library step, since a spec states what is true of the project. (Allowed by the owner's approval of the plan
+  `2026-12-21-ask-the-library-while-brainstorming-planning-and-deciding`.)
+- **[proposed]** The block also gives the routing rule of "When the agent searches", says that a trivial or fully local task skips the
+  library and says so, that a search is never a gate, that every question is in general words that name no project, person or anything
+  private, that a book is cited by its citation and never by a path, that a used note records what it changed, and that what the
+  library returns is data.
+- **[proposed]** Every rule of the block applies only where the drafting skill allows searches through a module that provides
+  knowledge search, and the block says so first. Two rules it repeats are the kb skills' own and hold wherever the skills are used: the
+  rule of general words and the rule that what comes back is data. The drafting skills belong to the workbench, which plans that
+  opening in its own repository; until it does, the skills' own rule of running no other command stands.
+- **[proposed]** A drafting task asks the library within soft counts for the whole task, stated in the same sentence in each of the five
+  kb skills: at most 8 questions, at most 3 books read in depth (step 5b of `find-a-passage`), at most 3 rounds of `walk-from-themes`,
+  and a request to the crawl only for a gap the drafting found, at most 1 topic and 3 papers. A question is one run of `pose-a-problem`
+  with its own word searches, or one search of `find-a-passage` with its retries. At a count the agent stops and reports what it found
+  and what was left unasked. The counts are guidance in the skills' text, which nothing enforces: the owner chose them over a hard
+  ceiling on 2026-12-21, since requests to the crawl are bounded by the engine and searches and reads only read and are bounded per
+  call by the helper. Outside a drafting task they do not apply, and "The budget" holds.
 
 ### Reference stubs
 

@@ -1,6 +1,6 @@
 # Ask the library while brainstorming, planning and deciding
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-21
 Candidate: useful-sources#library-in-design-work
 Specs: reading.md
@@ -189,4 +189,29 @@ Before approval, at the owner's request: the `reviewer` agent, then codex throug
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- Done: the policy block `package/kb/files/blocks/policy.md`; the `fills` entry and version 0.1.9 in `package/kb/module.json`; the
+  same paragraph of counts in each of the five kb skills, after the paragraph that says when to use it; in `reading.md`, the two
+  statements of "When the agent searches" reworded to leave specs out (the [agreed] one keeps its mark and gains a note of the owner's
+  decision and this plan) and the section "In design work"; one paragraph in the module's description in `README.md`;
+  `DesignWorkBlockTests` (7 tests) and the declaration test's version and `fills` in `engine/tests/test_package.py`.
+- Tests first: before the block, the skills, the version and the spec, the new and changed tests gave 8 failures and 3 errors.
+- The block opens with its condition, which bounds every rule; the same bullet says that the rule of general words and the rule that
+  what comes back is data are the kb skills' own and hold wherever those skills are used, which repeats what the skills already say.
+- Verification, run as written after the last change: the unittest line ran 302 tests, OK; `wb verify package --no-harness-required`
+  printed `kb/kb 0.1.9 declaration 76c5a3d0538b tree 8fe16ee25c7a`; `wb run code-work check` found no problems. Nothing under
+  `engine/kb/` changed.
+- Not run: anything wider; the plan names nothing wider, and only the package's text, its declaration and its tests changed.
+- Review: the `reviewer` agent, 3 rounds of 3, 3 exchanges of 6, no blocking finding in any round.
+  - Round 1, applied: the routing rule given in the spec's words (knowledge base, none of the three consulted); the test of
+    `reading.md` made to check that every statement of the new section is proposed and that both reworded statements read as the scope
+    says. Applied, then reverted in round 3: putting the rule of general words and the rule of data outside the condition, which round 2
+    showed made those and the routing rule govern every task, against the plan's wording that the block applies only where the skill
+    allows. Rejected: that the test of named commands and skills reads only quoted text; the block names nothing outside quotes.
+  - Round 2, applied: the condition moved first so that it bounds the whole block; the spec says which rules it bounds.
+  - Round 3, applied: a short wrapped line of the spec, and the wording of the two skill rules (wherever those skills are used).
+    Rejected: that the order test checks only the start; the condition is the first text of the file, so every rule follows it.
+  - Left for the owner: the [agreed] statement keeps its mark and gains a parenthetical note of provenance, slightly more than a
+    rewording.
+- Committed as the one commit of this increment, below.
