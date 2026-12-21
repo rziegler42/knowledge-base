@@ -1,6 +1,6 @@
 # Ask the library while brainstorming, planning and deciding
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-21
 Candidate: useful-sources#library-in-design-work
 Specs: reading.md
@@ -215,3 +215,29 @@ Before approval, at the owner's request: the `reviewer` agent, then codex throug
   - Left for the owner: the [agreed] statement keeps its mark and gains a parenthetical note of provenance, slightly more than a
     rewording.
 - Committed as the one commit of this increment, below.
+
+### Increment B
+
+- Done: an evidence note at the end of the section "In design work" of `reading.md`, as paragraphs so that the section's statements stay
+  the only bullets and all stay **[proposed]**. It gives the session's date, the installed module version (0.1.10), the SHA-256 of the
+  policy block of that version's commit (the installed copy was not hashed and has since been replaced by the upgrade), the SHA-256 of
+  the session's record up to a stated line, every count of step 3 with what was counted, and the conclusion that one session is not a
+  rate. It names no project and copies no question text.
+- The session: on the owner's word, the record of an agent session in another project of the owner's that drafted a plan on
+  2026-12-21 and, after the owner approved it, made its library records. Its post-approval calls were read on the owner's word that
+  the plan had been approved.
+- Findings beyond the counts: the agent loaded no kb skill and ran the news check only after the task (plan
+  `2026-12-21-load-the-kb-skill-before-the-first-library-call-of-design-work` adds that step); its report before the approval listed one
+  used note and it made two; one call was refused for an option the command does not have.
+- Verification, as step B's verification line says: the calls were counted by reading each in its place, and counted again by listing
+  every `wb run kb` call of the window by its call id in the record and its subagents' records; both gave 12. The points, the private
+  words and the used notes were read again at each call. The package tests (the unittest line of A) ran 315 tests, OK, after the edit;
+  a first form of the note as bullets failed A's test that every bullet of the section is **[proposed]**, and was rewritten as
+  paragraphs.
+- Not run: anything wider; only `reading.md` and this Result changed.
+- Review: the `reviewer` agent, 1 round of 3, 1 exchange of 6, no blocking finding. Applied: the block hash said to be the commit's
+  file, not the installed copy, which could not be hashed (F1); the line where the record's hash stops (F2); what was counted as a
+  question and as a book past its card (F3); clock times dropped, since the step asks for the date (F5). F4 applied as a statement that a
+  used note holds only its category, so what the design change was is not in the record of the note. No other finding.
+- Deferred work: the openings in the workbench's drafting skills were released by project-workbench and installed before the session, so
+  nothing is added to the todo list for them.

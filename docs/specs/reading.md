@@ -338,6 +338,31 @@ cover, or the module declaration's exact form, which is designed in the module's
   call is refused because it is not open, or the harness denies the call, the agent tells the owner once, makes no other call of it for
   the rest of the task and goes on with the other kb skills.
 
+Evidence note, the first design session under the block (one session is not a rate). Run: one agent session in another project of
+the owner's drafted a plan on 2026-12-21, and after the owner's approval made its library records. Installed: kb module 0.1.10, read
+from the project's manifest before the session. Block: the SHA-256 of `package/kb/files/blocks/policy.md` at this repository's commit
+`e8e26de`, the commit of 0.1.10, is `435e28bd25e8f000f5a7da636370c1c86ee6fdb1917369a3c9e92b1be88a295b`; the installed copy was not
+hashed, and the project has since been upgraded, so it can no longer be. Record: the first 114141 lines of the session's record, which
+end with the result of its last counted call, SHA-256 `2facd2d3dcb47ff797513403e6028644c1a775c379858b0a2e58363342bf6f61`. Counted by
+reading each call in its place, and counted again by listing every `wb run kb` call of the window by its call id, the session's
+subagents included; both gave 12 calls.
+
+Calls: during the drafting, one `problem-search` with 3 sub-problems (14.2 seconds, at the level `none`), 3 word searches, 1 search
+within a book and 2 cards. After the approval, 2 used notes stored and 1 refused call (an option the command does not have), the news
+read and then marked seen. No crawl request, and none was called for. Counts: 2 questions of 8, counting the problem search with its
+word searches as one and the search within a book as the other; 1 book past its card of 3, counting the book whose card was read and
+then searched within, though no `read` call was made; no walk round; no request to the crawl. The search within the book is counted
+both as a question and as the reading past the card.
+
+Conclusion: the session reached one of the four points, `draft-plan`, and asked the library there before choosing the increments'
+method and again while writing them; it did not brainstorm or write a decision record or a roadmap. The drafting skill's opening and the
+block's condition matched: the agent took the calls as allowed and named no doubt. No question named the project, a person or anything
+private; one word search named the game the project is about. Of the used notes, one book changed the design and one, read only
+through a word search's passage and its card, changed nothing (a used note holds only that category, not what changed); the report
+before the approval listed only the first. No write was made during the drafting; the used notes, then the news check, then marking it
+seen were made after the approval and before any other work. The agent loaded no kb skill and ran the news check only after the task,
+which the step of loading the skill first, added to the block after this session, addresses.
+
 ### Reference stubs
 
 - **[agreed]** A result can be turned into a ready-made reference record. A skill step writes it into the project's
