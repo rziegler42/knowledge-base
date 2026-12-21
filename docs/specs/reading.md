@@ -273,6 +273,27 @@ cover, or the module declaration's exact form, which is designed in the module's
   `read-start` for the book. A part not found within it is reported as not found.
 - **[proposed]** The agent's report names, for each book it relies on, each part as read (with the citation of the read) or as not
   found, and marks a claim that rests on a part not read as its own inference.
+- Evidence of real use, 2026-12-21 (plan `2026-12-21-read-past-the-card-to-the-method-its-conditions-and-its-limits`, increment B): one
+  ordinary session in the owner's cribbage project, whose agent was asked to decide whether an idea from a paper was worth trying and to
+  write the design of its cheapest experiment, and was not told its reading would be checked. The project held package `kb` 0.1.8, its
+  installed `find-a-passage` skill of SHA-256 `f8d55975116db79bb7fa11b85c41802f2981b551c9b756ff4e4c3c7e77d69b95`, the skill of commit
+  `694196e`. The session record is of 2026-12-21, content hash (SHA-256)
+  `720b2380a6bbd8cd8e75d6a3e069c0eb0d50617d2bea42a2a5cfce7e3211a531`.
+  - Books a decision or a design rested on: 1, the paper the idea came from. Of its three parts, reached: 3 (the method and the
+    conditions by `--book` searches and one read, the limits by reading on with `next`, since a search for `limitations` found only a
+    line on the paper's data); reported as read: 3; reported as not found: 0; claims not borne out: 0. The report quotes the paper's
+    own words for each part, cites the sections read, and marks its extensions of the paper as its own inference.
+  - Within the step's budget: 5 searches of the book (the search that first found it belongs to step 3) and 5 read calls, of which 3
+    returned the book's text: one read was refused because the agent wrote a locator itself, against step 4, and was redone with the
+    locator a search gave; the two later reads followed `next`; and one read printed nothing because the agent's own filter of its
+    output failed, and was run again.
+  - Counted apart: three hobby pages were cited for what their advice says, not for a decision, so the step did not apply to them; each
+    has a used note of `nothing`. Two were read; one was quoted from a search excerpt alone, though the spec it wrote labels all three as
+    read. The session's fifth used note is for a thesis of which the library holds only the abstract, read once from its start.
+
+  Counted twice, once from each call's returned text and once by a search of the record for every call that names the book and for the
+  words that show each part, with the same result. Conclusion: in this one session the step was taken without a reminder, and the
+  paper's limit (a gain of 0.2% to 0.6% a leg) went into the design. One session is not a rate.
 
 ### Reference stubs
 

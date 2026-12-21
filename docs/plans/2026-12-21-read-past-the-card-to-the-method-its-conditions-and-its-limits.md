@@ -203,3 +203,35 @@ version, and with A it also checks the three skill lines of `README.md`. `test_c
   two skills comes before the first passage is read; it only names step 5b, which itself follows the passage already read.
 - A hook refused every tool call midway, because the workbench's package tree differed from its release; it cleared when the owner ran
   the release approval, and the work went on unchanged.
+- Committed as `694196e`.
+
+### Increment B — one unprompted session counted
+
+- The owner approved package 0.1.8, upgraded the cribbage project to it and ran an ordinary piece of work there: decide whether an idea
+  from a paper was worth trying for the game, and if so write the design of its cheapest experiment into a spec. The agent was not told
+  its reading would be checked. The owner allowed the agent here to read that session's record, which stays untracked; it is cited in
+  `reading.md` by its date and content hash. The project's installed `find-a-passage` skill matches commit `694196e` by hash.
+- Done: the counts written into `reading.md` ("Reading past the card", an evidence bullet). One book a design rested on; its method,
+  its conditions and its limits all reached and all reported as read; no claim not borne out. Within the budget. One read was refused
+  for a locator the agent wrote itself, and redone. Three hobby pages cited for what their advice says are counted apart.
+- How each part was judged reached, by the call and the words it returned:
+  - the method: the `--book` search for `algorithm` ("value iteration begins by fixing an initial strategy for one player") and for
+    `iterations bounds` ("stop when these bounds are sufficiently close"), and the read at page 7, block 13;
+  - the conditions: the `--book` search for `assume` ("we assume every strategy is proper") and the same read ("results in equilibrium
+    strategies that are non-randomized", from the game being alternate-move);
+  - the limits: the read at offset 37881, reached by `next` from the read at offset 29881, itself the `next` of the page-7 read ("the
+    strategic aspect of the game when played over a single leg is not substantial", "0.2% to 0.6%", "from 0.2% to 2.3%"). The `--book`
+    search for `limitations` found only a line on the paper's data.
+- Step 4's cases: the agent relied on a book, so the session gives a count; no part was left neither reached nor reported, so the step
+  is not recorded as unreliable.
+- Verification, run on 2026-12-21: the counts were worked out first from each `kb` call's returned text (a script listing the session's
+  `kb` calls with their results) and again by a search of the record for every call naming the book and for the words that show each
+  part; both give the same numbers. `wb run code-work check`: 144 plans, no problems.
+- Also seen, outside this plan: the session ran `kb news` first and marked it seen, and recorded five used notes, the paper's as
+  `design`, the first note in a real project that is not `nothing`.
+- Review: the reviewer agent, one round of 3. One blocking finding, applied after checking the record: the spec counted 6 searches of the
+  book in the step where there were 5, since the search that first found the book belongs to step 3. Also applied: the redo of the
+  refused read used a search's locator, and the two later reads followed `next` (both checked in the record); the read that printed
+  nothing is named, with its cause, the agent's own filter; the three hobby pages and the fifth used note are accounted for, and the
+  count of hobby pages read corrected from one to two; the call and the words that show each part are recorded above, since the record
+  is untracked.
