@@ -1,6 +1,6 @@
 # Load the kb skill before the first library call of design work
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-21
 Candidate: useful-sources#library-in-design-work
 Specs: reading.md
@@ -121,4 +121,23 @@ Before approval, at the owner's request: the `reviewer` agent, then codex throug
 
 ## Result
 
-Empty until work starts.
+**Increment A, done on 2026-12-21 (the owner said yes to implementing it).**
+
+- What was done:
+  - The block's bullet "Ask through the kb skills" holds the sentence of the Scope, word for word.
+  - `module.json` is at 0.1.11.
+  - `reading.md` "In design work" has the **[proposed]** statement with its reason.
+  - `README.md` says it in short, including that a drafting task runs only the news check's first command and that the block wins.
+  - `engine/tests/test_package.py` has `LoadTheSkillFirstTests` and pins 0.1.11.
+- Verification, run from the repository root at base 5d098ba:
+  - the plan's unittest line: before the change, 3 failures (the version pin and two of the new tests); after it, 315 tests OK, and
+    again after the review fix;
+  - `wb verify package --no-harness-required`: `kb/kb 0.1.11 declaration 1e84117f4c81 tree fa42f630d240`;
+  - `wb run code-work check`: 148 plans, no problems.
+- Not run: anything wider, and no design session under 0.1.11 yet.
+- Review: the `reviewer` agent, 1 round of 3, 1 exchange of 6, no blocking finding.
+  - Applied: the README line now says that a drafting task runs only the news check's first command, marks the news seen after
+    it, and that the block wins.
+  - Not changed: one test checks the constant, which the other test pins into the block. The two together cover step 1.
+- Nothing under `engine/kb/` or the helper changed, so the crawl approval stays valid.
+- Left for the owner: approve the kb package at 0.1.11, then upgrade and re-render each project that uses kb.

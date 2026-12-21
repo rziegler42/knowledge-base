@@ -70,7 +70,9 @@ the date the document gives, and nothing in the repository holds the data behind
   rules hold only where the workbench's drafting skill allows a knowledge-search module, and the five skills give the soft counts of a
   drafting task (`docs/specs/reading.md`, "In design work"). A drafting task runs only the reads and the two owner-run calls, at your
   level, and makes its used notes and crawl requests after it; on a machine that holds no library the agent says so once and goes on
-  without it.
+  without it. The agent loads the kb skill before its first call of that skill's commands, so that it follows the skill's steps; in a
+  drafting task it runs only the news check's first command, marks the news seen after the task, and the block wins where it and a
+  skill differ.
   Each skill first has the agent run `wb run kb news --project <name>` once, before its first library call of a session. That shows
   what became of the project's own crawl topics and paper requests since it last looked: a topic loaded, unserved or expired, with the
   books it brought in, a paper now in the library, a request that ended. The agent tells the user and then marks it seen with `--seen

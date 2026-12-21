@@ -11,7 +11,11 @@
   somewhere. Drafting a spec has no library step: a spec states what is true of the project.
 - Ask through the kb skills `pose-a-problem`, `find-a-passage` and `walk-from-themes`, and ask the crawl only through `suggest-topics`
   and `ask-for-a-paper`, within the counts for a drafting task that those skills give. Skip the library for a trivial or fully local
-  task, and say that you skipped it and why. A search is never a gate: if it fails or times out, the work goes on.
+  task, and say that you skipped it and why. A search is never a gate: if it fails or times out, the work goes on. Before your first
+  call of a kb skill's commands, load that skill (`find-a-passage`, `pose-a-problem`, `walk-from-themes`, `suggest-topics` or
+  `ask-for-a-paper`), and each other kb skill whose commands you then use, and follow its steps, starting with the first command of its
+  news check once in the session, as a drafting task allows. Where the block and a skill differ on what a drafting task may run, the
+  block wins; the skill says how to make the calls, what counts as a read, and when a used note is recorded.
 - In a drafting task, run only these kb calls. The reads, which change no stored content and send nothing off the machine:
   `wb run kb search`, `wb run kb read`, `wb run kb read-start`, `wb run kb compare`, `wb run kb card` and
   `wb run kb news --project '<project>'`. And the two owner-run calls the module declares, `wb run kb problem-search` and

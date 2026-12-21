@@ -328,6 +328,11 @@ cover, or the module declaration's exact form, which is designed in the module's
   The used notes, the news marked seen and every crawl-topic and crawl-work call are made after it: the task ends with the drafting
   skill's last step, the report lists what the work calls for, and the agent makes them before any other work. (Allowed by the owner's
   approval of the plan `2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level`.)
+- **[proposed]** Before its first call of a kb skill's commands, the agent loads that skill, and each other kb skill whose commands it
+  then uses, and follows its steps, starting with the first command of the news check once in the session; where the block and a skill
+  differ on what a drafting task may run, the block wins. The block says so because in the first design session under it an agent
+  followed the block without loading a kb skill, and so skipped the news check. (Allowed by the owner's approval of the plan
+  `2026-12-21-load-the-kb-skill-before-the-first-library-call-of-design-work`.)
 - **[proposed]** In every task, when the helper is refused because of its settings, as on a machine that holds no library, the agent
   tells the owner once, makes no other library call for the rest of the task and goes on without the library. When either owner-run
   call is refused because it is not open, or the harness denies the call, the agent tells the owner once, makes no other call of it for

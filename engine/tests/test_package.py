@@ -2466,6 +2466,38 @@ class OwnerRunInDesignWorkTests(unittest.TestCase):
         self.assertIn("`problem-search` and `theme-walk` are owner-run", engine)
 
 
+LOAD_SKILL = ("before your first call of a kb skill's commands, load that skill (`find-a-passage`, `pose-a-problem`, `walk-from-themes`, "
+              "`suggest-topics` or `ask-for-a-paper`), and each other kb skill whose commands you then use, and follow its steps, starting "
+              "with the first command of its news check once in the session, as a drafting task allows. where the block and a skill differ "
+              "on what a drafting task may run, the block wins; the skill says how to make the calls, what counts as a read, and when a used "
+              "note is recorded.")
+
+
+class LoadTheSkillFirstTests(unittest.TestCase):
+    """The plan `2026-12-21-load-the-kb-skill-before-the-first-library-call-of-design-work`: in the first design session under the block,
+    an agent asked the library from the block alone and loaded no kb skill, so it skipped the news check; the block now says to load
+    each kb skill before its first call of that skill's commands."""
+
+    def test_the_bullet_that_says_to_ask_through_the_skills_holds_the_sentence(self):
+        bullets = [part for part in paragraphs(BLOCK) if part.startswith("- ask through the kb skills")]
+        self.assertEqual(len(bullets), 1)
+        self.assertIn(LOAD_SKILL, bullets[0])
+
+    def test_the_sentence_names_each_skill_the_first_news_command_and_that_the_block_wins(self):
+        for name in NEWS_SKILLS:
+            self.assertIn("`%s`" % name, LOAD_SKILL)
+        self.assertIn("the first command of its news check once in the session", LOAD_SKILL)
+        self.assertIn("the block wins", LOAD_SKILL)
+
+    def test_reading_md_and_the_readme_say_it(self):
+        with open(os.path.join(ROOT, "docs", "specs", "reading.md"), encoding="utf-8") as f:
+            spec = f.read()
+        design = " ".join(spec.split("\n### In design work\n", 1)[1].split("\n### ", 1)[0].lower().split())
+        self.assertIn("**[proposed]** before its first call of a kb skill's commands, the agent loads that skill", design)
+        self.assertIn("followed the block without loading a kb skill", design)
+        self.assertIn("loads the kb skill before its first call of that skill's commands", flat(os.path.join(ROOT, "README.md")))
+
+
 class DeclarationTests(unittest.TestCase):
     def test_the_package_declares_one_module_with_the_eleven_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
@@ -2477,7 +2509,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.10")
+        self.assertEqual(module["version"], "0.1.11")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
