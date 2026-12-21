@@ -1738,6 +1738,22 @@ under "Requests for a work").
   lookups and request fetches against `request_lookups_per_day` and `requests_per_day`.
 - *The crawl.* Requests are looked up and ended at the refill point of every run (`kb/crawlworks.py`), and their fetches come first.
 
+### Used notes
+
+An agent records which book it read for a piece of work in a project and what the book changed there (`docs/specs/reading.md`, "Used
+notes"; plan `2026-12-20-record-which-source-was-used-and-what-it-changed`). The store is `used-notes.sqlite` in the index root
+(`kb/usednotes.py`), outside what the crawl approval covers, so recording a note does not stop the crawl.
+
+- *The command.* `python3 -m kb used add --book ID --changed WORD --found-by WORD --project NAME`, where `--changed` is `decision`,
+  `design`, `test` or `nothing` and `--found-by` is `search`, `problem-search`, `theme-walk`, `asked-for` or `known`. The book must be
+  active, and an add is refused, storing nothing, when the library cannot be read. The same book, project and words on one UTC day are
+  one note: a second add says `"stored": false`. At most 200 new notes in 24 hours over all projects and 50 for one project; both
+  numbers are guesses to stop a loop. They do not stop misuse: the project is the agent's claim, so an agent that writes under other
+  names can use up the day's 200 or another project's 50.
+- *The owner's.* `used report [--project NAME] [--since YYYY-MM-DD]` counts the notes of the last 180 days, over all and by project, by
+  what changed and by how the book was found, with the number of different books; it reads only. `used clear --before YYYY-MM-DD`
+  deletes the notes of the days before. An add that is stored also deletes notes older than 180 days. The counts are agents' claims.
+
 ### Books kept by their topic, and shelves made for them
 
 An agent asks for a topic because the library lacks the subject, so the subject often has no shelf near it. The judge therefore has a second test for a row an agent topic brought in (a seed row is judged as before), and the crawl makes a shelf for what the test keeps. The rule of `docs/specs/crawl-topics.md`, "Books kept by their topic, and the shelves made for them", is built in these parts:
