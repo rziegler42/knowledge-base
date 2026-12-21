@@ -1,6 +1,6 @@
 # Say when the library seems to lack what was asked
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-21
 Candidate: useful-sources#say-what-is-missing
 Specs: testing.md, card.md, knowledge-base.md
@@ -239,3 +239,15 @@ Left for the owner: approval.
 - **Limitations, the corpus unchanged:** p11 and p12, the first trial's controls, are answered by books the library holds (newsvendor
   model; sequential probability ratio test). Step 3 vetted only the new controls, where it named every control; this was missed and
   is recorded here rather than corrected after the run. c03, c08 and c14 are partly answered.
+
+### Increment B — the owner chooses the threshold (done)
+
+- The owner read the table of scores, the gaps and the cases nearest them, and chose to set no threshold, taking the recommendation.
+- Record `2026-12-21-the-problem-search-gives-no-gap-signal-for-now`, written `Proposed`, previewed (digest
+  `18892260975872349f5cc403e1feeae2`) and accepted at level `ask` by the owner's confirmation of the command; its index row reads
+  `Accepted`.
+
+### Increments C and D — not carried out
+
+- With no threshold set, the plan stops after B, as its outcome for B allows: the reply of `problem-search` is unchanged, the skill
+  `pose-a-problem` is unchanged, and no engine code changed, so the crawl approval stands.

@@ -40,6 +40,7 @@ A status line that says who accepted a record names that person by their git ide
 | `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf` | Accepted |
 | `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic` | Accepted |
 | `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` | Accepted |
+| `2026-12-21-the-problem-search-gives-no-gap-signal-for-now` | Accepted |
 
 ## Contents
 
