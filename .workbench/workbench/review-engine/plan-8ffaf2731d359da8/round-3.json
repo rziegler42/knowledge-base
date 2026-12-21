@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Assumptions and constraints — “The size of a reply” and “Seen is a second step”; Increment B, Step 3",
+      "problem": "When changes exceed either reply limit, the reply contains only the newest changes, but the skills still mark read_to as seen. Every omitted change is then older than the recorded look and disappears from subsequent replies permanently. left_out reports the loss without providing a way to retrieve those changes, undermining the candidate's outcome of telling a project what became of its requests.",
+      "severity": "major",
+      "suggestion": "Define bounded pagination or another acknowledgement scheme that preserves omitted changes for subsequent reads. Update the skills accordingly and test that all changes remain retrievable after acknowledging a reply limited by either count or character budget."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The reply limits can permanently discard unseen changes when the prescribed acknowledgement advances the look.",
+  "verdict": "changes_needed"
+}

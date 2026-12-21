@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints — “The window”; Increment A, Steps 3–4",
+      "problem": "The plan never fixes `read_to` before the first request-store read or requires a consistent snapshot across the two stores. A topic can end after its store is read but before `read_to` is set; it is then absent from this reply even though it falls within the reported window, and marking that `read_to` seen loses the event permanently.",
+      "severity": "major",
+      "suggestion": "Require `read_to` to be captured before any request-store read, filter every event against that fixed upper bound, and add a concurrency test showing an event written during the read is delivered on the next invocation."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Assumptions and constraints — “Books a topic brought in”",
+      "problem": "The plan promises book counts for every live or changed topic, but caps book reads at 30 topics. A window can contain more than 30 relevant topics (for example, live topics plus recently finished or expired ones), and it does not define what those omitted counts contain or signal that they were omitted. `left_out` applies to listed changes, not explicitly to this per-topic omission.",
+      "severity": "major",
+      "suggestion": "Define a checked representation for topics whose book count was not read (and an explicit omission count), or bound the listed topics before promising counts; test the over-30 case."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Risks and sensitive actions / Increments",
+      "problem": "The plan explicitly adds a helper-writable filesystem store and exposes which agent topics belong to a claimed project name. Those are identifiable filesystem and cross-project disclosure surfaces, but the plan has no checkpoint to ask the owner whether to run the available security review, as required by the project policy.",
+      "severity": "major",
+      "suggestion": "Add a security-review decision/checkpoint before implementation, covering the look-store file handling, project-key validation and cross-project visibility/seen-marking behavior."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan matches the roadmap candidate’s central outcome, but its notification window can lose events, its bounded book-count behavior is unspecified, and it omits the required security-review checkpoint.",
+  "verdict": "changes_needed"
+}

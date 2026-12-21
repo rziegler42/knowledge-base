@@ -1,0 +1,229 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-21T14:22:27Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "read_to is now fixed before either store is read, events are filtered against it, and a test covers an event written during the read"
+    },
+    {
+      "at": "2026-12-21T14:22:28Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "topics past the cap of 30 now carry not_read and the reply counts them, with a test of the over-30 case"
+    },
+    {
+      "at": "2026-12-21T14:22:28Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "the plan now asks the owner once before Increment A whether to run a security review of the store and the claimed-name surface, and records the answer"
+    },
+    {
+      "at": "2026-12-21T14:24:53Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "the engine now holds the printed reply to a 48000 character budget under the helper limit, left_out covers what it omits, and tests use the longest titles in the engine and through the helper"
+    },
+    {
+      "at": "2026-12-21T14:25:49Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "changes are now paged oldest first by whole seconds, a cut reply moves read_to back and says more, the skills repeat until more is false, and a test pages through every change"
+    },
+    {
+      "at": "2026-12-21T14:28:26Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R4-F1",
+      "reason": "a cursor of time and a stable key per change replaces the same second exception, every reply holds at least one change, and a test pages through one second larger than a reply"
+    },
+    {
+      "at": "2026-12-21T14:30:11Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R5-F1",
+      "reason": "read_to now stops 300 seconds before the clock, so a write stamped before its commit or in the current second is shown later, with a test"
+    },
+    {
+      "at": "2026-12-21T14:30:11Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R5-F2",
+      "reason": "the cursor keys are now built from the topic key and request id that the listings already give, so no store interface changes for them, with a test"
+    }
+  ],
+  "format": 1,
+  "generation": 16,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-21-tell-a-project-what-became-of-its-requests.md",
+  "rounds": [
+    {
+      "at": "2026-12-21T14:22:08Z",
+      "bridge": "ask-codex",
+      "document_sha256": "3f25900d70cab9113a83441dd8059b1965ef485b0bc8c2576df4b55c0e4f359d",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "9be09342a4b253f68b85808a6a3e1b9bdf0ccef72c39c7c163bbab6c0433b575",
+      "usage": {
+        "input_tokens": 376219,
+        "output_tokens": 3991,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-21T14:24:42Z",
+      "bridge": "ask-codex",
+      "document_sha256": "60e3e4fed2926735c674be7e77525ef136bace9652046a148294cc08b8339760",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "a1a1e49c000822f6fa764c0461dcb852f7acca3ac7db2cc392d2c30050695e1c",
+      "usage": {
+        "input_tokens": 479725,
+        "output_tokens": 4766,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-21T14:25:23Z",
+      "bridge": "ask-codex",
+      "document_sha256": "0eb3305f62395eb5ce6ea86fe2472fc5ee52620c666b1fbc9b7e065d7c1ae02a",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "7a29ec3a3155075708eca13ba3273c38c36c075389ea2e00becbb4e9ff18035b",
+      "usage": {
+        "input_tokens": 167239,
+        "output_tokens": 541,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-21T14:27:44Z",
+      "bridge": "ask-codex",
+      "document_sha256": "9f492ba00158c4fe2af76b88c3de1007924640a1a0ef7b44eed0d64b5d6acd1b",
+      "file": "round-4.json",
+      "findings": [
+        {
+          "id": "R4-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "d45e894e3a96f1a27b99e17f863f4d3137d3dd2988e216248c02f85d33eaf68f",
+      "usage": {
+        "input_tokens": 140241,
+        "output_tokens": 706,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-21T14:29:39Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5c3242c3cc63d103cf0ffd4fd4752ffdb9844ede6aa11533d6028a68806205cf",
+      "file": "round-5.json",
+      "findings": [
+        {
+          "id": "R5-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R5-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 5,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "21d456c9c4e59916d1c2aebe17442aaccb697fc321a0e43093e0ef37a8015fea",
+      "usage": {
+        "input_tokens": 232573,
+        "output_tokens": 868,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "3486c218c5acb22a50a5b0b6a0a985f62e855bcd5a9823695825dc36613823f5",
+  "window": {
+    "bound": 5,
+    "first": 1
+  }
+}
