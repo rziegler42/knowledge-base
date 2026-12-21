@@ -317,6 +317,22 @@ def main(argv=None):
     cwl.add_argument("--project", default=None, help="only the requests of this project")
     cwr = cwsub.add_parser("remove", help="the owner's: the crawl does nothing more for the request; its record stays")
     cwr.add_argument("--id", required=True, help="the request's id, as list shows it")
+    from . import usednotes
+    said = ("used notes: which book an agent read for a piece of work in a project and what it changed (docs/specs/reading.md, \"Used notes\"); "
+            "the store is used-notes.sqlite in the index root; a note is an agent's claim; prints one JSON object")
+    unp = sub.add_parser("used", help=said, description=said)
+    unsub = unp.add_subparsers(dest="action", required=True)
+    una = unsub.add_parser("add", help="record that a book was read for a piece of work and what it changed; the same note on one UTC day is one note; "
+                                       f"refused past {usednotes.PER_DAY} notes in 24 hours, or {usednotes.PER_PROJECT} for one project")
+    una.add_argument("--book", required=True, help="the book's id")
+    una.add_argument("--changed", required=True, choices=usednotes.CHANGED, help="what the book changed in the project")
+    una.add_argument("--found-by", required=True, choices=usednotes.FOUND_BY, help="how the agent came to the book")
+    una.add_argument("--project", required=True, help=f"the project, at most {agenttopics.MAX_PROJECT} characters")
+    unr = unsub.add_parser("report", help=f"the owner's: the notes of the last {usednotes.KEEP_DAYS} days, counted over all and by project; reads only")
+    unr.add_argument("--project", default=None, help="only this project's notes")
+    unr.add_argument("--since", metavar="YYYY-MM-DD", default=None, help="only notes of this UTC day and later")
+    unc = unsub.add_parser("clear", help="the owner's: delete the notes of the days before a day")
+    unc.add_argument("--before", metavar="YYYY-MM-DD", required=True, help="the first UTC day whose notes are kept")
     cx = sub.add_parser("card-search", help="keyword search of the cards; every word of the query must match in one card")
     cx.add_argument("query")
     cx.add_argument("--book", metavar="BOOK_ID", help="only the cards of this book")
@@ -604,6 +620,20 @@ def main(argv=None):
             out = agentworks.command(cfg["index_root"], cfg, args.action, kind=kind, value=getattr(args, kind) if kind else None,
                                      reason=getattr(args, "reason", None), project=getattr(args, "project", None), request=getattr(args, "id", None),
                                      now=datetime.datetime.now(datetime.timezone.utc))
+            print(json.dumps(out, indent=1))
+            return 0
+        if args.command == "used":
+            import datetime
+            from . import usednotes
+            cfg = config.load()
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if args.action == "add":
+                out = usednotes.add(cfg["index_root"], book=args.book, changed=args.changed, found_by=args.found_by, project=args.project,
+                                    now=now, library=Store(cfg, write=False))
+            elif args.action == "report":
+                out = usednotes.report(cfg["index_root"], now=now, project=args.project, since=args.since)
+            else:
+                out = usednotes.clear(cfg["index_root"], before=args.before)
             print(json.dumps(out, indent=1))
             return 0
         if args.command == "topic-sample":

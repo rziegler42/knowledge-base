@@ -222,12 +222,17 @@ cover, or the module declaration's exact form, which is designed in the module's
 
 ### Used notes
 
-- **[agreed]** The library keeps a record of where its items have been used. When an agent cites a library item in a project's
-  document, it records a *used note* on the host.
-- **[proposed]** A used note holds: the item (book, and theme if any), the project, the kind of document (spec, decision, roadmap or
-  plan), and the date. It holds no excerpt and no library path. It points from the library's untracked data to a project, so it
-  breaks no rule about tracked files pointing at untracked ones.
-- **[proposed]** The project field of a used note comes from the token that recorded it and not from the agent's claim.
+- **[agreed]** The library keeps a record of where its items have been used. When an agent has read a library book's passage for a
+  piece of work in a project, it records a *used note*: what the book changed there, or that it changed nothing, so that sources that
+  helped can be compared with sources that did not. (Changed by the owner on 2026-12-21, by approving the plan
+  `2026-12-20-record-which-source-was-used-and-what-it-changed`; it was a note for each item cited in a project's document.)
+- **[proposed]** A used note holds the book, the project, what the book changed (`decision`, `design`, `test` or `nothing`), how the agent
+  came to it (`search`, `problem-search`, `theme-walk`, `asked-for` for a topic or work the project requested, or `known` for a book
+  named), and the time. It holds no excerpt, no library path and no other text of the project. It points from the library's untracked
+  data to a project, so it breaks no rule about tracked files pointing at untracked ones. (By the same approval; it was the item with
+  its theme and the kind of document. A theme is not recorded.) Built as `kb used add` (`engine/kb/usednotes.py`).
+- **[proposed]** The project of a used note is the agent's own claim, checked and grouped as a crawl topic's project is. (By the same
+  approval; it was to come from the token that recorded it, and tokens are not built.)
 - **[proposed]** Used notes serve three purposes. They measure the success test, whether brainstorms improved, by counting items
   used per search and per shelf. They protect books from being weeded unknowingly, because a weeding list shows where each book was
   used (`book.md`). And, if the weave exists, a combination that was used is shown to the owner as evidence that it was relied on
@@ -333,8 +338,9 @@ All of these are provisional until the spec is approved.
 - A hub book that matches many unrelated queries is shown with a reduced score.
 - A retracted or withdrawn work still appears in results, carries the caveat, and is not removed or re-ranked by it. Quality hints
   are shown and do not exclude a work.
-- Citing a library item in a project document records a used note with the project and kind of document and no excerpt, and a
-  weeding list shows where each book was used.
+- Reading a library book's passage for a piece of work records a used note with the book, the project, what it changed and how the book
+  was found, and no excerpt; the same note on one UTC day is one note; the owner's report counts the notes of the last 180 days by
+  project, by what changed and by how the book was found; and a weeding list shows where each book was used.
 - A result turned into a reference stub holds the source URL, retrieval date, content hash and title, and no library path.
 - The usage log, the feedback notes and the used notes are kept on the host and are not in any tracked file.
 - The MCP server, if built, refuses the same addresses as the host interface.
