@@ -209,3 +209,30 @@ Left for the owner: the new approval of the changed plan.
   Rejected: that the plan was not approved (as for A). Noted: the same point on the limits as for A.
 
 Both increments were copied to main on 2026-12-21 on the owner's word, and each verification was run again there with the same result (25 and 273 tests, OK). The engine README was left for the owner to commit, as the commit helper could not show its whole change. Left for the owner: that commit, `crawl-approve`, since the engine code changed; then Increment C.
+
+### Increment C — one unprompted session counted
+
+- The owner upgraded the cribbage project to package 0.1.7 (which holds B's `used add`) and did an ordinary piece of work there that
+  used the library, without telling the agent its notes would be checked. The owner allowed the agent here to read that session's
+  record, which stays untracked; it is cited in `reading.md` by its date and content hash.
+- Done: the counts written into `docs/specs/reading.md` ("Used notes", an evidence bullet). Books read with `kb read`: 2; recorded: 2;
+  missing: 0; with another word: 0; refused: 0. One more note, for a book seen only in search excerpts, is counted apart. All three
+  notes say `nothing`, which fits the session's documents.
+- Also seen, outside this plan: the same session ran `kb news` before its first library call, told the user what arrived and marked
+  it seen (plan `2026-12-21-tell-a-project-what-became-of-its-requests`).
+- Verification, run on 2026-12-21: the counts were worked out first from the record's tool calls (a script listing each Bash call that
+  names `kb`) and again by a search of the record for each `kb read` and each `used add`; both give the same numbers. `wb run code-work
+  check`: 143 plans, no problems.
+- Not counted: an earlier session of the same day in the same project, a baseline trial the owner started before the upgrade, which
+  ran no `kb news` and so ran on the old skills.
+- The open question in `reading.md` on how a used note is triggered reliably stays open: one session is not a rate.
+- Review: the reviewer agent, one round of 3, no blocking finding. Applied, after checking: the commit is the one whose helper the
+  project holds (`88a01de`, by hash), not the head when the text was written; `nothing` is checked against the project's files (only
+  the trial record changed under `docs/` during the session) rather than the session's summary; "at the end of the work" replaced by
+  the order of calls in the record. Noted: the plan names package 0.1.6 and the trial ran 0.1.7, which holds it.
+
+### The plan as a whole
+
+Each increment's recorded verification stands: no file that `test_usednotes` or `test_package` covers changed while it was copied,
+and later changes to those files were verified by the plans that made them. After the owner approved the crawl again, `python3 -m kb
+crawl-status` was read once on 2026-12-21: it runs and shows the plan approved, digest `6ee12bc7143c`.

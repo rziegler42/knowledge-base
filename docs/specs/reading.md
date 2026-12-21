@@ -242,6 +242,19 @@ cover, or the module declaration's exact form, which is designed in the module's
 - **[proposed]** A used note is a claim by an agent, and it is data. It changes nothing in the library except a warning and a count,
   and it is kept on the host, bounded, visible to the owner and clearable. The exception for the owner's host covers it, with the
   query, the usage log entry and the feedback note.
+- Evidence of real use, 2026-12-21 (plan `2026-12-20-record-which-source-was-used-and-what-it-changed`, increment C): one ordinary
+  session in the owner's cribbage project, whose agent was not told its notes would be checked, with package `kb` 0.1.7 as of commit
+  `88a01de` (the installed helper's hash matches that commit's, and `21d5467` left it unchanged). The session record is of
+  2026-12-21, content hash (SHA-256) `92fd7da8bcbdc408d575cdf3acd2082c16ff38ba294c2e5d9ac3086bb48003f9`. Compared with
+  `kb used report` for that project and day:
+  - books whose passages were read with `kb read`: 2; recorded: 2; missing: 0; recorded with another word: 0; refused adds: 0;
+  - counted apart: 1 note for a book the agent saw only in search excerpts, with no `kb read`;
+  - all 3 notes say `nothing`, which fits the project's documents: the only file under its `docs/` that changed during the session is
+    the trial record it wrote.
+
+  Counted twice, once from the record's tool calls and once by a search of it for each `kb read` and each `used add`, with the same
+  result. Conclusion: in this one session the skill's step was followed without a reminder; the three adds came after the last read and
+  the paper requests. One session is not a rate.
 
 ### Reference stubs
 
