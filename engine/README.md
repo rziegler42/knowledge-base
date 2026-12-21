@@ -1754,6 +1754,44 @@ notes"; plan `2026-12-20-record-which-source-was-used-and-what-it-changed`). The
   what changed and by how the book was found, with the number of different books; it reads only. `used clear --before YYYY-MM-DD`
   deletes the notes of the days before. An add that is stored also deletes notes older than 180 days. The counts are agents' claims.
 
+### Request news
+
+A project's agent learns what became of the topics and papers its project asked for since it last looked (`docs/specs/crawl-topics.md`,
+"What a project learns of its requests"; plan `2026-12-21-tell-a-project-what-became-of-its-requests`). The looks are kept in
+`crawl/request-looks.sqlite` in the index root (`kb/requestnews.py`), outside what the crawl approval covers.
+
+- *The command.* `python3 -m kb request-news --project NAME` reads only and prints one JSON object:
+  - `project`.
+  - `from` and `read_to`, the window. `read_to` is five minutes before the clock, so the newest changes come next time. A project that
+    has not looked, or not in 180 days, gets the 30 days before `read_to`.
+  - `changes`, oldest first, each with `at`, `key` and `kind`:
+    - a `topic` change has `topic` and `state` (`loaded`, `unserved` or `expired`);
+    - a `paper` change has `by`, `asked` and `state`: `available` with `book`, or `ended` with `why`, one reason of the fixed list.
+  - `live`, the live topics with no change, given only in the last page and only as many as fit the budget; `live_left_out` counts the
+    rest. Books are counted in each reply's own window, so a topic on a later page of paged news counts only the books since the cursor
+    marked seen.
+  - `open`, the counts of outstanding topics and open paper requests.
+  - `more`, `cursor` and `note`.
+
+  Every topic entry has four more fields:
+  - `books`, the kept, active books it brought in that were added in the window;
+  - `at_least`, set when the topic has more books than one read gives;
+  - `busy`, set when the crawl queue was busy, so `books` is null;
+  - `not_read`, set when the topic is beyond the 30 counted in one reply, so `books` is null. `books_not_read` counts these topics.
+
+  A fulfilled topic (its expiry included), a removed topic and a removed request are never listed.
+- *Paging.* At most 50 changes and 48,000 printed characters. When a reply is cut it says `"more": true`; mark its `cursor` seen and run
+  the command again for the rest.
+- *Seen.* `request-news --project NAME --seen CURSOR` records the cursor a reply gave as the project's look, and prints `project` and
+  `seen`. It refuses a cursor that is malformed, later than any reply could show, or not after the recorded look. The store keeps:
+  - one row per project;
+  - at most 1,000 projects, and 50 new ones in 24 hours;
+  - no look older than 180 days, which is dropped on a write.
+
+  When the store is full a new project's look is refused, and no other project's look is pushed out.
+- *A name is a claim.* An agent that gives another project's name sees which topics are that project's, and can mark its look, so that
+  project misses one round of news.
+
 ### Books kept by their topic, and shelves made for them
 
 An agent asks for a topic because the library lacks the subject, so the subject often has no shelf near it. The judge therefore has a second test for a row an agent topic brought in (a seed row is judged as before), and the crawl makes a shelf for what the test keeps. The rule of `docs/specs/crawl-topics.md`, "Books kept by their topic, and the shelves made for them", is built in these parts:

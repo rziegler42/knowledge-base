@@ -443,7 +443,7 @@ def listing(index_root, *, project=None, plan=None, now=None, store=None):
     out = []
     found = _read(index_root)
     where = _whereabouts(index_root, plan, now, store) if any(_is_open(r) for r in found) else None
-    for _seq, ident, kind, asked, _key, owner, reason, added, removed, _ended_at, ended, book in found:
+    for _seq, ident, kind, asked, _key, owner, reason, added, removed, ended_at, ended, book in found:
         if mine is not None and agenttopics.key_of(owner) != mine:
             continue
         if removed is not None:
@@ -455,7 +455,8 @@ def listing(index_root, *, project=None, plan=None, now=None, store=None):
         else:
             state, why = where(ident, kind, asked)
         out.append({"id": ident, "by": kind, "asked": asked, "project": owner, "reason": reason, "added": _stamp(added),
-                    "removed": None if removed is None else _stamp(removed), "state": state, "why": why, "book": book})
+                    "removed": None if removed is None else _stamp(removed), "state": state, "why": why, "book": book,
+                    "ended_at": None if ended_at is None or removed is not None else _stamp(ended_at)})
     return out
 
 

@@ -98,7 +98,7 @@ class Requests(StoreCase):
         self.assertRegex(made["id"], r"\A[0-9a-f]{16}\Z")
         self.assertEqual(self.listed(), [{"id": made["id"], "by": "arxiv", "asked": "2101.00001", "project": "sc2bot",
                                           "reason": "the paper the method is from", "added": "2026-12-17T12:00:00Z", "removed": None,
-                                          "state": "waiting", "why": "its turn", "book": None}])
+                                          "state": "waiting", "why": "its turn", "book": None, "ended_at": None}])
 
     def test_exactly_one_kind(self):
         with self.assertRaises(KbError):

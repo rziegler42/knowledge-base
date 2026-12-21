@@ -333,6 +333,11 @@ def main(argv=None):
     unr.add_argument("--since", metavar="YYYY-MM-DD", default=None, help="only notes of this UTC day and later")
     unc = unsub.add_parser("clear", help="the owner's: delete the notes of the days before a day")
     unc.add_argument("--before", metavar="YYYY-MM-DD", required=True, help="the first UTC day whose notes are kept")
+    said = ("one project's changes to its agent topics and paper requests since it last looked, oldest first and paged, with the books its "
+            "topics brought in; reads only, but for --seen")
+    rnp = sub.add_parser("request-news", help=said, description=said)
+    rnp.add_argument("--project", required=True, help=f"the project, at most {agenttopics.MAX_PROJECT} characters")
+    rnp.add_argument("--seen", metavar="CURSOR", default=None, help="record the cursor a reply gave as the project's look; prints the project and the cursor recorded, and no news")
     cx = sub.add_parser("card-search", help="keyword search of the cards; every word of the query must match in one card")
     cx.add_argument("query")
     cx.add_argument("--book", metavar="BOOK_ID", help="only the cards of this book")
@@ -634,6 +639,17 @@ def main(argv=None):
                 out = usednotes.report(cfg["index_root"], now=now, project=args.project, since=args.since)
             else:
                 out = usednotes.clear(cfg["index_root"], before=args.before)
+            print(json.dumps(out, indent=1))
+            return 0
+        if args.command == "request-news":
+            import datetime
+            from . import requestnews
+            cfg = config.load()
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if args.seen is not None:
+                out = requestnews.seen(cfg["index_root"], project=args.project, cursor=args.seen, now=now)
+            else:
+                out = requestnews.news(cfg["index_root"], cfg, project=args.project, now=now)
             print(json.dumps(out, indent=1))
             return 0
         if args.command == "topic-sample":

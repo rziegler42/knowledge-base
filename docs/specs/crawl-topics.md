@@ -406,6 +406,52 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
   looked up in a day, and `requests_per_day` (10) requested works to be fetched in a day. How the crawl serves a request is in
   `population.md`, "Requests for a work".
 
+### What a project learns of its requests
+
+- **[owner]** An agent working in a project learns, without having to think of looking, what became of the topics and papers its project
+  asked for since the project last looked (the candidate `useful-sources#tell-when-it-arrives`; the plan
+  `2026-12-21-tell-a-project-what-became-of-its-requests`).
+- **[builder]** `request-news --project <name>` reads the two request stores without upgrading them, and the library read only, and
+  writes nothing. `request-news --project <name> --seen <cursor>` records the project's look in `crawl/request-looks.sqlite` in the index
+  root, under the file rules of the agent topic store and outside the approval's digest. Neither calls a model or the network.
+- **[builder]** A reply covers the changes after the project's look and at or before `read_to`, the whole second five minutes before the
+  clock, fixed before either store is read. The stores stamp an event in whole seconds before they commit it, so an event written while
+  they are read comes in a later reply. A project with no look, or a look older than 180 days, sees the 30 days before `read_to`.
+- **[builder]** What counts as a change:
+  - for each of the project's own topics that is not removed, a finish (`loaded` or `unserved`) or an expiry in the window;
+  - for each of its own paper requests that the owner has not removed, an end in the window: `available` with its book, or `ended`
+    with its reason.
+
+  A fulfilled topic is the agent's own act and is not news, and neither is its expiry. Open requests and outstanding topics are counted
+  and not listed. A project's own requests are found by its key, as `crawl-work list --project` finds them. The last page of a reply
+  lists the live topics with no change, as many as fit the size budget, and counts the rest (`live_left_out`); they are live again in
+  the next reply.
+- **[builder]** Each topic in a reply carries the number of its kept, active books whose `added` time is in the window, read as
+  `crawl-topic books` reads them. At most 30 topics are read in one reply, those of the latest change first, and the others are marked
+  `not_read`. When the crawl queue is busy a topic is marked `busy` and the rest of the reply stands.
+- **[builder]** A reply lists at most 50 changes and stays within 48,000 printed characters, which leaves room under the helper's reader
+  for its framing and escaping. Changes are ordered by time, then by a key built from the stores' own fields: `topic:<state>:<topic
+  key>`, `expiry:<topic key>` or `work:<request id>`. A reply that is cut says `more` and gives a cursor, the time and key of its last
+  change. Marking that cursor seen keeps every change not yet listed in the next window, including the rest of the same second. A reply
+  that is not cut gives `read_to` as its cursor.
+- **[builder]** `--seen` refuses a cursor that is malformed, later than a reply could show, or not after the recorded look, so a reply
+  that fails or is cut short loses nothing. Whichever session of a project marks a look first takes the news for that project.
+- **[builder]** The store holds one row per project key and at most 1,000 rows. It takes at most 50 new project keys in 24 hours, and drops
+  looks older than 180 days on a write. When it is full a new project's look is refused, so no caller can push out a real project's look.
+- **[builder]** Known limits:
+  - A topic loaded and then renewed in the window shows only as outstanding, since the topic store keeps a topic's latest state.
+  - A book added before the look and released from holding after it is not counted.
+  - Books are counted within each reply's own window. When news is paged, a later page starts from the cursor marked seen, so a topic
+    listed on a later page, or live on the last, does not count the books added between the first page's start and that cursor.
+  - A project's name is a claim. An agent that gives another project's name sees which topics are that project's, which `crawl-topic
+    list` does not show. It can also mark that project's look, so that project misses a round of news, and every round if it keeps
+    doing so. The owner accepted both in approving the plan.
+  - Invented names can fill the store: 50 a day reach the 1,000 rows in 20 days, and are kept while they are marked. A new real project is
+    then refused and sees the last 30 days each time, so it sees news again, not none. With more than 50 changes in those days, it
+    sees only the first page each time, since it cannot mark a cursor to reach the next.
+  - `request-news` writes no store, but reading the crawl queue, as `crawl-topic books` does, can make the queue's empty `-wal` and `-shm`
+    files when they are absent.
+
 ### Measured: novelty by topic on the library, 2026-12-04
 
 - **Provenance:**

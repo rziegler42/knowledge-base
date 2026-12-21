@@ -43,7 +43,10 @@ session, to tell the user what arrived, and then to run the second.
   reply. Every event is filtered against that fixed upper bound. The stores stamp events in whole seconds and stamp a write before it
   commits, so an event still being written, or written while the stores are read, has a time after `read_to` and comes in a later
   reply: a write is far shorter than 300 seconds, as each store's lock bounds it. Changes of the last five minutes are therefore shown
-  the next time. A project with no look recorded, or one whose look is older than 180 days, has `look = read_to - 30 days`.
+  the next time. This holds only if each event is stamped with the clock when it is written. The crawl's refill read the clock once at
+  its start and stamped every topic finish and request end of the refill with that time, which can be many minutes before the write
+  (found by the security review of Increment A). So Increment A makes the refill stamp each finish and each end with the clock at the
+  write. A project with no look recorded, or one whose look is older than 180 days, has `look = read_to - 30 days`.
 - **What counts as a change, for a topic.** For each of the project's own agent topics that is not removed: a finish (loaded or
   unserved) or an expiry inside the window. `fulfilled` is the agent's own act and is not news. A topic loaded and then renewed inside
   the window shows only as outstanding, because `listing` gives a topic's latest state; that is a known limit, stated in the spec.
@@ -108,7 +111,9 @@ session, to tell the user what arrived, and then to run the second.
 and `read_to`, and with `--seen` records the look.
 **Dependencies:** none.
 **Affected areas:** a new `engine/kb/requestnews.py`; `engine/kb/agentworks.py` (`listing` gains `ended_at`); `engine/kb/__main__.py`;
-a new `engine/tests/test_requestnews.py`; `engine/tests/test_agentworks.py`; `engine/README.md`; `docs/specs/crawl-topics.md`.
+a new `engine/tests/test_requestnews.py`; `engine/tests/test_agentworks.py`; `engine/README.md`; `docs/specs/crawl-topics.md`;
+`engine/kb/crawlrefill.py` and `engine/kb/crawlworks.py` (a finish and an end stamped at the write), with `engine/tests/test_crawlrefill.py`
+and `engine/tests/test_crawlworks.py`.
 **Steps:**
 1. Write the failing tests first, on a temporary index root:
    - a topic finished or expired inside the window is listed; one at `look` exactly is not, and one at `read_to` exactly is;
@@ -145,11 +150,19 @@ a new `engine/tests/test_requestnews.py`; `engine/tests/test_agentworks.py`; `en
 5. Write the reply's shape in the engine README, beside "Used notes". Write the behaviour in `crawl-topics.md`, as statements marked
    `[builder]`, in a new section "What a project learns of its requests". Include the known limits (a renewed topic, a book released
    from holding) and that a project name is a claim that shows which topics are that project's.
-6. Build it in a worktree. Before copying it to the main checkout, tell the owner that the copy voids the crawl approval.
+6. Make the refill stamp at the write. Today `crawlrefill._settle` passes the refill's start time to `agenttopics.finish`; it will
+   pass the context's clock read at that call. `crawlworks.run` takes the clock as well and stamps each `agentworks.finish` with it, read
+   at the call. Nothing else the refill does with its start time changes. Write the tests first:
+   - in `test_crawlrefill`, a clock that moves on during a refill gives a topic finish the later time;
+   - in `test_crawlworks`, the same for a request's end.
+   A topic that expires between the refill's start and its finish is refused its finish, as `agenttopics.finish` refuses any topic that
+   is not live. Its expiry is then the news, and a test shows it.
+7. Build it in a worktree. Before copying it to the main checkout, tell the owner that the copy voids the crawl approval.
 **Verification:** from the repository root, `engine/.venv/bin/python -W error::ResourceWarning -m unittest engine.tests.test_requestnews
-engine.tests.test_agentworks engine.tests.test_agenttopics engine.tests.test_crawlworks engine.tests.test_crawlstatus`, in the worktree
-and again on the main checkout after the copy. The last two cover the other callers of `agentworks.listing`. `wb run code-work check`
-passes.
+engine.tests.test_agentworks engine.tests.test_agenttopics engine.tests.test_crawlworks engine.tests.test_crawlstatus
+engine.tests.test_crawlrefill engine.tests.test_crawlrun`, in the worktree and again on the main checkout after the copy.
+`test_crawlworks` and `test_crawlstatus` cover the other callers of `agentworks.listing`. The last two cover the refill and the run
+that calls it. `wb run code-work check` passes.
 **Evidence:** the one local commit, with the trailer `Plan: 2026-12-21-tell-a-project-what-became-of-its-requests#A`.
 
 ### Increment B — The helper and the skills
@@ -248,4 +261,42 @@ When B is done, A's tests are confirmed to stand. B changes no file under `engin
 
 ## Result
 
-Empty until work starts.
+- **Approval:** 2026-12-21, at level `ask`, region `c3ed55a7d34cded70fd52997b08c704e10ebc39eba7bbc72841c2925be852a40`, digest
+  `998f1f7036241103b7348a409c24566f`; the plan and its review committed as `f3cd6e5`.
+- **Security review:** asked before Increment A began; the owner said yes. It runs on Increment A's code in the worktree, before the
+  copy to the main checkout, as the review needs code to test.
+- **Increment A, in progress (worktree, not copied to main, not committed).** Built in a worktree: `requestnews.py`, `ended_at` in
+  `agentworks.listing`, the `request-news` subcommand, `test_requestnews.py` (42 tests), the pinned shape in `test_agentworks.py`, the
+  engine README and the spec section. The verification line ran in the worktree before the last two fixes: 735 tests, OK; after them,
+  `test_requestnews` alone: 42 tests, OK.
+  - Reviewer agent, round 1: F1 (book counts went to unchanged topics first) and F2 (a last reply could pass the budget), both
+    blocking, applied; F3 (a cut cursor on a long topic key was refused) applied; F4 (book counts shrink across pages) recorded as a known
+    limit; F5 (tests missing or weak) applied; F6 (a fulfilled topic's expiry was listed) applied; F7 (the verification not fully
+    reported) to be met by the final run.
+  - Security reviewer: High, a cursor before 1970 stored a row the store's check refuses, locking every project out: fixed (a cursor
+    older than 180 days is refused), with a test. Low: a missing crawl folder gave a raw error, fixed; the shape check's pattern
+    escaped, fixed; the spec now says a claimant can mark a look every round, that invented names can fill the store, and that reading
+    the queue can make its empty side files. The two output-size and cursor findings were the reviewer's F2 and F3, fixed.
+  - Security reviewer, Medium: the crawl's refill stamped a topic's finish and a request's end with the clock read at the start of the
+    refill (`crawlrefill._run`), not at the write, so a finish stamped earlier than a look already marked was never shown. The owner
+    chose to stamp at the write; the plan was amended (step 6, the affected areas, the verification line) and approved again on
+    2026-12-21 at level `ask`, region `0b969464df26bc66a309461baab1128e4d7c02f4015e579fafcee548eb0534e9`, digest
+    `c98773b2b051d89805bbe189265140cf`.
+  - Step 6 done in the worktree, tests first. The three new tests failed before the change and pass after it. `crawlrefill._settle` stamps
+    a finish with `ctx.clock()`, and `crawlworks.run` takes `clock` and stamps every end with it. The verification line, as amended, ran
+    in the worktree: 1,022 tests, OK, with 21 ResourceWarnings printed and ignored (the refill and run modules alone print 15 on unchanged
+    main). `wb run code-work check` refuses to run in a worktree, so it runs on main after the copy.
+  - Reviewer agent, round 2: no blocking findings. Applied: the request-end test now reads a clock that moves at each read; the
+    `--seen` help says what it prints. Deferred to the owner's todo list: a stale comment in `agenttopics.finish` (outside the affected
+    areas), and a book count that fails for a reason other than a busy queue failing the whole reply (not covered by the plan).
+  - Second security look at the fixes: no material finding on the cursor bounds, the reply size, the missing folder, the shape check or
+    the stamp at the write (an end committed 4.1 s after its stamp under a held lock, against the 300 s delay). Low, applied: the
+    cursor key bound lowered from 18 to 4 times `MAX_TOPIC` (the longest key of one stored character, measured over every code point, is
+    3), so the reply of `seen` and a stored look stay small, with a test. Low, recorded as a known limit in the spec: a project refused by
+    a full store sees only the first page of its 30 days.
+  - The verification line, as amended, after these fixes, in the worktree: 1,023 tests, OK (21 ResourceWarnings printed and ignored,
+    as before).
+  - The owner was told that the copy voids the crawl approval and said yes. Copied to the main checkout on 2026-12-21. There, the
+    verification line ran again: 1,023 tests, OK, 21 ResourceWarnings printed and ignored; `wb run code-work check`: 143 plans checked,
+    no problems. The crawl is refused until the owner runs `crawl-approve` in a terminal.
+- **Increment A, done.**

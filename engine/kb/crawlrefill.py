@@ -413,7 +413,7 @@ def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, emb
                                    floor=settings["floor"], unserved_after=plan["unserved_after"], window=settings["window"])
         if state is not None:
             try:
-                agenttopics.finish(ctx.index_root, topic=text, state=state, now=now)
+                agenttopics.finish(ctx.index_root, topic=text, state=state, now=ctx.clock())    # the clock at the write, not the refill's start
                 finished[state] += 1
             except KbError:
                 notes.append("a topic could not be marked loaded or unserved")
@@ -582,7 +582,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         """The requests for one specific work (`crawlworks`): what has finished is ended and what is new is looked up, through OpenAlex's own `get`."""
         said = crawlworks.run(ctx.conn, plan, ctx.index_root, now, open_store=open_store or (lambda: library_store.Store(ctx.cfg, write=False)),
                               get=(gets or {}).get("openalex") or get, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
-                              is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), sleep=time.sleep)
+                              is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), sleep=time.sleep,
+                              clock=ctx.clock)
         if said is not None and said["ended"]:
             log.write("discover", "ok", reason=f"requests for works: {said['ended']} of {said['open']} ended", n=said["ended"], now=now)
 

@@ -163,9 +163,9 @@ def _titles(conn, store):
 class _Lookup:
     """One run's lookups: what they compare with and queue through."""
 
-    def __init__(self, conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep):
+    def __init__(self, conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock):
         self.conn, self.plan, self.index_root, self.now, self.store, self.get = conn, plan, index_root, now, store, get
-        self.pdfs, self.canon, self.is_blocked, self.site_of, self.sleep = pdfs, canon_address, is_blocked, site_of, sleep
+        self.pdfs, self.canon, self.is_blocked, self.site_of, self.sleep, self.clock = pdfs, canon_address, is_blocked, site_of, sleep, clock
         self.ident = identity.Identity(index_root)
         self.titles = None
         self.source_down = False
@@ -179,7 +179,7 @@ class _Lookup:
         """Link the row to the request, unless a request the owner removed was served by it: the removal holds, whatever name the work
         is asked for by."""
         if ident in self.withdrawn:
-            _end(self.index_root, request, "held for the owner", self.now)
+            _end(self.index_root, request, "held for the owner", self.clock())
         else:
             crawlstate.link_work(self.conn, request, ident, made=made)
 
@@ -221,7 +221,7 @@ class _Lookup:
             if found:
                 self.link(request, found[0], made=False)
                 return True
-        return _end(self.index_root, request, ("book", book), self.now)
+        return _end(self.index_root, request, ("book", book), self.clock())
 
     def serves(self, row, copies):
         """Whether a row of the work can bring the work itself: it is one of the copies that would be queued, or itself a PDF, a paper of
@@ -239,10 +239,10 @@ class _Lookup:
         if book:
             said = _of_book(self.store, book, "rejected earlier")
             if isinstance(said, tuple) and _carded(self.store, book):
-                return _end(self.index_root, request, said, self.now)
+                return _end(self.index_root, request, said, self.clock())
         row = self.row_of(papers, addresses, number)
         if number in self.withdrawn_works or (row is not None and row["id"] in self.withdrawn):
-            _end(self.index_root, request, "held for the owner", self.now)
+            _end(self.index_root, request, "held for the owner", self.clock())
             return True
         if row is not None and copies is not None and row["status"] in ("queued", "fetching") and not self.serves(row, copies):
             row = None
@@ -253,16 +253,16 @@ class _Lookup:
             if said is _WAIT:
                 self.link(request, row["id"], made=False)
             else:
-                _end(self.index_root, request, said, self.now)
+                _end(self.index_root, request, said, self.clock())
             return True
         if book:
-            return self.book_available(request, book) if isinstance(said, tuple) else _end(self.index_root, request, said, self.now)
+            return self.book_available(request, book) if isinstance(said, tuple) else _end(self.index_root, request, said, self.clock())
         return False
 
     def queue(self, request, copies, source_id):
         usable = [c for c in copies if self.pdfs or c[0] == "pmc"]
         if not usable:
-            return _end(self.index_root, request, "PDF files are not taken" if copies else "no open copy", self.now)
+            return _end(self.index_root, request, "PDF files are not taken" if copies else "no open copy", self.clock())
         blocked = 0
         limits = {"queued_total": self.plan["queued_total"], "queued_per_domain": self.plan["queued_per_domain"]}
         for kind, address, key in usable:
@@ -287,7 +287,7 @@ class _Lookup:
                 if found:
                     self.link(request, found[0], made=said == "queued")
                     return True
-        return _end(self.index_root, request, "the address is blocked" if blocked else "no open copy", self.now)
+        return _end(self.index_root, request, "the address is blocked" if blocked else "no open copy", self.clock())
 
     def ask(self, request, find):
         """What OpenAlex answers, or `_WAIT` when it refuses. **A request never turns the source off for the day**, whatever the answer: an
@@ -330,14 +330,14 @@ class _Lookup:
                 self.book_available(ident, books[0])
                 return True
             if books:
-                _end(self.index_root, ident, "no single work has this title", self.now)
+                _end(self.index_root, ident, "no single work has this title", self.clock())
                 return True
         paper = asked if kind == "arxiv" else asked[len(ARXIV_DOI):] if kind == "doi" and asked.startswith(ARXIV_DOI) else None
         if paper is not None:
             try:
                 paper = agentworks.check("arxiv", paper)[0]
             except KbError:
-                _end(self.index_root, ident, "no such work at the source", self.now)
+                _end(self.index_root, ident, "no such work at the source", self.clock())
                 return True
             address = f"https://arxiv.org/abs/{paper}"
             if self.held(ident, [paper], [address]):
@@ -364,7 +364,7 @@ class _Lookup:
             if work is _WAIT:
                 return True
             if work is None:
-                _end(self.index_root, ident, "no such work at the source", self.now)
+                _end(self.index_root, ident, "no such work at the source", self.clock())
                 return True
         else:
             found = self.ask(ident, lambda get: srcopenalex.works_by_title(asked, get))
@@ -373,7 +373,7 @@ class _Lookup:
             key = agentworks.title_key(asked)
             same = [w for w in found if w["title"] is not None and agentworks.title_key(w["title"]) == key]
             if len(same) != 1:
-                _end(self.index_root, ident, "no single work has this title", self.now)
+                _end(self.index_root, ident, "no single work has this title", self.clock())
                 return True
             work = same[0]
         addresses = work["addresses"] + doi_address + ([f"https://doi.org/{work['doi']}"] if work["doi"] and not doi_address else [])
@@ -382,21 +382,24 @@ class _Lookup:
         return True
 
 
-def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is_blocked, site_of, sleep):
+def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock=None):
     """One pass over the open requests. `open_store` opens the library, read only, and is called only when there is an open request; the
     rest are what the refill queues and asks with. Returns None when no request is open, else `{"open", "ended"}`, the number that were open
-    and how many of them ended."""
+    and how many of them ended. `clock` gives the time an end is stamped with, read at each end (the time the pass began, `now`, when it is
+    not given), so that an end written late in a long pass is not stamped with its start (plan
+    `2026-12-21-tell-a-project-what-became-of-its-requests`, increment A)."""
+    clock = clock or (lambda: now)
     open_now = agentworks.open_requests(index_root)
     if not open_now:
         return None
     store = open_store()
     links = crawlstate.work_links(conn)
-    lookup = _Lookup(conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep)
+    lookup = _Lookup(conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock)
     lookups_left = True
     for request in open_now:
         linked = links.get(request["id"])
         if linked is not None:
-            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0])), now)
+            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0])), clock())
         elif lookups_left:
             try:
                 lookups_left = lookup.one(request)
@@ -405,7 +408,7 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
                     raise
     for request, (row, _made) in crawlstate.work_links(conn).items():        # a row found in this pass may already have finished
         if request not in links and _still_open(index_root, request):
-            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row)), now)
+            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row)), clock())
     left = {r["id"] for r in agentworks.open_requests(index_root)}
     return {"open": len(open_now), "ended": sum(1 for r in open_now if r["id"] not in left)}
 

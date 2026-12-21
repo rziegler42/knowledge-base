@@ -252,6 +252,22 @@ class Titles(Case):
         self.assertIn("search=Attrition%3A%20laws%20%26%20models%2C%20a%7Cb&", url)
         self.assertNotIn("filter=", url)
 
+    def test_an_end_is_stamped_with_the_clock_at_the_write(self):
+        # plan 2026-12-21-tell-a-project-what-became-of-its-requests, increment A, step 6: a long refill stamps no end with its start
+        book = self.book(title=TITLE.upper())
+        ident = self.ask("title", TITLE)
+        reads = []
+
+        def clock():                                   # each read is a minute later, so the stamp shows the clock was read at the end
+            reads.append(1)
+            return self.now + datetime.timedelta(seconds=60 * len(reads))
+        crawlworks.run(self.conn, self.plan, self.index, self.now, open_store=lambda: self.store, get=Get(), pdfs=True,
+                       canon_address=webaddr.canon_address, is_blocked=lambda a: None, site_of=site_of, sleep=self.slept.append,
+                       clock=clock)
+        later = self.now + datetime.timedelta(seconds=60 * len(reads))
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(self.request(ident)["ended_at"], later.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
     def test_one_active_book_of_the_title_is_available_with_no_lookup(self):
         book = self.book(title=TITLE.upper())
         ident = self.ask("title", TITLE)

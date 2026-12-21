@@ -1600,6 +1600,34 @@ class LoadedAndUnserved(Case):
     def drain(self):
         self.conn.execute("DELETE FROM candidates")
 
+    def moving_ctx(self, later):
+        """A context whose clock gives the refill's start at its first read and `later` seconds on after that, as a long refill sees it."""
+        ctx = self.ctx()
+        start, reads = self.now, []
+
+        def clock():
+            reads.append(1)
+            return start if len(reads) == 1 else start + datetime.timedelta(seconds=later)
+        ctx.clock = clock
+        return ctx
+
+    def test_a_finish_is_stamped_with_the_clock_at_the_write(self):
+        # plan 2026-12-21-tell-a-project-what-became-of-its-requests, increment A, step 6
+        self.configure_model()
+        self.add_agent()
+        self.step(ctx=self.moving_ctx(600))
+        self.now += datetime.timedelta(seconds=600)                # the store is read as of the write
+        self.assertEqual((self.row()["state"], self.row()["state_at"]), ("loaded", self.now.strftime("%Y-%m-%dT%H:%M:%SZ")))
+
+    def test_a_topic_that_expires_during_the_refill_is_not_finished_and_its_expiry_stands(self):
+        self.configure_model()
+        self.add_agent(days_ago=30 - 300 / 86400)                 # it expires five minutes after the refill starts
+        self.step(ctx=self.moving_ctx(600))
+        self.now += datetime.timedelta(seconds=600)
+        row = self.row()
+        self.assertEqual((row["status"], row["state"], row["state_at"]), ("expired", None, None))      # never loaded: its expiry is the news
+        self.assertTrue(any("could not be marked loaded or unserved" in n for n in self.notes()), self.notes())
+
     def test_a_topic_whose_questions_are_all_answered_is_loaded_and_its_closeness_kept(self):
         self.configure_model()
         self.add_agent()
