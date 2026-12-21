@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope — policy block; Increment A, steps 3–4",
+      "problem": "The plan claims to name every kb call allowed during drafting and every deferred call, but its lists omit existing crawl commands used by the affected skills. In particular, `suggest-topics` uses `crawl-topic list`, `renew`, `books`, and `fulfill`, while `ask-for-a-paper` uses `crawl-work list`. `renew` and `fulfill` also write state, so leaving them unclassified permits writes during drafting or leaves the skills internally inconsistent.",
+      "severity": "major",
+      "suggestion": "Specify the drafting/after-drafting treatment for every existing crawl command, including whether prerequisite read calls occur after drafting and whether `renew` and `fulfill` are prohibited or deferred. Update the shared skill text and tests to enforce that complete classification."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The prior used-note timing issue is addressed, but the plan’s call-by-call policy is incomplete for existing crawl workflows.",
+  "verdict": "changes_needed"
+}

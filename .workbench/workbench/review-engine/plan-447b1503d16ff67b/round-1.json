@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "docs/plans/2026-12-21-name-the-kb-calls-design-work-may-make-and-stop-when-the-library-is-missing.md:14-15, 31-39",
+      "problem": "The plan moves `used add` until after a drafting task but defines that task as ending when its document is handed to the owner. It names no actor, workflow, or completion check that will perform the deferred write. Thus a source that changes a design can remain unrecorded, which drifts from the candidate’s required outcome that what a source changed is recorded as for any other use.",
+      "severity": "major",
+      "suggestion": "Keep the recording within the task, or specify and verify a concrete post-task handoff that performs `used add` before the work is considered complete."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is otherwise aligned with the cited candidate and reading spec, but its deferred-recording rule leaves a required outcome unenforced.",
+  "verdict": "changes_needed"
+}
