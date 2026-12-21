@@ -1,6 +1,6 @@
 # Read past the card to the method, its conditions and its limits
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-21
 Candidate: useful-sources#read-what-matters
 Specs: reading.md
@@ -235,3 +235,9 @@ version, and with A it also checks the three skill lines of `README.md`. `test_c
   nothing is named, with its cause, the agent's own filter; the three hobby pages and the fifth used note are accounted for, and the
   count of hobby pages read corrected from one to two; the call and the words that show each part are recorded above, since the record
   is untracked.
+- Committed as `8aad3ea`.
+
+### The plan as a whole
+
+A's verification stands: B changed only `reading.md` and this plan, which no test reads, so nothing was rerun. Status set to Completed;
+the two Deferred work entries were added to the owner's todo list.
