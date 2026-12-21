@@ -63,7 +63,9 @@
         "add",
         "list",
         "show",
-        "drop"
+        "drop",
+        "review",
+        "confirm"
       ]
     }
   },

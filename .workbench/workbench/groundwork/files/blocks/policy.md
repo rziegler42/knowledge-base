@@ -32,3 +32,8 @@
   only when you have implemented it or the owner tells you to, and no other; drop prints the item, so keep that text in your reply.
   Never cite an item in a tracked document. An item that needs direction becomes a roadmap candidate under the roadmap rules, and is
   dropped when the candidate is written.
+- When the owner asks to clear the list or a part of it, follow the `triage-todo` skill. `wb run todo review` groups the items and puts
+  first those the history suggests are stale, and `wb run todo review --group '<reference>'` shows one group; every line is a hint, not
+  a verdict. Drop a batch with `wb run todo drop --preview <id>...`, then `wb run todo drop <id>... --digest <digest>`, and drop only
+  the IDs the owner named, after the owner has read the whole preview. Run `wb run todo confirm <id>...` only on the items the owner said to keep.
+  Never run a command with an ID or a reference that holds a character outside `[A-Za-z0-9:#._/-]`; stop and tell the owner instead.
