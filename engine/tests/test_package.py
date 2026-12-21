@@ -2202,6 +2202,50 @@ class UsedNoteSkillTests(unittest.TestCase):
                 self.assertIn(how, text)
 
 
+class ReadWhatMattersSkillTests(unittest.TestCase):
+    """Increment A of the plan `2026-12-21-read-past-the-card-to-the-method-its-conditions-and-its-limits`: step 5b of `find-a-passage` says
+    how to read a book's method, its conditions and its limits before a decision rests on it, the two skills that lead to a book point to it
+    in their step 6, and `README.md` says so."""
+
+    def body(self, name):
+        with open(os.path.join(os.path.dirname(SKILL), "..", name, "SKILL.md"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_step_5b_of_find_a_passage_sits_between_steps_5_and_6_and_says_every_part(self):
+        body = self.body("find-a-passage")
+        self.assertLess(body.index("\n## 5. "), body.index("\n## 5b. "))
+        self.assertLess(body.index("\n## 5b. "), body.index("\n## 6. "))
+        step = " ".join(body.split("\n## 5b. ", 1)[1].split("\n## 6. ", 1)[0].lower().split())
+        for phrase in ("the method", "the conditions", "the limits", "a card, an abstract or a conclusion", "--book", "following `next`",
+                       "`read-start`", "each form of a word on its own", "do not search a phrase of common words",
+                       "written in letters, digits and spaces only, as step 1 says", "a budget of its own, apart from the three tries of step 3",
+                       "at most three searches and at most three reads in all", "one `read-start` for the book", "as read",
+                       "or as not found", "as your own inference"):
+            self.assertIn(phrase, step)
+        for word in ("assume", "assumes", "assumed", "assumption", "assumptions", "limitation", "limitations", "fail", "fails", "failure"):
+            self.assertIn("`%s`" % word, step)
+
+    def test_pose_a_problem_and_walk_from_themes_point_to_it_in_their_step_6(self):
+        for name in ("pose-a-problem", "walk-from-themes"):
+            with self.subTest(skill=name):
+                self.assertIn("step 5b of `find-a-passage`", section(self.body(name), 6))
+
+    def test_the_readme_says_so(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+
+        def line(name):
+            text = readme.split("\n  - `%s`:" % name, 1)[1].split("\n  - `", 1)[0]
+            return " ".join(text.split())
+
+        found = line("find-a-passage")
+        for phrase in ("step 5b", "its method, its conditions and its limits"):
+            self.assertIn(phrase, found)
+        for name in ("pose-a-problem", "walk-from-themes"):
+            with self.subTest(skill=name):
+                self.assertIn("step 5b of `find-a-passage`", line(name))
+
+
 class DeclarationTests(unittest.TestCase):
     def test_the_package_declares_one_module_with_the_eleven_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
@@ -2213,7 +2257,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.7")
+        self.assertEqual(module["version"], "0.1.8")
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
@@ -2839,11 +2883,11 @@ class FindPassageSkillTests(unittest.TestCase):
         self.assertNotIn("with the one exception below", self.lower)
 
     def test_it_says_to_write_the_character_and_not_the_code_when_it_quotes_a_heading_it_read_from_a_locator(self):
-        step5 = self.lower.split("## 5.", 1)[1].split("## 6.", 1)[0]
+        step5 = self.lower.split("## 5.", 1)[1].split("## 5b.", 1)[0]
         self.assertIn("if you quote a heading that you read from a locator, write the character that each code stands for (`%27` is an apostrophe), never the code: in your answer only, never in a command", step5)
 
     def test_it_says_to_quote_the_passage_as_the_books_own_words_with_its_citation_and_never_a_path_and_to_say_what_the_caveats_say(self):
-        step5 = self.lower.split("## 5.", 1)[1].split("## 6.", 1)[0]
+        step5 = self.lower.split("## 5.", 1)[1].split("## 5b.", 1)[0]
         for phrase in ("when you quote the passage, quote it as the book's own words, in quotation marks, with its citation", "never by a path", "`caveats`", "`completeness`",
                        "say so and do not rely on the book", "partial"):
             self.assertIn(phrase, step5)

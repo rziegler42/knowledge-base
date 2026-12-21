@@ -70,15 +70,19 @@ the date the document gives, and nothing in the repository holds the data behind
   <cursor>`, which records the project's look in `crawl/request-looks.sqlite` in the index root and sends nothing out. The project is the
   agent's claim (`docs/specs/crawl-topics.md`, "What a project learns of its requests"). The skills:
   - `pose-a-problem`: put a problem in general terms, split it, set aside the books of its own field or keep them, as the owner asked
-    (step 5 of the skill), give a reason from the matched text, read the book's card first and then a passage before relying on it;
-  - `find-a-passage`: search by words, read the passage back and quote it with its citation (and `card` for what a book is about),
-    and, when the work is settled, record a used note for each book whose passage was read with `wb run kb used add`: what it changed
-    (`decision`, `design`, `test` or `nothing`) and how it was found. The other two skills point to that step. Through the helper, `used
-    report` and `used clear` are refused: `python3 -m kb used report` shows you the counts of the last 180 days, by project, by what
-    changed and by how the book was found, and `used clear --before <day>` deletes old notes. The counts are agents' claims;
+    (step 5 of the skill), give a reason from the matched text, read the book's card first and then a passage before relying on it,
+    and before a decision rests on it, its method, conditions and limits, as step 5b of `find-a-passage` says;
+  - `find-a-passage`: search by words, read the passage back and quote it with its citation (and `card` for what a book is about);
+    before a decision rests on a book, read its method, its conditions and its limits with `--book` searches and reads, and say for
+    each part whether it was read or not found (step 5b); and, when the work is settled, record a used note for each book whose
+    passage was read with `wb run kb used add`: what it changed (`decision`, `design`, `test` or `nothing`) and how it was found.
+    The other two skills point to both steps. Through the helper, `used report` and `used clear` are refused: `python3 -m kb used
+    report` shows you the counts of the last 180 days, by project, by what changed and by how the book was found, and `used clear
+    --before <day>` deletes old notes. The counts are agents' claims;
   - `walk-from-themes`: walk from the themes that match a problem along one kind of link, chosen with
     `--kind same-mechanism|same-problem|fit-together|alike`, to leads from other fields (or, with `alike`, from your own), read a lead's
-    card first, and read them as leads and not findings;
+    card first, and read them as leads and not findings, and before a decision rests on one, its book's method, conditions and limits,
+    as step 5b of `find-a-passage` says;
   - `suggest-topics`: when a search found a gap, add a topic for your crawl with `wb run kb crawl-topic add`, in general words that
     name no project, person or anything private, within the bound your crawl plan sets (by default, outstanding topics that would take
     at most 3 days to serve, at most 30 in all and 15 from one project, each lasting 30 days), after listing the topics agents already

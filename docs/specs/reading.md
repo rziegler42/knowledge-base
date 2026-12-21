@@ -256,6 +256,24 @@ cover, or the module declaration's exact form, which is designed in the module's
   result. Conclusion: in this one session the skill's step was followed without a reminder; the three adds came after the last read and
   the paper requests. One session is not a rate.
 
+### Reading past the card
+
+- **[proposed]** Before a decision, a design or a test rests on a library book, or the agent keeps it as a lead to act on, the agent
+  reads three parts of the book: its method (what is done, with what inputs), its conditions (what it assumes and what must hold) and
+  its limits (where it fails, what was not tested, how large the effect is). A card, an abstract, a conclusion or the passage that
+  brought the agent to the book is not enough. (Allowed by the owner's approval of the plan
+  `2026-12-21-read-past-the-card-to-the-method-its-conditions-and-its-limits`.) Built as step 5b of the skill `find-a-passage`, to which
+  `pose-a-problem` and `walk-from-themes` point in their step 6.
+- **[proposed]** The agent reaches the parts with the commands that exist: `kb search --book` for words that mark each part, one form of
+  a word at a time, since the index has no stemmer, and never a phrase of common words, since every word must be in one passage and
+  common words are in almost every passage; `kb read`, following `next`; and `kb read-start`.
+  A label a passage names (`Definition 3.2`) is searched in letters, digits and spaces only, because it is text of the book and goes into
+  a command. No outline command is offered: a PDF is converted flat, with no headings.
+- **[proposed]** The step has a budget of its own: for each part at most three searches and three reads, `next` included, and one
+  `read-start` for the book. A part not found within it is reported as not found.
+- **[proposed]** The agent's report names, for each book it relies on, each part as read (with the citation of the read) or as not
+  found, and marks a claim that rests on a part not read as its own inference.
+
 ### Reference stubs
 
 - **[agreed]** A result can be turned into a ready-made reference record. A skill step writes it into the project's

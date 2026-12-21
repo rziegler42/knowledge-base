@@ -184,4 +184,22 @@ version, and with A it also checks the three skill lines of `README.md`. `test_c
 
 ## Result
 
-Empty until work starts.
+- **Approved** on 2026-12-21 at level `ask`, after the reviews in the review record, region
+  `09547937b26633b8206b391d28161168363e56c4379f7f7d45c669baa7189f09`, digest `7c32d57ab4a8c3b0f4874c11ec5320bf`.
+
+### Increment A — the step in the skills
+
+- Done: step 5b of `find-a-passage`; the pointing sentence in step 6 of `pose-a-problem` and of `walk-from-themes`; version 0.1.8; the
+  section "Reading past the card" in `reading.md`; the three skill lines of `README.md`; `ReadWhatMattersSkillTests`, the version pin and
+  the two step-5 slices of `FindPassageSkillTests` ended at `## 5b.` in `test_package.py`.
+- Tests first: before the skill, version and README edits, the new tests gave 4 failures and 1 error.
+- Verification, run on 2026-12-21 from the repository root: `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench
+  engine/.venv/bin/python -W error::ResourceWarning -m unittest engine.tests.test_package engine.tests.test_crawlschedule.TheReadme`: 295
+  tests, OK, after the review fixes as before them. `wb run code-work check`: 144 plans, no problems.
+- Review: the reviewer agent, one round of 3, no blocking finding. Applied: step 5b says that a search or a read of the step that finds
+  nothing leaves that part not found and the book read, since step 6 is about step 3's passage; a label search can match another label,
+  so the passage is checked before it counts; the spec gives each reason its own clause; a sentence beyond the approved text (to say when
+  the book's conditions do not hold for the work) was taken out of the skill and the spec. Rejected: that the pointer in step 6 of the
+  two skills comes before the first passage is read; it only names step 5b, which itself follows the passage already read.
+- A hook refused every tool call midway, because the workbench's package tree differed from its release; it cleared when the owner ran
+  the release approval, and the work went on unchanged.
