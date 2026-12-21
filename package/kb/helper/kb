@@ -22,6 +22,12 @@ private copy of it through the kit runner with nothing beside it.
     kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name>
     kb crawl-work list --project <name>
     kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name>
+    kb news --project <name> [--seen <cursor>]
+
+``news`` changes nothing: it shows what became of the project's own crawl topics and paper requests since the project last looked (the engine's
+``request-news``), checked field by field, never a topic's reason or questions. ``news --seen <cursor>`` **writes** the cursor a reply gave as the
+project's look, in the owner's store of looks (``crawl/request-looks.sqlite`` in the index root), and sends nothing out. The project is the
+caller's claim: another project's name shows which topics are that project's, and can mark its look.
 
 ``used add`` **writes** one used note to the owner's store of used notes (``used-notes.sqlite`` in the index root): that the book was read for a
 piece of work in the project, what it changed there and how the agent came to it. It sends nothing out. The two words are from fixed lists, the
@@ -58,7 +64,7 @@ the owner-only settings (an absolute path, with no link in it, to an executable 
 program, a server or a path.
 
 The helper starts the engine of the knowledge base (``python -m kb search``, ``read``, ``read-start``, ``compare``, ``card-show --agent``, ``problem-search`` or
-``theme-walk``, ``crawl-topic``, ``crawl-work`` or ``used add``) on this machine, with no shell, a fixed
+``theme-walk``, ``crawl-topic``, ``crawl-work``, ``used add`` or ``request-news``) on this machine, with no shell, a fixed
 argument shape, a time limit, a cap on its output and an environment built here. It finds the engine and the interpreter only in the
 owner-only file ``~/.config/knowledge-base/helper.json`` (``{"engine": "<absolute folder>", "python": "<absolute file>"}``),
 never in the project, and refuses a file that others can read or write, a link, or a path that leads into the project. No argument
@@ -67,7 +73,8 @@ a ref is three identifiers of fixed shape, a topic, a reason or a project is one
 above. What the engine prints is data from outside: it is
 cleaned, cut to a bound, stripped of the paths of this machine that the helper knows, the locators of a reply written with an apostrophe, a double quote, a backslash and a percent sign as the codes %27, %22, %5C and %25 (so that a
 locator copied out of a reply holds none to end a single-quoted argument), and printed between two marker lines that carry a random token. The helper never runs it or believes it. It writes no file itself; of the engine commands it starts, only ``crawl-topic add``,
-``renew`` and ``fulfill``, ``crawl-work add`` and ``used add`` write, and only to the stores of agent topics, of requests and of used notes. ``card`` asks for the card as the engine gives it to an agent
+``renew`` and ``fulfill``, ``crawl-work add``, ``used add`` and ``request-news --seen`` write, and only to the stores of agent topics, of requests, of used
+notes and of looks. ``card`` asks for the card as the engine gives it to an agent
 (``--agent``): a book that is not active is refused, as ``read`` refuses it, and the address asked before a redirect is left out when a
 final one is recorded.
 """
@@ -173,7 +180,8 @@ USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <she
          "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic fulfill --topic <text> --reason <text> --project <name> | wb run kb crawl-topic list | "
          "wb run kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>] | "
          "wb run kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name> | wb run kb crawl-work list --project <name> | "
-         "wb run kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name>"
+         "wb run kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name> | "
+         "wb run kb news --project <name> [--seen <cursor>]"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_TIMEOUT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_TIMEOUT, MAX_QUESTIONS))
 
 
@@ -991,6 +999,155 @@ def used(args, cwd):
                                  "--found-by=%s" % values["--found-by"], "--project=%s" % project], cwd)
 
 
+NEWS_MAX_CHANGES = 50                     # the engine's `requestnews.MAX_CHANGES`
+NEWS_MAX_TOPIC_KEY = 300 * 4              # the engine's `requestnews.MAX_TOPIC_KEY`
+NEWS_MAX_SHOWN = 60000                    # under `MAX_TEXT` with the frame and the engine's messages; the engine's budget is 48,000 escaped
+NEWS_NOTE = "a project's name is a claim; changes of the last five minutes come in a later reply"   # the engine's `requestnews.NOTE`
+NEWS_FIELDS = ("project", "from", "read_to", "changes", "live", "live_left_out", "open", "books_not_read", "more", "cursor", "note")
+NEWS_COUNTS = ("books", "at_least", "busy", "not_read")
+NEWS_TOPIC_FIELDS = ("at", "key", "kind", "topic", "state") + NEWS_COUNTS
+NEWS_PAPER_FIELDS = {"available": ("at", "key", "kind", "by", "asked", "state", "book"), "ended": ("at", "key", "kind", "by", "asked", "state", "why")}
+NEWS_TOPIC_STATES = ("loaded", "unserved", "expired")
+NEWS_WORK_KEY = re.compile(r"work:[0-9a-f]{16}")
+NEWS_CURSOR = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)(?:/(.+))?", re.DOTALL)
+
+
+HIDDEN = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0))    # what the engine's `textutil.clean` drops, as `project_key` says
+
+
+def key_letter(c):
+    """True for a character that a key the engine makes can hold: a letter or a digit that is not upper case, `+`, `#`, or a mark that is not a
+    Latin accent; never a character the engine drops as hidden. A key is checked by its characters, not by folding it again: the engine's
+    folding can leave two marks out of canonical order, and a key folded again would differ (the security look at increment B, M1)."""
+    o = ord(c)
+    if o in HIDDEN or 0x180B <= o <= 0x180F or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF:
+        return False
+    return (c.isalnum() and not c.isupper()) or c in "+#" or (unicodedata.category(c).startswith("M") and not 0x300 <= o <= 0x36F)
+
+
+def news_key(text):
+    """True when `text` is the key of a change as the engine builds it: `topic:<loaded|unserved>:<topic key>`, `expiry:<topic key>` or
+    `work:<request id>`."""
+    if not isinstance(text, str):
+        return False
+    if NEWS_WORK_KEY.fullmatch(text):
+        return True
+    for head in ("topic:loaded:", "topic:unserved:", "expiry:"):
+        if text.startswith(head):
+            rest = text[len(head):]
+            return 0 < len(rest) <= NEWS_MAX_TOPIC_KEY and all(key_letter(c) for c in rest)
+    return False
+
+
+def news_cursor(text):
+    """True when `text` is a cursor of the engine's form: a UTC time stamp, and perhaps `/` and the key of a change."""
+    found = NEWS_CURSOR.fullmatch(text) if isinstance(text, str) else None
+    return bool(found) and (found.group(2) is None or news_key(found.group(2)))
+
+
+def _count(value):
+    return type(value) is int and 0 <= value <= MAX_OUTPUT
+
+
+def _counts_ok(entry):
+    return (entry["books"] is None or _count(entry["books"])) and all(type(entry[name]) is bool for name in NEWS_COUNTS[1:])
+
+
+def _news_topic(value):
+    return isinstance(value, str) and 0 < len(value) <= TOPIC_TEXTS[0][1] and plain(value) == value
+
+
+def newsreply(data, project):
+    """Of the engine's ``request-news``, the reply as JSON, passed only when it is of this project and every field is one the engine gives:
+    ``Failed`` on anything else, so that nothing else can pass."""
+    try:
+        parsed = jsonstrict.parse_object(data, MAX_OUTPUT)
+    except ValueError:
+        raise Failed("the news the engine printed cannot be read")
+    wrong = Failed("the news the engine printed is not this project's news")
+    if sorted(parsed) != sorted(NEWS_FIELDS) or not isinstance(parsed["project"], str) or project_key(parsed["project"]) != project_key(project):
+        raise wrong
+    if not 0 < len(parsed["project"]) <= TOPIC_TEXTS[2][1] or plain(parsed["project"]) != parsed["project"]:
+        raise wrong
+    if not all(isinstance(parsed[name], str) and STAMP.fullmatch(parsed[name]) for name in ("from", "read_to")):
+        raise wrong
+    if parsed["note"] != NEWS_NOTE or type(parsed["more"]) is not bool or not news_cursor(parsed["cursor"]):
+        raise wrong
+    if not parsed["more"] and parsed["cursor"] != parsed["read_to"]:
+        raise wrong
+    if parsed["more"]:                     # a cut reply lists at least one change, its cursor is the last one's, and it shows no live topic
+        last = parsed["changes"][-1] if isinstance(parsed["changes"], list) and parsed["changes"] else None
+        if not isinstance(last, dict) or parsed["cursor"] != "%s/%s" % (last.get("at"), last.get("key")):
+            raise wrong
+        if parsed["live"] != [] or parsed["live_left_out"] != 0:
+            raise wrong
+    if not (_count(parsed["live_left_out"]) and _count(parsed["books_not_read"])):
+        raise wrong
+    opened = parsed["open"]
+    if not (isinstance(opened, dict) and sorted(opened) == ["papers", "topics"] and all(_count(v) for v in opened.values())):
+        raise wrong
+    changes, live = parsed["changes"], parsed["live"]
+    if not isinstance(changes, list) or len(changes) > NEWS_MAX_CHANGES or not isinstance(live, list) or len(live) > MAX_OUTPUT:
+        raise wrong
+    for c in changes:
+        if not isinstance(c, dict) or not (isinstance(c.get("at"), str) and STAMP.fullmatch(c["at"])) or not news_key(c.get("key")):
+            raise wrong
+        if c.get("kind") == "topic":
+            if sorted(c) != sorted(NEWS_TOPIC_FIELDS) or c["state"] not in NEWS_TOPIC_STATES or not _news_topic(c["topic"]) or not _counts_ok(c):
+                raise wrong
+            head = "expiry:" if c["state"] == "expired" else "topic:%s:" % c["state"]
+            if c["key"] != head + project_key(c["topic"]):          # the engine builds it so: no free text can ride in a key
+                raise wrong
+        elif c.get("kind") == "paper":
+            fields = NEWS_PAPER_FIELDS.get(c.get("state")) if isinstance(c.get("state"), str) else None
+            if fields is None or sorted(c) != sorted(fields) or not NEWS_WORK_KEY.fullmatch(c["key"]) or c["by"] not in WORK_KINDS:
+                raise wrong
+            if not isinstance(c["asked"], str) or not 0 < len(c["asked"]) <= WORK_NAMES[2][1] or plain(c["asked"]) != c["asked"]:
+                raise wrong
+            if c["state"] == "available" and not (isinstance(c["book"], str) and BOOK.fullmatch(c["book"])):
+                raise wrong
+            if c["state"] == "ended" and c["why"] not in WORK_ENDED:
+                raise wrong
+        else:
+            raise wrong
+    for t in live:
+        if not isinstance(t, dict) or sorted(t) != sorted(("topic",) + NEWS_COUNTS) or not _news_topic(t["topic"]) or not _counts_ok(t):
+            raise wrong
+    shown = json.dumps({name: parsed[name] for name in NEWS_FIELDS}, indent=1, ensure_ascii=False)
+    if len(shown) > NEWS_MAX_SHOWN:        # the engine holds a reply to its budget: a longer one would be cut, and its cursor lost
+        raise wrong
+    return shown.encode("utf-8")
+
+
+def seenreply(data, project, cursor):
+    """Of the engine's ``request-news --seen``, the project and the cursor recorded, passed only when they are the ones asked."""
+    try:
+        parsed = jsonstrict.parse_object(data, MAX_OUTPUT)
+    except ValueError:
+        raise Failed("the engine's reply to --seen cannot be read")
+    if (sorted(parsed) != ["project", "seen"] or not isinstance(parsed["project"], str) or project_key(parsed["project"]) != project_key(project)
+            or not 0 < len(parsed["project"]) <= TOPIC_TEXTS[2][1] or plain(parsed["project"]) != parsed["project"] or parsed["seen"] != cursor):
+        raise Failed("the engine's reply to --seen is not the look that was asked for")
+    return json.dumps({"project": parsed["project"], "seen": parsed["seen"]}, indent=1, ensure_ascii=False).encode("utf-8")
+
+
+def news(args, cwd):
+    """Shows one project's news of its requests (``request-news``), checked field by field (``newsreply``); with ``--seen`` records the
+    cursor a reply gave as the project's look, in the owner's store of looks, which sends nothing out."""
+    values, extra = options("news", args, ("--project", "--seen"))
+    if extra:
+        raise Refused("news takes only its options; %s" % USAGE)
+    if "--project" not in values:
+        raise Refused("news needs --project; %s" % USAGE)
+    project = topic_text(values["--project"], "--project", TOPIC_TEXTS[2][1])
+    if "--seen" not in values:
+        return query_engine("request-news", ["--project=%s" % project], cwd, shape=lambda data: newsreply(data, project))
+    cursor = values["--seen"]
+    if not news_cursor(cursor):
+        raise Refused("--seen is the cursor a reply of news gave, copied whole")
+    return query_engine("request-news", ["--project=%s" % project, "--seen=%s" % cursor], cwd, shape=lambda data: seenreply(data, project, cursor))
+
+
 CANNOT_CARRY = "the reply holds characters that the output stream cannot carry; set a UTF-8 locale (for example LANG=en_US.UTF-8) and run the call again"
 
 
@@ -1008,7 +1165,7 @@ def main(argv, stdin, out, err, cwd):
     """Run one command from `cwd`. Returns the exit code. A refusal means nothing was started."""
     try:
         commands = {"search": search, "read": read, "read-start": read_start, "compare": compare, "card": card, "problem-search": problem_search, "theme-walk": theme_walk,
-                    "crawl-topic": crawl_topic, "crawl-work": crawl_work, "used": used}
+                    "crawl-topic": crawl_topic, "crawl-work": crawl_work, "used": used, "news": news}
         if not argv or argv[0] not in commands:
             raise Refused(USAGE)
         text = commands[argv[0]](argv[1:], cwd)

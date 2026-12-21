@@ -96,7 +96,12 @@ an MCP door onto the reading interface.
   owner** on 2026-12-21 by approving the plan `2026-12-20-record-which-source-was-used-and-what-it-changed`: `used add` writes one used note
   (`reading.md`, "Used notes") to `used-notes.sqlite` in the index root: a book's identifier, two words from fixed lists and the project's name,
   which is the agent's claim. Nothing of it is sent out, and the crawl does not read it. Through the helper, `used report` and `used clear` are
-  refused: they are the owner's.
+  refused: they are the owner's. **A fourth store, allowed by the owner** on 2026-12-21 by approving the plan
+  `2026-12-21-tell-a-project-what-became-of-its-requests`: `news --seen <cursor>` records a project's last look at its news in
+  `crawl/request-looks.sqlite` in the index root: the project's name, which is the agent's claim, its key, the time and the key of the last
+  change it marked seen (for a topic, the topic's folded text), and when the row was made and last written. Nothing of it is
+  sent out, and the crawl does not read it. `news` without `--seen` changes nothing, and shows one project's own topics and paper requests
+  as `crawl-topics.md`, "What a project learns of its requests", says; a claimed name shows which topics are that project's.
 - The workbench decision `2026-10-20-fixed-store-location` explains why a store's location must not be changeable by an option, an
   environment variable or a committed file. The same reasoning is applied below to addresses, tokens and the model registry.
 - Model calls go through the workbench's vendor bridges (decision `2026-10-22-model-calls-go-through-vendor-bridges`; spec

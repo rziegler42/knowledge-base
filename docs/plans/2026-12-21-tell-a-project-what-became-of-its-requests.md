@@ -299,4 +299,25 @@ When B is done, A's tests are confirmed to stand. B changes no file under `engin
   - The owner was told that the copy voids the crawl approval and said yes. Copied to the main checkout on 2026-12-21. There, the
     verification line ran again: 1,023 tests, OK, 21 ResourceWarnings printed and ignored; `wb run code-work check`: 143 plans checked,
     no problems. The crawl is refused until the owner runs `crawl-approve` in a terminal.
-- **Increment A, done.**
+  - The owner approved the crawl again in a terminal on 2026-12-21: digest `d999fc7fc4c3129d18a02e685bd6d2bb`.
+- **Increment A, done.** Committed as `80f73e2`.
+- **Increment B, in progress (main checkout, not committed).** Tests first: the new package tests failed before the helper and the skills
+  had them. Built: the helper's `news`, which checks the project and the cursor before the engine starts, passes each as one
+  `--name=value` argument, and passes a reply only when every field is one the engine gives (`newsreply`, `seenreply`); the declaration at
+  0.1.7 with eleven commands; the same first section in the five skills; `README.md` and the fourth store in `knowledge-base.md`. The
+  verification line ran: 281 tests, OK. The test against the real engine ran (50 replies at its size budget, paged through by `--seen`),
+  and `wb run code-work check` found no problems.
+  - Reviewer agent, round 1: no blocking findings. Applied: the docstring names `request-news` and the store of looks (F1);
+    `knowledge-base.md` says what a look holds, the topic's folded text included (F2); a paper state that is not text fails cleanly (F3);
+    the reply's project is bounded and plain, and a cut reply must end at its cursor and show no live topic (F4). Not applied: tying a
+    topic key to its text at that round, for fear of a fold the helper does not share; the security look then showed the two folds agree
+    on every topic the helper accepts, and it was applied below.
+  - Security look at the helper. Medium, M1: a topic text can make the engine build a key that does not fold to itself (two marks left
+    out of canonical order, e.g. `Game theory` with U+05B4 and U+309B), and both the helper's reply check and the engine's `_is_key` refused
+    it, so a project's news failed while the change was in its window. Fixed in the helper: a key is checked by its characters, and a topic
+    change's key must be its head and `project_key` of its topic (L1 too); a reply longer than 60,000 characters is refused, not cut
+    (L2). Regression tests, against a fake engine and the real one. **Open, for the owner:** the engine's `_is_key` still refuses such a
+    cursor at `--seen`, which can stop paging when a cut reply ends at that change. The fix is in `engine/kb/`, outside Increment B, and
+    voids the crawl approval. L3 (an older Python running the helper fails closed on newer characters) recorded, not fixed.
+  - The verification line after these fixes: 283 tests, OK.
+- **Increment B, done.** The owner chose to commit it and to amend the plan with an Increment C for the engine's key check.

@@ -1,8 +1,8 @@
 {
   "name": "kb",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "module",
-  "description": "Search the owner's library by keyword or by meaning, walk the weave, read a card or a passage, add a crawl topic or ask for a paper, and note what a book changed.",
+  "description": "Search the owner's library by keyword or meaning, walk the weave, read a card or passage, add a crawl topic or ask for a paper, hear what came of them, and note what a book changed.",
   "provides": [
     "kb:knowledge-search"
   ],
@@ -24,7 +24,8 @@
         "card",
         "crawl-topic",
         "crawl-work",
-        "used"
+        "used",
+        "news"
       ]
     }
   }

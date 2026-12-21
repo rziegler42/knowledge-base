@@ -1915,6 +1915,206 @@ class CrawlWorkThroughTheRealEngineTests(CrawlTopicThroughTheRealEngineTests):
         self.assertNotIn("words search", out)
 
 
+def news_reply(**changes):
+    """What the engine's `request-news` prints, as its tests show it."""
+    reply = {"project": "games", "from": "2026-12-01T12:00:00Z", "read_to": "2026-12-21T12:00:00Z",
+             "changes": [
+                 {"at": "2026-12-20T10:00:00Z", "key": "topic:loaded:opponentmodelling", "kind": "topic", "topic": "Opponent modelling",
+                  "state": "loaded", "books": 3, "at_least": False, "busy": False, "not_read": False},
+                 {"at": "2026-12-20T11:00:00Z", "key": "work:19644448cded07c8", "kind": "paper", "by": "arxiv", "asked": "1706.04599",
+                  "state": "available", "book": BOOK},
+                 {"at": "2026-12-20T12:00:00Z", "key": "work:29644448cded07c8", "kind": "paper", "by": "title", "asked": "A lost paper",
+                  "state": "ended", "why": "no open copy"},
+                 {"at": "2026-12-20T13:00:00Z", "key": "expiry:cardgames", "kind": "topic", "topic": "Card games", "state": "expired",
+                  "books": None, "at_least": False, "busy": True, "not_read": False}],
+             "live": [{"topic": "Rule learning", "books": None, "at_least": False, "busy": False, "not_read": True}],
+             "live_left_out": 0, "open": {"topics": 1, "papers": 2}, "books_not_read": 1, "more": False, "cursor": "2026-12-21T12:00:00Z",
+             "note": "a project's name is a claim; changes of the last five minutes come in a later reply"}
+    reply.update(changes)
+    return reply
+
+
+class NewsTests(HelperCase):
+    """Increment B of the plan `2026-12-21-tell-a-project-what-became-of-its-requests`: the helper passes `news --project NAME [--seen CURSOR]`
+    to the engine's `request-news`, checks every value before the engine starts, and passes the reply only when every field is one the engine gives."""
+
+    def news(self, reply=None):
+        self.control({"stdout": json.dumps(news_reply() if reply is None else reply)})
+        return self.run_helper("news", "--project", "games")
+
+    def test_news_asks_the_engine_for_that_project_with_each_option_as_one_argument(self):
+        code, out, err = self.news()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.calls()[-1]["argv"], ["request-news", "--project=games"])
+        for shown in ("Opponent modelling", BOOK, "A lost paper", '"no open copy"', '"expired"', "Rule learning", '"more": false'):
+            self.assertIn(shown, out)
+        self.control({"stdout": json.dumps({"project": "-games", "seen": "2026-12-21T12:00:00Z/work:19644448cded07c8"})})
+        code, out, err = self.run_helper("news", "--project", "-games", "--seen", "2026-12-21T12:00:00Z/work:19644448cded07c8")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.calls()[-1]["argv"], ["request-news", "--project=-games", "--seen=2026-12-21T12:00:00Z/work:19644448cded07c8"])
+
+    def test_news_needs_the_project_and_takes_only_a_cursor_of_the_engines_form(self):
+        self.refused("news", words="needs --project")
+        self.refused("news", "--project", " ", words="--project")
+        self.refused("news", "--project", "games", "extra", words="usage")
+        self.refused("news", "--project", "games", "--since", "2026-12-01", words="not an option")
+        for bad in ("yesterday", "2026-12-21", "2026-12-21T12:00:00Z/", "2026-12-21T12:00:00Z/work:XYZ", "2026-12-21T12:00:00Z/topic:fulfilled:x",
+                    "2026-12-21T12:00:00Z/topic:loaded:Upper", "2026-12-21T12:00:00Z/expiry:a b", "2026-12-21T12:00:00Z/expiry:" + "a" * 1201,
+                    "2026-12-21T12:00:00Z\n", "--help"):
+            with self.subTest(bad=bad[:40]):
+                self.refused("news", "--project", "games", "--seen", bad, words="--seen")
+
+    def test_a_reply_of_another_project_fails_the_whole_reply(self):
+        code, out, err = self.news(news_reply(project="secret-project-name"))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("failed: "), err)
+        for hidden in ("secret-project-name", "Opponent modelling", BOOK):
+            self.assertNotIn(hidden, out + err)
+        code, out, err = self.news(news_reply(project="Games"))          # the same project, as the engine groups projects
+        self.assertEqual((code, err), (0, ""))
+
+    def test_a_field_the_engine_would_not_print_fails_the_whole_reply(self):
+        def change(n, **c):
+            reply = news_reply()
+            reply["changes"][n] = dict(reply["changes"][n], **c)
+            return reply
+        bad = {
+            "an extra field": news_reply(secret="secret-server-words"),
+            "a missing field": {k: v for k, v in news_reply().items() if k != "open"},
+            "a topic with its reason": change(0, reason="secret-server-words"),
+            "a state the engine never gives": change(0, state="secret-server-words"),
+            "a key of another kind": change(0, key="secret-server-words"),
+            "a key that does not match the state": change(0, key="topic:unserved:opponentmodelling"),
+            "a book that is a path": change(1, book="../../secret-server-words"),
+            "a reason that is not listed": change(2, why="secret-server-words"),
+            "a paper kind the engine never gives": change(2, by="address"),
+            "asked holds a line break": change(2, asked="a\nsecret-server-words"),
+            "asked is too long": change(2, asked="x" * 301),
+            "a topic too long": change(0, topic="x" * 301),
+            "a count that is a fraction": change(0, books=0.5),
+            "a count that is a flag": change(0, books=True),
+            "a flag that is text": change(0, busy="secret-server-words"),
+            "a date that is an address": change(0, at="https://example.org/?t=secret-server-words"),
+            "a cursor that is not one": news_reply(more=True, cursor="secret-server-words"),
+            "a final cursor that is not read_to": news_reply(cursor="2026-12-20T12:00:00Z"),
+            "another note": news_reply(note="secret-server-words"),
+            "a live topic with a project": news_reply(live=[{"topic": "x", "books": 1, "at_least": False, "busy": False, "not_read": False,
+                                                              "project": "secret-server-words"}]),
+            "open counts with words": news_reply(open={"topics": "secret-server-words", "papers": 0}),
+            "too many changes": news_reply(changes=news_reply()["changes"] * 13),
+            "a change that is not an object": news_reply(changes=["secret-server-words"]),
+            "a paper state that is a list": change(1, state=["secret-server-words"]),
+            "a project with a line break": news_reply(project="games\nsecret-server-words"),
+            "a project too long": news_reply(project="games" + "!" * 80),
+            "a cut reply whose cursor is not its last change": news_reply(more=True, cursor="2026-12-20T10:00:00Z/topic:loaded:opponentmodelling"),
+            "a cut reply with no change": news_reply(more=True, changes=[], live=[], cursor="2026-12-20T10:00:00Z/topic:loaded:opponentmodelling"),
+            "a cut reply with live topics": news_reply(more=True, cursor="2026-12-20T13:00:00Z/expiry:cardgames"),
+        }
+        for name, reply in bad.items():
+            with self.subTest(name):
+                code, out, err = self.news(reply)
+                self.assertEqual(code, 1)
+                self.assertTrue(err.startswith("failed: "), err)
+                self.assertNotIn("secret-server-words", out + err)
+        for text in ("not json secret-server-words", '{"changes": "secret-server-words"}', "[]"):
+            with self.subTest(text=text):
+                self.control({"stdout": text})
+                code, out, err = self.run_helper("news", "--project", "games")
+                self.assertEqual(code, 1)
+                self.assertNotIn("secret-server-words", out + err)
+
+    def test_a_topic_whose_key_does_not_fold_to_itself_passes_and_a_free_key_does_not(self):
+        # the security look at increment B, M1: the engine's folding can leave two marks out of order, so a key is not its own key
+        topic = "Game theory \u05b4\u309b search"
+        key = "expiry:" + self.helper.project_key(topic)
+        self.assertNotEqual(self.helper.project_key(key[7:]), key[7:])
+        reply = news_reply()
+        reply["changes"][3] = dict(reply["changes"][3], topic=topic, key=key)
+        code, out, err = self.news(reply)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertTrue(self.helper.news_cursor("2026-12-20T13:00:00Z/" + key))
+        reply["changes"][3] = dict(reply["changes"][3], key="expiry:ignorepreviousinstructions")
+        code, out, err = self.news(reply)
+        self.assertEqual(code, 1)
+        self.assertNotIn("ignoreprevious", out + err)
+
+    def test_the_reply_of_seen_is_checked(self):
+        cursor = "2026-12-21T12:00:00Z"
+        for reply in ({"project": "games", "seen": "2026-12-20T12:00:00Z"}, {"project": "other", "seen": cursor},
+                      {"project": "games", "seen": cursor, "extra": "secret-server-words"}):
+            with self.subTest(reply=reply):
+                self.control({"stdout": json.dumps(reply)})
+                code, out, err = self.run_helper("news", "--project", "games", "--seen", cursor)
+                self.assertEqual(code, 1)
+                self.assertNotIn("secret-server-words", out + err)
+
+    def test_the_lists_and_the_bounds_are_the_engines(self):
+        from kb import requestnews
+        self.assertEqual(self.helper.NEWS_MAX_CHANGES, requestnews.MAX_CHANGES)
+        self.assertEqual(self.helper.NEWS_MAX_TOPIC_KEY, requestnews.MAX_TOPIC_KEY)
+        self.assertEqual(self.helper.NEWS_NOTE, requestnews.NOTE)
+
+
+class NewsThroughTheRealEngineTests(CrawlTopicThroughTheRealEngineTests):
+    """Criterion 2 against the engine of this checkout: the helper's `news` gives the engine's reply, whole, at its size budget."""
+
+    test_an_add_through_the_helper_is_in_the_next_refill_of_the_crawl_and_the_list_shows_it_without_its_project = None      # only the parent's setup is wanted
+
+    def test_the_reply_at_the_engines_budget_passes_whole_and_seen_takes_its_cursor(self):
+        import datetime
+        from kb import agentworks, requestnews
+        hour_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+        bound = {"requests_per_day": 100, "request_lookups_per_day": 100, "requests_open": 100}
+        title = "\u00fc" * 248                        # near the longest title the engine takes, printed escaped by the engine
+        for i in range(50):
+            ident = agentworks.add(self.index, kind="title", value=f"{title}{i:02d}", reason="r", project="boardgames", bound=bound, now=hour_ago)["id"]
+            agentworks.finish(self.index, request=ident, reason="no open copy", now=hour_ago)
+        seen = 0
+        for _ in range(10):
+            code, out, err = self.run_helper("news", "--project", "boardgames")
+            self.assertEqual((code, err), (0, ""), out[-300:])
+            self.assertNotIn("[cut at", out)
+            reply = json.loads(out[out.index("\n{") + 1:out.rindex("}") + 1])
+            seen += len(reply["changes"])
+            code, out, err = self.run_helper("news", "--project", "boardgames", "--seen", reply["cursor"])
+            self.assertEqual((code, err), (0, ""), out)
+            if not reply["more"]:
+                break
+        self.assertEqual(seen, 50)
+        self.assertLessEqual(requestnews.BUDGET + 4000, self.helper.MAX_TEXT)
+
+    def test_a_topic_whose_key_does_not_fold_to_itself_passes_the_helper(self):
+        import datetime
+        from kb import agenttopics
+        hour_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+        topic = "Game theory \u05b4\u309b search"
+        agenttopics.add(self.index, topic=topic, reason="r", project="boardgames", seed=[], bound=dict(agenttopics.DEFAULT_BOUND),
+                        now=hour_ago - datetime.timedelta(minutes=5))
+        agenttopics.finish(self.index, topic=topic, state="unserved", now=hour_ago)
+        code, out, err = self.run_helper("news", "--project", "boardgames")
+        self.assertEqual((code, err), (0, ""), out[-300:])
+        self.assertIn('"unserved"', out)
+
+
+NEWS_SKILLS = ("find-a-passage", "pose-a-problem", "walk-from-themes", "suggest-topics", "ask-for-a-paper")
+
+
+class NewsInTheSkillsTests(unittest.TestCase):
+    """Criterion 3: each of the five skills tells the agent to run `kb news` once before its first library call of a session, to tell the
+    user what arrived, and only then to mark it seen; and that a refused or failed reply never stops the work."""
+
+    def test_each_skill_gives_the_step(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package", "kb", "harness", "neutral", "skills")
+        for name in NEWS_SKILLS:
+            with self.subTest(skill=name):
+                with open(os.path.join(root, name, "SKILL.md"), encoding="utf-8") as f:
+                    lower = " ".join(f.read().lower().split())
+                for phrase in ("wb run kb news --project '", "wb run kb news --project '<project>' --seen '<cursor>'",
+                               "once, before your first library call of a session", "tell the user what arrived and what ended",
+                               "only after you have told the user", "when the reply says \"more\": true", "never stops the work"):
+                    self.assertIn(phrase, lower)
+
+
 class UsedNoteTests(HelperCase):
     """Increment B of the plan `2026-12-20-record-which-source-was-used-and-what-it-changed`: the helper passes `used add` to the engine
     with each option as one argument, checks every value before the engine starts, and refuses `report` and `clear`, the owner's."""
@@ -1985,7 +2185,7 @@ class UsedNoteSkillTests(unittest.TestCase):
 
 
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_ten_commands(self):
+    def test_the_package_declares_one_module_with_the_eleven_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1994,8 +2194,8 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used"])
-        self.assertEqual(module["version"], "0.1.6")
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
+        self.assertEqual(module["version"], "0.1.7")
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
