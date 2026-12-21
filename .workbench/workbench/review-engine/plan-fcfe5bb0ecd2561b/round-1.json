@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan matches its roadmap candidate and the named reading spec, including its explicitly scoped change to exclude drafting specs.",
+  "verdict": "no_meaningful_changes"
+}
