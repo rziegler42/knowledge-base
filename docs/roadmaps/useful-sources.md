@@ -1,7 +1,7 @@
 # Useful sources
 
 Status: Active
-Updated: 2026-12-20
+Updated: 2026-12-21
 
 ## Purpose
 
@@ -73,6 +73,20 @@ finish line.
 - Dependencies: none.
 - Boundary: in, how the agent is guided to those parts and how it says which it read. Out, a change to what a card holds, and summaries
   that stand in for reading the source.
+- Trigger: the owner asks for a plan.
+
+### library-in-design-work: Ask the library while brainstorming, planning and deciding
+
+- ID: library-in-design-work
+- Outcome: an agent that brainstorms a design, drafts a plan, writes a decision record or proposes a roadmap candidate asks the library
+  at the points where a source could change the work: what exists and what was tried, the method and the verification of an increment,
+  the alternatives of a decision, and whether a candidate's outcome is already reached somewhere. The skills of that work allow it, and
+  what a source changed is recorded as for any other use.
+- Dependencies: record-what-changed, so that a change made in design work is counted with the rest.
+- Boundary: in, where each of those skills turns to the library, soft counts per task in the skills' text (the owner chose these over a
+  hard ceiling, since requests to the crawl are already bounded and searches only read), general words in every question, and citing
+  a book by its source. Out, a hard ceiling on searches or reads, new bounds on requests to the crawl, a library step in drafting a
+  spec, and a library the design work cannot do without.
 - Trigger: the owner asks for a plan.
 
 ## Deferred work
