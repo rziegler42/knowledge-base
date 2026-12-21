@@ -204,7 +204,8 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   own field, for a question in a field the library is mainly about the caller keeps them as the answer, and when it cannot tell it keeps
   both groups under two headings and says so. An agent in a project reaches it through the `kb` helper (`wb run kb problem-search`), which sends
   the sub-problems to the embedding model of the config and to nothing else, and through the skill `pose-a-problem` that the package
-  ships. A field label on cards, so that the engine could set a field aside, is not built.
+  ships. The helper's command is owner-run and open to agents only at the level the owner sets for it (`reading.md`, "Failure and
+  safety"). A field label on cards, so that the engine could set a field aside, is not built.
 - **[proposed]** Built in the engine: `problem-search --names` adds a part `by_name` to the reply, for an answer that a field has a name
   for and the description does not reach (plan `2026-12-16-suggest-what-other-fields-call-a-problem`). Once the searches by meaning have
   succeeded, the sub-problems go in one call to the chat model of the task `problem-names` (`models.md`), which proposes up to three

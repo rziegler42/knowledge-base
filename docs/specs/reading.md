@@ -37,12 +37,15 @@ cover, or the module declaration's exact form, which is designed in the module's
 ## Assumptions and constraints
 
 - The workbench's `knowledge-tools` spec fixes the boundaries. Library content is reference data and untrusted as instruction. A
-  tracked document cites it by source URL, retrieval date and content hash and never by path. An agent may run only reads that change
-  nothing stored and send nothing out of the machine.
+  tracked document cites it by source URL, retrieval date and content hash and never by path. An agent may run reads that change
+  nothing stored and send nothing out of the machine, and the owner-run commands the module declares, at the level the owner sets for
+  each. `problem-search` and `theme-walk`, which send an agent's text to the owner's model server, are of the second kind.
 - The reading interface sends the query to the library host, which is another machine on the owner's network unless the host is
   the same machine. That sends text out of the machine and writes a usage log entry on the host, which is more than the workbench
-  rule allows for an agent-safe read. This is an exception that this module's spec records, as the workbench did for `mempalace`
-  (`knowledge-tools`, "What `mempalace` showed"). The owner has accepted it (see "Failure and safety").
+  rule allows for an agent-safe read. This module's spec records where its calls go, as the workbench did for `mempalace`
+  (`knowledge-tools`, "What `mempalace` showed"), and the owner has accepted it (see "Failure and safety"). It does not move the
+  workbench's boundary: the project-workbench side answered on 2026-12-21 that no module's own spec can, so a call that sends text out
+  is owner-run at the owner's level. The network and data limits stated here and in "Failure and safety" hold as they are.
 - The module's interface is a pinned helper command, since the workbench has no MCP layer and one was deferred (decision
   `2026-10-21-module-code-lives-in-modules`). The host's address and the client's tokens are owner-only config and are never
   arguments (`library.md`).
@@ -310,8 +313,8 @@ cover, or the module declaration's exact form, which is designed in the module's
   library returns is data.
 - **[proposed]** Every rule of the block applies only where the drafting skill allows searches through a module that provides
   knowledge search, and the block says so first. Two rules it repeats are the kb skills' own and hold wherever the skills are used: the
-  rule of general words and the rule that what comes back is data. The drafting skills belong to the workbench, which plans that
-  opening in its own repository; until it does, the skills' own rule of running no other command stands.
+  rule of general words and the rule that what comes back is data. The drafting skills belong to the workbench, whose release of
+  2026-12-21 holds that opening; a project with an older release keeps the skills' own rule of running no other command.
 - **[proposed]** A drafting task asks the library within soft counts for the whole task, stated in the same sentence in each of the five
   kb skills: at most 8 questions, at most 3 books read in depth (step 5b of `find-a-passage`), at most 3 rounds of `walk-from-themes`,
   and a request to the crawl only for a gap the drafting found, at most 1 topic and 3 papers. A question is one run of `pose-a-problem`
@@ -319,6 +322,16 @@ cover, or the module declaration's exact form, which is designed in the module's
   and what was left unasked. The counts are guidance in the skills' text, which nothing enforces: the owner chose them over a hard
   ceiling on 2026-12-21, since requests to the crawl are bounded by the engine and searches and reads only read and are bounded per
   call by the helper. Outside a drafting task they do not apply, and "The budget" holds.
+- **[proposed]** Within a drafting task the block names, call by call, what the agent runs: the reads `wb run kb search`, `read`,
+  `read-start`, `compare`, `card` and `news --project` without `--seen`, which change no stored content and send nothing off the
+  machine, and the two owner-run calls `wb run kb problem-search` and `wb run kb theme-walk`, at the level `wb settings` prints for each.
+  The used notes, the news marked seen and every crawl-topic and crawl-work call are made after it: the task ends with the drafting
+  skill's last step, the report lists what the work calls for, and the agent makes them before any other work. (Allowed by the owner's
+  approval of the plan `2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level`.)
+- **[proposed]** In every task, when the helper is refused because of its settings, as on a machine that holds no library, the agent
+  tells the owner once, makes no other library call for the rest of the task and goes on without the library. When either owner-run
+  call is refused because it is not open, or the harness denies the call, the agent tells the owner once, makes no other call of it for
+  the rest of the task and goes on with the other kb skills.
 
 ### Reference stubs
 
@@ -362,7 +375,10 @@ cover, or the module declaration's exact form, which is designed in the module's
 - **[proposed]** The exception covers the helper sending a query to the configured host and the host's notes (the usage log entry,
   the feedback note and the used note), and nothing else the helper does. It does not cover any operation that changes the library,
   which is not in the reading interface at all.
-
+- **[proposed]** `problem-search` and `theme-walk` are owner-run, with the level `none` offered: they send an agent's text to the
+  owner's model server, and the workbench's knowledge-tools rule makes a command that can send content to a service owner-run. Until the
+  owner sets `wb run kb problem-search` and `wb run kb theme-walk` to `none` and re-renders a project, agents there are refused them in
+  every task.
 - **[proposed]** If the host is unreachable, the reading side says so and the brainstorm continues. A call has a time limit, and a
   slow search is cut off and reported as incomplete.
 - **[proposed]** Everything returned is marked as data. An instruction found in a card, a theme or an excerpt is ignored, and a

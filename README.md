@@ -68,7 +68,9 @@ the date the document gives, and nothing in the repository holds the data behind
   out what exists and what was tried; in a plan, before choosing a method and writing a verification; in a decision record, for the
   alternatives; and for a roadmap candidate, whether its outcome is reached somewhere. Drafting a spec has no library step. These
   rules hold only where the workbench's drafting skill allows a knowledge-search module, and the five skills give the soft counts of a
-  drafting task (`docs/specs/reading.md`, "In design work").
+  drafting task (`docs/specs/reading.md`, "In design work"). A drafting task runs only the reads and the two owner-run calls, at your
+  level, and makes its used notes and crawl requests after it; on a machine that holds no library the agent says so once and goes on
+  without it.
   Each skill first has the agent run `wb run kb news --project <name>` once, before its first library call of a session. That shows
   what became of the project's own crawl topics and paper requests since it last looked: a topic loaded, unserved or expired, with the
   books it brought in, a paper now in the library, a request that ended. The agent tells the user and then marks it seen with `--seen
@@ -108,12 +110,20 @@ the date the document gives, and nothing in the repository holds the data behind
   `bin/python3.15` as a full path, and check that running that path with
   `-c 'import os, sys, numpy; print(os.path.realpath(sys.executable) == sys.executable, sys.prefix, numpy.__version__)'` prints `True`;
   check again after Homebrew changes its Python. The engine's README, "A Python with numpy for the `kb` helper", gives the two places to
-  make it (one of them stops the crawl first) and why. `problem-search` and `theme-walk` are the two arguments that send
-  anything out at once: the sub-problems or questions an agent wrote go, in the clear, to your embedding model's server and nowhere else.
-  `crawl-topic add`, `renew` and `fulfill` write to the crawl's store of agent topics, `crawl-work add` to its store of requests for a paper,
-  `used add` to the store of used notes and `news --seen` to the store of looks; the last two send nothing out. After an add or a renewal,
-  from its next run the crawl sends the topic's text out as search words, to the query model on your server and to the search services your plan
-  has on. `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
+  make it (one of them stops the crawl first) and why. What each argument sends: `problem-search` and `theme-walk` send the
+  sub-problems or questions an agent wrote, in the clear, to your embedding model's server and nowhere else; `crawl-topic add` sends a
+  topic's text, from the crawl's next run, to the query model on your server and as search words to the search services your plan has
+  on; `crawl-work add` sends an identifier or a title to outside services (a DOI or a title to OpenAlex, an arXiv id to arXiv) when the
+  crawl looks for the work. An agent may also write records: `crawl-topic add`, `renew` and `fulfill` write to the crawl's store of agent
+  topics, `crawl-work add` to its store of requests for a paper, `used add` to the store of used notes and `news --seen` to the store of
+  looks; the last two send nothing out.
+
+  `problem-search` and `theme-walk` are owner-run, and agents are refused them in every task until you open them. In each project
+  that uses the package, in this order: approve the new kb package; upgrade both kb and the workbench there (a workbench release whose
+  drafting skills hold the clause for owner-run commands, or those skills allow reads only); set `wb run kb problem-search` and
+  `wb run kb theme-walk` to `none` in your personal settings, once per machine, since that one file is shared by every project on it;
+  re-render the project's harness; and see `wb check` say the rendering is current.
+  `problem-search` and `theme-walk` have been run through the package by an agent in another of your projects, and `card` with them
   (`docs/specs/theme-walk.md`, "Reported, not measured").
 
 Built since: a trial on problems chosen ahead that compared a keyword search of the text and of the cards, search by meaning and the problem search (the plan
@@ -300,10 +310,12 @@ The library holds and parses untrusted content, and the engine is built on that 
 - each increment is reviewed independently before it is committed, and the parts that take untrusted input (capture, the tool
   runner and scan, conversion, search and read) have each had a security review whose findings and fixes are recorded in the
   plan's Result;
-- an agent in another project is allowed only reads, and only `problem-search` and `theme-walk` send anything out: the sub-problems
-  or questions it wrote go, over plain HTTP, to the embedding model that your config names (on your network, in the clear), and the
-  helper finds the engine and the workbench launcher only in a settings file that is yours alone. Nothing checks those texts for
-  private text, and the server is trusted.
+- an agent in another project may read, may write its own records (crawl topics, paper requests, used notes and its looks at the
+  news), and sends text out through `problem-search` and `theme-walk`, which are owner-run at the level you set, and through its crawl
+  requests: the sub-problems or questions it wrote go, over plain HTTP, to the embedding model that your config names (on your network,
+  in the clear), a topic goes to the query model and as search words to outside search services, and a paper request's identifier or
+  title to outside services. The helper finds the engine and the workbench launcher only in a settings file that is yours alone.
+  Nothing checks those texts for private text, and the server is trusted.
 
 Limits that are known and documented in [engine/README.md](engine/README.md): the sandbox is macOS only, and `sandbox-exec` is
 deprecated by Apple; memory is not limited; a title or a text can still carry misleading words that no cleaning removes, which is

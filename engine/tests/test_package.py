@@ -2250,11 +2250,26 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 BLOCK = os.path.join(ROOT, "package", "kb", "files", "blocks", "policy.md")
 DRAFTING_SKILLS = ("brainstorm", "draft-plan", "draft-decision", "draft-roadmap")
 DESIGN_COUNTS = ("in a drafting task (a brainstorm, a plan, a decision record or a roadmap candidate), ask the library within soft "
-                 "counts for the whole task: at most 8 questions, at most 3 books read in depth (step 5b of `find-a-passage`), at most 3 "
-                 "rounds of `walk-from-themes`, and a request to the crawl only for a gap the drafting found, at most 1 topic and 3 papers. "
-                 "a question is one run of `pose-a-problem` with its own word searches, or one search of `find-a-passage` with its retries. "
-                 "at a count, stop asking and report what you found and what was left unasked. outside a drafting task these counts do "
-                 "not apply.")
+                 "counts for the whole task: at most 8 questions, at most 3 books read in depth (step 5b of `find-a-passage`), and at most 3 "
+                 "rounds of `walk-from-themes`. a question is one run of `pose-a-problem` with its own word searches, or one search of "
+                 "`find-a-passage` with its retries. at a count, stop asking and report what you found and what was left unasked. a drafting "
+                 "task ends with the drafting skill's last step (the owner's approval, or the owner's word on what was handed over), not when "
+                 "its document is written. within it, run only the reads and the two owner-run calls that the policy block of the project "
+                 "names, the owner-run ones at the level `wb settings` prints, and of the news only its first command: tell the user what "
+                 "the first reply holds. the report to the owner lists, under one heading, the used notes and the requests to the crawl "
+                 "the work calls for (a request only for a gap the drafting found, at most 1 topic and 3 papers), or says that none is "
+                 "called for and why. once the drafting skill's last step is done, and before any other work, make them, mark the news "
+                 "seen and read a further page of it, and say which you made. outside a drafting task these counts and this order do not "
+                 "apply.")
+MISSING_LIBRARY = ("if the helper says it is refused because of its settings (a missing or wrong settings file, a launcher, an engine), as "
+                   "on a machine that holds no library, tell the owner once what it said, make no other library call for the rest of the "
+                   "task, go on with the work without the library, and do not try another way to reach it.")
+CLOSED_COMMAND = ("is owner-run: it is open to agents only at the level the owner sets for it, which `wb settings` prints, in every task. "
+                  "if it is refused because it is not open, or the harness denies the call, tell the owner once, make no other call of it "
+                  "for the rest of the task, and go on with the other kb skills.")
+DRIFT_PHRASES = ("never run", "do not run", "don't run")
+SIX_READS = ("`wb run kb search`", "`wb run kb read`", "`wb run kb read-start`", "`wb run kb compare`", "`wb run kb card`",
+             "`wb run kb news --project '<project>'`")
 
 
 def flat(path):
@@ -2302,7 +2317,7 @@ class DesignWorkBlockTests(unittest.TestCase):
         allowed = set(NEWS_SKILLS) | set(DRAFTING_SKILLS)
         for quoted in re.findall(r"`([^`]*)`", body):
             with self.subTest(quoted=quoted):
-                self.assertTrue(quoted in allowed or quoted.startswith("wb run kb "), quoted)
+                self.assertTrue(quoted in allowed or quoted == "wb settings" or quoted.startswith("wb run kb "), quoted)
         self.assertNotRegex(body, r"(^|[\s(`])(/|~/)\w")
 
     def test_the_block_is_no_wider_than_the_mempalace_block(self):
@@ -2340,6 +2355,117 @@ class DesignWorkBlockTests(unittest.TestCase):
         self.assertIn("drafting a spec has no library step", text)
 
 
+
+def paragraphs(path):
+    """The paragraphs and list items of a file, each lower case with its lines joined."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    parts = []
+    for block in re.split(r"\n\s*\n", text):
+        for item in re.split(r"\n(?=\s*- )", block):
+            parts.append(" ".join(item.lower().split()))
+    return parts
+
+
+def skill_path(name):
+    return os.path.join(ROOT, "package", "kb", "harness", "neutral", "skills", name, "SKILL.md")
+
+
+class OwnerRunInDesignWorkTests(unittest.TestCase):
+    """Increment A of the plan `2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level`: the two calls that send an
+    agent's text to the owner's model server are owner-run at the owner's level; the block names, call by call, what a drafting task runs
+    and what is made after it; and every skill says what to do on a machine that holds no library and when a command is not open."""
+
+    def test_the_block_names_the_six_reads_and_the_two_owner_run_calls_with_the_level_rule(self):
+        text = flat(BLOCK)
+        for read in SIX_READS:
+            self.assertIn(read, text)
+        for phrase in ("which change no stored content and send nothing off the machine",
+                       "the two owner-run calls the module declares, `wb run kb problem-search` and `wb run kb theme-walk`, at the level "
+                       "`wb settings` prints for each: at the level none, run it; at any other level it is not allowed",
+                       "run each as one simple command on its own, with its free text in single quotes, and name its words in no other command"):
+            self.assertIn(phrase, text)
+
+    def test_the_block_says_what_is_made_after_a_drafting_task_and_when(self):
+        text = flat(BLOCK)
+        for phrase in ("a drafting task makes none of these calls, and they are made after it: `wb run kb used add` and "
+                       "`wb run kb news --project '<project>' --seen '<cursor>'`, which write a record, and every `wb run kb crawl-topic` "
+                       "and `wb run kb crawl-work` call, whatever its action",
+                       "the task ends with the drafting skill's last step (the owner's approval, or the owner's word on what was handed "
+                       "over), not when its document is written",
+                       "the report to the owner lists, under one heading, the used notes and the requests to the crawl the work calls for, "
+                       "or says that none is called for and why",
+                       "once the skill's last step is done, and before any other work, make them, mark the news seen, and say which you made"):
+            self.assertIn(phrase, text)
+
+    def test_the_block_gives_the_rule_of_the_missing_library_and_of_a_closed_command(self):
+        text = flat(BLOCK)
+        self.assertIn("as on a machine that holds no library, tell the owner once what it said, make no other library call for the rest "
+                      "of the task, go on with the work without the library, and do not try another way to reach it", text)
+        self.assertIn("is refused because it is not open at the owner's level, or the harness denies the call, tell the owner once, make "
+                      "no other call of it for the rest of the task, and go on with the other kb skills", text)
+
+    def test_each_skill_gives_the_missing_library_rule_outside_the_counts_and_no_earlier_settings_sentence(self):
+        for name in NEWS_SKILLS:
+            with self.subTest(skill=name):
+                text = flat(skill_path(name))
+                self.assertIn(MISSING_LIBRARY, text)
+                self.assertNotIn(MISSING_LIBRARY, DESIGN_COUNTS)
+                self.assertNotIn("a launcher, an engine), stop and tell the owner", text)
+                self.assertNotIn("a refusal because of the helper's settings stops you", text)
+
+    def test_the_walk_keeps_its_own_case_of_a_missing_weave(self):
+        self.assertIn("if the helper says it is refused because the weave or the theme vectors are missing, stop and tell the owner what "
+                      "it said; do not try another way to reach the library or the model.", flat(skill_path("walk-from-themes")))
+
+    def test_the_two_skills_say_their_command_is_owner_run(self):
+        for name, command in (("pose-a-problem", "problem-search"), ("walk-from-themes", "theme-walk")):
+            with self.subTest(skill=name):
+                text = flat(skill_path(name))
+                self.assertIn("`wb run kb %s` %s" % (command, CLOSED_COMMAND), text)
+                self.assertIn("run it as one simple command on its own", text)
+                self.assertIn("name its words in no other command", text)
+
+    def test_no_paragraph_that_names_either_command_says_not_to_run_it(self):
+        for path in [BLOCK] + [skill_path(name) for name in NEWS_SKILLS]:
+            for part in paragraphs(path):
+                if "problem-search" in part or "theme-walk" in part:
+                    with self.subTest(path=os.path.basename(os.path.dirname(path)), part=part[:60]):
+                        for phrase in DRIFT_PHRASES:
+                            self.assertNotIn(phrase, part)
+
+    def test_reading_md_says_it(self):
+        with open(os.path.join(ROOT, "docs", "specs", "reading.md"), encoding="utf-8") as f:
+            spec = f.read()
+        lower = " ".join(spec.lower().split())
+        self.assertNotIn("an agent may run only reads", lower)
+        assumptions = " ".join(spec.split("\n## Assumptions and constraints\n", 1)[1].split("\n## ", 1)[0].lower().split())
+        self.assertIn("and the owner-run commands the module declares, at the level the owner sets", assumptions)
+        design = " ".join(spec.split("\n### In design work\n", 1)[1].split("\n### ", 1)[0].lower().split())
+        for phrase in ("`wb run kb problem-search` and `wb run kb theme-walk`", "made after it", "as on a machine that holds no library",
+                       "the harness denies the call"):
+            self.assertIn(phrase, design)
+        safety = " ".join(spec.split("\n### Failure and safety\n", 1)[1].split("\n### ", 1)[0].lower().split())
+        self.assertIn("**[proposed]** `problem-search` and `theme-walk` are owner-run, with the level `none` offered", safety)
+
+    def test_card_and_theme_walk_specs_say_it(self):
+        for spec in ("card.md", "theme-walk.md"):
+            with self.subTest(spec=spec):
+                self.assertIn("owner-run and open to agents only at the level the owner sets", flat(os.path.join(ROOT, "docs", "specs", spec)))
+
+    def test_the_readmes_say_it(self):
+        readme = flat(os.path.join(ROOT, "README.md"))
+        self.assertNotIn("is allowed only reads", readme)
+        self.assertNotIn("the two arguments that send anything out at once", readme)
+        for phrase in ("`problem-search` and `theme-walk` are owner-run", "`crawl-work add` sends an identifier or a title to outside services",
+                       "approve the new kb package", "upgrade both kb and the workbench", "once per machine", "`wb check`"):
+            self.assertIn(phrase, readme)
+        engine = flat(os.path.join(ROOT, "engine", "README.md"))
+        self.assertNotIn("it is one of the two arguments of the helper that send anything out", engine)
+        self.assertNotIn("it is the second argument of the helper that sends anything out", engine)
+        self.assertIn("`problem-search` and `theme-walk` are owner-run", engine)
+
+
 class DeclarationTests(unittest.TestCase):
     def test_the_package_declares_one_module_with_the_eleven_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
@@ -2351,11 +2477,13 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.9")
+        self.assertEqual(module["version"], "0.1.10")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
-        self.assertNotIn("owner", module["commands"]["kb"])
+        self.assertEqual(module["commands"]["kb"]["owner"], ["problem-search", "theme-walk"])
+        self.assertEqual(module["commands"]["kb"]["levels"], {"problem-search": ["none"], "theme-walk": ["none"]})
+        self.assertNotIn("preview", module["commands"]["kb"])
         self.assertEqual(module["ships"], ["helper/kb"])
         mode = os.stat(os.path.join(root, "kb", "helper", "kb")).st_mode
         self.assertTrue(stat.S_ISREG(mode))
@@ -3046,7 +3174,7 @@ class SuggestTopicsSkillTests(unittest.TestCase):
         for phrase in ("wb run kb search [--limit <1-20>] -- '", "use only plain words (letters, digits and spaces)",
                        "leave out every apostrophe and quotation mark, `$`, backtick, `;`, `&`, `|`, `<`, `>`, `(`, `)`, `\\` and any other character that a shell reads",
                        "at most three searches", "if the library holds plenty, there is no gap: say so and add nothing",
-                       "put the words in single quotes, never double quotes", "stop and tell the owner what it said; do not try another way"):
+                       "put the words in single quotes, never double quotes", MISSING_LIBRARY):
             self.assertIn(phrase, step1)
 
     def test_it_says_that_the_topic_is_sent_out_and_what_a_topic_may_not_hold(self):

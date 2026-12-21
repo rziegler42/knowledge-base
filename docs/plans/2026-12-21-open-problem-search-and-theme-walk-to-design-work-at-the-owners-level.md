@@ -1,6 +1,6 @@
 # Open problem-search and theme-walk to design work at the owner's level
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-21
 Candidate: useful-sources#library-in-design-work
 Specs: reading.md, card.md, theme-walk.md
@@ -205,4 +205,37 @@ then codex through the review engine.
 
 ## Result
 
-Empty until work starts.
+**Increment A, done on 2026-12-21 (the owner said to implement all).**
+
+- What was done:
+  - `module.json` is at 0.1.10 and declares `owner` `problem-search` and `theme-walk`, with `levels` `["none"]` each and no `preview`.
+  - The policy block names the six reads, the two owner-run calls at the level `wb settings` prints, and the calls made after a
+    drafting task, with when they are made and what the report lists. It also gives the rule of the missing library and of a closed
+    command, and says those two hold in every task.
+  - The five skills share the new paragraph of counts and carry the missing-library sentence in place of their settings sentences.
+    `walk-from-themes` keeps its case of a missing weave. `pose-a-problem` and `walk-from-themes` carry the closed-command sentence.
+  - `reading.md` ("Assumptions and constraints", "In design work", "Failure and safety"), `card.md`, `theme-walk.md`, `README.md` and
+    `engine/README.md` are changed as the scope says.
+- Verification, run from the repository root at base b9f6c7f:
+  - `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench engine/.venv/bin/python -W error::ResourceWarning -m unittest
+    engine.tests.test_package engine.tests.test_crawlschedule.TheReadme`: before the change the new tests failed (22 failures); after
+    it, 312 tests OK, and again after the review fixes.
+  - `wb verify package --no-harness-required`: `kb/kb 0.1.10 declaration 30ec9ccdd0f8 tree 62238dd6d6dd`.
+  - `wb run code-work check`: 147 plans, no problems.
+- Not run: anything wider. No test checks what the launcher does at run time; that needs the owner's upgrade and re-render.
+- Review: the `reviewer` agent, 1 round of 3, 1 exchange of 6, no blocking finding.
+  - Applied:
+    - `engine/README.md` now gives the owner's steps and the records an agent writes;
+    - the block says the two rules hold in every task;
+    - the block names the books of a topic;
+    - a stale sentence of `reading.md` on the workbench's opening is updated;
+    - a stray blank line is removed.
+  - Deferred, on the owner's list: two other specs (`knowledge-base.md`, `library.md`) still call the two commands exceptions to
+    agent-safe reads; and the helper's docstring keeps the older wording, since the plan left the helper out.
+- Nothing under `engine/kb/` changed, so the crawl approval stays valid.
+- Left for the owner, in each project that uses kb:
+  1. Approve the kb package at 0.1.10.
+  2. Upgrade kb and the workbench.
+  3. Set the two keys to `none`, once per machine.
+  4. Re-render the project.
+  5. See `wb check` say the rendering is current.

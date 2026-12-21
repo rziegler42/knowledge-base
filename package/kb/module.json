@@ -1,6 +1,6 @@
 {
   "name": "kb",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "type": "module",
   "description": "Search the owner's library by keyword or meaning, walk the weave, read a card or passage, add a crawl topic or ask for a paper, hear what came of them, and note what a book changed.",
   "provides": [
@@ -32,7 +32,19 @@
         "crawl-work",
         "used",
         "news"
-      ]
+      ],
+      "owner": [
+        "problem-search",
+        "theme-walk"
+      ],
+      "levels": {
+        "problem-search": [
+          "none"
+        ],
+        "theme-walk": [
+          "none"
+        ]
+      }
     }
   }
 }
