@@ -1,6 +1,6 @@
 # Record which source was used and what it changed
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-20
 Candidate: useful-sources#record-what-changed
 Specs: reading.md, knowledge-base.md
@@ -235,4 +235,5 @@ Both increments were copied to main on 2026-12-21 on the owner's word, and each 
 
 Each increment's recorded verification stands: no file that `test_usednotes` or `test_package` covers changed while it was copied,
 and later changes to those files were verified by the plans that made them. After the owner approved the crawl again, `python3 -m kb
-crawl-status` was read once on 2026-12-21: it runs and shows the plan approved, digest `6ee12bc7143c`.
+crawl-status` was read once on 2026-12-21: it runs and shows the plan approved, digest `6ee12bc7143c`. Increment C committed as
+`b58802a`. Status set to Completed; the three Deferred work entries were added to the owner's todo list.
