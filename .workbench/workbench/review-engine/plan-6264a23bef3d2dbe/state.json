@@ -1,0 +1,39 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-20-record-which-source-was-used-and-what-it-changed.md",
+  "rounds": [
+    {
+      "at": "2026-12-21T12:58:13Z",
+      "bridge": "ask-codex",
+      "document_sha256": "52b757087264fd686c7bce597753739aff90230567f9d2b925f3084ff280bbe2",
+      "file": "round-1.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "48df57ac610aef36f8bd18c2c84e96ff3219107904f0f0291eae5756f6e50d7e",
+      "usage": {
+        "input_tokens": 331722,
+        "output_tokens": 4194,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "4c8eefa75b109f623c218ee9c0e33cc9c7b722c5181def79cdfa01db8830e274",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
