@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The kb helper: keyword search of the owner's library, reading a passage back, comparing two books, reading the card of a book, posing a problem by
-meaning, walking from themes along the links of the weave, and adding a topic or asking for one paper for the owner's crawl, for an agent in a project.
+meaning, walking from themes along the links of the weave, adding a topic or asking for one paper for the owner's crawl, and recording which book
+was read and what it changed, for an agent in a project.
 
 It is one file that imports the standard library and the workbench kit (``wbkit``); the launcher runs a
 private copy of it through the kit runner with nothing beside it.
@@ -20,6 +21,12 @@ private copy of it through the kit runner with nothing beside it.
     kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]
     kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name>
     kb crawl-work list --project <name>
+    kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name>
+
+``used add`` **writes** one used note to the owner's store of used notes (``used-notes.sqlite`` in the index root): that the book was read for a
+piece of work in the project, what it changed there and how the agent came to it. It sends nothing out. The two words are from fixed lists, the
+book is its identifier, and the project is the caller's own claim, kept and shown to the owner. ``used report`` and ``used clear`` are refused:
+they are the owner's.
 
 ``crawl-work add`` **writes**: it asks the owner's crawl for one work, in the owner's store of requests (``crawl/agent-works.sqlite``), within the
 bound of the approved plan. **A DOI or a title is sent out**, to OpenAlex, and an arXiv id to arXiv; the reason and the project are kept and sent
@@ -51,7 +58,7 @@ the owner-only settings (an absolute path, with no link in it, to an executable 
 program, a server or a path.
 
 The helper starts the engine of the knowledge base (``python -m kb search``, ``read``, ``read-start``, ``compare``, ``card-show --agent``, ``problem-search`` or
-``theme-walk``, ``crawl-topic`` or ``crawl-work``) on this machine, with no shell, a fixed
+``theme-walk``, ``crawl-topic``, ``crawl-work`` or ``used add``) on this machine, with no shell, a fixed
 argument shape, a time limit, a cap on its output and an environment built here. It finds the engine and the interpreter only in the
 owner-only file ``~/.config/knowledge-base/helper.json`` (``{"engine": "<absolute folder>", "python": "<absolute file>"}``),
 never in the project, and refuses a file that others can read or write, a link, or a path that leads into the project. No argument
@@ -60,7 +67,7 @@ a ref is three identifiers of fixed shape, a topic, a reason or a project is one
 above. What the engine prints is data from outside: it is
 cleaned, cut to a bound, stripped of the paths of this machine that the helper knows, the locators of a reply written with an apostrophe, a double quote, a backslash and a percent sign as the codes %27, %22, %5C and %25 (so that a
 locator copied out of a reply holds none to end a single-quoted argument), and printed between two marker lines that carry a random token. The helper never runs it or believes it. It writes no file itself; of the engine commands it starts, only ``crawl-topic add``,
-``renew`` and ``fulfill`` and ``crawl-work add`` write, and only to the stores of agent topics and of requests. ``card`` asks for the card as the engine gives it to an agent
+``renew`` and ``fulfill``, ``crawl-work add`` and ``used add`` write, and only to the stores of agent topics, of requests and of used notes. ``card`` asks for the card as the engine gives it to an agent
 (``--agent``): a book that is not active is refused, as ``read`` refuses it, and the address asked before a redirect is left out when a
 final one is recorded.
 """
@@ -114,6 +121,8 @@ FETCH_LIST_REASON = re.compile(r"list:[a-z0-9][a-z0-9_.-]{0,39}")
 FETCH_GAVE_UP = re.compile(r"stalled; gave up after [0-9]{1,3} tries")
 FETCH_FINAL_FAILURE = re.compile(r"failed [0-9]{1,3} times(?:: (.+))?", re.DOTALL)
 WORK_NAMES = (("--arxiv", 56), ("--doi", 200), ("--title", 300))     # the engine's limits (`agentworks.check`), one of the three per request
+USED_CHANGED = ("decision", "design", "test", "nothing")                         # the engine's lists (`usednotes.CHANGED`, `FOUND_BY`)
+USED_FOUND_BY = ("search", "problem-search", "theme-walk", "asked-for", "known")
 WORK_KINDS = ("arxiv", "doi", "title")
 # copies of the engine's `agentworks.ENDED` and `agentworks.WAITING`; a test compares them
 WORK_ENDED = ("no open copy", "no single work has this title", "no such work at the source", "the site refused", "the address is blocked",
@@ -163,7 +172,8 @@ USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <she
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
          "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic fulfill --topic <text> --reason <text> --project <name> | wb run kb crawl-topic list | "
          "wb run kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>] | "
-         "wb run kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name> | wb run kb crawl-work list --project <name>"
+         "wb run kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name> | wb run kb crawl-work list --project <name> | "
+         "wb run kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name>"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_TIMEOUT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_TIMEOUT, MAX_QUESTIONS))
 
 
@@ -953,6 +963,34 @@ def crawl_work(args, cwd):
     return query_engine("crawl-work", tail, cwd)
 
 
+def used(args, cwd):
+    """``add`` writes one used note to the owner's store of used notes, and sends nothing out; ``report`` and ``clear`` are the owner's and
+    are refused. Every value is checked here before the engine starts, and each option goes to it as one argument."""
+    if not args:
+        raise Refused(USAGE)
+    action, rest = args[0], args[1:]
+    if action in ("report", "clear"):
+        raise Refused("only the owner reads or clears the used notes, by running the engine")
+    if action != "add":
+        raise Refused(USAGE)
+    names = ("--book", "--changed", "--found-by", "--project")
+    values, extra = options("used add", rest, names)
+    if extra:
+        raise Refused("used add takes only its options; %s" % USAGE)
+    for name in names:
+        if name not in values:
+            raise Refused("used add needs %s; %s" % (name, USAGE))
+    if not BOOK.fullmatch(values["--book"]):
+        raise Refused("--book is a book_id, 26 characters as a search result gives it")
+    if values["--changed"] not in USED_CHANGED:
+        raise Refused("--changed is one of %s" % ", ".join(USED_CHANGED))
+    if values["--found-by"] not in USED_FOUND_BY:
+        raise Refused("--found-by is one of %s" % ", ".join(USED_FOUND_BY))
+    project = topic_text(values["--project"], "--project", TOPIC_TEXTS[2][1])
+    return query_engine("used", ["add", "--book=%s" % values["--book"], "--changed=%s" % values["--changed"],
+                                 "--found-by=%s" % values["--found-by"], "--project=%s" % project], cwd)
+
+
 CANNOT_CARRY = "the reply holds characters that the output stream cannot carry; set a UTF-8 locale (for example LANG=en_US.UTF-8) and run the call again"
 
 
@@ -970,7 +1008,7 @@ def main(argv, stdin, out, err, cwd):
     """Run one command from `cwd`. Returns the exit code. A refusal means nothing was started."""
     try:
         commands = {"search": search, "read": read, "read-start": read_start, "compare": compare, "card": card, "problem-search": problem_search, "theme-walk": theme_walk,
-                    "crawl-topic": crawl_topic, "crawl-work": crawl_work}
+                    "crawl-topic": crawl_topic, "crawl-work": crawl_work, "used": used}
         if not argv or argv[0] not in commands:
             raise Refused(USAGE)
         text = commands[argv[0]](argv[1:], cwd)

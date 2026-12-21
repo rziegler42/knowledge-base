@@ -127,6 +127,10 @@ for its settings or does not finish, do as step 3 says. For each book you keep, 
 If no passage of the book turns up, mark the book unread: say that you could not check it against the book, and do not rely on it. Cite
 a book by its citation, never by a path. If the passage does not support the card, say so and drop the book.
 
+**Record what each book you read changed.** When the piece of work is settled, record a used note for each book whose passage you read,
+as step 7 of `find-a-passage` says, with `--found-by problem-search` (or `search` for a book from a word search of step 4b), and
+`--changed nothing` for a book that changed nothing.
+
 **Name the reference pages.** Some books are encyclopedia or reference pages: the citation names the site, when it has one, and the matched
 text gives the name of a concept or a method and not an idea worked out for a problem. Say which of the books you keep are encyclopedia or
 reference pages. A paper or a book that matches as well comes before them within each group of your answer, and a claim that something

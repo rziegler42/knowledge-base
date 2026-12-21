@@ -182,4 +182,30 @@ Left for the owner: the new approval of the changed plan.
 
 ## Result
 
-Empty until work starts.
+### Increment A — built and reviewed in a worktree, then copied to main
+
+- Done: `engine/kb/usednotes.py` (the store, `add`, `report`, `clear`), the `used` command in `engine/kb/__main__.py`,
+  `engine/tests/test_usednotes.py`, the section "Used notes" in `engine/README.md`, and the three changes in `reading.md` ("Used notes" and
+  the matching acceptance criterion). The store is `used-notes.sqlite` in the index root, outside what the crawl approval covers.
+- Verification, run on 2026-12-21 from the worktree root: `engine/.venv/bin/python -W error::ResourceWarning -m unittest
+  engine.tests.test_usednotes`: 25 tests, OK. The tests were run first with no module and failed on its import.
+- Review: the reviewer agent, one round of 3. Applied: the two changed statements in `reading.md` that had been marked [agreed] are kept
+  [proposed] with their new content, since the plan changes only the first [agreed] one; the test of two adds at once now checks that the
+  refusal is the project's limit. Rejected: that the plan was not approved (`wb plan-status` reads approved); that the report's first day is
+  partly covered (it is the day the 180-day window starts in, as the retention keeps). Deferred: `library.md` still says a used note needs a
+  token (to the owner's todo list); the open question on how a note is triggered is Increment C's. Noted: the limits stop a loop and not
+  misuse, since the project is a claim (said in `engine/README.md`).
+- Not run: any other engine test, since no other module was changed.
+
+### Increment B — built and reviewed in a worktree, then copied to main
+
+- Done: `used add` in `package/kb/helper/kb` (with `report` and `clear` refused), `package/kb/module.json` (0.1.6, `used` in `arguments`),
+  step 7 of `find-a-passage` and a paragraph in step 6 of `pose-a-problem` and `walk-from-themes`, the classes `UsedNoteTests` and
+  `UsedNoteSkillTests` in `engine/tests/test_package.py`, `README.md` and `docs/specs/knowledge-base.md` (the third store).
+- Verification, run on 2026-12-21 from the worktree root with `KB_WORKBENCH_CHECKOUT` set: `engine/.venv/bin/python -W
+  error::ResourceWarning -m unittest engine.tests.test_package`: 273 tests, OK. The new tests failed first (12 failures, 1 error).
+- Review: the reviewer agent, one round of 3, no blocking finding. Applied: step 7 says to leave shell characters out of the project's
+  name, and that a `refused:` or `failed:` reply to `used add` never stops the work; the helper's opening sentence names used notes.
+  Rejected: that the plan was not approved (as for A). Noted: the same point on the limits as for A.
+
+Both increments were copied to main on 2026-12-21 on the owner's word, and each verification was run again there with the same result (25 and 273 tests, OK). The engine README was left for the owner to commit, as the commit helper could not show its whole change. Left for the owner: that commit, `crawl-approve`, since the engine code changed; then Increment C.

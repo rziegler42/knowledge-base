@@ -119,3 +119,23 @@ and do not rely on the book.
 If no passage of the book turns up in three tries, or a read is refused or not found, mark the book unread: say that you could not check it
 against the book, and do not rely on it. If the helper says it is refused because of its settings (a missing or wrong settings file, a
 launcher, an engine), stop and tell the owner what it said; do not try another way to reach the library.
+
+## 7. Record what the book changed
+
+When the piece of work is settled, record one used note for each book whose passage you read for it, whatever route brought you to the
+book (this skill, `pose-a-problem`, `walk-from-themes`, or a paper or topic the project asked for):
+
+    wb run kb used add --book <book> --changed <what> --found-by <how> --project '<project>'
+
+- `<book>` is the `book_id`. A card alone is not a read: record only a book whose passage you read.
+- `--changed` is what the book changed in the project: `decision`, `design`, `test`, or `nothing`. Record `nothing` as faithfully as
+  the others: a book that was read and changed nothing is what the others are compared with.
+- `--found-by` is how you came to the book: `search` (a word search), `problem-search`, `theme-walk`, `asked-for` (a topic or a paper the
+  project asked the crawl for), or `known` (you went to the book by name).
+- `<project>` is the name of the project you work in, the same each time, in single quotes. Put nothing else of the project in it, and
+  leave out an apostrophe, a quotation mark, `$`, a backtick and any other character that a shell reads, even if the project's name has it.
+
+If the same book later changes something else, record that as a new note. A note repeated on one day is kept once, so recording it twice
+does no harm. If the call says `refused:` or `failed:` (an unknown or inactive book, a limit of the day, a library that cannot be read),
+say so in one line and go on with the work: a note that was not recorded never stops the work. This holds for `used add` alone; for any
+other call, a refusal because of the helper's settings stops you, as step 6 says.

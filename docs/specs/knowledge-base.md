@@ -92,7 +92,11 @@ an MCP door onto the reading interface.
   owner's to reconcile with this exception. Beside them, the helper writes to two stores that the owner's crawl reads within the bounds of the
   approved plan, and what is written there is later sent out by the crawl: a topic (`crawl-topic`) and a request for one work (`crawl-work add`,
   by the decision `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`; `crawl-topics.md`, "Requests for a work"). Through the helper,
-  `crawl-work list` takes a project and shows that project's requests only, and `crawl-work remove` is refused.
+  `crawl-work list` takes a project and shows that project's requests only, and `crawl-work remove` is refused. **A third store, allowed by the
+  owner** on 2026-12-21 by approving the plan `2026-12-20-record-which-source-was-used-and-what-it-changed`: `used add` writes one used note
+  (`reading.md`, "Used notes") to `used-notes.sqlite` in the index root: a book's identifier, two words from fixed lists and the project's name,
+  which is the agent's claim. Nothing of it is sent out, and the crawl does not read it. Through the helper, `used report` and `used clear` are
+  refused: they are the owner's.
 - The workbench decision `2026-10-20-fixed-store-location` explains why a store's location must not be changeable by an option, an
   environment variable or a committed file. The same reasoning is applied below to addresses, tokens and the model registry.
 - Model calls go through the workbench's vendor bridges (decision `2026-10-22-model-calls-go-through-vendor-bridges`; spec

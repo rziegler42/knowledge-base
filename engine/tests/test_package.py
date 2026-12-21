@@ -1915,8 +1915,77 @@ class CrawlWorkThroughTheRealEngineTests(CrawlTopicThroughTheRealEngineTests):
         self.assertNotIn("words search", out)
 
 
+class UsedNoteTests(HelperCase):
+    """Increment B of the plan `2026-12-20-record-which-source-was-used-and-what-it-changed`: the helper passes `used add` to the engine
+    with each option as one argument, checks every value before the engine starts, and refuses `report` and `clear`, the owner's."""
+
+    ADD = ("used", "add", "--book", BOOK, "--changed", "decision", "--found-by", "search", "--project", "games")
+
+    def test_add_passes_the_four_options_as_single_arguments(self):
+        self.control({"stdout": "{}"})
+        code, out, err = self.run_helper("used", "add", "--project", "--help", "--found-by", "theme-walk", "--changed", "nothing", "--book", BOOK)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.calls()[-1]["argv"], ["used", "add", "--book=%s" % BOOK, "--changed=nothing", "--found-by=theme-walk", "--project=--help"])
+
+    def test_a_missing_extra_or_repeated_option_is_refused_before_the_engine_starts(self):
+        for missing in ("--book", "--changed", "--found-by", "--project"):
+            with self.subTest(missing=missing):
+                at = self.ADD.index(missing)
+                self.refused(*(self.ADD[:at] + self.ADD[at + 2:]), words="needs %s" % missing)
+        self.refused(*self.ADD, "extra", words="usage")
+        self.refused(*self.ADD[:2], "--theme", "x", *self.ADD[2:], words="not an option")
+        self.refused(*self.ADD, "--changed", "design", words="twice")
+        self.refused("used", "add", "--book", BOOK, "--book", BOOK, words="twice")
+
+    def test_a_word_outside_the_lists_and_a_book_that_is_not_an_identifier_are_refused(self):
+        for option, bad in (("--changed", "Decision"), ("--changed", "all"), ("--found-by", "web"), ("--found-by", ""),
+                            ("--book", BOOK.lower()), ("--book", "../" + BOOK), ("--book", BOOK + "/v1"), ("--project", " "),
+                            ("--project", "x" * 81), ("--project", "a\nb"), ("--project", "a" + chr(0x202e) + "b")):
+            with self.subTest(option=option, bad=bad[:12]):
+                at = self.ADD.index(option)
+                self.refused(*(self.ADD[:at + 1] + (bad,) + self.ADD[at + 2:]), words=option)
+
+    def test_report_clear_and_any_other_action_are_refused(self):
+        self.refused("used", "report", words="owner")
+        self.refused("used", "report", "--project", "games", words="owner")
+        self.refused("used", "clear", "--before", "2026-01-01", words="owner")
+        self.refused("used", "list", words="usage")
+        self.refused("used", words="usage")
+
+    def test_the_lists_of_words_are_the_engines(self):
+        from kb import usednotes
+        self.assertEqual(self.helper.USED_CHANGED, usednotes.CHANGED)
+        self.assertEqual(self.helper.USED_FOUND_BY, usednotes.FOUND_BY)
+
+
+class UsedNoteSkillTests(unittest.TestCase):
+    """Increment B of the plan `2026-12-20-record-which-source-was-used-and-what-it-changed`: step 7 of `find-a-passage` says when and how to
+    record a used note, and the two skills that lead to a passage point to it."""
+
+    def body(self, name):
+        path = os.path.join(os.path.dirname(SKILL), "..", name, "SKILL.md")
+        with open(path) as f:
+            return f.read()
+
+    def test_step_7_of_find_a_passage_gives_the_command_and_every_word(self):
+        from kb import usednotes
+        step = section(self.body("find-a-passage"), 7)
+        self.assertIn("wb run kb used add --book <book> --changed <what> --found-by <how> --project '<project>'", step)
+        for word in usednotes.CHANGED + usednotes.FOUND_BY:
+            self.assertIn("`%s`" % word, step)
+        for phrase in ("a card alone is not a read", "say so in one line and go on with the work", "as a new note"):
+            self.assertIn(phrase, step)
+
+    def test_pose_a_problem_and_walk_from_themes_point_to_it(self):
+        for name, how in (("pose-a-problem", "--found-by problem-search"), ("walk-from-themes", "--found-by theme-walk")):
+            with self.subTest(skill=name):
+                text = " ".join(self.body(name).split())
+                self.assertIn("step 7 of `find-a-passage`", text)
+                self.assertIn(how, text)
+
+
 class DeclarationTests(unittest.TestCase):
-    def test_the_package_declares_one_module_with_the_nine_commands(self):
+    def test_the_package_declares_one_module_with_the_ten_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
         with open(os.path.join(root, "package.json")) as f:
             package = json.load(f)
@@ -1925,8 +1994,8 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["name"], "kb")
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
-        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work"])
-        self.assertEqual(module["version"], "0.1.5")
+        self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used"])
+        self.assertEqual(module["version"], "0.1.6")
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
         self.assertNotIn("owner", module["commands"]["kb"])
