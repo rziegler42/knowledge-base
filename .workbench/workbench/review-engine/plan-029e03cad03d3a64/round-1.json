@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "docs/plans/2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level.md:82-86",
+      "problem": "The plan knowingly leaves `used add`, `news --seen`, and the crawl operations agent-runnable even though it says the governing workbench rule classifies them as owner-run regardless of when they occur. Moving them until after a drafting task does not resolve that classification, but the proposed policy still directs the agent to execute them. This leaves the rendered policy noncompliant with the boundary the plan relies on.",
+      "severity": "major",
+      "suggestion": "Either include the affected operations in the module owner declaration with an appropriate owner-controlled flow, or remove the agent-executed post-task actions and defer them to an owner action. Do not present the known mismatch as an implemented policy."
+    },
+    {
+      "id": "R1-F2",
+      "location": "docs/plans/2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level.md:56-60, 89",
+      "problem": "The plan adds a new owner-run statement but explicitly preserves the existing statements in `reading.md`. That spec currently says an agent may run only reads that neither change stored content nor send content out of the machine. Owner-open `problem-search` and `theme-walk` do send agent text to the model server, so the resulting spec would state conflicting rules.",
+      "severity": "major",
+      "suggestion": "Revise the relevant `reading.md` constraint to distinguish agent-safe reads from commands explicitly owner-opened by the module, while retaining the stated network and data-handling limits."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan aligns with the named roadmap candidate’s design-work outcome, but it leaves two material conflicts with the workbench boundary and the reading spec unresolved.",
+  "verdict": "changes_needed"
+}

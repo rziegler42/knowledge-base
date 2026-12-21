@@ -1,6 +1,6 @@
 # Name the kb calls design work may make, and stop when the library is missing
 
-Status: Proposed
+Status: Superseded
 Created: 2026-12-21
 Candidate: useful-sources#library-in-design-work
 Specs: reading.md
@@ -176,4 +176,21 @@ Before approval, at the owner's request: the `reviewer` agent, then codex throug
 
 ## Result
 
-Empty until work starts.
+### The answer the plan waited for (2026-12-21)
+
+The owner asked the project-workbench side and brought back its answer: **no**. As that side reads its own texts:
+
+- the knowledge-tools rule ("Reads and writes") makes a command that can send content to a service owner-run, with no exception for a
+  server on the owner's network, and no text there lets a module's own spec move the machine boundary;
+- "as its policy gives them" in the drafting sentence governs when and how an allowed read is used, not which commands count as reads;
+- its decision `2026-12-21-knowledge-modules-may-let-the-agent-write-their-records-and-ask-the-owners-servers` proposed this widening and
+  was rejected; the route that exists is to list the commands in `owner` with `levels`, which its release `7d10379` lets the drafting
+  skills run at the level the owner sets;
+- its bookkeeping exception covers a store's own rows rewritten on a read, not text sent to another host;
+- the planned [agreed] statement would have no effect there, and kb's agent-run calls that send text or write records already differ
+  from its rule.
+
+So, as the Assumptions say, this plan stops before Increment A and the owner chooses again. Nothing of Increment A was built.
+
+The owner chose to make `problem-search` and `theme-walk` owner-run at a level. This plan is superseded by
+`2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level`.

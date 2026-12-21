@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 2,
+  "summary": "No new material defects or drift from the named roadmap candidate and specs found. The supplied SHA-256 matches the reviewed document.",
+  "verdict": "no_meaningful_changes"
+}
