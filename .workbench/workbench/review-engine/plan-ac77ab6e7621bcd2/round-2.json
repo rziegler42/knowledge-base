@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "docs/plans/2026-12-21-read-past-the-card-to-the-method-its-conditions-and-its-limits.md:105-111, 144-146",
+      "problem": "The verification does not cover the required README edits. `engine.tests.test_crawlschedule.TheReadme` reads only the supervised-crawl section, not the three skill-description bullets this plan changes; no new README assertions are described. Thus completion criterion 3 can pass while those descriptions are missing or wrong.",
+      "severity": "major",
+      "suggestion": "Add focused automated assertions for the three README skill bullets (or an explicit review check that names their required wording), and correct the whole-plan verification statement about which test reads README.md."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "One major verification gap remains: the required README documentation is not checked by the named tests.",
+  "verdict": "changes_needed"
+}
