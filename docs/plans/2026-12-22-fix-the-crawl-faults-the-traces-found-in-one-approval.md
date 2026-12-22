@@ -321,4 +321,9 @@ Left for the owner: whether to run the security reviews of C and E.
     - F8: the hashes of the script and of the table are cited.
   - F8, the rest: the per-query table is not kept in the project, which cites it by hash only; the table is shown to the owner
     before the choice.
-- The owner's choice of rule is pending.
+- The owner chose R0 on 2026-12-22.
+
+**Increment B — done, with no change.** The owner chose R0, the rule `srcarxiv` already keeps. As step 1 says for R0, no code
+changes: the adapter and its tests stay as they are, so there is no failing test to write and no main-tree commit. `population.md`
+already states the rule, and the evidence bullet of A cites the measurement. B's verification was not run, because nothing it
+covers changed.
