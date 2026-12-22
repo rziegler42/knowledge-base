@@ -522,3 +522,7 @@ worktree of the branch `crawl-fixes`, made from 5f95c1f.
 - Left: the owner runs `crawl-approve` once (completion criterion 3); until then the crawl's runs refuse.
 - The owner ran `crawl-approve` on 2026-12-22 and it succeeded; `crawl-status` then said the approval covers the code
   (`"covered": true`). Every completion criterion is met; the plan is completed.
+- The first search with the key (2026-12-22, run `20261222T191326Z-91e55b`, after two agent topics of the knowledge-base project
+  were added so that the run searched at once): the log says "github: requests sent with the key in github.key: 2"; GitHub gave
+  3 and 8 rows and 2 below the size bound; no line refuses the key or turns the source off; the day's `github_queries` went from 12
+  to 14. No string shaped as a GitHub token is in the day's log, the reports or `crawl-status`.
