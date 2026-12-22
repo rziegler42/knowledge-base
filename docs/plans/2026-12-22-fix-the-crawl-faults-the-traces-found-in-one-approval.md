@@ -1,6 +1,6 @@
 # Fix the crawl faults the traces found, in one approval
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-22
 Candidate: none (corrections that follow from the traces, reviews and security reviews of 2026-12-22, each small, gathered so the crawl is approved once)
 Specs: population.md, crawl-topics.md
@@ -451,3 +451,64 @@ the main tree).
       with the old copy. The first run's log after `crawl-approve`, which the plan's check reads, would show it. This was so before
       G as well.
 - For the owner: if the crawl plan file sets `phishing_domains_url`, change that line before `crawl-approve`.
+
+**Security reviews of C and E** (the owner said yes on 2026-12-22; the `security-reviewer` agent, on copies of the worktree at
+`516c76c`, with an empty config folder, no keys and no network). Neither found anything Critical, High or Medium.
+
+- C:
+  - Tested:
+    - every code point through the title cleaning and the queue check (no mismatch);
+    - hostile names from a fake OpenAlex reply through enqueue, capture and the stored title;
+    - crafted format-1 files: triggers, views, indexes, version games, column games, a link, altered table text, a WAL leftover.
+      All were refused by the writer and the reader, and the file was left unchanged.
+  - Read only: the card, citation, catalog and helper sinks, which clean again; and that a title cannot choose a file or a command.
+  - Low 1: a queue row whose title is a BLOB makes the fetch step raise, so the run fails, up to three times per row. Needs a
+    writer of the queue file.
+  - Low 2: a title from OpenAlex can answer an agent's request by title through `crawlworks._titles`, and its origin is not
+    recorded.
+  - Informational:
+    - a reader racing the migration once reads the queue as bad;
+    - look-alike letters still spell the fixed marker words, a known limit of every title;
+    - long runs of combining marks survive into stored titles.
+  - Not measured: how far a title moves the judge's score.
+- E:
+  - Tested:
+    - a normal setup, including a linked config folder, reads;
+    - a second hard link is refused;
+    - no refusal holds key text;
+    - the `..` and rename cases can point the folder check at another folder. With mocks only, and the file's own checks still
+      bind.
+  - Low:
+    - a hard link made by another user who can pass through the config folder now turns a key's source off. The default folder
+      is 700, so this needs a folder opened to others.
+    - the folder is checked by path after the open; the race-free form with `dir_fd` works on this system.
+    - `read_key` does not check the folder's mode; `config.load` does, at the start of a run.
+- The owner's decision (2026-12-22): fix C's Low 1 now, inside C, and list the other findings for later.
+- The fix (worktree commit `0076399`, trailer `#C`): `crawlfetch` passes a row's title to the capture only when it is text.
+  - A test with a BLOB title was seen to fail first ("the title from discovery must be a text"). Then `test_crawlfetch`,
+    `test_capture_url` and `test_crawlqueue` ran 375 tests, OK.
+  - A second look (the `reviewer` agent) found no blocking findings. It found that other columns of a row the queue's own
+    writer did not make can still fail the step: a BLOB domain on every run, and a BLOB `found_from`, topic, source or address.
+    These come from before this plan and are listed for later.
+
+**The copy and the plan as a whole.**
+
+- The copy:
+  - A run ended at 21:07:54 UTC, and the copy was made after it, with the lock free.
+  - The main tree's paths were unchanged since the base `67373e8`.
+  - Six main-tree commits, one per worktree commit and in the same order: `b60841f` (#C), `c210aa2` (#C, the security fix),
+    `da87c16` (#D), `c06e9bd` (#E), `328fe66` (#F) and `8f4bf33` (#G).
+  - After them, every one of the 31 changed paths was byte-identical to the worktree's, and `git diff --stat 67373e8` outside
+    the plans showed only those paths.
+- `wb run code-work check`: 152 plans, no problems.
+- The whole suite (`PY` with `discover -s engine/tests -t .`, `-B`, `KB_WORKBENCH_CHECKOUT` set) ran 8,975 tests with 1 failure.
+  - The failure: `test_crawlrun`'s contract test still expected queue version 1. It is not in C's verification line, which is why
+    C's run did not catch it.
+  - It now expects 2, and `test_crawlrun` ran 128 tests, OK. The change is to a test only, outside `engine/kb`, so the approval
+    stands. The rest of the suite was not run again.
+- The owner ran `crawl-approve` (digest `69c57383faf07adf30c10a1a861281f9`). The first run under it, `20261222T212356Z-317bf4`,
+  ended `ok`:
+  - `list_update` reads "phishing_domains: updated" with 392,789 entries, from the new address, and no step was refused.
+  - The queue file reads `user_version` 2 with the `title` column, and all 6,494 rows are kept. `crawl-status` reads it as `ok`.
+  - No row has a title yet: the day's fetch limit was reached, and no OpenAlex search has run since the migration.
+- Not yet seen: a paper filed under its OpenAlex title. The next day's runs will show it.

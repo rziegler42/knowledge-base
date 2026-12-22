@@ -1498,7 +1498,7 @@ class Contract(Case):
             self.assertIn(line["outcome"], crawllog.OUTCOMES)
         self.assertEqual(os.listdir(self.crawl("log")), ["crawl-2026-11-16.jsonl"])
         with sqlite3.connect(os.path.join(self.index, "candidates.sqlite")) as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)        # format 2 (plan 2026-12-22-fix-the-crawl-faults-the-traces-found-in-one-approval, C)
             self.assertEqual(sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")), ["candidates", "counters"])
         self.assertEqual(len(os.listdir(self.crawl("approved"))), 2)                                  # `current` and the digest folder, as the approval left them
 
