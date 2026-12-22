@@ -327,3 +327,127 @@ Left for the owner: whether to run the security reviews of C and E.
 changes: the adapter and its tests stay as they are, so there is no failing test to write and no main-tree commit. `population.md`
 already states the rule, and the evidence bullet of A cites the measurement. B's verification was not run, because nothing it
 covers changed.
+
+**Increment C — built and reviewed in the worktree** (`crawl-faults`, worktree commit `8a93ac4` on base `67373e8`; not yet in
+the main tree).
+
+- What changed:
+  - Queue format 2 (`crawlqueue`): the column `title`. The writer migrates the exact format-1 table in one transaction, and
+    `_check_shape` takes `formats`. `crawlstatus.open_queue` reads both formats.
+  - `srcopenalex` asks for `display_name` and carries it as a row's `title` (`_title`, 300 characters).
+  - `crawlfetch` passes the row's title when PDFs are on, and `capture_url.capture(title=)` sets it on a paper that has none.
+  - The specs: `population.md` (the table, the version, format 2, the OpenAlex title, the cursors' sentence) and
+    `crawl-topics.md` (the shape sentence).
+- Existing tests changed, not only added to:
+  - In `test_crawlqueue`, the guard that bans `ALTER` now allows exactly the one migration statement, and the STRICT and
+    WITHOUT ROWID variants anchor on the new last column.
+  - In `test_crawlstatus`, the bad version is 3, plus a case of version 1 on the format-2 table.
+- Verification: the new tests were seen to fail first. Then C's verification line, as written, ran 1,532 tests, OK; after the
+  review fixes, `test_crawlqueue` ran 76, OK.
+- Review: the `reviewer` agent, 1 round, no blocking findings.
+  - Applied:
+    - F3: the `connect` docstring now names the migration.
+    - F6: the spec now says that the first writer to open the queue migrates it, which can be one of the owner's commands as
+      well as a run.
+  - Not changed:
+    - F1: a capture stopped between filing the payload and setting the title is resumed as `held` with no title, the same gap
+      the kind already has. Rare; deferred.
+    - F2: the fetch-step test shows only that a web page does not take the row's title. The conversion's title is shown by
+      `convert._take_title`'s own rule, not by a test of this increment.
+    - F4: the table texts are equal once white space is ignored, which is how `_check_shape` compares them.
+    - F5 (security): a paper's OpenAlex title now also feeds the judge's embedding (`crawljudge.embedded_text`), so a misleading
+      name can move a PDF's score. This is for the security review of C.
+
+**Increment D — built and reviewed in the worktree** (worktree commit `d0855c3`).
+
+- What changed:
+  - `requestnews._count_books` gives `books` the mark `unavailable` for the two refusals of `agenttopics.books` that are about
+    one topic ("the crawl queue cannot be read", "there is no agent topic of that name"). Busy still sets `busy`; any other
+    refusal fails the reply.
+  - The helper's `_counts_ok` accepts that one text as `books`, and the package's version is 0.1.13.
+  - The README and `crawl-topics.md` say it.
+- Verification: the new tests were seen to fail first. Then D's verification line ran 526 tests, OK.
+  - `test_package` was run with `KB_WORKBENCH_CHECKOUT` set to the workbench checkout. Without it the helper's 182 tests skip,
+    and the run says OK all the same.
+- Review: the `reviewer` agent, 1 round, no blocking findings.
+  - Applied:
+    - F3: the README now says a topic removed *before* the reply is read is never listed.
+    - F4: the spec sentence is wrapped.
+  - Not changed:
+    - F1: a locked read of the queue's rows, as opposed to its shape check, also becomes `unavailable` rather than `busy`.
+      This falls under "cannot be read", which is the plan's wording.
+    - F2: the two engine tests mock `agenttopics.books` with its exact refusal texts, so a change of wording there would not be
+      seen. Recorded as a gap.
+    - F5: the helper accepts `unavailable` beside `busy`, `at_least` or `not_read` set to true, a combination the engine never
+      gives. The old check had no rule across fields either.
+    - F7: the skills do not tell an agent that `books` can be `unavailable`; they name neither `busy` nor `not_read`.
+      Outside D's paths.
+
+**Increment E — built and reviewed in the worktree** (worktree commit `fb017cc`).
+
+- What changed:
+  - `urlhaus.read_key` refuses a key file whose link count is not 1 ("the key file has more than one link"), and one whose folder
+    is not owned by the current user. Both checks come after the mode check and before the file is read.
+  - The callers needed no change: the URLhaus, OpenAlex, LangSearch and GitHub keys all refuse through `UrlhausError` as before.
+  - `population.md` names the checks in the GitHub bullet and in test item 14.
+- Verification: the two `read_key` tests were seen to fail first. Then E's verification line ran 758 tests, OK.
+  - Deviation: the GitHub test was written after the change, so it was not seen to fail.
+- Review: the `reviewer` agent, 1 round, no blocking findings.
+  - Applied:
+    - F8: test item 14 of `population.md` now names the new checks.
+  - Not changed:
+    - F1: the folder is checked by path after the file is opened, so the two lookups could name different folders. This needs
+      someone who can write a folder above the key's; a race-free form, opening the folder and the file through it, is for the
+      security review of E.
+    - F2: a configured folder path holding `..` after a link would have its folder checked by its text, not by where the link
+      points. Only the owner sets that path.
+    - F3, F4, F5 and F7 found no defect. F8's other line is a `[proposed]` bullet and is left as it was.
+
+**Increment F — built and reviewed in the worktree** (worktree commit `b6d9a9b`).
+
+- What changed:
+  - `card.mechanical`: when the version records a final address the card does not keep, the card drops the address asked too, so
+    its citation says "no source address recorded".
+  - The docstrings of `catalog.citation_of` and of `agenttopics.renew` and `for_refill` now say what the code does. `citation_of`
+    covers the arXiv identifier and label, no `origin.url` fallback, and the dropped address. The two `agenttopics` docstrings
+    name `fulfilled`.
+- Existing tests changed:
+  - `test_catalog`: the odd-cases test now expects "no source address recorded" where it expected the address asked.
+  - `test_cardmake`: the owner's `card-show` of such a card now shows no `address_asked` either. This follows from scope item 8,
+    since the card no longer holds it; the plan does not say so in words.
+- Verification: the new card tests were seen to fail first. Then F's verification line ran 598 tests, OK; after the review fix,
+  `test_catalog` ran 103, OK.
+- Review: the `reviewer` agent, 1 round, no blocking findings.
+  - Applied:
+    - F3: the `citation_of` docstring now says what a read adds for an arXiv paper, and names the label.
+  - Not changed:
+    - F1: an empty final address would drop the address asked from a card, while a read would cite the address asked. No writer
+      records an empty final address.
+    - F2: the README's citation passage (`engine/README.md`, "The citation line") does not name the new difference. Nothing it
+      says is false, and the README is outside F's paths.
+    - F4 is recorded above.
+
+**Increment G — built and reviewed in the worktree** (worktree commit `516c76c`).
+
+- Step 1, the confirmation:
+  - The list project's README (`https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/README.md`, retrieved
+    2026-12-22, sha256 `d062ea6cc0d20b1fcf40fd1abda6c985653a062e57047ba7346f57c0f2b440d6`) gives
+    `https://phish.co.za/latest/phishing-domains-ACTIVE.txt` as the download of the active domains.
+  - A HEAD request that day answered 200, `text/plain`, 11,049,366 bytes. The 11,049,364 in the plan's text is an earlier request
+    the same day; the list changes. The old address answered 404.
+- What changed: `weblists.DEFAULTS`, the two tests of the default, and `population.md`'s example, with its provenance replaced.
+- Deviation: a test in `test_crawllists`, which is in G's verification line but not among its affected areas, put the old
+  default's host on the owner's blacklist. It now takes the host from the default address, so it follows any later change too
+  (review F3).
+- Verification: the two default tests were seen to fail first. Then G's verification line ran 590 tests, OK, both before and after
+  the review fix.
+- Review: the `reviewer` agent, 1 round, no blocking findings.
+  - Applied:
+    - F1: the byte counts are explained above.
+    - F3: the test change described above.
+  - Not changed:
+    - F2: the kept copy is stored by list name, so the first copy from the new host is compared with the copy taken from the old
+      one. If the active list has changed by more than `list_max_change` since then, every refresh is refused and the crawl goes on
+      with the old copy. The first run's log after `crawl-approve`, which the plan's check reads, would show it. This was so before
+      G as well.
+- For the owner: if the crawl plan file sets `phishing_domains_url`, change that line before `crawl-approve`.
