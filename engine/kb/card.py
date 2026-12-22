@@ -155,6 +155,10 @@ def mechanical(store, book_id, version_id):
             value = citation._address(store, source[key])[:300] if key in _ADDRESS_KEYS else _text(store, source[key], 300)
             if value and _source_ok(key, value):
                 kept[key] = value
+    if isinstance(source.get("address_final"), str) and "address_final" not in kept:
+        # the address finally reached was dropped (a user name, not a web address): the one asked for is not cited in its place,
+        # as `card-show --agent` withholds it, so the citation says that no source address is recorded
+        kept.pop("address_asked", None)
     caveats = []
     for c in (version.get("caveats") if isinstance(version.get("caveats"), list) else [])[:MAX_CAVEATS]:
         if isinstance(c, dict) and isinstance(c.get("kind"), str):

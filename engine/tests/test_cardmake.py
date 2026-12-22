@@ -2388,7 +2388,7 @@ class CommandTest(LibraryCase):
         # a final address that the card does not keep (not a web address) still hides the address asked, as the citation does
         odd, _ = self.converted_book(title="Odd", source={"address_asked": asked, "address_final": "ftp://example.com/paper"})
         self.kb("cards", "--book", odd)
-        self.assertIn("source address_asked: https://example.org/share\n", json.loads(self.kb("card-show", odd).stdout)["text"])
+        self.assertNotIn("address_asked", json.loads(self.kb("card-show", odd).stdout)["text"])   # the card keeps neither address then (plan 2026-12-22-fix-the-crawl-faults-the-traces-found-in-one-approval, F)
         agent_odd = json.loads(self.kb("card-show", "--agent", odd).stdout)["text"]
         self.assertNotIn("secret123", agent_odd)
         self.assertNotIn("address_asked", agent_odd)

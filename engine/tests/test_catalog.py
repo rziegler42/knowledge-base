@@ -609,7 +609,8 @@ class CitationTest(CatalogCase):
         """A card keeps only a web address with no user name and cuts it at 300 characters, so in these cases the line differs."""
         mine, theirs = self.citation(address_final="ftp://example.org/x", address_asked="https://example.org/a")
         self.assertIn("non-web address", theirs)  # a read takes the final address, which is not a web address
-        self.assertIn("https://example.org/a", mine)  # the card dropped it and kept the address that was asked for
+        self.assertIn("no source address recorded", mine)  # the card dropped it, and the address asked with it (plan 2026-12-22-fix-the-crawl-faults-the-traces-found-in-one-approval, F)
+        self.assertNotIn("https://example.org/a", mine)
         mine, theirs = self.citation(address_final="ftp://example.org/x")
         self.assertIn("non-web address", theirs)
         self.assertIn("no source address recorded", mine)

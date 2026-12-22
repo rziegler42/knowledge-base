@@ -113,9 +113,11 @@ def connect(path, create=False, readonly=False):
 
 def citation_of(made):
     """The citation line of a card, in the form a read gives, from the source facts the card holds. It is the same as a read's line
-    except where a card holds less than the source record: a card keeps no PDF address, which a read adds for an arXiv paper; it keeps
-    only a web address with no user name (a read says `non-web address` for another, and takes the address finally reached before the
-    one asked for even if the card dropped it); and it keeps an address to 300 characters (a read, to 500)."""
+    except where a card holds less than the source record: a card cites an arXiv paper by its identifier and label and keeps no address
+    for it, where a read adds the PDF address or, without one, the abstract address; it has no fallback to the record's `origin.url`, which a read has; it keeps only a web address with no user name
+    (a read says `non-web address` for another), and when it drops the address finally reached it drops the one asked for too, so the
+    line says that no source address is recorded (a read takes the address finally reached before the one asked for); and it keeps an
+    address to 300 characters (a read, to 500)."""
     source = made["source"]
     title = textutil.title(made["title"], 200) or "untitled"
     title = title.replace('"', "'").rstrip("\\")  # shown between quotation marks that it cannot close, or escape with a last backslash

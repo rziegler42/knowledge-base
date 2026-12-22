@@ -472,7 +472,7 @@ def add(index_root, *, topic, reason, project, seed, bound, now):
 
 
 def renew(index_root, *, topic, bound, now):
-    """Renew a live topic, at any time: its expiry becomes now plus `expiry_days`. A loaded or unserved topic becomes outstanding again,
+    """Renew a live topic, at any time: its expiry becomes now plus `expiry_days`. A loaded, unserved or fulfilled topic becomes outstanding again,
     which is checked against the bound like an add; an outstanding one only moves its expiry. A renewal of an outstanding topic whose
     last event is a renewal less than a day old moves that renewal to now instead of recording another, unless that renewal is the one
     that made the topic outstanding again or the new time lies past the life the earlier events give (`_life_end`), so that renewals of an
@@ -717,7 +717,7 @@ def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):
     out again from the events and the plan's `bound`, not from the stored expiry, and an event or a finish after `now` is not counted. A
     topic whose text fails `check_topic`, repeats a seed topic or another agent topic, or has no add, is left out. Then the read side's
     bounds: at most `max_outstanding` outstanding topics, and `max_per_project` from one project, the oldest added first
-    (`outstanding`); then the finished (loaded or unserved) topics, the most recently finished first, up to `max_live` live in all
+    (`outstanding`); then the finished (loaded or unserved, then fulfilled) topics, the most recently finished first, up to `max_live` live in all
     (`finished`), so that a new request is never dropped for an old finished one. The rest are dropped. A reason never holds the
     topic's text. `topics` is every topic kept, in the order of the store. A test question that fails the checks is left out.
 

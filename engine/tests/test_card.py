@@ -7,7 +7,7 @@ import unittest.mock
 
 from engine.tests.test_store import StoreCase, make_writable, read_json
 
-from kb import KbError, card, cardmake, convert, stages
+from kb import KbError, card, cardmake, catalog, convert, stages
 
 MODEL = {"summary": "A short summary of the work.", "useful_for": ["finding a stopping rule"], "topics": ["stopping", "bandits"],
          "adjacent_topics": ["search"], "key_ideas": ["one idea", "a second idea", "a third idea"],
@@ -74,6 +74,20 @@ class MechanicalTest(CardCase):
                 "label": "v2", "sha256": "ab" * 32, "retrieved": "2026-11-01T00:00:00+00:00"}
         book, version = self.book(source=dict(good))
         self.assertEqual(card.mechanical(self.store, book, version)["source"], good)
+
+    def test_a_final_address_the_card_drops_takes_the_address_asked_with_it(self):
+        # `card-show --agent` withholds the address asked; a card whose final address is dropped would otherwise cite the one asked
+        for final in ("https://user:pw@example.org/x", "ftp://example.org/x"):
+            with self.subTest(final=final):
+                book, version = self.book(source={"address_asked": "https://example.org/clean", "address_final": final,
+                                                  "retrieved": "2026-11-01T00:00:00+00:00"})
+                source = card.mechanical(self.store, book, version)["source"]
+                self.assertEqual(source, {"retrieved": "2026-11-01T00:00:00+00:00"})
+                self.assertIn("no source address recorded", catalog.citation_of({"title": "T", "source": source}))
+
+    def test_a_version_with_no_final_address_keeps_the_address_asked(self):
+        book, version = self.book(source={"address_asked": "https://example.org/asked"})
+        self.assertEqual(card.mechanical(self.store, book, version)["source"], {"address_asked": "https://example.org/asked"})
 
     def test_a_card_made_holds_the_address_without_its_query_and_its_fragment(self):
         book, version = self.book(source={"address_final": "https://example.org/p?token=abc#frag", "address_asked": "https://example.org/q#f",
