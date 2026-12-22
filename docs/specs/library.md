@@ -41,8 +41,9 @@ pipeline runs, or the models; they have their own specs.
   the owner-run commands the module declares, at the level the owner sets for each. Two owner-run commands, allowed by the owner on
   2026-11-10 and 2026-11-14, made owner-run on 2026-12-21 and stated in full in `knowledge-base.md` (Assumptions and constraints): the
   helper arguments `problem-search` and `theme-walk` send the sub-problems or questions an agent wrote to the embedding model of the
-  `card-embed` task (and `problem-search --names` also to the chat model of the `problem-names` task, on the same server), on the
-  owner's server (on the owner's network, over plain HTTP), and to nothing else.
+  `card-embed` task (and `problem-search --names` also to the chat model of the `problem-names` task, on the same server; the
+  helper does not give that option as of this writing), on the owner's server (on the owner's network, over plain HTTP), and to
+  nothing else.
 - The workbench decision `2026-10-20-fixed-store-location` explains why a store's location must not be changeable by an option, an
   environment variable or a committed file. The same reasoning is applied to addresses, tokens and the model registry.
 - The workbench has no MCP layer, and one was deferred (decision `2026-10-21-module-code-lives-in-modules`). A module's interface
@@ -288,9 +289,9 @@ pipeline runs, or the models; they have their own specs.
   guest token is refused.
 - **[agreed]** Pause renewals are rate limited, and the number and total size of the staging copies kept are capped, so a loop
   of calls cannot hold the library paused or fill the disk.
-- **[proposed]** The two backup commands, and proposals, are explicit exceptions to the rule that agent-safe means reads only. A
-  backup command changes the library's state (a pause) and a proposal records a suggestion, and neither applies a change to
-  content.
+- **[proposed]** The two backup commands, and proposals, are not reads: an agent runs them as it runs the other commands the module
+  declares, at the level the owner sets for each (the first constraint). A backup command changes the library's state (a pause)
+  and a proposal records a suggestion, and neither applies a change to content.
 - **[agreed]** While paused, the library is read-only and search keeps working. The crawler's scheduled runs and the pipeline's
   stages find the library paused and write nothing.
 - **[agreed]** Writes are safe at any instant because filing is atomic (`book.md`), so the pause only needs to stop new units and
@@ -356,7 +357,9 @@ pipeline runs, or the models; they have their own specs.
 ### Retention
 
 - **[agreed]** The usage log, the feedback notes and the used notes (`reading.md`) are each kept 180 days and at most 100 MB, are
-  readable only with an owner-scope token, and can be cleared by the owner. These are defaults, which are settings.
+  readable only with an owner-scope token, and can be cleared by the owner. These are defaults, which are settings. As built for
+  used notes (`engine/kb/usednotes.py`): they are kept in the index root of this machine, 180 days and at most 100,000 notes;
+  `used report` and `used clear` are the owner's, and the helper refuses them.
 
 ### The doctor
 
@@ -457,7 +460,7 @@ page with prefixed MathML, and both are held by tests through the real extractor
 | Same-work merge | Owner scope | block | block, ask, delegated, none |
 | Wanted-topic add, dismiss and pin | Owner scope | block | block, ask, delegated, none |
 | Feedback note | Machine or project token, within its scope (not a guest token) | none | block, none |
-| Used note | Machine or project token, within its scope (not a guest token) | none | block, none |
+| Used note | Machine or project token, within its scope (not a guest token) (as built: an agent through the `kb` helper, the project its own claim, because tokens are not built; `reading.md`) | none | block, none |
 | Search and every read | Any token, within its scope | none | block, none |
 | Library report | Any token, within its scope | none | block, none |
 | Doctor | Machine token | none | block, none |
