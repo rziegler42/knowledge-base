@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "docs/plans/2026-12-22-fix-small-faults-of-the-crawl-in-one-approval.md: Increment B, scope item 8",
+      "problem": "Suppressing log lines for passes whose only news is books waiting for cards conflicts with crawl-topics.md:375, which explicitly includes those passes among the shelf log lines. Increment B does not update that specification.",
+      "severity": "major",
+      "suggestion": "Include the shelf logging passage of crawl-topics.md in Increment B and revise it to match the planned behavior."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One remaining specification drift: Increment B changes shelf logging without updating its documented contract.",
+  "verdict": "changes_needed"
+}
