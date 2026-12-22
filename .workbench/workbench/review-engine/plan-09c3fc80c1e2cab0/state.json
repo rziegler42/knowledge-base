@@ -1,0 +1,76 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-22T19:39:57Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The measurement now fixes one count per paper per query by its identifier, counts a missing abstract as not close in the denominator, and records the per-query numbers behind each share."
+    }
+  ],
+  "format": 1,
+  "generation": 4,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-22-fix-the-crawl-faults-the-traces-found-in-one-approval.md",
+  "rounds": [
+    {
+      "at": "2026-12-22T19:39:49Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c0e9668d7018f9eca69efe44537c2761e3f6d44783b16862efe0881c8bc2edb8",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "9437ba66476207de1f4e5f7d107306fe908ca185aeacb6552edf95fea137fbde",
+      "usage": {
+        "input_tokens": 919456,
+        "output_tokens": 4779,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-22T19:41:14Z",
+      "bridge": "ask-codex",
+      "document_sha256": "69acf635bffae49ed37846120c1e7f9f368e02abf521129a26ab7d9252123020",
+      "file": "round-2.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "ea6389a819d9bda8ba29102071fd592f351c62b2f9279d791f68a5ee22340e57",
+      "usage": {
+        "input_tokens": 310598,
+        "output_tokens": 2286,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "93df22884235e3b4becdda8a31c5af69f52f4a4b370e7bf35bfd4d69cf11295d",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
