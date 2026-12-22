@@ -295,4 +295,30 @@ Left for the owner: whether to run the security reviews of C and E.
 
 ## Result
 
-Empty until work starts.
+**Increment A — done.** The plan was approved on 2026-12-22 (region `2335fb71`, digest `10ba9ded3c5eb5ee6c4052a3120658b0`).
+
+- What was run: `wb run ask-ollama check` (ned reachable, `qwen3-embedding:4b` listed), then a measurement script outside the
+  project. It made 156 requests to arXiv for the three rules, plus 2 for `cribbage` alone after the review: 158 of the 160 allowed.
+- Result, recorded as an evidence bullet in `population.md` (Discovery):
+  - R0: 0.795 of the papers close, 3 queries empty.
+  - R1: 0.707 close, 2 empty.
+  - R2: 0.800 close, 1 empty, for twice the requests and one refused request.
+  - arXiv holds no paper with the word `cribbage`.
+- Deviation: the plan names `card-embed`, but the measurement used the judge's own embedding entry (`shelfvectors.entry_for`,
+  `place-embed`). The plan's intent is the model the judge uses, and `models.md` says that `card-embed` does not stand in for
+  `place-embed`.
+- Verification: the totals were read back from the script's output and summed again by the reviewer from the per-query table.
+  `wb run code-work check` reported no problems.
+- Review: the `reviewer` agent, 1 round of 3. Eight findings, one blocking.
+  - Applied:
+    - F1 (blocking): the cribbage sentence did not match the table. It now says that every request keeping `cribbage` found
+      nothing, and a request for the word alone confirmed it.
+    - F2: the conclusion now states its limits.
+    - F3: the cost of a refused request is now stated.
+    - F5 and F6: the passage now says what the script did not do as the crawl does, and that it embedded the title and abstract.
+    - F7: the evidence is now a bullet of its own.
+    - F4: the deviation is recorded above.
+    - F8: the hashes of the script and of the table are cited.
+  - F8, the rest: the per-query table is not kept in the project, which cites it by hash only; the table is shown to the owner
+    before the choice.
+- The owner's choice of rule is pending.
