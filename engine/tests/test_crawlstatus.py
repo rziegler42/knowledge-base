@@ -30,7 +30,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests import test_crawlapprove as crawlapprove_tests
 from engine.tests.test_store import StoreCase
 
-from kb import KbError, agenttopics, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlstate, crawlstatus as cs, crawltopics, textutil
+from kb import KbError, agenttopics, crawlapprove, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlstate, crawlstatus as cs, crawltopics, textutil
 
 REPO = Path(ENGINE_DIR).parent
 SPEC = REPO / "docs" / "specs" / "population.md"
@@ -3460,6 +3460,26 @@ class WiringTest(crawlapprove_tests.Case):
         self.assertEqual((got["plan"]["status"], got["plan"]["defaults_used"], got["plan"]["values"]["fetches_per_day"]), ("approved", False, 12))
         self.assertEqual((got["state"]["state"], got["state"]["breaker"]["state"]), ("idle", "not_tripped"))
 
+    def code_status(self, cfg=True):
+        store = types.SimpleNamespace(list_books=lambda: [], **({"cfg": self.cfg} if cfg else {}))
+        got = cs.status(self.index, self.dir, read_plan=crawlplan.read_plan, store=store, now=self.NOW, kb_root=self.kb,
+                        statvfs=lambda path: types.SimpleNamespace(f_bavail=10 ** 9, f_frsize=4096))
+        return got["plan"]["code"], got["notes"]
+
+    def test_the_status_says_whether_the_approval_still_covers_the_code(self):
+        self.approved()
+        self.assertEqual(self.code_status(), ({"covered": True, "reason": None}, []))
+        with open(os.path.join(self.kb, "b.py"), "ab") as f:          # the engine changed since the approval: a run would be refused
+            f.write(b"y = 3\n")
+        code, notes = self.code_status()
+        self.assertEqual(code, {"covered": False, "reason": crawlapprove.CHANGED})
+        self.assertIn("the approval no longer covers the engine's code or its model settings: a run is refused until the owner approves again", notes)
+
+    def test_with_no_approval_or_no_settings_the_code_is_not_checked(self):
+        self.assertEqual(self.code_status()[0], {"covered": None, "reason": "no plan is approved"})
+        self.approved()
+        self.assertEqual(self.code_status(cfg=False)[0], {"covered": None, "reason": "the settings are not known, so the code was not compared"})
+
     def test_the_log_the_real_writer_makes_is_read_whole(self):
         log = crawllog.Log(self.index, "20261116T120000Z-abc123")
         for step, outcome, kw in (("run_start", "ok", {}), ("fetch", "ok", dict(candidate=7, host="example.org", n=2048, seconds=1.2)),
@@ -3627,10 +3647,10 @@ class TopicsTest(crawlapprove_tests.Case):
         with open(path, "wb") as f:
             f.write(b"not a database" * 50)
         os.chmod(path, 0o600)
-        before = open(path, "rb").read()
+        before = Path(path).read_bytes()
         rows = self.by_text(self.topic_part())
         self.assertEqual((rows["Topic of a damaged cursor file"]["searches"], rows["Topic of a damaged cursor file"]["place"]), (None, 1))
-        self.assertEqual(open(path, "rb").read(), before)
+        self.assertEqual(Path(path).read_bytes(), before)
         self.assertFalse([n for n in os.listdir(os.path.dirname(path)) if ".aside-" in n])
 
     def test_an_unserved_topic_is_shown_at_the_floor_as_the_refill_weighs_it(self):

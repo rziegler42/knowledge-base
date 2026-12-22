@@ -6,8 +6,8 @@ else), and the reply holds, for each sub-problem, its ranked books (book id, ver
 once: its best result, without the text of the whole card (the card is read with `card-show`, the book with `read`), and `found_by`,
 the sub-problems that returned it with the rank and the score each gave. The books are ordered by their best score, then by book id.
 
-Nothing is set aside by field here: no card says which field a book belongs to, so the agent does that from the title in the citation and
-the matched text. The reply is data from outside, marked like every result of the library: each entry's excerpt carries the untrusted-text
+Nothing is set aside by field here: no card says which field a book belongs to. Whether the books of the problem's own field are set
+aside depends on what was asked, and when they are, the agent does it from the title in the citation and the matched text. The reply is data from outside, marked like every result of the library: each entry's excerpt carries the untrusted-text
 marker and the entry says `untrusted`.
 
 The reply is measured as it will be printed, and one of more than `MAX_REPLY` characters is refused before anything is printed, because the

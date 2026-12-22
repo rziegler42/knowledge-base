@@ -12,6 +12,7 @@ import stat
 import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from engine.tests import ENGINE_DIR
@@ -572,7 +573,7 @@ class UrlHaus(Case):
         env_before = dict(os.environ)
         ctx = self.step()
         self.assertEqual(ctx.lists_report["urlhaus"]["status"], "failed")
-        self.assertNotIn(KEY, self.tree_text().replace(open(self.key_path).read().strip(), ""))     # nowhere in the library, the log or the state, but the key file itself
+        self.assertNotIn(KEY, self.tree_text().replace(Path(self.key_path).read_text().strip(), ""))     # nowhere in the library, the log or the state, but the key file itself
         self.assertNotIn(KEY, json.dumps(ctx.lists_report, default=str))
         self.assertNotIn(KEY, repr(sorted(os.environ.items())))
         self.assertEqual(dict(os.environ), env_before)
@@ -586,7 +587,7 @@ class UrlHaus(Case):
         body = json.dumps({"query_status": "ok", "urls": [{"url": f"http://scam.example/{KEY}", "date_added": "2026-11-16 11:00:00 UTC"}]}).encode()
         self.fetch.replies[self.URL] = (200, {"x-ratelimit-remaining": "9"}, body)
         self.step()
-        self.assertNotIn(KEY, self.tree_text().replace(open(self.key_path).read().strip(), ""))
+        self.assertNotIn(KEY, self.tree_text().replace(Path(self.key_path).read_text().strip(), ""))
         for call in self.fetch.calls:
             self.assertNotIn(KEY, call.url)
 

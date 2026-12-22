@@ -1053,6 +1053,16 @@ class MakeReportTest(ReportBase):
         self.assertEqual(self.make(read_plan=self.reader(timezone="Pacific/Auckland"), now=datetime.datetime(2026, 11, 17, 20, 0, 0, tzinfo=UTC))["day"], "2026-11-18")
         self.assertEqual(self.make(read_plan=self.reader(timezone="America/New_York"), now=datetime.datetime(2026, 11, 18, 3, 0, 0, tzinfo=UTC))["day"], "2026-11-17")
 
+    def test_the_report_says_when_pdf_files_are_off(self):
+        self.full_day()
+        self.approve()
+        got = self.make(day=DAY, read_plan=self.reader(pdf_max_mb=0))
+        self.assertIn(cr.PDFS_OFF, got["notes"])
+        self.assertIn(cr.PDFS_OFF, Path(got["path"]).read_text())
+        for reader in (self.reader(pdf_max_mb=20), self.reader()):          # PDFs taken, or the plan does not say
+            with self.subTest(reader=reader):
+                self.assertNotIn(cr.PDFS_OFF, self.make(day=DAY, read_plan=reader)["notes"])
+
     def test_no_approved_plan_uses_the_machines_zone_and_says_so_in_the_report(self):
         self.full_day()
         old = os.environ.get("TZ")

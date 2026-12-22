@@ -1,6 +1,8 @@
 """The ceilings, the counters and the changes of a candidate row (`docs/specs/population.md`, "The queue and the seen list" and "Safeguards"; the plan `2026-11-16-build-the-safeguards-of-the-unattended-crawl`, Increment E).
 
-`crawlstate` is **the only module that changes the state of a row of `candidates.sqlite`** (discovery adds rows, `crawlqueue` reads and counts them) and the only one that writes the `counters` table. Each operation is one
+`crawlstate` **makes the changes of state of a row of `candidates.sqlite`** (discovery adds rows, `crawlqueue` reads and counts them), with one exception: `crawlworks.end_removed`
+ends a queued row made for a request the owner removed as rejected, in one guarded statement of its own. It writes the `counters` table of the fetch's ceilings, the stalled refills and
+the requests for works; discovery and the refill write counters of their own to it too (`discover._bump`: the sources turned off for the day, the searches made, the measures of the topics). Each operation is one
 transaction (`BEGIN IMMEDIATE`, so two processes take turns and SQLite's own lock is the only lock), made only with `conn.execute`, and it is all done or not done: a failure before any statement rolls back. **No function
 deletes a row**, and none adds one.
 

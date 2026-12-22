@@ -547,7 +547,7 @@ def finish(index_root, *, topic, state, now):
         events = conn.execute("SELECT id, topic_id, kind, at FROM events WHERE topic_id = ?", (topic_id,)).fetchall()
         finishes = _ends_of(conn, topic_id)
         last = max((e[3] for e in events), default=0)
-        # whatever `now` is: a crawl run takes its time when it starts, and an agent may have marked the topic fulfilled since
+        # whatever `now` is: the refill stamps a finish with the clock at the write, and an agent may still have marked the topic fulfilled while the refill ran
         if any(f[2] == FULFILLED and f[3] >= last for f in finishes):
             raise KbError("the topic is not outstanding: it is fulfilled already")
         current = _state(events, finishes, t)[0]

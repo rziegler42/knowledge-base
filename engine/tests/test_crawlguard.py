@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
+from pathlib import Path
 from unittest import mock
 
 from engine.tests import ENGINE_DIR
@@ -376,17 +377,17 @@ class Breaker(Case):
 
     def test_the_file_is_written_whole_or_not_at_all(self):
         crawlguard._write_breaker(self.index, False, "", "", "", now=NOW)
-        before = open(self.crawl("breaker.json"), "rb").read()
+        before = Path(self.crawl("breaker.json")).read_bytes()
         with mock.patch.object(crawlguard.os, "replace", side_effect=OSError(28, "No space left on device")):
             with self.assertRaises(KbError):
                 crawlguard._write_breaker(self.index, True, "x", "stage_bound", "r", now=NOW)
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
         self.assertEqual([n for n in os.listdir(self.crawl()) if n != "breaker.json"], [])
         real = os.fsync
         with mock.patch.object(crawlguard.os, "fsync", side_effect=OSError(5, "io")):
             with self.assertRaises(KbError):
                 crawlguard._write_breaker(self.index, True, "x", "stage_bound", "r", now=NOW)
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
         self.assertEqual([n for n in os.listdir(self.crawl()) if n != "breaker.json"], [])
         del real
 
@@ -399,10 +400,12 @@ class Breaker(Case):
     def test_a_breaker_that_is_written_over_a_link_replaces_the_link_and_does_not_write_through_it(self):
         os.makedirs(self.crawl(), mode=0o700)
         target = os.path.join(self.dir, "elsewhere.json")
-        open(target, "w").write("keep")
+        with open(target, "w") as f:
+            f.write("keep")
         os.symlink(target, self.crawl("breaker.json"))
         crawlguard._write_breaker(self.index, False, "", "", "", now=NOW)
-        self.assertEqual(open(target).read(), "keep")
+        with open(target) as f:
+            self.assertEqual(f.read(), "keep")
         self.assertFalse(os.path.islink(self.crawl("breaker.json")))
 
     def test_the_arguments_of_a_write_are_checked(self):
@@ -449,7 +452,7 @@ class Breaker(Case):
         out = crawlguard.trip(self.index, "stage_bound", "Auth-Key: SECRETVALUE", "run-9", now=NOW, log=log)
         self.assertTrue(out["tripped"])
         self.assertEqual(out["reason"], "the reason was withheld")
-        self.assertNotIn("SECRETVALUE", open(self.crawl("breaker.json")).read())
+        self.assertNotIn("SECRETVALUE", Path(self.crawl("breaker.json")).read_text())
         self.assertEqual([(l["step"], l["outcome"], l["reason"]) for l in self.log_lines()], [("breaker", "tripped", "the reason was withheld")])
         keyed = crawllog.Log(self.index, "run-9", secrets=["hunter22"])
         crawlguard._write_breaker(self.index, False, "", "", "", now=NOW)
@@ -492,12 +495,12 @@ class PrivateWriter(Case):
         log = crawllog.Log(self.index, "run-1", secrets=["hunter22"])
         out = crawlguard.trip(self.index, "stage_bound", "it failed with hunter22 in the text", "run-1", now=NOW, log=log)
         self.assertEqual(out["reason"], "the reason was withheld")
-        self.assertNotIn("hunter22", open(self.crawl("breaker.json")).read())
+        self.assertNotIn("hunter22", Path(self.crawl("breaker.json")).read_text())
 
     def test_trip_screens_its_reason_against_the_secrets_the_caller_holds(self):
         out = crawlguard.trip(self.index, "stage_bound", "it failed with hunter22 in the text", "r", now=NOW, secrets=["hunter22"])
         self.assertEqual(out["reason"], "the reason was withheld")
-        self.assertNotIn("hunter22", open(self.crawl("breaker.json")).read())
+        self.assertNotIn("hunter22", Path(self.crawl("breaker.json")).read_text())
         crawlguard._write_breaker(self.index, False, "", "", "", now=NOW)
         out = crawlguard.trip(self.index, "stage_bound", "it failed with hunter22 in the text", "r", now=NOW)
         self.assertIn("hunter22", out["reason"])                                  # without the secret named, it is only text
@@ -509,20 +512,20 @@ class Clear(Case):
 
     def test_without_yes_nothing_changes_and_it_says_so(self):
         self.tripped()
-        before = open(self.crawl("breaker.json"), "rb").read()
+        before = Path(self.crawl("breaker.json")).read_bytes()
         with self.assertRaises(KbError) as caught:
             crawlguard.clear(self.index, yes=False, is_tty=lambda: True, now=NOW)
         self.assertIn("--yes", str(caught.exception))
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
         self.assertEqual(self.log_lines(), [])
 
     def test_with_yes_but_no_terminal_nothing_changes_and_it_says_so(self):
         self.tripped()
-        before = open(self.crawl("breaker.json"), "rb").read()
+        before = Path(self.crawl("breaker.json")).read_bytes()
         with self.assertRaises(KbError) as caught:
             crawlguard.clear(self.index, yes=True, is_tty=lambda: False, now=NOW)
         self.assertIn("terminal", str(caught.exception))
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
         self.assertEqual(self.log_lines(), [])
 
     def test_the_real_terminal_check_reads_stdin_and_stdout_and_a_closed_or_missing_stream_is_not_a_terminal(self):
@@ -550,13 +553,13 @@ class Clear(Case):
         self.tripped()
         script = ("import sys\nsys.path.insert(0, sys.argv[2])\nfrom kb import crawlguard, KbError\n"
                   "try:\n    crawlguard.clear(sys.argv[1], yes=True)\n    print('CLEARED')\nexcept KbError as e:\n    print('refused')\n")
-        before = open(self.crawl("breaker.json"), "rb").read()
+        before = Path(self.crawl("breaker.json")).read_bytes()
         for stdin, stdout in ((subprocess.PIPE, subprocess.PIPE), (subprocess.DEVNULL, subprocess.PIPE), (None, subprocess.PIPE)):
             proc = subprocess.run([sys.executable, "-I", "-c", script, self.index, ENGINE_DIR], stdin=stdin, stdout=stdout, stderr=subprocess.PIPE, timeout=60)
             self.assertIn(b"refused", proc.stdout, proc.stderr)
         closed = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.stdin.close()\n" + script, self.index, ENGINE_DIR], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         self.assertIn(b"refused", closed.stdout, closed.stderr)
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
 
     def test_with_yes_at_a_terminal_it_clears_the_breaker_and_logs_the_clear(self):
         self.tripped()
@@ -582,12 +585,12 @@ class Clear(Case):
 
     def test_a_log_that_cannot_be_written_leaves_the_breaker_as_it_was(self):
         self.tripped()
-        before = open(self.crawl("breaker.json"), "rb").read()
+        before = Path(self.crawl("breaker.json")).read_bytes()
         os.makedirs(self.crawl("log"), mode=0o700)
         os.chmod(self.crawl("log"), 0o500)
         with self.assertRaises(KbError):
             crawlguard.clear(self.index, yes=True, is_tty=lambda: True, now=NOW)
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
 
     def test_a_clear_starts_the_guard_state_afresh(self):
         self.tripped()
@@ -778,12 +781,12 @@ class State(Case):
     def test_a_link_a_folder_or_a_pipe_is_not_read_and_not_written_through(self):
         os.makedirs(self.crawl(), mode=0o700)
         target = os.path.join(self.dir, "t.json")
-        open(target, "w").write(json.dumps({"model_down_since": None, "history": [True], "entries_down": {}}))
+        Path(target).write_text(json.dumps({"model_down_since": None, "history": [True], "entries_down": {}}))
         os.chmod(target, 0o600)
         os.symlink(target, self.crawl("guard.json"))
         self.assertEqual(crawlguard.load_state(self.index), (crawlguard.fresh_state(), True))
         crawlguard.save_state(self.index, {"model_down_since": None, "history": [False], "entries_down": {}})
-        self.assertEqual(json.load(open(target))["history"], [True])
+        self.assertEqual(json.loads(Path(target).read_text())["history"], [True])
         self.assertFalse(os.path.islink(self.crawl("guard.json")))
         os.remove(self.crawl("guard.json"))
         os.mkdir(self.crawl("guard.json"))
@@ -1240,11 +1243,11 @@ class Wiring(Case):
     def test_the_clear_command_without_a_terminal_changes_nothing_and_exits_with_an_error(self):
         from kb import __main__ as cli
         crawlguard._write_breaker(self.index, True, "x", "model_down", "r", now=NOW)
-        before = open(self.crawl("breaker.json"), "rb").read()
+        before = Path(self.crawl("breaker.json")).read_bytes()
         with mock.patch.object(cli.config, "load", return_value={"index_root": self.index}), mock.patch("sys.stdin") as i, mock.patch("sys.stdout") as o, mock.patch("sys.stderr"):
             i.isatty.return_value, o.isatty.return_value = False, True
             self.assertNotEqual(cli.main(["crawl-clear", "--yes"]), 0)
-        self.assertEqual(open(self.crawl("breaker.json"), "rb").read(), before)
+        self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
 
 
 if __name__ == "__main__":

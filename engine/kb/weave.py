@@ -1,6 +1,7 @@
 """The links of a weave of "same mechanism": which links a theme keeps (`docs/specs/weave.md`, "Keeping the graph sparse without losing novelty"; the plan
 `2026-11-13-link-themes-that-work-the-same-way`). The selection (`select`, `exact_ranks`, `exact_quantiles`) is pure functions of vectors and reads no file;
-the file of the weave, its checked reading and its build (`build`, `read`) follow it.
+the file of the weave, its checked reading and its build (`build`, `read`) follow it. There are four kinds of weave (`KINDS`): the three that are walked
+across fields (same mechanism, same problem, fit together) and alike, the reference of similar subject; the idle window repairs the three walked weaves before alike.
 
 The rule, as the owner agreed it:
 

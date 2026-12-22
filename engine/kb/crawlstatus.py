@@ -1492,13 +1492,32 @@ def _bad_of(part):
     return dict(part.get("bad") or {}) if isinstance(part, dict) else {}
 
 
-def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
+CODE_CHANGED = "the approval no longer covers the engine's code or its model settings: a run is refused until the owner approves again"
+
+
+def approval_code(index_root, cfg, kb_root=None):
+    """Whether the approval still covers what would run: the approval is read and its fingerprint compared with the engine's code and model
+    settings now, as a run compares them (`crawlapprove.load_approved`). `{"covered": True|False|None, "reason"}`: False only when the code or
+    the settings changed, None when there is no approval to compare, it cannot be trusted, or `cfg` (the settings) is not known. Reads only."""
+    if not isinstance(cfg, dict):
+        return {"covered": None, "reason": "the settings are not known, so the code was not compared"}
+    from . import crawlapprove
+    try:
+        crawlapprove.load_approved(index_root, cfg, kb_root)
+    except crawlapprove.NotApproved as refused:
+        reason = str(refused)
+        return {"covered": False if reason == crawlapprove.CHANGED else None, "reason": reason}
+    return {"covered": True, "reason": None}
+
+
+def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs, kb_root=None):
     """Everything `crawl-status` prints, as plain data: the plan (approved or not, its zone and any problem with it), the state and the facts behind it,
     the queue (its counts for the plan's day and in all, the counters against the ceilings, the reasons of the recent rejections, failures and blocks),
     the books the crawl filed against its ceiling, the last run and the runs of today, the idle windows of today (what they made), the disk against the floors, the lists and URLhaus, the recent
     holds, every crawl topic (`topics_report`) and the bad lines of the log. **A part that fails puts its own error in its place and the others stand.** With no approved plan the ceilings
     are not known and the spec's defaults are used for the floors, the lists and the zone, and `notes` says so. `read_plan` is the reader of the
-    approved plan (the runner plan's `crawlplan.read_plan`); `now` is a time with a zone. Reads only."""
+    approved plan (the runner plan's `crawlplan.read_plan`); `now` is a time with a zone. Whether the approval still covers the code (`approval_code`)
+    is read with the settings the store was opened with (`store.cfg`); `kb_root` is the engine's code, for a test. Reads only."""
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
         raise _refuse("now is a time with a zone")
     plan = _part(approved_plan, index_root, read_plan, True)
@@ -1517,6 +1536,9 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
                      + ": the ceilings are not known, and the spec's defaults are used for the floors, the lists and the time zone")
     if zone_problem:
         notes.append(zone_problem)
+    code = _part(approval_code, index_root, getattr(store, "cfg", None), kb_root)
+    if code.get("covered") is False:
+        notes.append(CODE_CHANGED)
     books = _part(crawl_books, store)
     if "error" not in books:
         books["filed"] = _against(books["filed_total"], _limit(values, "filed_total"))
@@ -1528,7 +1550,7 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs):
     return {
         "generated": now.astimezone(datetime.timezone.utc).strftime(_TS_FORMAT), "notes": notes,
         "plan": {"status": plan["status"], "digest": plan["digest"][:12] if plan["digest"] else None, "reason": plan["reason"], "zone": zone,
-                 "zone_problem": zone_problem, "defaults_used": values is None,
+                 "zone_problem": zone_problem, "defaults_used": values is None, "code": code,
                  "values": {k: (clean(v, 100) if isinstance(v, str) else v) for k, v in (values or {}).items()}},
         "state": _part(state, index_root),
         "queue": _queue_part(index_root, plan_day, utc_day, bounds, values),

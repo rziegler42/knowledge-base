@@ -734,15 +734,20 @@ def write_report(index_root, day, text, *, today):
 
 # --- the whole report -------------------------------------------------------------------------------------------------------------------------
 
+PDFS_OFF = "PDF files are off in the approved plan (pdf_max_mb is 0): a paper that is only a PDF is not taken"
+
+
 def make_report(index_root, *, read_plan, now, day=None, store=None):
     """Make and write the report of `day` (today in the plan's zone if none is given). `read_plan` is the reader of the approved plan, as for `status`; its zone
     is the report's, and with no plan that can be read the report is of the machine's zone and says so. Returns `{"path", "day", "zone", "counts", "filed",
     "notes"}`."""
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
         raise _refuse("now is a time with a zone")
-    plan = cs.guarded(cs.approved_plan, index_root, read_plan)
+    plan = cs.guarded(cs.approved_plan, index_root, read_plan, True)
     if "error" in plan:
         plan = {"status": "unreadable", "digest": None, "values": None, "reason": plan["error"]}
+    full = plan.pop("full", None)
+    plan.pop("folder", None)
     zone, zone_problem = cs.zone_of(plan)
     today = cs.today_in_zone(now, zone)
     day = today if day is None else day
@@ -751,6 +756,8 @@ def make_report(index_root, *, read_plan, now, day=None, store=None):
     data["zone_problem"] = zone_problem
     if plan["status"] != "approved":
         data["notes"].append(("no approved plan" if plan["status"] == "none" else "the approved plan cannot be read") + ": the time zone is the machine's")
+    elif isinstance(full, dict) and type(full.get("pdf_max_mb")) is int and full["pdf_max_mb"] == 0:
+        data["notes"].append(PDFS_OFF)
     path = write_report(index_root, day, render(data), today=today)
     filed = data["filed"]
     return {"path": str(path), "day": data["day"], "zone": zone, "counts": data["counts"], "filed": None if _broken(filed) else filed["total"],
