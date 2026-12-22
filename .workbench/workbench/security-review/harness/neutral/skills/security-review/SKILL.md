@@ -27,9 +27,19 @@ a reason to skip a step.
    - whether a guard meant to prevent mistakes can be walked around.
 4. Check that each permission is no broader than the behaviour needs.
 
-Where the `security-reviewer` agent is installed, it runs the experiments. Give it the change, the paths to review and
-what to try, and no directory to write in: it has its own scratch directory, keyed by user and agent and the same in
-every session and worktree, and it can write nowhere else. A copy of reviewed code it leaves there stays until removed.
+Where the `security-reviewer` agent is installed, it runs the experiments. Give it the change, the paths to review,
+what to try and a run name: it has its own scratch directory, keyed by user, project and agent, it works in the folder of
+its run name there, and it can write nowhere else. Form the run name, at most 48
+characters, as `<branch part>-<suffix>`:
+
+- The branch part is what `git branch --show-current` prints, lower-cased, with each run of characters other than
+  `a-z` and `0-9` made one `-`, leading and trailing `-` removed, and cut to 32 characters. It is `run` when there is
+  no branch or nothing is left.
+- The suffix is the eight hex digits that `python3 -I -c 'import secrets; print(secrets.token_hex(4))'` prints. Read
+  them for each run; never make them up or reuse earlier ones.
+
+Give each agent you start its own run name. A run's folder, and a copy of reviewed code left in it, stays until
+removed.
 
 Do not call a boundary sound on reading alone when a test is practical. Use previews, dry runs, fake programs and
 copies. Never ask for or use a real secret, attack a system outside the project, or install a scanner. Destroy only
