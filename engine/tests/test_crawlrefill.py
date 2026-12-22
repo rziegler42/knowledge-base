@@ -84,8 +84,12 @@ class Case(unittest.TestCase):
 
     def step(self, ctx=None, call=None):
         ctx = ctx or self.ctx()
-        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=call or self.call)(ctx)
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=call or self.call, github_key_path=self.github_key_path())(ctx)
         return ctx
+
+    def github_key_path(self):
+        """The GitHub key file of a test: in its own folder, absent unless the test writes it, so no test reads the owner's config folder."""
+        return os.path.join(self.files, "github.key")
 
     def lines(self):
         folder = os.path.join(self.index, "crawl", "log")
@@ -2070,6 +2074,111 @@ class GitHubRefill(Case):
         self.plan.update(github=False)
         self.step()
         self.assertEqual(self.github_calls(), [])
+
+
+
+GH_KEY = "ghp_madeupTESTkey0123456789abcdef"   # a made-up key: no test reads the owner's
+
+
+class KeyedGitHub(GitHubRefill):
+    """The owner's GitHub key, used if the file is there (plan `2026-12-22-fix-small-faults-of-the-crawl-in-one-approval`, increment F): sent as
+    `Authorization: Bearer` to GitHub's API host only, through the client's credential header and host, never in a log line, and a key or a file that
+    cannot be used turns the source off for the day."""
+
+    test_github_is_asked_under_a_policy_of_its_own_and_its_repository_is_queued = None    # the keyless case, which holds only without the file
+
+    def setUp(self):
+        super().setUp()
+        self.put("github.key", GH_KEY + "\n")
+
+    def text(self):
+        return json.dumps(self.lines())
+
+    def test_each_search_carries_the_key_as_a_credential_of_the_api_host_and_no_other_request_does(self):
+        self.step()
+        call, = self.github_calls()
+        policy = call.policy
+        self.assertEqual(policy.credential_headers, {"Authorization": "Bearer " + GH_KEY})
+        self.assertEqual(policy.credential_host, "api.github.com")
+        self.assertFalse(policy.follow_redirects)
+        self.assertEqual(call.headers, {})
+        self.assertNotIn(GH_KEY, call.url)
+        for other in self.fetch.calls:
+            if other is not call:
+                self.assertFalse(other.policy.credential_headers, other.url)
+        rows = self.conn.execute("SELECT address FROM candidates WHERE source = 'github'").fetchall()
+        self.assertEqual([r[0] for r in rows], ["https://github.com/owner/repo"])
+
+    def test_the_log_says_a_search_was_made_with_the_key_and_never_holds_it(self):
+        self.step()
+        self.assertIn("github: requests sent with the key in github.key: 1", self.text())
+        self.assertNotIn(GH_KEY, self.text())
+
+    def test_without_the_file_no_request_carries_a_key_and_the_log_says_nothing_of_one(self):
+        os.remove(self.github_key_path())
+        self.step()
+        call, = self.github_calls()
+        self.assertFalse(call.policy.credential_headers)
+        self.assertNotIn("with the key", self.text())
+
+    def test_a_file_that_cannot_be_used_turns_the_source_off_for_the_day_with_a_reason(self):
+        good = self.put("good.key", GH_KEY + "\n")
+        for name, make in (("a link", lambda p: os.symlink(good, p)), ("a dangling link", lambda p: os.symlink(os.path.join(self.files, "gone"), p)),
+                           ("the wrong mode", lambda p: os.chmod(p, 0o644)), ("two lines", lambda p: self.put("github.key", GH_KEY + "\nsecond\n"))):
+            with self.subTest(name):
+                self.fetch.calls.clear()
+                self.conn.execute("DELETE FROM counters")
+                path = self.github_key_path()
+                if name != "the wrong mode" and name != "two lines":
+                    os.remove(path)
+                else:
+                    self.put("github.key", GH_KEY + "\n")
+                make(path)
+                self.step()
+                self.assertEqual(self.github_calls(), [])
+                self.assertIn("the GitHub key file is refused", self.text())
+                self.assertNotIn(GH_KEY, self.text())
+                off = self.conn.execute("SELECT n FROM counters WHERE key = 'source_off:github'").fetchall()
+                self.assertEqual(len(off), 1)
+                if os.path.islink(path) or not os.path.exists(path):
+                    os.remove(path)
+                self.put("github.key", GH_KEY + "\n")
+
+    def test_a_key_github_refuses_turns_the_source_off_for_the_day_with_no_keyless_search_after_it(self):
+        self.fetch.replies = self.Replies((401, {"content-type": "application/json"}, b'{"message": "Bad credentials"}'))
+        self.step()
+        self.assertEqual(len(self.github_calls()), 1)
+        self.assertIn(crawlrefill.GITHUB_KEY_REFUSED, self.text())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM counters WHERE key = 'source_off:github'").fetchone()[0], 1)
+        self.step()                                                   # the next refill of the day asks GitHub nothing
+        self.assertEqual(len(self.github_calls()), 1)
+
+    def test_an_answer_that_repeats_the_key_is_not_used(self):
+        answer = json.dumps({"total_count": 1, "incomplete_results": False, "items": [
+            {"full_name": "owner/repo", "fork": False, "archived": False, "stargazers_count": 50, "size": 100, "description": "key " + GH_KEY}]}).encode()
+        self.fetch.replies = self.Replies((200, {"content-type": "application/json; charset=utf-8"}, answer))
+        self.step()
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM candidates WHERE source = 'github'").fetchone()[0], 0)
+        self.assertIn("repeats the key", self.text())
+        self.assertNotIn(GH_KEY, self.text())
+
+    def test_the_key_is_sent_only_to_the_api_host_of_github(self):
+        got = {}
+        real = crawlrefill.discover.fill
+
+        def spy(*a, **kw):
+            got.update(kw)
+            return real(*a, **kw)
+        with mock.patch.object(crawlrefill.discover, "fill", side_effect=spy):
+            self.step()
+        gh_get = got["gets"]["github"]
+        for url in ("https://github.com/owner/repo", "https://api.github.com/user", "https://api.github.com/search/code?q=x", "https://codeload.github.com/owner/repo/tar.gz/" + "a" * 40, "http://api.github.com/search/repositories?q=x",
+                    "https://api.github.com.evil.example/search", "https://api.github.com:8443/search", "https://user@api.github.com/search", None):
+            with self.subTest(url):
+                before = len(self.fetch.calls)
+                with self.assertRaises(crawlrefill.srcopenalex.SourceRefused):
+                    gh_get(url)
+                self.assertEqual(len(self.fetch.calls), before)
 
 
 if __name__ == "__main__":

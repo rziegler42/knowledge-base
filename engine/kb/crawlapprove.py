@@ -256,8 +256,10 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
     if plan["openalex"] and plan["openalex_key"]:
         lines.append("  OpenAlex requests carry your key from the file openalex.key in your config folder, in the address of each request: its terms are for you to have read.")
     if plan["github"]:
-        lines.append(f"  GitHub's repository search (api.github.com) is asked without a key, at least {plan['gap_github_s']} seconds apart and at most {plan['github_per_day']} searches a day; "
-                     f"the first {plan['github_query_words']} content words of each query go to it. It gives repositories that are not forks or archived, have a description and at least "
+        lines.append(f"  GitHub's repository search (api.github.com) is asked at least {plan['gap_github_s']} seconds apart and at most {plan['github_per_day']} searches a day, "
+                     "with your key from the file github.key in your config folder when that file is there, sent to that host only, and without a key when it is not; "
+                     "saving or removing the file needs no new approval, and a file that cannot be used, or a key GitHub refuses, turns the search off for the day; "
+                     f"the first {plan['github_query_words']} content words of each query go to it. It gives public repositories that are not forks or archived, have a description and at least "
                      f"{plan['github_min_stars']} stars, and a size no more than {plan['github_size_factor']} times repo_max_mb; each is taken as an archive, as Git repositories says below. "
                      "Its terms are for you to have read. (The keys, in [sources]: github, gap_github_s, github_per_day, github_min_stars, github_size_factor, github_query_words.)")
     if plan["web_search"] and plan["web_search_engine"] == "langsearch":

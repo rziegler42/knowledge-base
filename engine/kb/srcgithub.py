@@ -9,7 +9,8 @@ pages and their hashes are in the plan's Result) says:
   (`discover.fill`, with the plan's `gap_github_s`).
 - A query is at most 256 characters, not counting operators or qualifiers, with at most five `AND`, `OR` or `NOT`; anything else is a 422
   ("Validation failed"). **Every word must match**, so a long query finds nothing (the plan measured 0 results for every topic's full query).
-- Forks are left out unless the query asks for them; `archived:false` and `stars:>=N` are qualifiers; `size` is in KB.
+- Forks are left out unless the query asks for them; `archived:false`, `stars:>=N` and `is:public` are qualifiers; `size` is in KB. An
+  authenticated search also returns the private repositories the key can read, which `is:public` leaves out.
 - Every request must carry a valid `User-Agent`. The crawl's is the generic one of every source (no name of the owner leaves the machine); the policy
   the caller gives sets it, and the `Accept` header, so this module sets no header of its own.
 
@@ -17,7 +18,7 @@ What it does:
 
 - **Only plain content words go into the search.** The query is cut into its letters and digits, a fixed list of stop words is dropped in any case
   (it holds `and`, `or` and `not`, so no operator can remain), and the first `words` words are kept; the only qualifiers are this source's own
-  (`archived:false`, `stars:>=N`). A model's `user:`, `repo:`, `language:`, `-word`, quotation marks or parentheses are plain words or nothing.
+  (`archived:false`, `stars:>=N`, `is:public`). A model's `user:`, `repo:`, `language:`, `-word`, quotation marks or parentheses are plain words or nothing.
   A query with no content word costs no request.
 - **Only six fields of each repository are read**: `full_name`, `fork`, `archived`, `stargazers_count`, `size`, and whether `description` is a
   non-empty text (its text is never read or kept). The address is `https://github.com/` and the `full_name`, kept only if `webaddr.canon_address`
@@ -78,7 +79,7 @@ def words_of(query, words):
 
 
 def _address(kept, min_stars, limit, page):
-    text = " ".join(kept + ["archived:false", f"stars:>={min_stars}"])
+    text = " ".join(kept + ["archived:false", f"stars:>={min_stars}", "is:public"])   # public only: with the owner's key GitHub would also search the private repositories it can read
     return API + "?" + "&".join(f"{key}={quote(value, safe='')}" for key, value in
                                 [("q", text), ("per_page", str(limit))] + ([("page", str(page))] if page > 1 else []))
 

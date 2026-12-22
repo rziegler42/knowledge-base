@@ -1447,10 +1447,14 @@ book keeps its title, owner/repo.
 
 **GitHub's repository search as a source of the crawl** (`kb/srcgithub.py`; plan
 `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`; `docs/specs/population.md`, "Discovery"). Off unless the crawl plan
-says `github = on` in `[sources]`, which the plan reader refuses while `repo_max_mb` is 0. The refill asks it after Wikipedia, without a
-key, under a policy of its own (JSON only, no redirect, the generic user agent), at least `gap_github_s` seconds apart (10, never under 7)
+says `github = on` in `[sources]`, which the plan reader refuses while `repo_max_mb` is 0. The refill asks it after Wikipedia under a policy of its
+own (JSON only, no redirect, the generic user agent), keyless unless the owner's key file `github.key` is in the config folder beside
+`openalex.key`: then the key goes as `Authorization: Bearer` to `api.github.com` only (the client's credential header and host), a file
+that fails the key checks or a key GitHub refuses (401) turns the source off for the day, `crawl-status` says whether the file is there
+(`github_key`, without opening it) and the log says how many searches were made with it. Saving or removing the file needs no new
+approval. The searches are at least `gap_github_s` seconds apart (10, never under 7: GitHub's limit without a key)
 and at most `github_per_day` times a UTC day (20). A query is cut to its first `github_query_words` content words (3), with
-`archived:false stars:>=<github_min_stars>` (10); a repository that is a fork, archived, has no description, has fewer stars, or whose
+`archived:false stars:>=<github_min_stars> is:public` (10; public only, as a search with the key would also find the private repositories it can read); a repository that is a fork, archived, has no description, has fewer stars, or whose
 size is over `github_size_factor` (2) times `repo_max_mb` is counted by reason and never queued. Each repository found is queued at its
 root and fetched as an archive, as above. A 422 skips the query; any other refusal turns the source off for the day. `discover-check`
 shows the words GitHub would be sent, `crawl-status` the day's `github_queries` and `github_skipped_queries`, and `crawl-report` a

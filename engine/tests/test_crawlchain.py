@@ -149,7 +149,7 @@ class Chain(PlaceCase, Net):
         """The assembled steps with the fakes: the lists, the refill, the fetch, the scan, the convert, the judge and the move are the real steps. `without` leaves a part to the registry's own."""
         parts = {
             "lists": crawllists.make_step(fetch=self.lists, key_path=os.path.join(self.files, "no.key")).__call__,
-            "refill": crawlrefill.make_step(fetch=self.lists, sources=self.sources),
+            "refill": crawlrefill.make_step(fetch=self.lists, sources=self.sources, github_key_path=os.path.join(self.files, "no-github.key")),
             "fetch": crawlfetch.make_step(capture=self.capture, statvfs=roomy),
             "scan": crawlsteps.make_scan_step(scan=self.scan, statvfs=roomy),
             "convert": crawlsteps.make_convert_step(convert=self.convert, index=self.index_fake, statvfs=roomy),
@@ -478,7 +478,7 @@ class PdfChain(Chain):
 
     def steps(self, without=(), **over):
         over.setdefault("fetch", crawlfetch.make_step(capture=self.capture, statvfs=roomy, rss_reader=readable))
-        over.setdefault("refill", crawlrefill.make_step(fetch=self.lists, sources=self.sources, rss_reader=readable))
+        over.setdefault("refill", crawlrefill.make_step(fetch=self.lists, sources=self.sources, rss_reader=readable, github_key_path=os.path.join(self.files, "no-github.key")))
         return super().steps(without, **over)
 
     def add_pdf(self, path="/paper.pdf", **kw):
@@ -1469,7 +1469,7 @@ class RepositoryChain(Chain):
 
     def steps(self, without=(), **over):
         over.setdefault("fetch", crawlfetch.make_step(capture=self.capture, capture_repository=self.capture_repository, statvfs=roomy, rss_reader=readable))
-        over.setdefault("refill", crawlrefill.make_step(fetch=self.lists, sources=self.sources, rss_reader=readable))
+        over.setdefault("refill", crawlrefill.make_step(fetch=self.lists, sources=self.sources, rss_reader=readable, github_key_path=os.path.join(self.files, "no-github.key")))
         return super().steps(without, **over)
 
     def capture_repository(self, library, ident, address, **kw):

@@ -49,6 +49,10 @@ MAX_POST_BODY = webclient.MAX_POST_BYTES
 MAX_UNQUOTE = 8  # the most percent escapes of an address that are undone, one level at a time, to see whether it holds a key
 MAX_ANSWER_BYTES = 1_100_000  # the client holds no more of an answer of the search than the adapter takes (its cap is a million bytes)
 OPENALEX_KEY_FILE = "openalex.key"  # in the owner's config folder, read by the checks of the URLhaus key (a regular file of the owner, mode 600, one printable line)
+GITHUB_KEY_FILE = "github.key"      # in the owner's config folder, read by the same checks; optional: only a name that does not exist means the search is keyless
+GITHUB_HOST = "api.github.com"      # the one host the GitHub key is sent to
+GITHUB_SEARCH_PATH = "/search/repositories"   # and the one path: the repository search (`srcgithub.API`)
+GITHUB_KEY_REFUSED = "GitHub refused the key in github.key (status 401), so its search is off for the day"
 
 
 class _Stopped(Exception):
@@ -426,7 +430,23 @@ def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, emb
     return notes
 
 
-def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None, embed=None):
+def _github_key(path):
+    """`(key, None)` from the GitHub key file, `(None, None)` when its name does not exist (the search is then keyless, as without the
+    file), or `(None, reason)` when it cannot be used: a link, a dangling link included, or a file that fails the key checks
+    (`urlhaus.read_key`). The reason holds none of the file's text."""
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return None, None
+    except (OSError, ValueError) as e:
+        return None, f"the key file cannot be examined ({getattr(e, 'strerror', None) or 'bad path'})"
+    try:
+        return urlhaus.read_key(path), None
+    except urlhaus.UrlhausError as e:
+        return None, textutil.clean(str(e), 160)
+
+
+def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None, embed=None, github_key_path=None):
     plan, log, now = ctx.plan, ctx.log, ctx.clock()
     if ctx.matcher is None:
         raise crawlrun.StepRefused("the refill needs the matcher of the lists step, which did not run")
@@ -532,12 +552,47 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
 
             gets["web_search"] = ls_post
 
+    gh_keyed = [0]   # the GitHub requests sent with the key at this refill
     if plan["github"]:
-        # GitHub's search has a policy of its own: JSON only, no redirect (an answer that moves is not followed), the generic user agent, no credential,
-        # GitHub's media type, and the same address hook as every request
-        gh_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check,
-                                     suffixes=suffixes, accept=GITHUB_ACCEPT)
-        gets = dict(gets or {}, github=make_get(gh_policy))
+        # GitHub's search has a policy of its own: JSON only, no redirect (an answer that moves is not followed), the generic user agent, GitHub's media type, and the same
+        # address hook as every request. With the owner's key file it also has the key, as `Authorization: Bearer` sent only to GitHub's API host (the client's credential
+        # header and host), through a `get` of its own that `srcgithub` calls and that never gives it the key; without the file it has no credential. A file that cannot be
+        # used, and a key GitHub refuses (401), turn the source off for the day with a fixed reason: a keyless search is not tried in its place.
+        gh_key, gh_why = _github_key(github_key_path or os.path.join(config.config_dir(), GITHUB_KEY_FILE))
+        if gh_why is not None:
+            gh_why = "the GitHub key file is refused: " + gh_why
+
+            def gh_refusing(url, headers=None, timeout=None):
+                raise srcopenalex.SourceRefused(gh_why)
+
+            gets = dict(gets or {}, github=gh_refusing)
+        elif gh_key is None:
+            gh_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check,
+                                         suffixes=suffixes, accept=GITHUB_ACCEPT)
+            gets = dict(gets or {}, github=make_get(gh_policy))
+        else:
+            log.add_secrets([gh_key, quote(gh_key, safe="")])
+            held.append(gh_key)
+            gh_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check,
+                                         suffixes=suffixes, accept=GITHUB_ACCEPT, credential_headers={"Authorization": "Bearer " + gh_key}, credential_host=GITHUB_HOST)
+            gh_plain = make_get(gh_policy)
+
+            def gh_get(url, headers=None, timeout=None):
+                try:
+                    parts = urlsplit(url) if isinstance(url, str) else None
+                except ValueError:
+                    parts = None
+                if parts is None or parts.scheme != "https" or parts.netloc != GITHUB_HOST or parts.path != GITHUB_SEARCH_PATH:
+                    raise srcopenalex.SourceRefused("the address is not one that the key may be sent to")
+                gh_keyed[0] += 1                                  # counted as sent with the key whatever comes back
+                answer = tuple(gh_plain(url, headers, timeout))   # not the client's `Result`, which also says the address it came from
+                if answer[0] == 401:
+                    raise srcopenalex.SourceRefused(GITHUB_KEY_REFUSED)
+                if _repeats(gh_key, answer):
+                    raise srcopenalex.SourceRefused("the answer repeats the key, so it is not used")
+                return answer
+
+            gets = dict(gets or {}, github=gh_get)
 
     def is_blocked(address):
         """A reason discovery can record (`owner`, `list:<name>`), or nothing. An address the matcher cannot read (`unusable`) is not a block: the queue drops it by its own checks (too long, not an address),
@@ -647,6 +702,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         seen[said] = seen.get(said, 0) + 1
     for said, n in seen.items():
         log.write("discover", "skipped", reason=log.safe(said if n == 1 else f"{said} ({n} times)"), now=now)
+    if gh_keyed[0]:
+        log.write("discover", "ok", reason=f"github: requests sent with the key in github.key: {gh_keyed[0]}", n=gh_keyed[0], now=now)
     ctx.refill_report = result
     if result.get("status") not in ("failed", "stopped"):
         said = f"added {result['added']}, skipped {result['skipped']}, rejected {result['rejected']}, blocked {result['blocked']}"
@@ -659,11 +716,11 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         log.write("discover", "ok", reason=said, n=result["added"], now=now)
 
 
-def make_step(fetch=None, sources=None, call=None, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None, embed=None):
+def make_step(fetch=None, sources=None, call=None, rss_reader=None, openalex_key_path=None, post=None, langsearch_key_path=None, open_store=None, embed=None, github_key_path=None):
     """The step for the `refill` point. `fetch` is `webclient.get` or a stand-in with its signature, `sources` replaces the source modules (tests), `call` is `models.call` or a stand-in, `rss_reader` reads the
     memory of a process group (`crawlfetch.pdf_limit`: with PDFs on and the memory readable, a work whose only text is a PDF is queued, and otherwise rejected for its type)."""
     def step(ctx):
-        _run(ctx, fetch or webclient.get, sources, call or models.call, rss_reader, openalex_key_path, post, langsearch_key_path, open_store, embed)
+        _run(ctx, fetch or webclient.get, sources, call or models.call, rss_reader, openalex_key_path, post, langsearch_key_path, open_store, embed, github_key_path)
     return step
 
 

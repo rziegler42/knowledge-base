@@ -41,9 +41,19 @@ class Query(unittest.TestCase):
 
     def test_the_query_is_the_first_content_words_and_the_sources_own_qualifiers(self):
         params = self.q("FPGA architecture and design flow")
-        self.assertEqual(params["q"], "FPGA architecture design archived:false stars:>=10")
+        self.assertEqual(params["q"], "FPGA architecture design archived:false stars:>=10 is:public")
         self.assertEqual(params["per_page"], "30")
         self.assertNotIn("page", params)
+
+    def test_every_search_asks_for_public_repositories_only(self):
+        # plan `2026-12-22-fix-small-faults-of-the-crawl-in-one-approval`, increment F: with the owner's key GitHub would also search the private
+        # repositories the key can read; their names must not reach the queue or the status
+        for text in ("FPGA architecture and design flow", "is:private user:someone org:private"):
+            with self.subTest(text):
+                q = self.q(text)["q"]
+                self.assertTrue(q.endswith(" is:public"), q)
+                self.assertNotIn("is:private", q)
+                self.assertEqual(q.count("is:"), 1)
 
     def test_no_operator_qualifier_or_mark_written_by_a_model_reaches_the_query(self):
         for text, expected in (('user:evil repo:x/y "quoted words" (a OR b) -spam', "user evil repo"),
@@ -52,11 +62,11 @@ class Query(unittest.TestCase):
                                ("x/y archived:true", "x y archived")):
             with self.subTest(text):
                 q = self.q(text)["q"]
-                self.assertEqual(q, expected + " archived:false stars:>=10")
+                self.assertEqual(q, expected + " archived:false stars:>=10 is:public")
                 self.assertNotRegex(q.rsplit(" archived:false", 1)[0], r"[:\"()\-<>]|\b(AND|OR|NOT)\b")
 
     def test_the_number_of_words_follows_the_plan_within_its_bounds(self):
-        self.assertEqual(self.q("one two three four five six seven", words=5)["q"], "one two three four five archived:false stars:>=10")
+        self.assertEqual(self.q("one two three four five six seven", words=5)["q"], "one two three four five archived:false stars:>=10 is:public")
         for words in (1, 7, "3", True, 3.0):
             with self.subTest(words), self.assertRaises(KbError):
                 search(answer(), words=words)
@@ -92,7 +102,7 @@ class Query(unittest.TestCase):
     def test_an_operator_in_another_form_of_its_letters_is_dropped_too(self):
         # security review of increment C, L1: NFKC turns these into OR, AND and NOT
         q = self.q("fpga ＯＲ \U0001d40e\U0001d411 ᴼᴿ ＮＯＴ design ＡＮＤ boards")["q"]
-        self.assertEqual(q, "fpga design boards archived:false stars:>=10")
+        self.assertEqual(q, "fpga design boards archived:false stars:>=10 is:public")
 
     def test_a_long_query_is_cut_to_what_github_and_the_client_take_and_never_costs_a_failed_request(self):
         # security review of increment C, L2: a long word with no spaces (Chinese, say) must not make an address the client refuses

@@ -3145,6 +3145,39 @@ class StatusTest(StoreCase):
         self.assertEqual([(r["asked"], r["state"], r["why"], r["book"]) for r in got["ended"]], [("2101.00003", "available", None, "b1"), ("2101.00002", "ended", "no open copy", None)])
         self.assertEqual((got["open_total"], got["ended_total"]), (1, 2))
 
+    def test_the_status_says_whether_a_github_key_file_is_there_without_opening_it(self):
+        # plan `2026-12-22-fix-small-faults-of-the-crawl-in-one-approval`, increment F: by the name and what the file system says of it, never its text
+        folder = Path(self.index).parent / "github-key-cfg"
+        folder.mkdir()
+        key = folder / "github.key"
+
+        real_os_open, real_open = os.open, open
+
+        def guarded(real):
+            def opener(path, *args, **kw):
+                if os.fspath(path) == str(key):
+                    raise AssertionError("the status opened the key file")
+                return real(path, *args, **kw)
+            return opener
+
+        def said():
+            with mock.patch.dict(os.environ, {"KB_CONFIG_DIR": str(folder)}), mock.patch("os.open", guarded(real_os_open)), \
+                    mock.patch("builtins.open", guarded(real_open)):
+                return self.status()["github_key"]
+
+        self.assertEqual(said(), {"file": "absent"})
+        key.write_text("ghp_madeupTESTkey0123456789abcdef\n")
+        key.chmod(0o600)
+        got = said()
+        self.assertEqual(got, {"file": "present"})
+        with mock.patch.dict(os.environ, {"KB_CONFIG_DIR": str(folder)}):
+            self.assertNotIn("ghp_madeup", json.dumps(self.status()))
+        key.chmod(0o644)
+        self.assertEqual(said(), {"file": "present, but its mode is not 600: with GitHub search on, the crawl turns it off for the day"})
+        key.unlink()
+        key.symlink_to(folder / "gone")
+        self.assertEqual(said(), {"file": "a link, which the crawl does not follow: with GitHub search on, the crawl turns it off for the day"})
+
     def test_with_no_request_ever_made_the_part_is_empty_and_no_store_is_made(self):
         self.approve()
         got = self.status()["works"]

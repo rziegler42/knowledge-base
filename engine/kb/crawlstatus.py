@@ -1510,6 +1510,34 @@ def approval_code(index_root, cfg, kb_root=None):
     return {"covered": True, "reason": None}
 
 
+GITHUB_KEY_FILE = "github.key"      # the owner's GitHub key, in the config folder (`crawlrefill.GITHUB_KEY_FILE`)
+
+
+def github_key_file(folder=None):
+    """Whether the owner's GitHub key file is there, as `{"file": text}`, from what the file system says of its name (`lstat`) and never from
+    its text, which is not opened: absent (GitHub search is keyless), present, or present in a form the crawl refuses (a link, not a regular
+    file, not the owner's, a mode other than 600), which turns the search off for the day. The key checks that need the text (one printable
+    line) are the run's alone."""
+    from . import config
+    path = os.path.join(folder or config.config_dir(), GITHUB_KEY_FILE)
+    off = ": with GitHub search on, the crawl turns it off for the day"
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return {"file": "absent"}
+    except (OSError, ValueError):
+        return {"file": "cannot be examined" + off}
+    if stat.S_ISLNK(info.st_mode):
+        return {"file": "a link, which the crawl does not follow" + off}
+    if not stat.S_ISREG(info.st_mode):
+        return {"file": "not a regular file" + off}
+    if info.st_uid != os.getuid():
+        return {"file": "not owned by the current user" + off}
+    if stat.S_IMODE(info.st_mode) != 0o600:
+        return {"file": "present, but its mode is not 600" + off}
+    return {"file": "present"}
+
+
 def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs, kb_root=None):
     """Everything `crawl-status` prints, as plain data: the plan (approved or not, its zone and any problem with it), the state and the facts behind it,
     the queue (its counts for the plan's day and in all, the counters against the ceilings, the reasons of the recent rejections, failures and blocks),
@@ -1564,6 +1592,7 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs, 
         "disk": _part(disk, bulk_root, index_root, {k: effective.get(k) for k in ("bulk_floor_gb", "index_floor_gb")}, statvfs),
         "lists": {"public": _part(public_lists, index_root, effective, now), "urlhaus": _part(urlhaus_state, index_root, effective, now)},
         "holds": holds,
+        "github_key": _part(github_key_file),
         "topics": topics,
         "log": {"bad_lines": sum(_bad_of(runs).values()), "by_kind": _bad_of(runs), "cut": bool(isinstance(runs, dict) and runs.get("cut")),
                 "last_run_files": {"bad": _bad_of(last), "cut": bool(isinstance(last, dict) and last.get("cut"))},

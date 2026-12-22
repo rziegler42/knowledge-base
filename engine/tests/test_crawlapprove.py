@@ -79,6 +79,10 @@ class Case(unittest.TestCase):
         self.addCleanup(make_writable, self.dir)
         self.index = os.path.join(self.dir, "index")
         os.mkdir(self.index)
+        os.mkdir(os.path.join(self.dir, "config"), 0o700)            # the config folder of a test: what reads it (the status's key file) never meets the owner's
+        patcher = mock.patch.dict(os.environ, {"KB_CONFIG_DIR": os.path.join(self.dir, "config")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.cfg = config()
         self.kb = os.path.join(self.dir, "kb")
         for rel, data in {"a.py": b"print(1)\n", "b.py": b"x = 2\n", "schemas/card.json": b"{}", "data/shelf-schema.json": b"[]", "sub/deep/c.py": b"c = 3\n",
@@ -412,6 +416,25 @@ class Preview(Case):
                       "github_per_day", "github_min_stars"):
             self.assertIn(words, line)
         self.assertIn("search words to the sources above", text)    # an agent topic's text goes to GitHub too, as it is a source above
+
+    def test_with_github_on_it_states_the_rule_of_the_key_file_and_reads_no_key_file(self):
+        # plan `2026-12-22-fix-small-faults-of-the-crawl-in-one-approval`, increment F: saving or removing the file needs no new approval
+        self.set_plan("[sources]\ngithub = on\n[repository]\nrepo_max_mb = 25\n")
+        text, digest = self.approve()
+        line = text.split("api.github.com")[1].split("\n")[0]
+        for words in ("github.key", "when that file is there", "without a key when it is not", "needs no new approval", "turns the search off for the day"):
+            self.assertIn(words, line)
+        folder = os.path.join(self.dir, "cfg")
+        os.mkdir(folder, 0o700)
+        with open(os.path.join(folder, "github.key"), "w") as f:
+            f.write("ghp_madeupTESTkey0123456789abcdef\n")
+        os.chmod(os.path.join(folder, "github.key"), 0o600)
+        with mock.patch.dict(os.environ, {"KB_CONFIG_DIR": folder}):              # a key file there changes neither the preview nor its digest
+            again, digest_with = self.approve()
+        self.assertEqual((again, digest_with), (text, digest))
+        self.assertNotIn("ghp_madeupTESTkey", again)
+        self.set_plan("[sources]\ngithub = off\n")
+        self.assertNotIn("github.key", self.approve()[0])
 
     def test_it_says_when_langsearch_is_the_web_search_and_where_its_key_comes_from_and_names_the_engine_of_the_search_only_when_it_is_on(self):
         self.set_plan("[sources]\nweb_search = on\nweb_search_engine = langsearch\n")
