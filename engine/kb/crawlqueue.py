@@ -21,7 +21,9 @@ from urllib.parse import urlsplit
 from . import KbError
 
 FILE = "candidates.sqlite"
-FORMAT = 1
+FORMAT = 2  # format 2 added the column `title`; `connect` migrates a format-1 file, and a reader takes either
+OLD_FORMAT = 1
+READ_FORMATS = (OLD_FORMAT, FORMAT)
 MAX_ADDRESS = 2048  # an address longer than this is dropped (the spec)
 MAX_TEXT = 1000  # a text field (a query, a topic, a work id) longer than this is a fault of the caller
 MAX_WEIGHT = 1_000_000  # a topic's weight (a whole number)
@@ -41,9 +43,13 @@ _SCHEMA = (
   status TEXT NOT NULL,
   reason TEXT, score REAL, book_id TEXT,
   tries INTEGER NOT NULL DEFAULT 0, run_id TEXT,
-  added TEXT NOT NULL, updated TEXT NOT NULL, next_try TEXT)""",
+  added TEXT NOT NULL, updated TEXT NOT NULL, next_try TEXT,
+  title TEXT)""",
     "CREATE TABLE counters(day TEXT, key TEXT, n INTEGER, PRIMARY KEY(day, key))",
 )
+# Format 1, as an engine before format 2 made it: what `connect` migrates and a reader still takes.
+_OLD_SCHEMA = (_SCHEMA[0].replace(",\n  title TEXT)", ")"), _SCHEMA[1])
+_MIGRATE = "ALTER TABLE candidates ADD COLUMN title TEXT"
 _COLUMNS = {
     "candidates": [  # (name, type, notnull, default, primary key), as PRAGMA table_info gives them
         ("id", "INTEGER", 0, None, 1), ("identity_key", "TEXT", 1, None, 0), ("address", "TEXT", 1, None, 0),
@@ -52,14 +58,16 @@ _COLUMNS = {
         ("domain", "TEXT", 0, None, 0), ("ip", "TEXT", 0, None, 0), ("status", "TEXT", 1, None, 0),
         ("reason", "TEXT", 0, None, 0), ("score", "REAL", 0, None, 0), ("book_id", "TEXT", 0, None, 0),
         ("tries", "INTEGER", 1, "0", 0), ("run_id", "TEXT", 0, None, 0), ("added", "TEXT", 1, None, 0),
-        ("updated", "TEXT", 1, None, 0), ("next_try", "TEXT", 0, None, 0)],
+        ("updated", "TEXT", 1, None, 0), ("next_try", "TEXT", 0, None, 0), ("title", "TEXT", 0, None, 0)],
     "counters": [("day", "TEXT", 0, None, 1), ("key", "TEXT", 0, None, 2), ("n", "INTEGER", 0, None, 0)],
 }
+_OLD_COLUMNS = dict(_COLUMNS, candidates=_COLUMNS["candidates"][:-1])
+_SHAPES = {FORMAT: (_SCHEMA, _COLUMNS), OLD_FORMAT: (_OLD_SCHEMA, _OLD_COLUMNS)}
 # What a caller may give for a candidate. Everything else (the status, the reason, the domain, the dates, the tries) is set here
 # or by the runner.
 _REQUIRED = ("address", "source")
-_OPTIONAL = ("identity_key", "source_id", "found_from", "topic", "weight", "depth", "ip")
-_TEXTS = ("source_id", "found_from", "topic", "ip")
+_OPTIONAL = ("identity_key", "source_id", "found_from", "topic", "weight", "depth", "ip", "title")
+_TEXTS = ("source_id", "found_from", "topic", "ip", "title")
 _NOW = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _LIST_REASON = re.compile(r"list:[a-z0-9][a-z0-9_.-]{0,39}")
 
@@ -71,7 +79,8 @@ def _refuse(message):
 def connect(folder):
     """The queue in `folder` (the index root), checked and ready to write. It is made, with mode 600 and the spec's table, by the
     first of discovery and the runner to open it; a file that is a link or not a plain file, that others can read, that is not
-    this engine's table exactly, or that has another version, is a refusal. WAL mode, a busy timeout of 30 seconds, and SQLite's
+    this engine's table exactly, or that has another version, is a refusal, except a format-1 file of the exact format-1 table,
+    which is migrated to format 2 in one transaction (the column `title` added) before it is checked. WAL mode, a busy timeout of 30 seconds, and SQLite's
     own locking: no other lock. A lock that is not given up in 30 seconds, or a transaction the caller left open, is the
     `sqlite3.OperationalError` of SQLite, not a refusal of ours."""
     if not isinstance(folder, (str, os.PathLike)) or not os.path.isdir(folder):
@@ -99,6 +108,10 @@ def connect(folder):
             if empty:  # the first to open it makes it, and the others, waiting for the lock, find it made
                 for statement in _SCHEMA:
                     conn.execute(statement)
+                conn.execute(f"PRAGMA user_version = {FORMAT}")
+            elif conn.execute("PRAGMA user_version").fetchone()[0] == OLD_FORMAT:
+                _check_shape(conn, path, formats=(OLD_FORMAT,))  # only the exact format-1 table is migrated; anything else is refused unchanged
+                conn.execute(_MIGRATE)
                 conn.execute(f"PRAGMA user_version = {FORMAT}")
             conn.execute("COMMIT")
         except BaseException:
@@ -138,26 +151,35 @@ def _wal(conn):
     raise _refuse("the file cannot be put in WAL mode")
 
 
-def _check_shape(conn, path):
+def _check_shape(conn, path, formats=(FORMAT,)):
+    """Refuse a file that is not this engine's queue at one of `formats` exactly. The writer gives the default, the current format
+    alone; a reader that only reads gives `READ_FORMATS`, so a queue that the next run will migrate still reads."""
     wrong = _refuse(f"the file is not the table of this engine's queue; it is not changed: {path}")
-    if conn.execute("PRAGMA user_version").fetchone()[0] != FORMAT:
-        raise _refuse(f"the file has another version than {FORMAT}; it is not changed: {path}")
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version not in formats:
+        raise _refuse(f"the file has another version than {' or '.join(map(str, formats))}; it is not changed: {path}")
+    schema, columns = _SHAPES[version]
     master = conn.execute("SELECT type, name, sql FROM sqlite_master").fetchall()
-    if {n for t, n, _ in master if t == "table"} != set(_COLUMNS) or any(
+    if {n for t, n, _ in master if t == "table"} != set(columns) or any(
             t not in ("table", "index") or (t == "index" and not n.startswith("sqlite_autoindex_")) for t, n, _ in master):
         raise wrong
     # The text of each table is the spec's, apart from white space: this holds what table_info cannot show (a CHECK, STRICT,
     # WITHOUT ROWID or a generated column).
     if {n: " ".join(s.split()) for t, n, s in master if t == "table"} != {
-            n: " ".join(s.split()) for n, s in zip(("candidates", "counters"), _SCHEMA)}:
+            n: " ".join(s.split()) for n, s in zip(("candidates", "counters"), (_table_text(t) for t in schema))}:
         raise wrong
-    for table, expected in _COLUMNS.items():
+    for table, expected in columns.items():
         if [(r[1], r[2], r[3], r[4], r[5]) for r in conn.execute(f"PRAGMA table_info({table})")] != expected:
             raise wrong
     unique = [[c[2] for c in conn.execute(f"PRAGMA index_info({i[1]})")]
               for i in conn.execute("PRAGMA index_list(candidates)") if i[2]]
     if unique != [["identity_key"]]:
         raise wrong
+
+
+def _table_text(statement):
+    """A table's text as `sqlite_master` keeps it: a column that `_MIGRATE` added is written after a comma and a space."""
+    return statement.replace(",\n  title TEXT)", ", title TEXT)")
 
 
 def _clean(text):
@@ -258,9 +280,10 @@ def _insert(conn, candidate, status, reason, caps, canon_address, site_of, now, 
         else:
             made = conn.execute(  # `OR IGNORE` on the unique identity key, as the spec says; the check above makes it the exception
                 "INSERT OR IGNORE INTO candidates (identity_key, address, source, source_id, found_from, topic, weight, depth,"
-                " domain, ip, status, reason, added, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " domain, ip, status, reason, added, updated, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (key, address, candidate["source"], candidate.get("source_id"), candidate.get("found_from"), candidate.get("topic"),
-                 candidate.get("weight"), candidate.get("depth", 0), domain, candidate.get("ip"), status, reason, now, now))
+                 candidate.get("weight"), candidate.get("depth", 0), domain, candidate.get("ip"), status, reason, now, now,
+                 candidate.get("title")))
             result = status if made.rowcount == 1 else "duplicate"
         conn.execute("COMMIT")
         return result
@@ -272,8 +295,8 @@ def _insert(conn, candidate, status, reason, caps, canon_address, site_of, now, 
 
 def enqueue(conn, candidate, *, canon_address=None, site_of=None, limits, now, hold=None):
     """Add one candidate as `queued`. `candidate` is a plain dictionary: `address` and `source` are required; `identity_key` (the
-    canonical address when it is left out, `arxiv:<id>` for a paper), `source_id`, `found_from`, `topic`, `weight`, `depth` and `ip`
-    are not. The answer says what happened and nothing is raised for a fact about the address: `queued`; `duplicate` (the identity
+    canonical address when it is left out, `arxiv:<id>` for a paper), `source_id`, `found_from`, `topic`, `weight`, `depth`, `ip` and
+    `title` (the title the source gave, which the capture gives a paper that has none) are not. The answer says what happened and nothing is raised for a fact about the address: `queued`; `duplicate` (the identity
     key is held, in any status, and nothing changes); `too_long` (over 2,048 characters, tested before the address is worked on);
     `refused` (the address is not one the canonicaliser takes); `capped` (the queue is at `queued_total`, or the registrable
     domain is at `queued_per_domain`; only rows with status `queued` count). A candidate that is not a plain dictionary of the keys

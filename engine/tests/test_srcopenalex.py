@@ -12,10 +12,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from engine.tests import ENGINE_DIR
 
-from kb import KbError, crawlqueue, srcopenalex
+from kb import KbError, crawlqueue, srcopenalex, textutil
 
 FIXTURES = Path(ENGINE_DIR) / "tests" / "fixtures" / "crawl"
-SELECT = "id,type,cited_by_count,open_access,best_oa_location,locations"
+SELECT = "id,type,cited_by_count,open_access,best_oa_location,locations,display_name"
 NOW = "2026-11-16T10:00:00Z"
 
 
@@ -62,6 +62,43 @@ def reply(*works):
 def arxiv_work(number, url):
     loc = {"id": "pmh:oai:arXiv.org:x", "is_oa": True, "landing_page_url": url, "pdf_url": None, "version": "submittedVersion"}
     return work(number, landing=url, locations=[loc])
+
+
+class TitleTest(unittest.TestCase):
+    """A row carries the work's `display_name` as its title, cleaned and cut as a book title is, or no title when none is left."""
+
+    def titled(self, name, **kw):
+        w = work(9, **kw)
+        if name is not ...:
+            w["display_name"] = name
+        found = srcopenalex.search("q", Fake(reply(w)), 5)
+        return found["candidates"] + found["rejected"]
+
+    def test_a_work_with_a_display_name_gives_a_row_with_that_title(self):
+        self.assertEqual([r.get("title") for r in self.titled("Optimal Discards in Cribbage")], ["Optimal Discards in Cribbage"])
+
+    def test_the_title_is_cleaned_and_cut_to_300_characters(self):
+        self.assertEqual(self.titled("  A\u200b  study\nof  pegging ")[0]["title"], textutil.title("  A\u200b  study\nof  pegging ", 300))
+        self.assertEqual(len(self.titled("x" * 500)[0]["title"]), 300)
+
+    def test_a_work_with_no_usable_name_gives_a_row_with_no_title_key(self):
+        for name in (..., None, "", "   ", 5, ["a"], "\u200b"):
+            with self.subTest(name=name):
+                self.assertNotIn("title", self.titled(name)[0])
+
+    def test_a_rejected_work_and_an_arxiv_work_carry_the_title_too(self):
+        self.assertEqual(self.titled("Only a PDF", landing=None, pdf="https://repo.example.edu/w.pdf")[0]["title"], "Only a PDF")
+        w = arxiv_work(7, "https://arxiv.org/abs/2401.00001")
+        w["display_name"] = "An arXiv Paper"
+        self.assertEqual(srcopenalex.search("q", Fake(reply(w)), 5)["candidates"][0]["title"], "An arXiv Paper")
+
+    def test_a_titled_row_is_what_the_queue_takes(self):
+        row = self.titled("A Title")[0]
+        with tempfile.TemporaryDirectory() as folder, closing(crawlqueue.connect(folder)) as conn:
+            said = crawlqueue.enqueue(conn, dict(row, found_from="q"), canon_address=lambda a: a, site_of=lambda h: ".".join(h.split(".")[-2:]),
+                                      limits={"queued_total": 10, "queued_per_domain": 10}, now=NOW)
+            self.assertEqual(said, "queued")
+            self.assertEqual(conn.execute("SELECT title FROM candidates").fetchall(), [("A Title",)])
 
 
 class SearchRequestTest(unittest.TestCase):

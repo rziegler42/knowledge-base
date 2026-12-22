@@ -1837,7 +1837,7 @@ class OpenQueueTest(QueueBase):
             self.assertEqual(cs.open_queue(self.tmp).status, "bad")
         self.assertEqual(self.main_state(), before)
         path = self.tmp / "candidates.sqlite"
-        for name, change in {"version 2": "PRAGMA user_version = 2", "an extra column": "ALTER TABLE counters ADD COLUMN x TEXT",
+        for name, change in {"version 3": "PRAGMA user_version = 3", "version 1 on the format-2 table": "PRAGMA user_version = 1", "an extra column": "ALTER TABLE counters ADD COLUMN x TEXT",
                              "an extra table": "CREATE TABLE extra (a)"}.items():
             with self.subTest(case=name):
                 shutil.copy(path, self.tmp / "keep")
@@ -1853,6 +1853,20 @@ class OpenQueueTest(QueueBase):
                 for side in SIDE_FILES:
                     (self.tmp / side).unlink(missing_ok=True)
                 shutil.copy(self.tmp / "keep", path)
+
+    def test_a_queue_of_format_1_reads_as_ok_and_is_left_as_it_was(self):
+        from engine.tests.test_crawlqueue import format_1_file   # the table an engine before format 2 made
+        path = Path(format_1_file(str(self.tmp)))
+        before = self.main_state()
+        r = cs.open_queue(self.tmp)
+        try:
+            self.assertEqual(r.status, "ok")
+            self.assertEqual(r.conn.execute("SELECT COUNT(*) FROM candidates").fetchone()[0], 2)
+        finally:
+            r.conn.close()
+        self.assertEqual(self.main_state(), before)
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as c:
+            self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 1)
 
     def test_a_path_that_cannot_be_written_as_an_address_is_a_bad_queue_and_not_another_kind_of_error(self):
         self.make_queue().close()

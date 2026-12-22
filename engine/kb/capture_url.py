@@ -21,6 +21,7 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from . import KbError, __version__, identity, ids, stages, textutil, webaddr
+from . import store as store_module
 from .store import now
 
 USER_AGENT = f"knowledge-base/{__version__} (single GET; personal research library)"
@@ -427,7 +428,8 @@ def _limit(name, value):
 
 
 def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, timeout=TIMEOUT,
-            total_timeout=TOTAL_TIMEOUT, policy=None, types=None, auto_filed=False, pdf_max_bytes=None, page_max_bytes=None, text_max_bytes=None):
+            total_timeout=TOTAL_TIMEOUT, policy=None, types=None, auto_filed=False, pdf_max_bytes=None, page_max_bytes=None, text_max_bytes=None,
+            title=None):
     """Capture one web page into the library. Returns a dict whose status is:
 
     filed      the page was fetched and stored as a new book (or into a book whose earlier fetch had failed or stopped);
@@ -448,7 +450,13 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
 
     **Plain text and Markdown are filed only when the caller gives `text_max_bytes`** (and `types` names their types, `TEXT_TYPES`): a response of such a type, no larger than the limit, that `is_text` finds readable, is filed
     as `text.md` when it is Markdown (its type is one of `MARKDOWN_TYPES`, or its final address ends in `.md` or `.markdown`) and as `text.txt` otherwise, in a book of the kind `text`. A larger one is a failed fetch
-    that says the limit; one that is not readable text is a failed fetch with the reason `NOT_TEXT`. With no `text_max_bytes` a response of a text type is a failed fetch (`TEXT_AS_PAGE`), never a page."""
+    that says the limit; one that is not readable text is a failed fetch with the reason `NOT_TEXT`. With no `text_max_bytes` a response of a text type is a failed fetch (`TEXT_AS_PAGE`), never a page.
+
+    **`title`**, the title discovery found for the address (the crawl gives OpenAlex's for a work), is set on a book filed as a **paper** that has no title, on the
+    first try and on a retry that reuses the book a failed try made; it is cleaned as any title is, and one with nothing left is not set. A web page or a text gets
+    none, so the title of its own conversion is taken later, and a book that has a title keeps it. A title that is not a text is a `KbError`, before any request."""
+    if title is not None and not isinstance(title, str):
+        raise KbError("the title from discovery must be a text")
     _limit("pdf_max_bytes", pdf_max_bytes)
     _limit("page_max_bytes", page_max_bytes)
     _limit("text_max_bytes", text_max_bytes)
@@ -549,6 +557,8 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
     came = "paper" if is_pdf else "text" if is_text_kind else "web page"
     if retried and came != "web page" and store.read_book(book_id).get("kind") == "web page":   # the kind a failed fetch gives; no other is changed, and only once the file is filed
         store.set_metadata(book_id, kind=came)
+    if is_pdf and title and textutil.title(title, store_module.TITLE_CHARS).strip() and not (store.read_book(book_id).get("title") or "").strip():
+        store.set_metadata(book_id, title=title)   # a paper's title from discovery; `set_metadata` cleans it as every title is
     _register_from_source(store, ident, book_id, version_id)
     store.append_event(book_id, "filed", address_asked=asked, address_final=final, sha256=digest, retrieved=retrieved)
     stages.mark(store, book_id, version_id, "fetched", "done", tool=TOOL)

@@ -43,6 +43,7 @@ EXPECTED_CANDIDATES = [
     ("added", "TEXT", 1, None, 0),
     ("updated", "TEXT", 1, None, 0),
     ("next_try", "TEXT", 0, None, 0),
+    ("title", "TEXT", 0, None, 0),
 ]
 EXPECTED_COUNTERS = [("day", "TEXT", 0, None, 1), ("key", "TEXT", 0, None, 2), ("n", "INTEGER", 0, None, 0)]
 
@@ -101,7 +102,7 @@ class ConnectTest(QueueCase):
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
     def test_the_pragmas_are_those_of_the_spec(self):
-        self.assertEqual(self.conn.execute("PRAGMA user_version").fetchone()[0], 1)
+        self.assertEqual(self.conn.execute("PRAGMA user_version").fetchone()[0], 2)
         self.assertEqual(self.conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         self.assertEqual(self.conn.execute("PRAGMA busy_timeout").fetchone()[0], 30000)
 
@@ -134,7 +135,7 @@ class ConnectTest(QueueCase):
                 self.assertEqual(stat.S_IMODE(os.stat(path).st_mode) & 0o077, 0, path)
 
     def test_a_file_with_another_user_version_is_refused(self):
-        self.conn.execute("PRAGMA user_version = 2")
+        self.conn.execute("PRAGMA user_version = 3")
         with self.assertRaises(KbError):
             crawlqueue.connect(self.folder)
 
@@ -155,7 +156,7 @@ class ConnectTest(QueueCase):
         first, second = ContractTest.spec_ddl(None)
         for old, new in (("weight INTEGER", "weight TEXT"), ("depth INTEGER NOT NULL DEFAULT 0", "depth INTEGER NOT NULL DEFAULT 1"),
                          ("source TEXT NOT NULL", "source TEXT"), ("added TEXT NOT NULL", "added TEXT NOT NULL CHECK (added <> '')"),
-                         ("next_try TEXT)", "next_try TEXT) STRICT"), ("next_try TEXT)", "next_try TEXT) WITHOUT ROWID"),
+                         ("title TEXT)", "title TEXT) STRICT"), ("title TEXT)", "title TEXT) WITHOUT ROWID"),
                          ("score REAL", "score REAL GENERATED ALWAYS AS (1) VIRTUAL")):
             with self.subTest(new):
                 self.assertIn(old, first)
@@ -167,7 +168,7 @@ class ConnectTest(QueueCase):
                         except sqlite3.Error:
                             continue  # this SQLite does not take the variant, so no file can hold it
                         raw.execute(second)
-                        raw.execute("PRAGMA user_version = 1")
+                        raw.execute(f"PRAGMA user_version = {crawlqueue.FORMAT}")
                     os.chmod(path, 0o600)
                     with self.assertRaises(KbError):
                         crawlqueue.connect(folder)
@@ -178,7 +179,7 @@ class ConnectTest(QueueCase):
             with closing(sqlite3.connect(path)) as raw:
                 raw.execute("CREATE TABLE candidates (id INTEGER PRIMARY KEY, identity_key TEXT UNIQUE NOT NULL)")
                 raw.execute("CREATE TABLE counters (day TEXT, key TEXT, n INTEGER, PRIMARY KEY(day, key))")
-                raw.execute("PRAGMA user_version = 1")
+                raw.execute(f"PRAGMA user_version = {crawlqueue.FORMAT}")
             os.chmod(path, 0o600)
             with self.assertRaises(KbError):
                 crawlqueue.connect(folder)
@@ -201,7 +202,7 @@ class ConnectTest(QueueCase):
                 first, second = ContractTest.spec_ddl(None)
                 raw.execute(first.replace("identity_key TEXT UNIQUE NOT NULL", "identity_key TEXT NOT NULL"))
                 raw.execute(second)
-                raw.execute("PRAGMA user_version = 1")
+                raw.execute(f"PRAGMA user_version = {crawlqueue.FORMAT}")
             os.chmod(path, 0o600)
             with self.assertRaises(KbError):
                 crawlqueue.connect(folder)
@@ -347,7 +348,7 @@ class ContractTest(unittest.TestCase):
             with closing(sqlite3.connect(path)) as raw:
                 raw.execute(first)
                 raw.execute(second)
-                raw.execute("PRAGMA user_version = 1")
+                raw.execute(f"PRAGMA user_version = {crawlqueue.FORMAT}")
                 raw.execute("PRAGMA journal_mode = WAL")
             os.chmod(path, 0o600)
             with closing(crawlqueue.connect(folder)) as conn:
@@ -362,7 +363,108 @@ class ContractTest(unittest.TestCase):
                 self.assertEqual(self.shape(made), self.shape(spec))
 
 
+FORMAT_1_CANDIDATES = """CREATE TABLE candidates(
+  id INTEGER PRIMARY KEY, identity_key TEXT UNIQUE NOT NULL, address TEXT NOT NULL,
+  source TEXT NOT NULL,
+  source_id TEXT,
+  found_from TEXT,
+  topic TEXT, weight INTEGER,
+  depth INTEGER NOT NULL DEFAULT 0, domain TEXT, ip TEXT,
+  status TEXT NOT NULL,
+  reason TEXT, score REAL, book_id TEXT,
+  tries INTEGER NOT NULL DEFAULT 0, run_id TEXT,
+  added TEXT NOT NULL, updated TEXT NOT NULL, next_try TEXT)"""
+COUNTERS = "CREATE TABLE counters(day TEXT, key TEXT, n INTEGER, PRIMARY KEY(day, key))"
+
+
+def format_1_file(folder, rows=2):
+    """A queue as an engine of format 1 left it: the old table, version 1, WAL, mode 600, with `rows` queued rows."""
+    path = os.path.join(folder, crawlqueue.FILE)
+    with closing(sqlite3.connect(path)) as raw:
+        raw.execute(FORMAT_1_CANDIDATES)
+        raw.execute(COUNTERS)
+        for n in range(rows):
+            raw.execute("INSERT INTO candidates (identity_key, address, source, domain, status, added, updated) VALUES (?, ?, 'openalex', 'example.org', 'queued', ?, ?)",
+                        (f"https://example.org/{n}", f"https://example.org/{n}", NOW, NOW))
+        raw.execute("INSERT INTO counters VALUES ('2026-12-22', 'fetches', 7)")
+        raw.commit()
+        raw.execute("PRAGMA user_version = 1")
+        raw.execute("PRAGMA journal_mode = WAL")
+    os.chmod(path, 0o600)
+    return path
+
+
+def table_text(path):
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+        return {n: " ".join(s.split()) for n, s in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'")}
+
+
+class FormatTwoTest(unittest.TestCase):
+    """Format 2 adds the column `title`. The writer migrates a format-1 file once; a reader takes either format and changes nothing."""
+
+    def test_the_writer_migrates_a_format_1_file_once_and_keeps_every_row_and_counter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = format_1_file(folder, rows=3)
+            with closing(crawlqueue.connect(folder)) as conn:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
+                self.assertEqual([r[0] for r in conn.execute("SELECT identity_key FROM candidates ORDER BY id")],
+                                 [f"https://example.org/{n}" for n in range(3)])
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM candidates WHERE title IS NOT NULL").fetchone()[0], 0)
+                self.assertEqual(conn.execute("SELECT n FROM counters").fetchall(), [(7,)])
+            with closing(crawlqueue.connect(folder)) as again:  # a second open finds format 2 and changes nothing
+                self.assertEqual(again.execute("SELECT COUNT(*) FROM candidates").fetchone()[0], 3)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
+    def test_a_migrated_file_has_the_same_table_text_as_a_new_format_2_file(self):
+        with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as new:
+            format_1_file(old)
+            crawlqueue.connect(old).close()
+            crawlqueue.connect(new).close()
+            self.assertEqual(table_text(os.path.join(old, crawlqueue.FILE)), table_text(os.path.join(new, crawlqueue.FILE)))
+
+    def test_a_format_1_file_that_is_not_the_format_1_table_is_refused_and_not_changed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, crawlqueue.FILE)
+            with closing(sqlite3.connect(path)) as raw:
+                raw.execute(FORMAT_1_CANDIDATES.replace("next_try TEXT)", "next_try TEXT, extra TEXT)"))
+                raw.execute(COUNTERS)
+                raw.execute("PRAGMA user_version = 1")
+            os.chmod(path, 0o600)
+            with self.assertRaises(KbError):
+                crawlqueue.connect(folder)
+            with closing(sqlite3.connect(path)) as raw:
+                self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 1)
+                self.assertNotIn("title", [r[1] for r in raw.execute("PRAGMA table_info(candidates)")])
+
+    def test_a_reader_takes_a_format_1_and_a_format_2_file_and_leaves_the_format_1_file_as_it_was(self):
+        with tempfile.TemporaryDirectory() as old, tempfile.TemporaryDirectory() as new:
+            old_path = format_1_file(old)
+            crawlqueue.connect(new).close()
+            for path in (old_path, os.path.join(new, crawlqueue.FILE)):
+                with self.subTest(path), closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+                    crawlqueue._check_shape(conn, path, formats=crawlqueue.READ_FORMATS)
+            with closing(sqlite3.connect(old_path)) as raw:
+                self.assertEqual(raw.execute("PRAGMA user_version").fetchone()[0], 1)
+
+    def test_a_writer_check_refuses_a_format_1_file_that_it_has_not_migrated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = format_1_file(folder)
+            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn, self.assertRaises(KbError):
+                crawlqueue._check_shape(conn, path)
+
+
 class EnqueueTest(QueueCase):
+    def test_a_title_the_source_gave_is_kept_on_the_row_and_none_is_null(self):
+        self.assertEqual(self.add(candidate("https://example.org/a", title="A Study of Pegging")), "queued")
+        self.assertEqual(self.add(candidate("https://example.org/b")), "queued")
+        self.assertEqual([r["title"] for r in self.rows()], ["A Study of Pegging", None])
+
+    def test_a_title_that_is_empty_too_long_or_holds_a_hidden_character_is_a_fault_of_the_caller(self):
+        for title in ("", "x" * (crawlqueue.MAX_TEXT + 1), "a\u200bb", "a\nb", 5):
+            with self.subTest(title=title), self.assertRaises(KbError):
+                self.add(candidate("https://example.org/a", title=title))
+        self.assertEqual(self.rows(), [])
+
     def test_a_new_address_is_queued_with_its_fields_set(self):
         result = self.add(candidate("https://Example.org/a#part", source_id="openalex:W1", found_from="a query", topic="t", weight=5,
                                     depth=1))
@@ -575,7 +677,9 @@ class EnqueueTest(QueueCase):
         source = Path(crawlqueue.__file__).read_text(encoding="utf-8")
         self.assertNotRegex(source, r"(?i)\bDELETE\s+FROM\b")
         self.assertNotRegex(source, r"(?i)\bUPDATE\s+\w+\s+SET\b|\bDO\s+UPDATE\b|\bON\s+CONFLICT\b")
-        self.assertNotRegex(source, r"(?i)\bINSERT\s+OR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bDROP\b|\bALTER\b|\bTRUNCATE\b")
+        self.assertNotRegex(source, r"(?i)\bINSERT\s+OR\s+REPLACE\b|\bREPLACE\s+INTO\b|\bDROP\b|\bTRUNCATE\b")
+        # the one change of the table is the migration of format 1, which adds a column and changes no row
+        self.assertEqual(re.findall(r"(?i)\bALTER\b.*", source), ['ALTER TABLE candidates ADD COLUMN title TEXT"'])
         self.assertNotRegex(source, r"(?i)executescript|writable_schema|\bVACUUM\b")
 
     def test_every_public_function_leaves_the_rows_that_are_there_as_they_were(self):

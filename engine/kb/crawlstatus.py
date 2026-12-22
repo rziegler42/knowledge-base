@@ -860,7 +860,8 @@ QueueOpen = namedtuple("QueueOpen", "conn status reason")  # status: ok | missin
 
 def open_queue(index_root):
     """The candidate queue, opened **read only** (`mode=ro`) and never created: `QueueOpen(conn, status, reason)`. A missing file is `missing`. The
-    file must be a plain file of the owner's with mode 600, at the version and the exact table that `crawlqueue` checks (its own checks, which only
+    file must be a plain file of the owner's with mode 600, at one of the versions a reader takes (`crawlqueue.READ_FORMATS`: the current one, and
+    format 1 until a run migrates it) and its exact table, as `crawlqueue` checks (its own checks, which only
     read, are used, so that this module cannot drift from the table); a file that is not is `bad`, with a reason that holds no path and none of the
     file's text. A queue that stays locked is `busy`; **each statement waits up to two seconds, and the shape check makes several, so the wait is
     not two seconds in all**. A file that is swapped for a pipe between the check and the open is **not guarded against** (SQLite opens it by
@@ -893,7 +894,7 @@ def open_queue(index_root):
     except (sqlite3.Error, UnicodeError):  # a path that cannot be written as an address is not a queue we can open
         return QueueOpen(None, "bad", "the queue file cannot be opened")
     try:
-        crawlqueue._check_shape(conn, str(path))
+        crawlqueue._check_shape(conn, str(path), formats=crawlqueue.READ_FORMATS)  # a format-1 queue reads until the next run migrates it
     except sqlite3.OperationalError as e:
         conn.close()
         busy = "locked" in str(e).lower() or "busy" in str(e).lower()

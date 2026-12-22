@@ -906,6 +906,50 @@ class PdfTest(CaptureCase):
         self.assertEqual(result["status"], "failed")
         self.assertTrue(result["reason"].startswith("the page is larger than 1000 bytes"), result["reason"])
 
+    def test_a_pdf_filed_with_a_title_from_discovery_gets_that_title(self):
+        self.site.add("/p", PDF, content_type="application/pdf")
+        result = self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title="Optimal Discards in Cribbage")
+        self.assertEqual(result["status"], "filed")
+        self.assertEqual(self.store.read_book(result["book_id"])["title"], "Optimal Discards in Cribbage")
+
+    def test_a_pdf_taken_on_a_retry_gets_the_title_the_failed_try_could_not_give_it(self):
+        self.site.add("/p", status=503, body=b"x")
+        failed = self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual(self.store.read_book(failed["book_id"])["title"], "")
+        self.site.add("/p", PDF, content_type="application/pdf")
+        result = self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual((result["status"], result["book_id"]), ("filed", failed["book_id"]))
+        self.assertEqual(self.store.read_book(result["book_id"])["title"], "A Paper")
+
+    def test_a_web_page_or_a_text_gets_no_title_from_discovery(self):
+        self.site.add("/w", b"<html><head><title>Its Own</title></head><body>hello</body></html>")
+        page = self.capture("/w", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual((page["status"], self.store.read_book(page["book_id"])["title"]), ("filed", ""))
+        self.site.add("/t.txt", b"plain words " * 40, content_type="text/plain")
+        text = self.capture("/t.txt", types=BOTH + capture_url.TEXT_TYPES, pdf_max_bytes=10_000, text_max_bytes=10_000, title="A Paper")
+        self.assertEqual((text["status"], self.store.read_book(text["book_id"])["title"]), ("filed", ""))
+
+    def test_a_pdf_with_no_title_or_an_unusable_one_is_filed_with_none_as_before(self):
+        for n, title in enumerate((None, "", "\u200b")):
+            with self.subTest(title=title):
+                self.site.add(f"/p{n}", PDF + bytes([n]), content_type="application/pdf")
+                result = self.capture(f"/p{n}", types=BOTH, pdf_max_bytes=10_000, **({} if title is None else {"title": title}))
+                self.assertEqual((result["status"], self.store.read_book(result["book_id"])["title"]), ("filed", ""))
+
+    def test_a_title_that_is_not_a_text_is_a_fault_of_the_caller_and_nothing_is_fetched(self):
+        self.site.add("/p", PDF, content_type="application/pdf")
+        with self.assertRaises(KbError):
+            self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title=5)
+        self.assertEqual(self.site.count("/p"), 0)
+
+    def test_a_book_that_already_has_a_title_keeps_it(self):
+        self.site.add("/p", status=503, body=b"x")
+        failed = self.capture("/p", types=BOTH, pdf_max_bytes=10_000)
+        self.store.set_metadata(failed["book_id"], title="The Owner's Title")
+        self.site.add("/p", PDF, content_type="application/pdf")
+        self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual(self.store.read_book(failed["book_id"])["title"], "The Owner's Title")
+
     def test_a_pdf_whose_capture_was_stopped_after_its_payload_was_filed_is_resumed_as_the_same_book_with_paper_pdf(self):
         self.site.add("/p", PDF, content_type="application/pdf")
         with mock.patch.object(self.store, "append_event", side_effect=OSError("stopped")):

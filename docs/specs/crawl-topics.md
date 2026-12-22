@@ -209,7 +209,7 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
 - **[builder]** **The cursor.** Every topic, seed or agent, has a cursor: its number of searches, the next of its queries to ask, and
   the next page of results. It is kept in a file of its own in the index root (`crawl/topic-cursor.sqlite`, mode 600, created when
   missing, with a strict check of its shape), not in `candidates.sqlite`, whose strict shape check would refuse a new table and stop
-  every run. A cursor file that cannot be read is put aside, logged, and started again from the first query; nothing else stops.
+  every run (its one change of shape, format 2 and the column `title`, is a migration its writer makes; `population.md`). A cursor file that cannot be read is put aside, logged, and started again from the first query; nothing else stops.
   Only the newest file put aside is kept, so one put aside at every run does not leave a file a run.
   The file is outside the approval, so it holds no text but the key of a topic, and every value is range-checked when it is read (a
   query index under `queries_per_topic`, a page from 1 to `max_pages`, whole counts of searches and of searches in a row that queued

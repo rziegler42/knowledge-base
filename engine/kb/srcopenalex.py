@@ -50,7 +50,8 @@ USER_AGENT = "knowledge-base-discovery/0.1"  # honest and generic: no contact ad
 TIMEOUT = 30
 MAX_BODY = 2_000_000
 BASE = "https://api.openalex.org"
-SELECT = "id,type,cited_by_count,open_access,best_oa_location,locations"
+SELECT = "id,type,cited_by_count,open_access,best_oa_location,locations,display_name"  # the name is the title a row carries (`_title`)
+TITLE_CHARS = 300  # a row's title, under the 500 a book keeps (`store.TITLE_CHARS`), as the judge embeds a title (`crawljudge.MAX_TITLE`)
 MAX_REFERENCES = 300  # the references of one kept work that are looked at
 BATCH = 100  # the OR limit of one filter and the largest page
 INCOMING_MARGIN = 10  # works asked for beyond `per_work` when asking who cites a work, so that works already seen do not use up the places
@@ -239,7 +240,7 @@ def _resolve(work):
     if isinstance(work.get("locations"), list):
         where += work["locations"]
     where = [w for w in where if isinstance(w, dict) and w.get("is_oa") is True]
-    base = {"source": "openalex", "source_id": source_id}
+    base = {"source": "openalex", "source_id": source_id, **_title(work)}
     for place in where:
         for url in (place.get("landing_page_url"), place.get("pdf_url")):
             ident = _arxiv_id(url)
@@ -253,6 +254,14 @@ def _resolve(work):
         if refused is None and (landing or pdf):
             refused = dict(base, address=pdf or landing)
     return ("rejected", refused) if refused else None
+
+
+def _title(work):
+    """`{"title": ...}` for a work's `display_name` cleaned and cut as a book title is, or `{}` when it is not a text or nothing usable is
+    left. The capture gives it to a paper that has no title; a web page keeps the title of its own conversion."""
+    name = work.get("display_name")
+    title = textutil.title(name, TITLE_CHARS) if isinstance(name, str) else ""
+    return {"title": title} if title.strip() else {}
 
 
 def _count(work):

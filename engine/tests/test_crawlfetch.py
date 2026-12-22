@@ -766,8 +766,9 @@ class StepCase(Case):
         site = host.split(".", 1)[1] if host.count(".") > 1 else host
         self.dns.setdefault(host, [ALL_PUBLIC])
         added = f"2026-11-16T10:{self.rows_added // 60:02d}:{self.rows_added % 60:02d}Z"
-        self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                          (address, address, source, kw.get("found_from", "openalex:W1"), kw.get("topic", "verification"), kw.get("domain", site), 1, "queued", added, added))
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated, title) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                          (address, address, source, kw.get("found_from", "openalex:W1"), kw.get("topic", "verification"), kw.get("domain", site), 1, "queued", added, added,
+                           kw.get("title")))
         return self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (address,)).fetchone()[0]
 
     def doc(self, path, text=None):
@@ -1391,6 +1392,26 @@ class PdfsOn(StepCase):
         self.assertEqual([e["event"] for e in self.store.read_events(book) if e["event"] == "crawl_found"], ["crawl_found"])
         self.assertEqual(crawlbooks.filed_count(self.store), 1)
         self.assertEqual(self.off_lines(), [])
+
+    def test_a_pdf_from_a_row_with_a_title_is_filed_under_that_title(self):
+        ident = self.pdf(title="Optimal Discards in Cribbage")
+        self.run_step(rss_reader=readable)
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept")
+        self.assertEqual(self.store.read_book(row["book_id"])["title"], "Optimal Discards in Cribbage")
+
+    def test_a_pdf_from_a_row_with_no_title_is_filed_with_none_as_before(self):
+        ident = self.pdf()
+        self.run_step(rss_reader=readable)
+        self.assertEqual(self.store.read_book(self.row(ident)["book_id"])["title"], "")
+
+    def test_a_web_page_from_a_row_with_a_title_does_not_take_it(self):
+        self.srv.routes["/w"] = reply(200, body=b"<html><head><title>Its Own</title></head><body>" + b"words " * 200 + b"</body></html>", ctype="text/html")
+        ident = self.add("/w", title="A Title From Discovery")
+        self.run_step(rss_reader=readable)
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept")
+        self.assertNotEqual(self.store.read_book(row["book_id"])["title"], "A Title From Discovery")
 
     def test_a_pdf_at_an_address_that_does_not_end_in_pdf_is_taken_too(self):
         ident = self.pdf("/download?id=7")
