@@ -30,7 +30,8 @@
         "region",
         "active",
         "shared",
-        "delegable"
+        "delegable",
+        "resume"
       ]
     }
   },
