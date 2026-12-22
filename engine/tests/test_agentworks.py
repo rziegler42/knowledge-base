@@ -71,6 +71,27 @@ class Dois(StoreCase):
             self.refused("doi", value, "not a DOI")
         self.assertEqual(len(self.add("doi", "10.1609/" + "x" * 192)["asked"]), 200)
 
+    def test_a_new_doi_that_holds_an_email_or_an_address_is_refused_without_repeating_it(self):
+        for value in ("10.1234/someone@example.org", "10.1234/a@b", "10.1234/see:https://example.org/x", "10.1234/http://x.test"):
+            said = self.refused("doi", value, "not a DOI")
+            self.assertIn("@", said)
+            self.assertNotIn(value, said)
+        self.assertEqual(self.listed(), [])
+
+    def test_ordinary_dois_with_signs_are_still_taken(self):
+        for value in ("10.1002/(SICI)1097-4636(199706)35:4<513::AID-JBM12>3.0.CO;2-F", "10.1000/a;b", "10.1000/x<y>", "10.1000/a:b/c"):
+            with self.subTest(value):
+                got = agentworks.add(self.root, kind="doi", value=value, reason="cited", project="sc2bot", bound=dict(BOUND, requests_per_day=9, requests_open=9), now=T0)
+                self.assertEqual(got["asked"], value.lower())
+
+    def test_a_stored_doi_with_an_at_sign_leaves_the_store_readable(self):
+        # the rule is in the check of a new request only: a row written before it is read as before
+        with mock.patch.object(agentworks, "_DOI_REFUSED", agentworks.re.compile(r"(?!)")):
+            self.add("doi", "10.1234/a@b")
+        self.add()
+        self.assertEqual(sorted(r["asked"] for r in self.listed()), ["10.1234/a@b", "2101.00001"])
+        self.assertEqual([r["asked"] for r in agentworks.open_requests(self.root)], ["10.1234/a@b", "2101.00001"])
+
 
 class Titles(StoreCase):
     def test_a_title_is_stored_as_written(self):
@@ -323,10 +344,22 @@ class States(StoreCase):
         self.assertEqual(self.now_is(plan=self.FULL), ("waiting", "the site"))
 
     def test_a_queued_row_when_the_library_has_no_room(self):
+        # the ceiling counts the books the crawl filed (`crawlbooks.filed_count`), as the fetch does, not the books the queue's rows name
         conn = self.linked()
         stamp = "2026-12-17T10:00:00Z"
-        conn.execute("INSERT INTO candidates (identity_key, address, source, status, book_id, added, updated) VALUES ('https://x.test/1', 'https://x.test/1', 'arxiv', 'kept', 'b9', ?, ?)", (stamp, stamp))
-        self.assertEqual(self.now_is(plan=dict(self.FULL, filed_total=1)), ("waiting", "room in the queue or in the library"))
+        for n in range(3):
+            conn.execute("INSERT INTO candidates (identity_key, address, source, status, book_id, added, updated) VALUES (?, ?, 'arxiv', 'kept', ?, ?, ?)",
+                         (f"https://x.test/{n}", f"https://x.test/{n}", f"b{n}", stamp, stamp))
+        store = mock.Mock()
+        plan = dict(self.FULL, filed_total=2)
+        with mock.patch("kb.crawlbooks.filed_count", return_value=1) as counted:
+            self.assertEqual(self.now_is(store, plan=plan), ("waiting", "its turn"))      # three rows name a book, one book is filed
+        counted.assert_called_once_with(store)
+        with mock.patch("kb.crawlbooks.filed_count", return_value=2):
+            self.assertEqual(self.now_is(store, plan=plan), ("waiting", "room in the queue or in the library"))
+        self.assertEqual(self.now_is(plan=plan), ("waiting", "its turn"))                # no library to count: the reason is not given
+        with mock.patch("kb.crawlbooks.filed_count", side_effect=KbError("unreadable")):
+            self.assertEqual(self.now_is(store, plan=plan), ("waiting", "its turn"))
 
     def test_a_request_not_looked_up_while_the_whole_queue_is_full(self):
         self.add("doi", "10.1234/abc")

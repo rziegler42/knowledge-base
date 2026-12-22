@@ -50,6 +50,7 @@ TURN = WAITING[0]
 
 # A DOI is a prefix of `10.` and digits, a slash and a suffix. Printable ASCII only: it is sent out in an address.
 _DOI = re.compile(r"10\.[0-9]{4,9}/[!-~]+")
+_DOI_REFUSED = re.compile(r"@|://")      # an email address or an address in a new request for a DOI: refused when it is added (`add`)
 _ID = re.compile(r"[0-9a-f]{16}")
 _BOOK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,119}")
 
@@ -271,6 +272,8 @@ def _is_open(row):
 def add(index_root, *, kind, value, reason, project, bound, now):
     """Ask for one work, open from now. Returns the request's id, what it asks for and when it was made."""
     asked, key = check(kind, value)
+    if kind == "doi" and _DOI_REFUSED.search(asked):                                  # (here and not in `check`: a row stored before the rule is still read)
+        raise KbError("not a DOI: a DOI holds no email address, no @ and no address with ://")
     if kind == "title" and len(urllib.parse.quote(asked, safe="")) > MAX_SEARCH:       # (here and not in `check`, which also judges what is already stored)
         raise KbError("the title is too long to search for: give the start of it, or the work's DOI or arXiv id")
     reason = _field(reason, "reason", agenttopics.MAX_REASON)
@@ -355,7 +358,7 @@ def _whereabouts(index_root, plan, now, store):
     chose can come out. A queue or a book that cannot be read says less and fails nothing."""
     from . import crawlguard, crawlplan, crawlstate, crawlstatus
     links, rows, counted, refusals = {}, {}, {}, None
-    queued = filed = 0
+    queued = 0
     day = utc = None
     if now is not None:
         utc = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
@@ -372,11 +375,10 @@ def _whereabouts(index_root, plan, now, store):
                         rows[ident] = found
                 counted = {(d, k): n for d, k, n in conn.execute("SELECT day, key, n FROM counters WHERE day IN (?, ?)", (day, utc)) if type(n) is int}
                 queued = conn.execute("SELECT COUNT(*) FROM candidates WHERE status = 'queued'").fetchone()[0]
-                filed = conn.execute("SELECT COUNT(DISTINCT book_id) FROM candidates WHERE book_id IS NOT NULL").fetchone()[0]
                 if day is not None and type(plan.get("domain_refusals")) is int:
                     refusals = crawlguard.refusals_today(conn, plan, now)
             except (sqlite3.Error, KbError):
-                links, rows, counted, refusals, queued, filed = {}, {}, {}, None, 0, 0
+                links, rows, counted, refusals, queued = {}, {}, {}, None, 0
 
     def at_ceiling(key, ceiling):
         return day is not None and type(plan.get(ceiling)) is int and counted.get((day, key), 0) >= plan[ceiling]
@@ -388,6 +390,21 @@ def _whereabouts(index_root, plan, now, store):
         if not isinstance(domain, str):
             return False
         return at_ceiling(f"fetch:{domain}", "per_domain_per_day") or (refusals is not None and crawlguard.site_stopped(refusals, domain, plan))
+
+    filed = []
+
+    def library_full():
+        """Whether the books the crawl filed reach `filed_total`, counted as the fetch counts them (`crawlbooks.filed_count`), once; with no
+        library, or one that cannot be read, the reason is not given."""
+        if plan is None or type(plan.get("filed_total")) is not int or store is None:
+            return False
+        if not filed:
+            from . import crawlbooks
+            try:
+                filed.append(crawlbooks.filed_count(store))
+            except (KbError, OSError):
+                filed.append(None)
+        return filed[0] is not None and filed[0] >= plan["filed_total"]
 
     def judged(book):
         if store is None:
@@ -420,7 +437,7 @@ def _whereabouts(index_root, plan, now, store):
         if status == "queued":
             if isinstance(next_try, str) and now is not None and next_try > _stamp(int(now.timestamp())):
                 return "waiting", "the site"
-            if full(filed, "filed_total"):
+            if library_full():
                 return "waiting", "room in the queue or in the library"
             if at_ceiling("fetch_request", "requests_per_day"):
                 return "waiting", "the day's request fetches"

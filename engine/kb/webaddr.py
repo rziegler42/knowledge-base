@@ -10,6 +10,7 @@ name, an internationalised name and `:80` all give one key. **It makes no reques
   * `canon_address(url)` keeps only `http` and `https`, no credentials, the default port dropped and any other port refused, no fragment, an empty path as `/`, dot segments removed, percent escapes in upper case,
     non-ASCII encoded, the tracking parameters (every `utm_` and `mc_` parameter, and `fbclid` and `gclid`) removed, and at most 2,048 characters. It is idempotent.
   * `identity_key(x)` is `arxiv:<id>` for an arXiv paper in any spelling (never with the version), else the canonical address; **a DOI is never a key**.
+  * `arxiv_paper(address)` is the id of the arXiv paper whose `/abs/`, `/pdf/` or `/html/` page an address is, with any version, else `None`.
   * `site_of(host, suffixes)` is the registrable domain by the Public Suffix List; without a list it is the last two labels, and `site_info` says that the fallback was used.
 
 Text from outside is untrusted: a refusal is `AddressError`, and nothing is stripped or guessed at (a space is refused, not trimmed)."""
@@ -39,6 +40,7 @@ _NEW_ID = r"\d{2}(?:0[1-9]|1[0-2])\.\d{4,5}"
 _OLD_ID = r"[a-z]+(?:-[a-z]+)*(?:\.[A-Z]{2})?/\d{2}(?:0[1-9]|1[0-2])\d{3}"
 _ARXIV_ID = re.compile(rf"(?P<id>{_NEW_ID}|{_OLD_ID})(?:v(?P<v>[1-9]\d{{0,5}}))?", re.ASCII)
 _ARXIV_PATH = re.compile(rf"/(?:abs|pdf)/(?P<id>{_NEW_ID}|{_OLD_ID})(?:v[1-9]\d{{0,5}})?(?:\.pdf)?", re.ASCII)
+_ARXIV_PAGE = re.compile(rf"/(?:abs|pdf|html)/(?P<id>{_NEW_ID}|{_OLD_ID})(?:v[1-9]\d{{0,5}})?(?:\.pdf|/)?", re.ASCII)
 _ARXIV_HOSTS = ("arxiv.org", "www.arxiv.org", "export.arxiv.org")
 _DOI_HOSTS = ("doi.org", "dx.doi.org")
 _DOI_TEXT = re.compile(r"(?:doi:|10\.\d{4,9}/)", re.I)
@@ -242,6 +244,22 @@ def identity_key(value):
         if paper:
             return "arxiv:" + paper.group("id")
     return address
+
+
+def arxiv_paper(address):
+    """The id of the arXiv paper an address on an arXiv host names by its `/abs/`, `/pdf/` or `/html/` page, with or without a version
+    (dropped), else `None`; it never refuses. It finds a book filed under such an address (`crawlworks`); unlike `identity_key` it reads
+    `/html/`, which the fetch takes as a page and not as a paper."""
+    if not isinstance(address, str):
+        return None
+    try:
+        parts = urlsplit(canon_address(address))
+    except (KbError, ValueError):
+        return None
+    if (parts.hostname or "") not in _ARXIV_HOSTS or parts.query:
+        return None
+    found = _ARXIV_PAGE.fullmatch(parts.path)
+    return found.group("id") if found else None
 
 
 def load_suffixes(path):

@@ -14,12 +14,16 @@ requests of `agentworks`:
 `rows` says which queued rows are taken first and which are taken for no other reason; the fetch gives both to `crawlstate.reserve`. What
 is linked is a request's row whatever the row says, and nothing else is: a row's topic, query or address is text that others can choose.
 
-This module writes to the store of requests through `agentworks`, to the queue through `crawlqueue` and `crawlstate`, and reads the books.
+Before both, `end_removed` ends as rejected (`REMOVED_ROW`) each queued row made for a request the owner removed that no open request links
+to, in one guarded statement of its own (`_reject_queued`).
+
+This module writes to the store of requests through `agentworks`, to the queue through `crawlqueue` and `crawlstate` (and that one
+statement), and reads the books.
 The only requests it makes are those of `srcopenalex` through the `get` it is given."""
 import datetime
 from urllib.parse import quote, urlsplit
 
-from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, identity, srcopenalex
+from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, identity, srcopenalex, webaddr
 
 ARXIV_DOI = "10.48550/arxiv."
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -30,17 +34,56 @@ _FETCH_REASONS = {crawlfetch.TOO_LARGE: "the file is too large", crawlfetch.NO_P
                   crawlfetch.NOT_A_PDF: "the file could not be used", crawlfetch.NOT_A_PAGE: "the file could not be used", crawlfetch.NOT_TEXT: "the file could not be used"}
 
 
-def rows(conn, index_root):
-    """`(requested, held)`: the candidate ids that serve an open request, and those that were queued for a request that is open no more.
-    When the store cannot be read, no row is requested and every row made for a request is held."""
+REMOVED_ROW = "the request for this work was removed"   # the reason a queued row made for a removed request ends with
+
+
+def request_rows(conn, index_root):
+    """`(requested, held, unknown)`: the candidate ids that serve an open request, those that were queued for a request that is open no
+    more, and, when the store of requests cannot be read, every row linked to a request (whether its request is open is not known then,
+    so a step that would undo what a request asked for leaves it for the next run). When the store cannot be read, no row is requested and
+    every row made for a request is held."""
     links = crawlstate.work_links(conn)
     try:
-        open_ids = {r["id"] for r in agentworks.open_requests(index_root)}
+        open_ids, readable = {r["id"] for r in agentworks.open_requests(index_root)}, True
     except (KbError, OSError):
-        open_ids = set()
+        open_ids, readable = set(), False
     requested = frozenset(row for request, (row, _made) in links.items() if request in open_ids)
     held = frozenset(row for request, (row, made) in links.items() if made and request not in open_ids) - requested
+    unknown = frozenset() if readable else frozenset(row for row, _made in links.values())
+    return requested, held, unknown
+
+
+def rows(conn, index_root):
+    """`(requested, held)` of `request_rows`."""
+    requested, held, _unknown = request_rows(conn, index_root)
     return requested, held
+
+
+def end_removed(conn, index_root, now):
+    """End, as rejected with `REMOVED_ROW`, each queued row that was made for a request the owner removed and that no open request links
+    to, so that it no longer waits in the queue. The rows are found by the removed requests the store names; when the store cannot be read,
+    no row is ended. Returns how many were ended."""
+    try:
+        removed = agentworks.removed_ids(index_root)
+        open_ids = {r["id"] for r in agentworks.open_requests(index_root)}
+    except (KbError, OSError):
+        return 0
+    links = crawlstate.work_links(conn)
+    kept = {row for request, (row, _made) in links.items() if request in open_ids}
+    ended = 0
+    for request, (row, made) in links.items():
+        if request in removed and made and row not in kept and _reject_queued(conn, row, now):
+            ended += 1
+    return ended
+
+
+def _reject_queued(conn, row, now):
+    """`queued` to `rejected` with `REMOVED_ROW`, in one statement (the queue's connection commits each statement): a row in any other
+    state, one a run has taken meanwhile included, is left as it is. True when the row was ended."""
+    stamp = now.astimezone(datetime.timezone.utc).strftime(_STAMP)
+    moved = conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, next_try = NULL, updated = ? WHERE id = ? AND status = 'queued'",
+                         (REMOVED_ROW, stamp, row))
+    return moved.rowcount == 1
 
 
 def _version(store, book):
@@ -199,6 +242,28 @@ class _Lookup:
             book = self.ident.lookup("url", canonical) if canonical else None
             if book:
                 return book
+        for paper in papers:
+            book = self.book_at_arxiv_page(paper)
+            if book:
+                return book
+        return None
+
+    def book_at_arxiv_page(self, paper):
+        """A book filed under an address of the paper's own page on arXiv (`/abs/`, `/pdf/` or `/html/`, with any version or none;
+        `webaddr.arxiv_paper`), as a capture of that page files it, and only an active one: a page that was weeded, or that a failed capture
+        left behind, says nothing of the paper itself, so it neither answers nor ends the request."""
+        prefixes = [f"{scheme}://{host}/{page}/{paper}" for scheme in ("https", "http") for host in webaddr._ARXIV_HOSTS for page in ("abs", "pdf", "html")]
+        ranges = " OR ".join("(value >= ? AND value < ?)" for _ in prefixes)
+        found = self.ident._run(f"SELECT value, book_id FROM identity WHERE kind = 'url' AND ({ranges}) ORDER BY value",
+                                [bound for prefix in prefixes for bound in (prefix, prefix + "\x7f")], fetch=True)
+        for value, book in found:
+            if webaddr.arxiv_paper(value) != paper:
+                continue
+            try:
+                if self.store.read_book(book).get("state") == "active":
+                    return book
+            except KbError:
+                continue
         return None
 
     def row_of(self, papers, addresses, number):
@@ -389,6 +454,7 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
     not given), so that an end written late in a long pass is not stamped with its start (plan
     `2026-12-21-tell-a-project-what-became-of-its-requests`, increment A)."""
     clock = clock or (lambda: now)
+    end_removed(conn, index_root, now)
     open_now = agentworks.open_requests(index_root)
     if not open_now:
         return None

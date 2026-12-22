@@ -294,6 +294,22 @@ class IdentityKey(unittest.TestCase):
                     continue
                 self.assertFalse(key.startswith("arxiv:"), given)   # an id the capture parser refuses is never turned into an arXiv key
 
+    def test_the_paper_of_an_arxiv_address_is_read_from_abs_pdf_and_html_with_any_version(self):
+        for given in ("https://arxiv.org/abs/2101.00001", "https://arxiv.org/abs/2101.00001v2", "https://arxiv.org/html/2101.00001v3",
+                      "https://arxiv.org/html/2101.00001", "https://arxiv.org/html/2101.00001v1/", "https://www.arxiv.org/pdf/2101.00001v1.pdf",
+                      "http://export.arxiv.org/html/2101.00001v2"):
+            with self.subTest(given):
+                self.assertEqual(webaddr.arxiv_paper(given), "2101.00001")
+        self.assertEqual(webaddr.arxiv_paper("https://arxiv.org/html/hep-th/9901001v2"), "hep-th/9901001")
+        for other in ("https://example.com/html/2101.00001v2", "https://arxiv.org/html/2101.00001v2/figure1.png", "https://arxiv.org/list/cs.AI/recent",
+                      "https://arxiv.org/html/2101.000012", "https://arxiv.org/html/2101.00001v0", "not an address", None):
+            with self.subTest(other):
+                self.assertIsNone(webaddr.arxiv_paper(other))
+
+    def test_the_html_address_of_a_paper_is_still_a_page_key(self):
+        # the fetch takes an `/html/` row as a page (it is no PDF): its key is the canonical address, as before
+        self.assertEqual(webaddr.identity_key("https://arxiv.org/html/2101.00001v2"), "https://arxiv.org/html/2101.00001v2")
+
     def test_an_address_that_looks_like_arxiv_on_another_host_is_a_page(self):
         self.assertEqual(webaddr.identity_key("https://example.com/abs/2101.00001"), "https://example.com/abs/2101.00001")
         self.assertEqual(webaddr.identity_key("https://arxiv.org.evil.example/abs/2101.00001"), "https://arxiv.org.evil.example/abs/2101.00001")

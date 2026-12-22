@@ -220,6 +220,39 @@ class Resolving(Case):
         self.serve(get)
         self.assertEqual((get.urls, self.rows()), ([], []))
 
+    def test_a_queued_row_made_for_a_removed_request_is_ended_as_rejected(self):
+        # it would otherwise wait in the queue for ever, held from the fetch
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        (row,) = self.rows()
+        self.assertEqual(row["status"], "queued")
+        agentworks.remove(self.index, request=ident, now=self.now)
+        self.assertIsNone(self.serve())                                  # no request is open: the pass still ends the row
+        (row,) = self.rows()
+        self.assertEqual((row["status"], row["reason"]), ("rejected", crawlworks.REMOVED_ROW))
+
+    def test_a_row_another_open_request_links_to_or_one_not_made_for_a_request_is_left(self):
+        removed, other = self.ask(), self.ask("arxiv", "2101.00001")
+        made = self.queued("https://a.test/made")
+        found = self.queued("https://a.test/found")
+        crawlstate.link_work(self.conn, removed, made, made=True)
+        crawlstate.link_work(self.conn, other, made, made=True)              # an open request links the same row
+        agentworks.remove(self.index, request=removed, now=self.now)
+        self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 0)
+        crawlstate.link_work(self.conn, removed, found, made=False)          # found in the queue, not made for the request
+        self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 0)
+        self.assertEqual({r["status"] for r in self.rows()}, {"queued"})
+
+    def test_when_the_store_of_requests_cannot_be_read_no_row_is_ended(self):
+        ident = self.ask()
+        self.serve(Get({DOI: work()}))
+        agentworks.remove(self.index, request=ident, now=self.now)
+        with mock.patch.object(agentworks, "removed_ids", side_effect=KbError("cannot be read")):
+            self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 0)
+        with mock.patch.object(agentworks, "open_requests", side_effect=KbError("cannot be read")):
+            self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 0)
+        self.assertEqual([r["status"] for r in self.rows()], ["queued"])
+
     def test_no_store_is_no_work_and_no_store_is_made(self):
         self.assertIsNone(self.serve())
         self.assertFalse(os.path.exists(agentworks.path_of(self.index)))
@@ -299,6 +332,38 @@ class AlreadyHeld(Case):
         self.serve()
         self.assertEqual(self.ended(ident), ("available", None, book))
         self.assertEqual(self.rows(), [])
+
+    def found_under(self, address):
+        book = self.book(("url", address))
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(self.rows(), [])
+
+    def test_an_active_book_under_the_html_address_of_the_arxiv_id(self):
+        self.found_under("https://arxiv.org/html/2101.00001v2")
+
+    def test_an_active_book_under_a_versioned_address_of_the_arxiv_id(self):
+        self.found_under("https://arxiv.org/abs/2101.00001v3")
+
+    def test_an_active_book_under_the_html_address_with_no_version(self):
+        self.found_under("http://www.arxiv.org/html/2101.00001")
+
+    def test_a_book_under_the_address_of_another_paper_is_not_the_work(self):
+        self.book(("url", "https://arxiv.org/html/2101.00002v1"))
+        self.book(("url", "https://example.com/html/2101.00001v1"))
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual([r["identity_key"] for r in self.rows()], ["arxiv:2101.00001"])
+
+    def test_a_weeded_book_under_the_html_address_neither_answers_nor_ends_the_request(self):
+        # a failed or weeded render of the page says nothing of the paper: the paper is queued
+        self.book(("url", "https://arxiv.org/html/2101.00001v2"), state="weeded")
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual([r["identity_key"] for r in self.rows()], ["arxiv:2101.00001"])
 
     def test_an_active_book_under_another_open_address_of_the_doi(self):
         book = self.book(("url", RECORD))

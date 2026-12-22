@@ -37,6 +37,7 @@ LOGIN_PAGE = "the page is a login page"
 MENU_PAGE = "the page is a menu or a list of links"
 MODEL_FAILED = "the embedding model could not be reached or refused"
 MODEL_ANSWER_BAD = "the embedding model's answer was not a usable vector"
+REQUESTS_UNREADABLE = "the store of requests cannot be read, so a book linked to a request is left for the next run"
 
 # the rules of a real document; each is a number or a list that a test holds
 ERROR_SCAN = 300                     # an error phrase counts in the first characters of the text only ...
@@ -341,7 +342,8 @@ def _left_on_holding(store, book_id):
 
 def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None, charge=True, keeper=None, suffixes=None):
     """Take one crawl book through the judgement and its record. Returns `{"outcome", "ok", "score", "shelf", "reason"}`, `outcome` being `kept`, `rejected`, `retry`, `parked`, `already_kept`,
-    `already_rejected` or `final`, and with `"via"` "topic" or "made-shelf" for a book kept on `holding`. Refused (`KbError`) before anything is read of the book or sent: an empty or odd threshold, a run that is not a name, a time with no zone; and, before the model is
+    `already_rejected`, `final` or `later` (a book linked to a request while the store of requests cannot be read: nothing is recorded, no try is
+    charged, and the next run judges it), and with `"via"` "topic", "made-shelf" or "request" for a book kept so. Refused (`KbError`) before anything is read of the book or sent: an empty or odd threshold, a run that is not a name, a time with no zone; and, before the model is
     asked, a book that is not one the crawl filed, a version that is not converted, and an entry, shelf vectors or model that are not right. **With `charge=False` a model that fails is not charged to the book:** the
     outcome is `model_failed` and nothing is recorded or written for the book (the caller asks whether the entry answers and then charges the try with `charge_failed_try`, or does not). `suffixes` is the suffix list that names the site of a bot check's address."""
     threshold = _threshold(plan)
@@ -380,9 +382,13 @@ def judge_book(store, conn, cfg, plan, book_id, version_id, run, now, embed=None
         reason = below_threshold(shelf, score, threshold) if shelf is not None and score is not None else "judged out before"
         weed(reason, score, None, None)
         return _result("rejected", False, score, shelf, reason)
-    title, text = converted_text(store, book_id, version_id)
     from . import crawlworks
-    requested = row in crawlworks.rows(conn, store.cfg["index_root"])[0]          # an agent asked for this work and the request is open: the verdicts of nearness below are not applied to it, and every other one is
+    requested, _held, unknown = crawlworks.request_rows(conn, store.cfg["index_root"])
+    if row in unknown:                                      # linked to a request, and the store of requests cannot be read: whether it is asked for is not known, so it is not weeded
+        line("skipped", REQUESTS_UNREADABLE)
+        return _result("later")
+    title, text = converted_text(store, book_id, version_id)
+    requested = row in requested                            # an agent asked for this work and the request is open: the verdicts of nearness below are not applied to it, and every other one is
     if requested:
         keeper = None
     started = time.monotonic()

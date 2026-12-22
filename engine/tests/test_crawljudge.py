@@ -802,6 +802,25 @@ class RequestedWorkTest(RecordCase):
         self.addCleanup(patcher.stop)
         return book, version, row
 
+    def test_when_the_store_of_requests_cannot_be_read_a_linked_book_is_left_for_the_next_run(self):
+        # whether its request is open is not known: it is neither weeded for its nearness nor kept as a requested work
+        book, version, row = self.linked(document("gene-editing", 0.2))
+        self.opened.side_effect = KbError("the store of requests cannot be read")
+        got, embed = self.judge_book(book, version)
+        self.assertEqual(got["outcome"], "later")
+        self.assertEqual((self.store.read_book(book)["state"], self.row(row)["status"], self.named(book, "crawl_judged"), self.named(book, "crawl_rejected"), embed.calls),
+                         ("active", "kept", [], [], []))
+        self.opened.side_effect = None                           # readable again: judged at the next run
+        got, _ = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], got["via"]), ("kept", "request"))
+
+    def test_when_the_store_of_requests_cannot_be_read_a_book_of_no_request_is_judged_as_before(self):
+        self.linked(document("gene-editing", 0.2))
+        self.opened.side_effect = KbError("the store of requests cannot be read")
+        book, version, _ = self.crawl_book(document("gene-editing", 0.2))
+        got, _ = self.judge_book(book, version)
+        self.assertEqual(got["outcome"], "rejected")
+
     def test_after_the_owner_removed_the_request_it_is_judged_as_any_book(self):
         book, version, _ = self.linked(document("gene-editing", 0.2))
         self.opened.return_value = []
