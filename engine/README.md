@@ -739,7 +739,10 @@ python3 -m kb card-show BOOK_ID [--version v1] [--generation 1] [--agent]
   With `--agent`, the form the `kb` helper asks for, it keeps the rules of `read`: a book that is not active is refused ("the book is
   not active"), and the address asked is left out of the source whenever the version records a final address, as a citation would show
   that one (the address asked before a redirect can hold a token); a capture with no final address shows the address asked. For an
-  arXiv paper the card can still show its abstract address, which a citation gives as the arXiv identifier. **From a project, through
+  arXiv paper the card can still show its abstract address, which a citation gives as the arXiv identifier. With `--agent` the JSON
+  also gives the text of the card first, then its facts, and of how the card was made only `support_check` (the items put to the
+  support check and how many it found supported, or `not checked`); the records of the model calls (`made`) are left out, as an agent
+  often reads a bounded piece from the top. **From a project, through
   the `kb` helper** (`wb run kb card [--version v<N>] BOOK_ID`): the helper checks the book identifier and the version as it does for
   `read`, starts `card-show --agent [--version V] BOOK_ID` and nothing else, never passes the launcher (a card sends nothing out), and
   frames, cleans and cuts the reply as for its other arguments. The package must be installed again in the workbench before
@@ -858,9 +861,10 @@ python3 -m kb card-search 'a few sentences about a problem' --meaning [--limit N
   citation, the date, the generation and the version flag must be what that card gives), and a card with no model part is found by
   its title only.
 - **The citation line** is built when the catalog is written, from the facts the card holds, in the form a read gives. It is the
-  same as a read's line except where a card holds less than the source record: for an arXiv paper it lacks the PDF address that a read
-  adds; a card keeps only a web address with no user name (a read says `non-web address` for another); and it keeps an address to 300
-  characters, a read to 500.
+  same as a read's line except where a card holds less than the source record: for an arXiv paper a card gives the identifier only,
+  where a read adds the PDF address, or the abstract address when there is none; a card keeps only a web address with no user name (a
+  read says `non-web address` for another); a card does not fall back, as a read does, to the address an earlier catalog recorded for
+  a book loaded from it (`origin.url`); and a card keeps an address to 300 characters, a read to 500.
 - **A damaged catalog.** A file of another format, with other tables, a trigger or a view, a stored card that is not a valid card
   (or is nested too deeply to read), or a row whose citation, date, generation or version flag is not what its card gives, is
   refused with the command to run (`card-index`). Nothing in the catalog is run.
@@ -1618,8 +1622,8 @@ plan (the `[agents]` keys).
   and past `max_outstanding` (30) outstanding in all or `max_per_project` (15) from one project. A refusal gives the backlog in days.
   The check and the write are one transaction, so two adds at once cannot both take the last place. A topic expires
   `agent_topics_expiry_days` days (30) after its add or its last renewal.
-- *renew.* A live topic, at any time: its expiry becomes the time of the renewal plus the expiry. A loaded or unserved topic becomes
-  outstanding again, within the bound. An outstanding one only moves its expiry; when its last renewal is less than a day old, that
+- *renew.* A live topic, at any time: its expiry becomes the time of the renewal plus the expiry. A loaded, unserved or fulfilled topic
+  becomes outstanding again, within the bound. An outstanding one only moves its expiry; when its last renewal is less than a day old, that
   renewal is moved to now instead of another being recorded, unless it is the renewal that made the topic outstanding again or now
   lies past the life the earlier events give, so renewals of an outstanding topic add at most about one event a day,
   and the crawl, which works the expiry out from the events, agrees with the store. A renewal of a finished topic is always recorded.
@@ -1627,7 +1631,7 @@ plan (the `[agents]` keys).
 - *remove.* The owner's alone: the topic leaves the crawl, and its record, its events and its finishes stay. An agent reaches the
   engine through the package's helper, which will not pass `remove`.
 - *list.* Every topic ever added, oldest first, as JSON (so any character outside ASCII is escaped): its text, `status` (`live`,
-  `expired` or `removed`), its `state` (`outstanding`, `loaded` or `unserved`, for a live topic) and when it was reached, project,
+  `expired` or `removed`), its `state` (`outstanding`, `loaded`, `unserved` or `fulfilled`, for a live topic) and when it was reached, project,
   reason, when it was added, when it expires, when it was removed, its renewals and its test questions. It gives no closeness: the
   helper's reader refuses a number with a fraction, and `crawl-status` shows it. With no store it lists nothing and makes no file.
 - *fulfill* (`crawl-topic fulfill --topic TEXT --reason TEXT --project NAME`; plan
