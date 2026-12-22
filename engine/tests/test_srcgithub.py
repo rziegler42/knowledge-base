@@ -113,6 +113,10 @@ class Answer(unittest.TestCase):
         self.assertEqual(found["candidates"], [{"address": "https://github.com/Owner-1/my.repo_x", "source": "github", "found_from": "FPGA architecture design", "depth": 0}])
         self.assertEqual((found["rejected"], found["skipped"]), ([], {}))
 
+    def test_a_repository_of_an_older_owner_name_is_a_candidate(self):
+        found, _ = search(answer(repo("owner-/repo"), repo("ow--ner/tool"), repo("-owner/repo")))
+        self.assertEqual([c["address"] for c in found["candidates"]], ["https://github.com/owner-/repo", "https://github.com/ow--ner/tool"])
+
     def test_a_repository_below_the_floor_is_counted_and_never_returned(self):
         found, _ = search(answer(repo("a/fork", fork=True), repo("a/old", archived=True), repo("a/nodesc", description=None),
                                  repo("a/blank", description="   "), repo("a/odd", description=5), repo("a/few", stars=9),

@@ -271,9 +271,10 @@ class Store:
         self._rewrite(self.book_file(book_id), lambda root: root.__setitem__("current_version", version_id))
 
     def set_metadata(self, book_id, /, **fields):
-        """Change the descriptive fields of the root file: title, authors, year, language, and `metadata_source` (the
-        version they were taken from). Nothing else."""
+        """Change the descriptive fields of the root file: title, authors, year, language, kind (a capture whose retry brought
+        another type than the failed fetch assumed), and `metadata_source` (the version they were taken from). Nothing else."""
         checks = {"title": lambda v: isinstance(v, str), "language": lambda v: v is None or isinstance(v, str),
+                  "kind": lambda v: isinstance(v, str) and bool(v),
                   "year": lambda v: v is None or (isinstance(v, int) and not isinstance(v, bool)),
                   "authors": lambda v: isinstance(v, list) and all(isinstance(a, str) for a in v),
                   "metadata_source": lambda v: v is None or isinstance(v, str)}

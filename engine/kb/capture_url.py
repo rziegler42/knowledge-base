@@ -533,6 +533,7 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
 
     source = {"address_asked": asked, "address_final": final, "http_status": page.status, "retrieved": retrieved,
               "headers": page.headers, "sha256": digest, "bytes": len(page.body)}
+    retried = bool(book_id)
     if book_id:
         store.set_version_source(book_id, version_id, source)
     else:
@@ -545,6 +546,9 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
         version_id = store.add_version(book_id, source=source)
     name = "paper.pdf" if is_pdf else ("text.md" if _is_markdown(kind_of, final) else "text.txt") if is_text_kind else "page.html"
     store.file_payload(book_id, version_id, "original", {name: page.body}, primary=name, tool=TOOL)
+    came = "paper" if is_pdf else "text" if is_text_kind else "web page"
+    if retried and came != "web page" and store.read_book(book_id).get("kind") == "web page":   # the kind a failed fetch gives; no other is changed, and only once the file is filed
+        store.set_metadata(book_id, kind=came)
     _register_from_source(store, ident, book_id, version_id)
     store.append_event(book_id, "filed", address_asked=asked, address_final=final, sha256=digest, retrieved=retrieved)
     stages.mark(store, book_id, version_id, "fetched", "done", tool=TOOL)

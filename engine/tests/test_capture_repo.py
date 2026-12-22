@@ -46,12 +46,31 @@ class Root(unittest.TestCase):
         self.assertEqual(root("https://github.com/owner/repo/"), ("owner", "repo"))
         for address in ("https://github.com/owner", "https://github.com/owner/repo/tree/main", "https://github.com/owner/repo/blob/main/README.md", "https://github.com/owner/repo?tab=readme",
                         "http://github.com/owner/repo", "https://www.github.com/owner/repo", "https://gist.github.com/owner/repo", "https://github.com.evil.example/owner/repo",
-                        "https://github.com/-owner/repo", "https://github.com/owner-/repo", "https://github.com/ow--ner/repo", "https://github.com/" + "o" * 40 + "/repo",
+                        "https://github.com/-owner/repo", "https://github.com/" + "o" * 40 + "/repo",
                         "https://github.com/owner/.", "https://github.com/owner/..", "https://github.com/owner/" + "r" * 101, "https://github.com/owner/re%2Fpo", "https://github.com/owner/re po",
                         "https://github.com/topics/python", "https://github.com/orgs/owner", "https://github.com/features/actions", "https://github.com/sponsors/owner", "https://github.com/owner/repo.git",
                         "https://github.com:8443/owner/repo", "not an address", ""):
             with self.subTest(address):
                 self.assertIsNone(root(address))
+
+    def test_an_older_owner_name_with_a_hyphen_at_the_end_or_two_in_a_row_is_a_root(self):
+        # GitHub kept names made before its current rule: a hyphen at the end, or two in a row
+        root = capture_repo().root
+        self.assertEqual(root("https://github.com/owner-/repo"), ("owner-", "repo"))
+        self.assertEqual(root("https://github.com/ow--ner/repo"), ("ow--ner", "repo"))
+        self.assertEqual(root("https://github.com/a-/repo/"), ("a-", "repo"))
+        self.assertIsNone(root("https://github.com/-owner/repo"))                      # never a hyphen first
+        self.assertEqual(capture_repo().repository_key("Ow--ner-", "Repo"), "https://github.com/ow--ner-/repo")
+
+    def test_the_archive_hops_of_an_older_owner_name_are_checked_as_any_other(self):
+        mod = capture_repo()
+        commit = "b" * 40
+        for owner in ("owner-", "ow--ner"):
+            with self.subTest(owner):
+                self.assertTrue(mod._is_request(f"https://github.com/{owner}/repo/archive/HEAD.tar.gz", owner, "repo"))
+                self.assertEqual(mod.pinned(f"https://codeload.github.com/{owner}/repo/tar.gz/{commit}", owner, "repo"), commit)
+                self.assertIsNone(mod.pinned(f"https://codeload.github.com/other/repo/tar.gz/{commit}", owner, "repo"))     # the hop names the same repository
+                self.assertFalse(mod._is_request("https://github.com/-owner/repo/archive/HEAD.tar.gz", "-owner", "repo"))
 
     def test_a_root_must_be_in_its_canonical_form_and_name_a_real_repository(self):
         # plan 2026-12-07-find-github-repositories-and-markdown-files-for-a-topic, increment B: the search builds addresses from names
@@ -217,6 +236,14 @@ class Capture(StoreCase, Net):
                 again = self.take(address)
                 self.assertEqual((again["status"], again["book_id"]), ("held", first["book_id"]))
         self.assertEqual(len(self.srv.hits), hits)
+
+    def test_a_book_at_the_lower_case_root_with_a_trailing_slash_is_found(self):
+        book = self.store.create_book(title="mine", kind="web page", identity_keys={"url": "https://github.com/owner/repo/"})
+        self.ident.reassign("url", "https://github.com/owner/repo/", book)
+        self.serve()
+        result = self.take()
+        self.assertEqual((result["status"], result["book_id"]), ("held", book))
+        self.assertEqual(self.srv.hits, [])
 
     def test_a_book_of_the_owners_at_the_address_is_held_and_not_written_to(self):
         book = self.store.create_book(title="mine", kind="web page", identity_keys={"url": "https://github.com/owner/repo"})

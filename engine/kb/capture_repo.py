@@ -29,7 +29,7 @@ NOT_PINNED = "the archive is not at a commit of the repository asked for"      #
 NOT_ARCHIVE = "the repository's answer is not an archive"                       # a type that is not an archive's, or a body that does not start like gzip
 FILE = "repo.tar.gz"
 
-_OWNER = r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}"                     # GitHub's names: letters, digits and single hyphens inside, at most 39
+_OWNER = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"   # GitHub's names: letters, digits and hyphens, never a hyphen first, at most 39 (older names end in one or hold two in a row)
 _REPO = r"[A-Za-z0-9._-]{1,100}"
 _ROOT = re.compile(rf"/({_OWNER})/({_REPO})/?")
 _ARCHIVE_PATH = re.compile(rf"/({_OWNER})/({_REPO})/archive/HEAD\.tar\.gz")
@@ -163,7 +163,8 @@ def capture(store, ident, address, *, policy, max_bytes, timeout=capture_url.TIM
     asked = f"https://{HOST}/{owner}/{repo}"
     store._guard()
 
-    book_id = capture_url._live(store, ident, "url", key) or capture_url._live(store, ident, "url", asked) or capture_url._live(store, ident, "url", asked + "/")
+    book_id = (capture_url._live(store, ident, "url", key) or capture_url._live(store, ident, "url", key + "/")
+               or capture_url._live(store, ident, "url", asked) or capture_url._live(store, ident, "url", asked + "/"))
     version_id = None
     if book_id:
         held = store.read_book(book_id)

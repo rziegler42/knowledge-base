@@ -847,6 +847,26 @@ class PdfTest(CaptureCase):
         self.assertIn("binary or compressed", result["reason"])
         self.assertEqual(self.store.read_version(result["book_id"], result["version_id"]).get("primary"), None)
 
+    def test_a_pdf_taken_on_a_retry_after_a_failed_fetch_gets_the_kind_paper(self):
+        # the failed fetch made the book a web page; the retry that brings a PDF files it as a paper, not a web page
+        self.site.add("/p", status=503, body=b"x")
+        failed = self.capture("/p", types=BOTH, pdf_max_bytes=10_000)
+        self.assertEqual(self.store.read_book(failed["book_id"])["kind"], "web page")
+        self.site.add("/p", PDF, content_type="application/pdf")
+        result = self.capture("/p", types=BOTH, pdf_max_bytes=10_000)
+        self.assertEqual((result["status"], result["book_id"]), ("filed", failed["book_id"]))
+        self.assertEqual(self.store.read_book(result["book_id"])["kind"], "paper")
+
+    def test_a_retry_whose_file_cannot_be_filed_keeps_the_kind_web_page(self):
+        # the kind is set only once the file is filed: a stop between the two leaves the kind a later page agrees with
+        self.site.add("/p", status=503, body=b"x")
+        failed = self.capture("/p", types=BOTH, pdf_max_bytes=10_000)
+        self.site.add("/p", PDF, content_type="application/pdf")
+        with mock.patch.object(self.store, "file_payload", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.capture("/p", types=BOTH, pdf_max_bytes=10_000)
+        self.assertEqual(self.store.read_book(failed["book_id"])["kind"], "web page")
+
     def test_a_pdf_under_the_limit_is_filed_as_paper_pdf_with_the_kind_paper_and_its_hash(self):
         self.site.add("/p", PDF, content_type="application/pdf")
         result = self.capture("/p", types=BOTH, pdf_max_bytes=len(PDF) + 1)
@@ -944,6 +964,15 @@ MARKDOWN = b"# Title\n\nSome *text* and a [link](http://a.test/).\n\n```\ncode <
 
 class TextTest(CaptureCase):
     """Plain text and Markdown are filed only when the caller gives `text_max_bytes` (the plan `2026-12-07-take-text-markdown-and-git-repositories-from-the-web`, Increment A); with none, a capture is as it was."""
+
+    def test_a_text_taken_on_a_retry_after_a_failed_fetch_gets_the_kind_text(self):
+        self.site.add("/n", status=503, body=b"x")
+        failed = self.capture("/n", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual(self.store.read_book(failed["book_id"])["kind"], "web page")
+        self.site.add("/n", NOTES, content_type="text/plain; charset=utf-8")
+        result = self.capture("/n", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual((result["status"], result["book_id"]), ("filed", failed["book_id"]))
+        self.assertEqual(self.store.read_book(result["book_id"])["kind"], "text")
 
     def test_plain_text_under_the_limit_is_filed_as_text_txt_with_the_kind_text(self):
         self.site.add("/n", NOTES, content_type="text/plain; charset=utf-8")
