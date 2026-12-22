@@ -443,8 +443,9 @@ class _Run:
                                             total_timeout=self.fp.total_timeout, auto_filed=True)
             else:
                 more = {"pdf_max_bytes": self.fp.pdf_bytes, "page_max_bytes": PAGE_MAX_BYTES} if self.fp.pdf_bytes else {}       # with no PDF limit the capture is called exactly as before
-                if self.fp.pdf_bytes and row.get("title"):
-                    more["title"] = row["title"]          # the title the source gave, which the capture sets on a paper with none
+                if self.fp.pdf_bytes and isinstance(row.get("title"), str) and row["title"]:
+                    more["title"] = row["title"]          # the title the source gave, which the capture sets on a paper with none; a value
+                    #                                       that is not text (a BLOB a writer of the file stored) is no title
                 if self.fp.text_bytes:
                     more["text_max_bytes"] = self.fp.text_bytes
                 policy = self._policy()

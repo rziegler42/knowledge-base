@@ -1405,6 +1405,14 @@ class PdfsOn(StepCase):
         self.run_step(rss_reader=readable)
         self.assertEqual(self.store.read_book(self.row(ident)["book_id"])["title"], "")
 
+    def test_a_pdf_from_a_row_whose_title_is_not_text_is_filed_with_none_and_the_step_goes_on(self):
+        # security review of C, Low 1: a writer of the queue file could store a BLOB, which the capture refuses as not text
+        ident = self.pdf(title=b"\x00binary title")
+        self.run_step(rss_reader=readable)
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept")
+        self.assertEqual(self.store.read_book(row["book_id"])["title"], "")
+
     def test_a_web_page_from_a_row_with_a_title_does_not_take_it(self):
         self.srv.routes["/w"] = reply(200, body=b"<html><head><title>Its Own</title></head><body>" + b"words " * 200 + b"</body></html>", ctype="text/html")
         ident = self.add("/w", title="A Title From Discovery")
