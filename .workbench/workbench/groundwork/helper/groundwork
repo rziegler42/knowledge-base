@@ -15,11 +15,13 @@ regular file with one hard link, within ``MAX_RECORD`` bytes, and is replaced th
 quotation, that begins ``Status:``. A record with none, or with two, is refused.
 
 How a run is confirmed, in order: a ``--digest`` is the digest of the preview as it is now (``ask``, the route ``ask``); with
-none, at a terminal, the owner types the first 12 characters of the record's SHA-256; with none and no terminal, the run is at
-the level ``none``. The helper is not told the level: the launcher checks the route it prints against the level the run had.
-A run without a terminal prints, last, one JSON line of at most ``MAX_RESULT`` bytes that the launcher reads; a run at a
-terminal reads no level and prints none (a ``--digest`` given there is checked, and needs no typing). For a record that is
-already accepted the line names the approver of this run, since nothing was accepted by anyone in it.
+none, at a terminal, the owner types the confirmation code the kit shows, the first 12 characters of the record's SHA-256
+(``wbkit/confirmcode.py``: typed-ahead input discarded, one answer of at most 200 characters read); with none and no
+terminal, the run is at the level ``none``. The helper is not told the level: the launcher checks the route it prints
+against the level the run had. A run without a terminal prints, last, one JSON line of at most ``MAX_RESULT`` bytes that
+the launcher reads; a run at a terminal reads no level and prints none (a ``--digest`` given there is checked, and needs
+no typing). For a record that is already accepted the line names the approver of this run, since nothing was accepted by
+anyone in it.
 
 Known limits: the kit has no lock, so a write to the record between the replace's last comparison and its rename is
 overwritten without notice (``safefs.Root.replace_file``); the read-back that follows confirms only what this helper wrote. The
@@ -30,16 +32,14 @@ and the index row of ``docs/decisions/README.md`` is not written. An approver na
 
 import datetime
 import hashlib
-import hmac
 import itertools
 import json
 import os
 import re
 import sys
 
-from wbkit import digest, display, identity, project, safefs
+from wbkit import confirmcode, digest, display, identity, project, safefs
 
-CONFIRM_CHARS = 12
 MAX_RECORD = 1024 * 1024
 MAX_REPLACE = MAX_RECORD + 1024
 MAX_HEADER = 40
@@ -171,10 +171,6 @@ def preview_lines(project_id, rel, status_line, sha):
             "not covered: that you read the record; the index row of docs/decisions/README.md"]
 
 
-def same(left, right):
-    return hmac.compare_digest(left.encode("utf-8", "replace"), right.encode("utf-8", "replace"))
-
-
 # --- the commands ---------------------------------------------------------------
 
 
@@ -210,12 +206,10 @@ def confirmed(given, lines, sha, terminal, stdin, out):
             raise Refused(wrong)
         return "ask"
     if terminal:
-        out.write("\n".join(lines) + "\n")
-        out.write("Type the first %d characters of the record's SHA-256 to accept it: " % CONFIRM_CHARS)
-        out.flush()
-        typed = stdin.readline().strip()
-        if not typed or not same(typed, sha[:CONFIRM_CHARS]):
-            raise Refused("what was typed is not the start of the record's SHA-256; nothing was changed")
+        out.write("\n".join(lines) + "\n\n")
+        confirmcode.prompt(out, sha, "accept it", "the record's SHA-256", "changes nothing")
+        if not confirmcode.read_matches(stdin, sha):
+            raise Refused("what was typed is not the confirmation code of the record's SHA-256; nothing was changed")
         return "terminal"
     return "none"
 
