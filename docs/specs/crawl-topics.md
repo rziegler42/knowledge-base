@@ -431,7 +431,9 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
   the next reply.
 - **[builder]** Each topic in a reply carries the number of its kept, active books whose `added` time is in the window, read as
   `crawl-topic books` reads them. At most 30 topics are read in one reply, those of the latest change first, and the others are marked
-  `not_read`. When the crawl queue is busy a topic is marked `busy` and the rest of the reply stands.
+  `not_read`. When the crawl queue is busy a topic is marked `busy` and the rest of the reply stands. When the queue cannot be
+  read, or the topic is removed while the reply is read, its `books` is `"unavailable"` and the rest of the reply stands too
+  (plan `2026-12-22-fix-the-crawl-faults-the-traces-found-in-one-approval`); any other refusal fails the reply.
 - **[builder]** A reply lists at most 50 changes and stays within 48,000 printed characters, which leaves room under the helper's reader
   for its framing and escaping. Changes are ordered by time, then by a key built from the stores' own fields: `topic:<state>:<topic
   key>`, `expiry:<topic key>` or `work:<request id>`. A reply that is cut says `more` and gives a cursor, the time and key of its last

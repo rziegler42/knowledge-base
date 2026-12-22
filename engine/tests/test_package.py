@@ -1993,6 +1993,8 @@ class NewsTests(HelperCase):
             "a topic too long": change(0, topic="x" * 301),
             "a count that is a fraction": change(0, books=0.5),
             "a count that is a flag": change(0, books=True),
+            "a count that is another word": change(0, books="secret-server-words"),
+            "a count that is the mark in capitals": change(0, books="UNAVAILABLE"),
             "a flag that is text": change(0, busy="secret-server-words"),
             "a date that is an address": change(0, at="https://example.org/?t=secret-server-words"),
             "a cursor that is not one": news_reply(more=True, cursor="secret-server-words"),
@@ -2022,6 +2024,14 @@ class NewsTests(HelperCase):
                 code, out, err = self.run_helper("news", "--project", "games")
                 self.assertEqual(code, 1)
                 self.assertNotIn("secret-server-words", out + err)
+
+    def test_a_count_the_engine_could_not_make_passes_as_unavailable_in_a_change_and_a_live_topic(self):
+        reply = news_reply()
+        reply["changes"][0]["books"] = "unavailable"
+        reply["live"][0].update(books="unavailable", not_read=False)
+        code, out, err = self.news(reply)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.count('"books": "unavailable"'), 2, out)
 
     def test_a_topic_whose_key_does_not_fold_to_itself_passes_and_a_free_key_does_not(self):
         # the security look at increment B, M1: the engine's folding can leave two marks out of order, so a key is not its own key
@@ -2539,7 +2549,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.12")
+        self.assertEqual(module["version"], "0.1.13")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])

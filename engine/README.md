@@ -1787,12 +1787,14 @@ A project's agent learns what became of the topics and papers its project asked 
   - `more`, `cursor` and `note`.
 
   Every topic entry has four more fields:
-  - `books`, the kept, active books it brought in that were added in the window;
+  - `books`, the kept, active books it brought in that were added in the window, or `"unavailable"` when they could not be counted
+    because the crawl queue could not be read or the topic was removed during the read; the rest of the reply stands. The helper from
+    release 0.1.13 passes it; an older helper refuses a reply that holds it, as the whole reply failed before;
   - `at_least`, set when the topic has more books than one read gives;
   - `busy`, set when the crawl queue was busy, so `books` is null;
   - `not_read`, set when the topic is beyond the 30 counted in one reply, so `books` is null. `books_not_read` counts these topics.
 
-  A fulfilled topic (its expiry included), a removed topic and a removed request are never listed.
+  A fulfilled topic (its expiry included), a topic removed before the reply is read and a removed request are never listed.
 - *Paging.* At most 50 changes and 48,000 printed characters. When a reply is cut it says `"more": true`; mark its `cursor` seen and run
   the command again for the rest.
 - *Seen.* `request-news --project NAME --seen CURSOR` records the cursor a reply gave as the project's look, and prints `project` and

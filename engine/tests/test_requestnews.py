@@ -273,6 +273,33 @@ class Books(Case):
         self.assertEqual(reply["live"], [{"topic": "Opponent modelling", "books": None, "at_least": False, "busy": True, "not_read": False}])
         self.assertEqual(len(reply["changes"]), 1)
 
+    def test_an_unreadable_queue_marks_that_topic_unavailable_and_the_rest_stands(self):
+        self.topic("Opponent modelling", 0)
+        self.end(self.paper("2101.00006", 0), 100, reason="no open copy")
+        with mock.patch.object(agenttopics, "books", side_effect=KbError("the crawl queue cannot be read")):
+            reply = self.news(1000)
+        self.assertEqual(reply["live"], [{"topic": "Opponent modelling", "books": "unavailable", "at_least": False, "busy": False, "not_read": False}])
+        self.assertEqual(len(reply["changes"]), 1)
+
+    def test_a_topic_removed_during_the_read_is_unavailable_and_the_others_are_counted(self):
+        self.topic("Opponent modelling", 0)
+        self.topic("Pegging play", 1)
+
+        def books(index_root, cfg, *, topic, **kw):
+            if topic == "Opponent modelling":
+                raise KbError("there is no agent topic of that name")
+            return {"books": [], "left_out": 0}
+
+        with mock.patch.object(agenttopics, "books", side_effect=books):
+            reply = self.news(1000)
+        got = {t["topic"]: t["books"] for t in reply["live"]}
+        self.assertEqual(got, {"Opponent modelling": "unavailable", "Pegging play": 0})
+
+    def test_another_error_of_the_count_still_fails_the_reply(self):
+        self.topic("Opponent modelling", 0)
+        with mock.patch.object(agenttopics, "books", side_effect=KbError("since is a date, YYYY-MM-DD")), self.assertRaises(KbError):
+            self.news(1000)
+
     def test_past_thirty_topics_the_counts_are_not_read(self):
         for i in range(32):
             self.topic(f"Topic number {i}", i)

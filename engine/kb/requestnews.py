@@ -282,14 +282,22 @@ def seen(index_root, *, project, cursor, now):
 
 # the read
 
+UNAVAILABLE = "unavailable"   # the `books` of a topic whose count could not be made
+UNAVAILABLE_WHEN = ("the crawl queue cannot be read", "there is no agent topic of that name")   # `agenttopics.books`' refusals that mark one topic only
+
+
 def _count_books(index_root, cfg, topic, look_t, read_to):
-    """The kept, active books of `topic` added in `(look_t, read_to]`: `{books, at_least, busy}`."""
+    """The kept, active books of `topic` added in `(look_t, read_to]`: `{books, at_least, busy}`. A busy queue sets `busy`; a queue that
+    cannot be read, or a topic removed while the reply was read, makes `books` the mark `UNAVAILABLE`, and the rest of the reply stands.
+    Any other refusal fails the reply."""
     try:
         got = agenttopics.books(index_root, cfg, topic=topic, since=_stamp(look_t)[:10], limit=agenttopics.MAX_BOOKS,
                                 now=datetime.datetime.fromtimestamp(read_to, datetime.timezone.utc))
     except KbError as e:
         if str(e).startswith("the crawl queue is busy"):
             return {"books": None, "at_least": False, "busy": True}
+        if str(e) in UNAVAILABLE_WHEN:
+            return {"books": UNAVAILABLE, "at_least": False, "busy": False}
         raise
     n = 0
     for b in got.get("books", []):

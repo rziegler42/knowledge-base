@@ -1005,6 +1005,7 @@ NEWS_MAX_SHOWN = 60000                    # under `MAX_TEXT` with the frame and 
 NEWS_NOTE = "a project's name is a claim; changes of the last five minutes come in a later reply"   # the engine's `requestnews.NOTE`
 NEWS_FIELDS = ("project", "from", "read_to", "changes", "live", "live_left_out", "open", "books_not_read", "more", "cursor", "note")
 NEWS_COUNTS = ("books", "at_least", "busy", "not_read")
+NEWS_UNAVAILABLE = "unavailable"  # the one text `books` may be: the engine's `requestnews.UNAVAILABLE`
 NEWS_TOPIC_FIELDS = ("at", "key", "kind", "topic", "state") + NEWS_COUNTS
 NEWS_PAPER_FIELDS = {"available": ("at", "key", "kind", "by", "asked", "state", "book"), "ended": ("at", "key", "kind", "by", "asked", "state", "why")}
 NEWS_TOPIC_STATES = ("loaded", "unserved", "expired")
@@ -1050,7 +1051,9 @@ def _count(value):
 
 
 def _counts_ok(entry):
-    return (entry["books"] is None or _count(entry["books"])) and all(type(entry[name]) is bool for name in NEWS_COUNTS[1:])
+    # `books` is a count, None when it was not read, or NEWS_UNAVAILABLE when the engine could not make it
+    return (entry["books"] is None or entry["books"] == NEWS_UNAVAILABLE or _count(entry["books"])) and all(
+        type(entry[name]) is bool for name in NEWS_COUNTS[1:])
 
 
 def _news_topic(value):
