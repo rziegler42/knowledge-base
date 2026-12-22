@@ -55,10 +55,10 @@ reason, no question and no score; a reply with any other field, a number with a 
 form, a title, kind or shelf on a book that is not active, or a reason that holds a number with a fraction fails whole.
 ``crawl-topic remove`` is refused: only the owner removes a topic, by running the engine.
 
-``search``, ``read``, ``read-start``, ``compare`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are the two exceptions, which the owner
-allowed for these two commands alone: the sub-problems or the questions an agent wrote go, through the engine, to the embedding model that
-the owner's config names for ``card-embed`` (on the owner's server ``ned``, on the owner's network, over plain HTTP: in the clear) and to
-nothing else. A ref (``book/version/theme``, the identifier of a theme as a lead gave it) is only checked here and never sent anywhere
+``search``, ``read``, ``read-start``, ``compare`` and ``card`` change nothing and send nothing out. ``problem-search`` and ``theme-walk`` are owner-run,
+open to agents only at the level the owner sets for each, because they send an agent's text out: the sub-problems or the questions an
+agent wrote go, through the engine, to the embedding model that the owner's config names for ``card-embed`` (on the owner's server
+``ned``, on the owner's network, over plain HTTP: in the clear) and to nothing else. A ref (``book/version/theme``, the identifier of a theme as a lead gave it) is only checked here and never sent anywhere
 but to the engine. To reach the model the engine runs the workbench launcher, which it finds only through an optional key ``launcher`` of
 the owner-only settings (an absolute path, with no link in it, to an executable file outside the project); no caller's text names a
 program, a server or a path.
@@ -601,7 +601,7 @@ def read_start(args, cwd):
 
 
 def problem_search(args, cwd):
-    """One to five sub-problems, each one line of text, searched by meaning by the engine. **This is one of the two arguments of the helper
+    """One to five sub-problems, each one line of text, searched by meaning by the engine. **This is one of the two owner-run arguments of the helper
     that send anything out** (the other is ``theme-walk``): the sub-problems go, through the engine, to the embedding model that the owner's config names, and to nothing
     else. No caller's text names a program, a server or a path."""
     values, rest = options("problem-search", args, ("--limit", "--timeout"))
@@ -644,7 +644,7 @@ def walk_options(args):
 
 def theme_walk(args, cwd):
     """From one to five questions, the themes the weave leads to from the themes the questions find, as the engine's ``theme-walk`` offers them.
-    **This is the second argument of the helper that sends anything out**: the questions go, through the engine, to the embedding model
+    **This is one of the two owner-run arguments of the helper that send anything out** (the other is ``problem-search``): the questions go, through the engine, to the embedding model
     that the owner's config names, and to nothing else. The kind of weave, the refs, the level, the steps and the limit are checked here
     and passed in a fixed order (the kind first, so that it comes right after the launcher); a question is passed as ``--question=<text>`` so that no text of it can be taken for an option. No caller's text names a
     program, a server or a path."""

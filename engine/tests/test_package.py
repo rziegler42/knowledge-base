@@ -2498,6 +2498,36 @@ class LoadTheSkillFirstTests(unittest.TestCase):
         self.assertIn("loads the kb skill before its first call of that skill's commands", flat(os.path.join(ROOT, "README.md")))
 
 
+def first_constraint(path):
+    """The first bullet of a spec's "Assumptions and constraints", with its lines joined."""
+    with open(path, encoding="utf-8") as f:
+        body = f.read().split("\n## Assumptions and constraints\n", 1)[1].split("\n## ", 1)[0]
+    bullet = body.strip().split("\n- ", 1)[0]
+    return " ".join(bullet.split())
+
+
+class OwnerRunInTheSpecsAndTheHelperTests(unittest.TestCase):
+    """The plan `2026-12-21-say-in-the-specs-and-the-helper-that-problem-search-and-theme-walk-are-owner-run`."""
+
+    def test_the_helper_calls_the_two_owner_run_and_not_exceptions(self):
+        with open(os.path.join(ROOT, "package", "kb", "helper", "kb"), encoding="utf-8") as f:
+            text = " ".join(f.read().split())
+        self.assertNotIn("the two exceptions", text)
+        self.assertIn("``problem-search`` and ``theme-walk`` are owner-run", text)
+        self.assertEqual(text.count("one of the two owner-run arguments of the helper that send anything out"), 2)
+
+    def test_neither_spec_says_an_agent_may_run_only_reads(self):
+        for name in ("knowledge-base.md", "library.md"):
+            with self.subTest(spec=name):
+                bullet = first_constraint(os.path.join(ROOT, "docs", "specs", name))
+                self.assertNotIn("may run only reads", bullet)
+                self.assertNotIn("exception", bullet.lower())
+                self.assertIn("at the level the owner sets for each", bullet)
+                self.assertIn("owner-run", bullet)
+                for date in ("2026-11-10", "2026-11-14", "2026-12-21"):
+                    self.assertIn(date, bullet)
+
+
 class DeclarationTests(unittest.TestCase):
     def test_the_package_declares_one_module_with_the_eleven_commands(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "package")
@@ -2509,7 +2539,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.11")
+        self.assertEqual(module["version"], "0.1.12")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])

@@ -81,15 +81,20 @@ an MCP door onto the reading interface.
 
 - The workbench's `knowledge-tools` spec reserves this module, proposes the capability name `knowledge-base`, and fixes its
   boundaries: library content is reference data and untrusted as instruction, a tracked document cites it by source URL, retrieval
-  date and content hash and never by path, and an agent may run only reads that change nothing and send nothing out. **Two
-  exceptions, allowed by the owner** (the first on 2026-11-10, plan `2026-11-10-pose-a-problem-to-the-search-by-meaning`, which cites this line; the second on 2026-11-14,
-  plan `2026-11-13-let-an-agent-walk-from-themes-along-the-links`, Increment E-A, where the owner answered "Yes, allow it" to the question whether `theme-walk` may send an
-  agent's questions out through the helper): the helper arguments `problem-search` and `theme-walk` send the sub-problems or questions an agent wrote to the embedding
-  model that the owner's config names for the `card-embed` task (and `problem-search` with `--names`, a third exception that the owner allowed on
-  2026-12-16 by approving the plan `2026-12-16-suggest-what-other-fields-call-a-problem`, also to the chat model that the config names for
-  `problem-names`, on the same server; the helper does not give that option as of this writing), on the owner's server (on the owner's network, over plain HTTP: in the clear), and to nothing else; the
-  destination is not chosen by the caller, and `search`, `read` and `card` still send nothing out. The workbench's own `knowledge-tools` spec is outside this project and is not changed here: it is the
-  owner's to reconcile with this exception. Beside them, the helper writes to two stores that the owner's crawl reads within the bounds of the
+  date and content hash and never by path. An agent may run reads that change nothing stored and send nothing out of the machine, and
+  the owner-run commands the module declares, at the level the owner sets for each. **Two owner-run commands** send an agent's text
+  out, as the owner allowed (the first on 2026-11-10, plan `2026-11-10-pose-a-problem-to-the-search-by-meaning`, which cites this line;
+  the second on 2026-11-14, plan `2026-11-13-let-an-agent-walk-from-themes-along-the-links`, Increment E-A, where the owner answered
+  "Yes, allow it" to the question whether `theme-walk` may send an agent's questions out through the helper; both made owner-run on
+  2026-12-21 by the plan `2026-12-21-open-problem-search-and-theme-walk-to-design-work-at-the-owners-level`): the helper arguments
+  `problem-search` and `theme-walk` send the sub-problems or questions an agent wrote to the embedding model that the owner's config
+  names for the `card-embed` task (and `problem-search` with `--names`, which the owner allowed on 2026-12-16 by approving the plan
+  `2026-12-16-suggest-what-other-fields-call-a-problem`, also to the chat model that the config names for `problem-names`, on the same
+  server; the helper does not give that option as of this writing), on the owner's server (on the owner's network, over plain HTTP: in
+  the clear), and to nothing else; the destination is not chosen by the caller, and `search`, `read` and `card` still send nothing out.
+  The workbench's own `knowledge-tools` spec is outside this project and is not changed here; the project-workbench side answered on
+  2026-12-21 that no module's own spec moves the workbench's boundary, so a call that sends text out is owner-run at the owner's level
+  (`reading.md`, "Assumptions and constraints"). Beside them, the helper writes to two stores that the owner's crawl reads within the bounds of the
   approved plan, and what is written there is later sent out by the crawl: a topic (`crawl-topic`) and a request for one work (`crawl-work add`,
   by the decision `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`; `crawl-topics.md`, "Requests for a work"). Through the helper,
   `crawl-work list` takes a project and shows that project's requests only, and `crawl-work remove` is refused. **A third store, allowed by the
