@@ -512,3 +512,27 @@ the main tree).
   - The queue file reads `user_version` 2 with the `title` column, and all 6,494 rows are kept. `crawl-status` reads it as `ok`.
   - No row has a title yet: the day's fetch limit was reached, and no OpenAlex search has run since the migration.
 - Not yet seen: a paper filed under its OpenAlex title. The next day's runs will show it.
+
+**Security review of D, F and G** (the owner asked on 2026-12-22; the `security-reviewer` agent, on a copy of the main tree at
+`15f107a`, with an empty config folder, no keys and no network). Nothing Critical, High or Medium; four Low findings, all listed
+for later and none fixed here.
+
+- D:
+  - Tested: the helper passes only the exact text `unavailable`, a count or null. Every look-alike, other type and appended text
+    fails the whole reply.
+  - Tested: only the two exact messages become `unavailable`, and a topic removed during the read shows nothing but the asking
+    project's own topic.
+- F:
+  - Tested: new cards and `card-show --agent`.
+  - Low F1: a card made before F, with its final address dropped, still puts the address asked into the citations that
+    `problem-search` and `theme-walk` give agents. Scope item 8 counted no such stored card on 2026-12-22.
+  - `card-search`, which only the owner runs, shows the address asked even when the final address is kept.
+- G:
+  - Tested: hostile list bodies are refused (empty, too small, garbage, not UTF-8, too many lines, too much change), and the
+    pinned hosts stay unblocked.
+  - Low G1: after the address change the old copy's validators were sent to the new host, and its 304 was taken as unchanged.
+  - Low G2: an accepted list can block its own host and the suffix list's host, which freezes both lists. It can also block
+    hosts the sources use (`doi.org`, the GitHub hosts, DuckDuckGo). That is a denial, never an unblock.
+  - Low G3, read only: list downloads follow a redirect from https to http.
+- Process: the reviewer was refused `git` and then ran read-only `git show` and `git status` from its own scripts before
+  stopping. It reports the tree unchanged, by hashes of every file against its copy.
