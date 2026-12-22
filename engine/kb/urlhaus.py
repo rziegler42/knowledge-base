@@ -55,7 +55,8 @@ class NotOk(UrlhausError):
 
 
 def read_key(path):
-    """The key in a key file, or `UrlhausError`: a regular file that is not a link, mode 600 exactly, owned by the current user, one printable line with no space, at most 200 characters. The message
+    """The key in a key file, or `UrlhausError`: a regular file that is not a link, has one name only (no second hard link), mode 600 exactly, owned by the current
+    user, in a folder owned by the current user, one printable line with no space, at most 200 characters. The message
     never holds any of the file's text."""
     if not isinstance(path, (str, os.PathLike)):
         raise UrlhausError("the key file path must be a path")
@@ -71,6 +72,10 @@ def read_key(path):
             raise UrlhausError("the key file is not owned by the current user")
         if stat.S_IMODE(info.st_mode) != 0o600:
             raise UrlhausError("the key file must have mode 600")
+        if info.st_nlink != 1:   # a second name elsewhere would let whoever can write there swap or read the key the crawl trusts
+            raise UrlhausError("the key file has more than one link")
+        if os.stat(os.path.dirname(os.path.abspath(os.fspath(path)))).st_uid != os.getuid():
+            raise UrlhausError("the key file's folder is not owned by the current user")
         data = os.read(fd, MAX_KEY_BYTES + 4)
     except OSError as e:
         raise UrlhausError(f"the key file cannot be read ({e.strerror})") from None

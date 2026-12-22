@@ -2144,6 +2144,16 @@ class KeyedGitHub(GitHubRefill):
                     os.remove(path)
                 self.put("github.key", GH_KEY + "\n")
 
+    def test_a_key_file_with_a_second_hard_link_turns_the_source_off_for_the_day_with_a_reason(self):
+        self.put("github.key", GH_KEY + "\n")
+        os.link(self.github_key_path(), os.path.join(self.files, "second-name"))
+        self.step()
+        self.assertEqual(self.github_calls(), [])
+        self.assertIn("the GitHub key file is refused", self.text())
+        self.assertIn("more than one link", self.text())
+        self.assertNotIn(GH_KEY, self.text())
+        self.assertEqual(len(self.conn.execute("SELECT n FROM counters WHERE key = 'source_off:github'").fetchall()), 1)
+
     def test_a_key_github_refuses_turns_the_source_off_for_the_day_with_no_keyless_search_after_it(self):
         self.fetch.replies = self.Replies((401, {"content-type": "application/json"}, b'{"message": "Bad credentials"}'))
         self.step()

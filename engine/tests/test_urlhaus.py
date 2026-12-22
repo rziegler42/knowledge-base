@@ -101,6 +101,32 @@ class KeyFile(Case):
             with self.assertRaises(urlhaus.UrlhausError):
                 urlhaus.read_key(self.key_path)
 
+    def test_a_key_file_with_a_second_hard_link_is_refused_and_the_message_holds_no_key(self):
+        other = os.path.join(self.dir, "elsewhere")
+        os.link(self.key_path, other)
+        with self.assertRaises(urlhaus.UrlhausError) as caught:
+            urlhaus.read_key(self.key_path)
+        self.assertIn("more than one link", str(caught.exception))
+        self.assertNotIn(CANARY, str(caught.exception))
+        os.unlink(other)
+        self.assertEqual(urlhaus.read_key(self.key_path), CANARY)   # with the second name gone it reads again
+
+    def test_a_key_file_in_a_folder_of_another_owner_is_refused(self):
+        # a test cannot make a folder of another user, so the folder's owner is a stand-in; the file's own checks are the real ones
+        real, folder = os.stat, os.path.dirname(self.key_path)
+
+        def stat_(path, *a, **kw):
+            info = real(path, *a, **kw)
+            if os.path.abspath(os.fspath(path)) != folder:
+                return info
+            return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink, os.getuid() + 1, info.st_gid, info.st_size, info.st_atime, info.st_mtime, info.st_ctime))
+
+        with mock.patch.object(urlhaus.os, "stat", stat_):
+            with self.assertRaises(urlhaus.UrlhausError) as caught:
+                urlhaus.read_key(self.key_path)
+        self.assertIn("folder", str(caught.exception))
+        self.assertNotIn(CANARY, str(caught.exception))
+
     def test_a_key_file_that_is_a_link_a_folder_a_pipe_or_missing_is_refused(self):
         target = os.path.join(self.dir, "real.key")
         os.rename(self.key_path, target)
