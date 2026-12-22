@@ -30,6 +30,7 @@ tie between shelves goes to the name that sorts first. Nothing given is changed.
 `holding_books`, `ended_topics` and `shelf_vectors` read what `plan` needs from the library, the store of agent topics and the shelves. `holding_books` makes one call of the entry of `place-embed` (the space of the shelf
 vectors and of the judge) for a few books at a time, the one model call of this module, and takes the embedding function as a parameter so that a test gives a fake one."""
 import datetime
+import json
 import math
 
 from . import KbError, agenttopics, crawlbooks, crawljudge, crawlholding, libshelves, shelfvectors, topicsample
@@ -239,11 +240,20 @@ def _seconds(stamp):
     return at if at.tzinfo is not None else None
 
 
-def holding_books(store, cfg, now, embed=None):
+def _vector_key(book, version, name, entry):
+    """What a vector of a book on `holding` is reused by in a later pass of the run: the book, its current version and the embedding entry
+    (its name and its settings), so that a new version or another model is embedded again."""
+    return (book, version, name, json.dumps(entry, sort_keys=True, default=str))
+
+
+def holding_books(store, cfg, now, embed=None, known=None):
     """`(books, skipped, truncated)` for the crawl books on the `holding` shelf that wait for a shelf: active, with the event `crawl_held_by_topic`, oldest first, to `MAX_BOOKS`. Each is
     `{"id", "topic" (the key), "topic_text", "title", "vector", "waited_days", "judged"}`; the days run from the time of that event, and `judged` is the made shelf named by the book's newest verdict when that verdict's
     `via` is "made-shelf", else None. A book whose text cannot be read, or whose time cannot be read, is **skipped with a reason**
-    (`{"book", "why"}`) and is left alone. The texts go to the entry of `place-embed` a few at a time (`embed` replaces the call in a test); `KbError` when the model fails."""
+    (`{"book", "why"}`) and is left alone. The texts go to the entry of `place-embed` a few at a time (`embed` replaces the call in a test); `KbError` when the model fails.
+    `known` is a dictionary the caller keeps over the passes of one run (`_vector_key` to `{"title", "vector"}`): a book in it is not read or
+    embedded again, and each vector made is put in it. Its text is not read again either, so a change of its title or conversion within
+    the run, which nothing in the crawl makes under one version, is not seen until the next run."""
     if not isinstance(now, datetime.datetime) or now.tzinfo is None:
         raise KbError("the time of the pass needs a time zone")
     name, entry = shelfvectors.entry_for(cfg)
@@ -265,23 +275,32 @@ def holding_books(store, cfg, now, embed=None):
         if since is None:
             skipped.append({"book": item["id"], "why": UNKNOWN_AGE})
             continue
-        try:
-            title, text = crawljudge.converted_text(store, item["id"], root.get("current_version"))
-            sent = crawljudge.embedded_text(title, text[:topicsample.CUT_TEXT])
-        except (KbError, OSError, ValueError, UnicodeError):
-            sent = ""
-        if not sent.strip():
-            skipped.append({"book": item["id"], "why": UNREADABLE_TEXT})
-            continue
+        key = _vector_key(item["id"], root.get("current_version"), name, entry)
+        seen = known.get(key) if known is not None else None
+        if seen is not None:
+            title, sent = seen["title"], None
+        else:
+            try:
+                title, text = crawljudge.converted_text(store, item["id"], root.get("current_version"))
+                sent = crawljudge.embedded_text(title, text[:topicsample.CUT_TEXT])
+            except (KbError, OSError, ValueError, UnicodeError):
+                sent = ""
+            if not sent.strip():
+                skipped.append({"book": item["id"], "why": UNREADABLE_TEXT})
+                continue
         topic = item["found"].get("topic")
         verdict = next((e for e in reversed(item["events"]) if isinstance(e, dict) and e.get("event") == "crawl_judged"), {})
         judged = verdict.get("shelf") if verdict.get("via") == "made-shelf" and isinstance(verdict.get("shelf"), str) and verdict.get("shelf") else None
         rows.append({"id": item["id"], "topic": agenttopics.key_of(topic) if isinstance(topic, str) and topic else None, "topic_text": topic if isinstance(topic, str) else None,
-                     "title": title, "sent": sent, "waited_days": max(0.0, (now - since).total_seconds() / 86400), "judged": judged})
-    for start in range(0, len(rows), BATCH):
-        vectors = crawljudge._embed_texts(cfg, name, entry, [r["sent"] for r in rows[start:start + BATCH]], embed)
-        for row, vector in zip(rows[start:start + BATCH], vectors):
+                     "title": title, "sent": sent, "waited_days": max(0.0, (now - since).total_seconds() / 86400), "judged": judged,
+                     "vector": list(seen["vector"]) if seen is not None else None, "key": key})
+    fresh = [r for r in rows if r["sent"] is not None]
+    for start in range(0, len(fresh), BATCH):
+        vectors = crawljudge._embed_texts(cfg, name, entry, [r["sent"] for r in fresh[start:start + BATCH]], embed)
+        for row, vector in zip(fresh[start:start + BATCH], vectors):
             row["vector"] = vector
+            if known is not None:
+                known[row["key"]] = {"title": row["title"], "vector": list(vector)}
     for row in rows:
-        del row["sent"]
+        del row["sent"], row["key"]
     return rows, skipped, truncated

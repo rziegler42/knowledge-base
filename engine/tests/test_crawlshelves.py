@@ -286,6 +286,18 @@ class Real(StepCase):
             self.assertEqual(called.call_count, 1)
         self.assertIsNotNone(shelfname)
 
+    def test_the_two_passes_of_a_run_share_the_vectors_of_the_books_on_holding(self):
+        ctx = self.ctx()
+        with mock.patch.object(shelfmake, "ended_topics", return_value=(set(), None)), \
+                mock.patch.object(shelfmake, "shelf_vectors", return_value=({}, {}, None)), \
+                mock.patch.object(shelfmake, "holding_books", return_value=([], [], False)) as holding, \
+                mock.patch.object(crawlshelves.shelfvectors, "load", return_value={"schema": self.schema, "vectors": {}}):
+            crawlshelves.gather(self.store, ctx, embed=embed_fn)
+            crawlshelves.gather(self.store, ctx, embed=embed_fn)
+        first, second = (c.kwargs["known"] for c in holding.call_args_list)
+        self.assertIsInstance(first, dict)
+        self.assertIs(first, second)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,9 @@ def gather(library, ctx, embed=None):
     ended, why_topics = shelfmake.ended_topics(ctx.index_root, now)
     loaded = shelfvectors.load(ctx.index_root, ctx.cfg)
     shelves, topics, why_file = shelfmake.shelf_vectors(library, ctx.cfg)
-    rows, _skipped, _truncated = shelfmake.holding_books(library, ctx.cfg, now, embed=embed)
+    if not isinstance(getattr(ctx, "holding_vectors", None), dict):              # kept on the run's context: the chain runs this step twice
+        ctx.holding_vectors = {}
+    rows, _skipped, _truncated = shelfmake.holding_books(library, ctx.cfg, now, embed=embed, known=ctx.holding_vectors)
     return {"rows": rows, "shelves": shelves, "topics": topics, "ended": ended, "schema": loaded["schema"], "notes": [w for w in (why_topics, why_file) if w]}
 
 

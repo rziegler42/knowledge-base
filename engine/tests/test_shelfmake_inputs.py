@@ -72,6 +72,34 @@ class Books(RecordCase):
         rows, _, _ = self.held(embed)
         self.assertEqual((len(rows), [len(c["texts"]) for c in embed.calls], {c["kind"] for c in embed.calls}), (9, [8, 1], {"document"}))
 
+    def test_the_second_pass_of_a_run_embeds_only_the_books_it_has_not_seen(self):
+        # the chain runs the shelf step twice a run: a book unchanged since the first pass is not embedded again
+        for _ in range(3):
+            self.on_holding()
+        known, embed = {}, FakeEmbed()
+        first, _, _ = shelfmake.holding_books(self.store, self.cfg, NOW, embed, known=known)
+        self.assertEqual(sum(len(c["texts"]) for c in embed.calls), 3)
+        again, _, _ = shelfmake.holding_books(self.store, self.cfg, NOW, embed, known=known)
+        self.assertEqual(sum(len(c["texts"]) for c in embed.calls), 3)
+        self.assertEqual([r["vector"] for r in again], [r["vector"] for r in first])
+        self.on_holding()                                                                   # new in the second pass
+        third, _, _ = shelfmake.holding_books(self.store, self.cfg, NOW, embed, known=known)
+        self.assertEqual((len(third), sum(len(c["texts"]) for c in embed.calls)), (4, 4))
+
+    def test_a_vector_is_reused_only_for_the_same_version_and_embedding_entry(self):
+        book = self.on_holding()
+        known, embed = {}, FakeEmbed()
+        shelfmake.holding_books(self.store, self.cfg, NOW, embed, known=known)
+        (key,) = list(known)
+        self.assertEqual(key[0], book)
+        self.assertIn(self.store.read_book(book)["current_version"], key)
+        seeded = {"title": "seeded", "vector": [1.0] + [0.0] * (DIM - 1)}
+        stale = {(book, "another-version") + key[2:]: seeded, key[:2] + ("another-entry",) + key[3:]: seeded,
+                 key[:3] + ('{"other": "settings"}',): seeded}
+        (row,), _, _ = shelfmake.holding_books(self.store, self.cfg, NOW, embed, known=stale)
+        self.assertEqual(sum(len(c["texts"]) for c in embed.calls), 2)                    # no stale vector was used
+        self.assertNotEqual((row["title"], row["vector"]), (seeded["title"], seeded["vector"]))
+
     def test_a_book_whose_text_cannot_be_read_is_skipped_with_a_reason_and_the_others_are_given(self):
         gone, kept = self.on_holding(), self.on_holding()
 
