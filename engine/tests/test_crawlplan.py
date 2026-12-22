@@ -89,7 +89,7 @@ class Defaults(Files):
         }
         for key, value in expected.items():
             self.assertEqual(plan[key], value, key)
-        self.assertEqual(plan["phishing_domains_url"], "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt")
+        self.assertEqual(plan["phishing_domains_url"], "https://phish.co.za/latest/phishing-domains-ACTIVE.txt")
         self.assertEqual(plan["public_suffix_url"], "https://publicsuffix.org/list/public_suffix_list.dat")
         self.assertEqual(set(plan), set(expected) | {"phishing_domains_url", "public_suffix_url", "hold_kinds"})
 

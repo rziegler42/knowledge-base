@@ -44,7 +44,7 @@ ZERO = {"owner": frozenset(), "allow": frozenset(), "pinned": frozenset()}
 DEFAULTS = {
     "phishing_domains": True,
     "urlhaus_recent": False,
-    "phishing_domains_url": "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+    "phishing_domains_url": "https://phish.co.za/latest/phishing-domains-ACTIVE.txt",   # the project's own download link; the raw.githubusercontent.com copy answers 404 since 2026-12-22
     "phishing_domains_format": "domains",
     "public_suffix_url": "https://publicsuffix.org/list/public_suffix_list.dat",
     "refresh_hours": 12,

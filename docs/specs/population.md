@@ -122,7 +122,7 @@ github_query_words = 3      # the first content words of a query that GitHub is 
 [lists]
 phishing_domains = on       # required: the run stops if there is no copy of it at all
 urlhaus_recent = off        # on to use it; needs the key file and the owner's reading of abuse.ch's terms; built last
-phishing_domains_url = https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt   # a real download on 2026-11-16 gave 11,023,128 bytes, sha256 70c6c2e24e6b3484e7ace27b079723e55937bc1f4cbd98bea38a472ec8e37326; phish.co.za answered 503 that day
+phishing_domains_url = https://phish.co.za/latest/phishing-domains-ACTIVE.txt   # the download link of the project's README (https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/README.md, read 2026-12-22, sha256 d062ea6cc0d20b1fcf40fd1abda6c985653a062e57047ba7346f57c0f2b440d6); a HEAD request that day answered 200, text/plain, 11,049,366 bytes, and the raw.githubusercontent.com copy used before answered 404
 phishing_domains_format = domains     # one hostname to a line
 public_suffix_url = https://publicsuffix.org/list/public_suffix_list.dat
 refresh_hours = 12          # a list is downloaded at most once in this many hours

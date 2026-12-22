@@ -12,6 +12,7 @@ import stat
 import tempfile
 import types
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -385,7 +386,7 @@ class Policy(Case):
         self.assertEqual(ctx.lists_report["lists"]["public_suffix"]["status"], "failed")
 
     def test_an_address_on_the_owners_blacklist_is_not_requested_even_as_a_list_address(self):
-        self.put("black.txt", "raw.githubusercontent.com\n")
+        self.put("black.txt", urllib.parse.urlsplit(PHISH_URL).hostname + "\n")   # the host of the default list, whatever it is
         with self.assertRaises(crawlrun.StepRefused):                # the required list could not be had
             self.step()
         asked = [c for c in self.fetch.calls if c.url == PHISH_URL]

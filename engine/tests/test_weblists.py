@@ -804,7 +804,7 @@ class Updates(Files):
         self.assertEqual(weblists.DEFAULTS["urlhaus_recent"], False)
         self.assertEqual(weblists.DEFAULTS["phishing_domains_format"], "domains")
         self.assertEqual(weblists.DEFAULTS["public_suffix_url"], "https://publicsuffix.org/list/public_suffix_list.dat")
-        self.assertEqual(weblists.DEFAULTS["phishing_domains_url"], "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt")
+        self.assertEqual(weblists.DEFAULTS["phishing_domains_url"], "https://phish.co.za/latest/phishing-domains-ACTIVE.txt")
         self.assertEqual(weblists.DEFAULTS["pinned_hosts"], ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"])
         m = self.matcher()
         fake = Fake({weblists.DEFAULTS["phishing_domains_url"]: ok(SAMPLE), weblists.DEFAULTS["public_suffix_url"]: ok(PSL)})
