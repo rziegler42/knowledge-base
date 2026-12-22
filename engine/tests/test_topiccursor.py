@@ -160,10 +160,53 @@ class Faults(Case):
                 if os.path.exists(self.path):
                     os.unlink(self.path)
                 self.plant(statements)
-                before = len(self.aside())
+                before = set(self.aside())
                 cursors = self.open()
-                self.assertEqual(len(self.aside()), before + 1)
+                self.assertEqual(len(self.aside()), 1)          # the newest put aside is kept, an older one removed
+                self.assertFalse(set(self.aside()) & before)    # and it is this one, put aside now
                 cursors.close()
+
+    def test_only_the_newest_file_put_aside_is_kept(self):
+        # a file that is put aside at every run would otherwise pile up a file a run
+        crawl = os.path.join(self.root, "crawl")
+        for n in range(3):
+            with open(self.path, "wb") as f:
+                f.write(b"not a database %d" % n * 100)
+            os.chmod(self.path, 0o600)
+            self.open().close()
+        names = self.aside()
+        self.assertEqual(len(names), 1)
+        with open(os.path.join(crawl, names[0]), "rb") as f:
+            self.assertTrue(f.read().startswith(b"not a database 2"))
+
+    def test_an_older_aside_name_that_is_a_link_or_a_folder_never_reaches_its_target(self):
+        crawl = os.path.join(self.root, "crawl")
+        target = os.path.join(self.root, "elsewhere.sqlite")
+        with open(target, "wb") as f:
+            f.write(b"keep me")
+        os.symlink(target, os.path.join(crawl, "topic-cursor.sqlite.aside-20000101T000000Z"))
+        os.mkdir(os.path.join(crawl, "topic-cursor.sqlite.aside-20000101T000001Z"))
+        with open(os.path.join(crawl, "topic-cursor.sqlite.aside-20000101T000001Z", "inside"), "wb") as f:
+            f.write(b"x")
+        with open(self.path, "wb") as f:
+            f.write(b"not a database" * 100)
+        os.chmod(self.path, 0o600)
+        self.open().close()
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), b"keep me")
+        self.assertFalse(os.path.lexists(os.path.join(crawl, "topic-cursor.sqlite.aside-20000101T000000Z")))   # the link itself goes
+        self.assertTrue(os.path.isfile(os.path.join(crawl, "topic-cursor.sqlite.aside-20000101T000001Z", "inside")))  # a folder stays
+
+    def test_a_folder_that_cannot_be_listed_after_the_rename_still_puts_the_file_aside(self):
+        from unittest import mock
+        with open(self.path, "wb") as f:
+            f.write(b"not a database" * 100)
+        os.chmod(self.path, 0o600)
+        with mock.patch.object(topiccursor.os, "listdir", side_effect=PermissionError(13, "denied")):
+            cursors = self.open()
+        self.assertIsInstance(cursors, topiccursor.Store)               # a new file was made: not the memory of a run
+        self.assertTrue(any("put aside" in n for n in cursors.notes))
+        self.assertEqual(len(self.aside()), 1)
 
     def test_a_link_is_put_aside_and_its_target_is_untouched(self):
         target = os.path.join(self.root, "elsewhere.sqlite")
@@ -217,9 +260,10 @@ class ReviewRoundOneOfC(Case):
                 if os.path.exists(self.path):
                     os.unlink(self.path)
                 self.plant([schema, "PRAGMA user_version = 1"])
-                before = len(self.aside())
+                before = set(self.aside())
                 cursors = self.open()
-                self.assertEqual(len(self.aside()), before + 1)
+                self.assertEqual(len(self.aside()), 1)          # put aside, and the newest put aside is the one kept
+                self.assertFalse(set(self.aside()) & before)
                 cursors.advance("k", new_rows=True, pages=5)
                 self.assertEqual(cursors.get("k")["searches"], 1)
                 cursors.close()

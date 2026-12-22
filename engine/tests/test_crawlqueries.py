@@ -373,6 +373,37 @@ class TestQuestions(unittest.TestCase):
                 self.assertEqual(crawlqueries.make_questions("Opponent modelling", 5, chat, cache), (["Opponent modelling"], False))
                 self.assertEqual(cache, {})
 
+    def test_a_reply_with_no_readable_line_is_remembered_for_the_day(self):
+        # a model that keeps giving no readable line would otherwise be asked at every run: it is asked again the next day
+        cache, chat = {}, FakeChat("http://x.example\n")
+        for _ in range(3):
+            self.assertEqual(crawlqueries.make_questions("Opponent modelling", 5, chat, cache, day="2026-12-22"), (["Opponent modelling"], False))
+        self.assertEqual(len(chat.prompts), 1)
+        crawlqueries.make_questions("Opponent modelling", 5, chat, cache, day="2026-12-23")
+        self.assertEqual(len(chat.prompts), 2)
+        self.assertEqual(crawlqueries.make_questions("Card games", 5, chat, cache, day="2026-12-23")[1], False)
+        self.assertEqual(len(chat.prompts), 3)                   # another topic is asked: the day is kept by topic
+
+    def test_the_mark_of_the_day_is_never_read_as_questions_and_a_readable_reply_clears_it(self):
+        cache = {}
+        crawlqueries.make_questions("Opponent modelling", 5, FakeChat("http://x.example\n"), cache, day="2026-12-22")
+        self.assertFalse([k for k in cache if k.startswith(f"{crawlqueries.QUESTION_VERSION}|")])   # not under the questions' own key
+        got, made = crawlqueries.make_questions("Opponent modelling", 5, FakeChat("How are beliefs updated?\n"), cache, day="2026-12-23")
+        self.assertEqual((got, made), (["How are beliefs updated"], True))
+        self.assertEqual(list(cache), [f"{crawlqueries.QUESTION_VERSION}|5|Opponent modelling"])
+        for bad in (["2026-12-22", "x"], [5], "2026-12-22"):
+            with self.subTest(bad=bad):
+                marks = {k: bad for k in ("crawl-question-unreadable-1|5|Card games",)}
+                chat = FakeChat("http://x.example\n")
+                crawlqueries.make_questions("Card games", 5, chat, dict(marks), day="2026-12-22")
+                self.assertEqual(len(chat.prompts), 1)           # a mark that is not one day's is not believed
+
+    def test_a_model_down_is_not_remembered(self):
+        cache, chat = {}, FakeChat(KbError("down"))
+        crawlqueries.make_questions("Opponent modelling", 5, chat, cache, day="2026-12-22")
+        crawlqueries.make_questions("Opponent modelling", 5, chat, cache, day="2026-12-22")
+        self.assertEqual((len(chat.prompts), cache), (2, {}))
+
     def test_a_question_read_back_from_the_store_passes_the_query_checks_or_is_left_out(self):
         self.assertEqual(crawlqueries.checked_questions(["How are beliefs updated", "a -b c", "what title:beliefs is", "ok words"]),
                          ["How are beliefs updated", "ok words"])

@@ -834,6 +834,21 @@ class FillFurtherTest(Case):
                   sources=self.sources(openalex=big, arxiv=Source("arxiv"), wikipedia=Source("wikipedia")))
         self.assertEqual(len(calls), 1)
 
+    def test_a_model_that_failed_is_not_asked_again_in_the_refill(self):
+        # a model that is down fails each call only after its timeout: after the first failure the refill uses the plain queries
+        calls = []
+
+        def chat(prompt):
+            calls.append(prompt)
+            raise KbError("the model cannot be reached")
+
+        spread = [(f"Topic {i}", 1, "s") for i in range(10)]
+        sources = self.sources()
+        got = self.fill({"queue_high": 400, "wander_share": 0.0}, topics=spread, chat=chat, cache={}, sources=sources)
+        self.assertEqual(len(calls), 1)
+        self.assertGreater(got["searches"], 1)
+        self.assertTrue({q for q, _ in sources["openalex"].searches} & {f"Topic {i}" for i in range(10)})   # the plain queries
+
     def test_a_model_is_not_asked_for_picks_after_a_cap_was_hit(self):
         calls = []
 
@@ -2466,6 +2481,18 @@ class GitHubTest(Case):
 
     def test_the_real_module_is_the_default(self):
         self.assertIs(discover._registry({"web_search_engine": "duckduckgo"})["github"], srcgithub)
+
+    def test_the_check_goes_round_the_queries_made_as_a_refill_does(self):
+        # with no model a topic has its three plain queries whatever `queries_per_topic` says: a refill goes to the next page after
+        # them, so the web engine, which is asked on the first page only, is asked three times, not `queries_per_topic` times
+        with tempfile.TemporaryDirectory() as tmp:
+            plan, topics = Path(tmp, "plan.txt"), Path(tmp, "topics.txt")
+            plan.write_text("[sources]\nweb_search = on\nweb_search_per_day = 50\nwander_share = 0\n[limits]\nqueue_high = 60\n"
+                            "queries_per_topic = 5\n", encoding="utf-8")      # six searches: one round of the three queries on two pages
+            topics.write_text("[core weight=10]\nControl theory\n", encoding="utf-8")
+            got = discover.check(str(plan), str(topics), now=NOW, load_config=lambda: {})
+        self.assertEqual(got["sources"]["web_search"]["queries"],
+                         ["Control theory", "Control theory survey", "Control theory introduction"])
 
     def test_the_check_lists_github_its_words_and_cuts_its_requests_to_the_days_number(self):
         with tempfile.TemporaryDirectory() as tmp:

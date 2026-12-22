@@ -13,8 +13,9 @@ the cursor's query, and after the last query the next page; after `max_pages` pa
 source on that takes a page, only the first page is asked, so the cursor goes round the queries.
 
 Anything that can write the index root could write this file, so nothing in it is trusted: a file that is a link, not a plain file,
-not the owner's, writable by others, not SQLite or not of this shape is put aside (renamed, never followed or deleted) and a new one
-made; a row whose values are not whole numbers in range (a query under `queries_per_topic`, a page from 1 to `max_pages`, counts from 0)
+not the owner's, writable by others, not SQLite or not of this shape is put aside (renamed, never followed) and a new one made, and
+only the newest file put aside is kept (an older one is removed, a link itself and never its target, a folder of that name never);
+a row whose values are not whole numbers in range (a query under `queries_per_topic`, a page from 1 to `max_pages`, counts from 0)
 is reset to the start. The check compares the table's whole definition and the file's integrity, not only its columns, and a read or
 a write that fails all the same puts the file aside and keeps the cursors in memory for the rest of the run. Each is a note for the
 log, which never holds a key. When no file can be made, the cursors are kept in memory for the run (`fallback`). Nothing here ever stops
@@ -26,6 +27,7 @@ caller gives the number made (`queries`), and the cursor goes round those and th
 import datetime
 import os
 import sqlite3
+import stat
 import urllib.parse
 from contextlib import closing
 
@@ -207,8 +209,29 @@ def _put_aside(path):
         target = f"{path}.aside-{stamp}" + (f"-{n}" if n else "")
         if not os.path.lexists(target):
             os.rename(path, target)       # a link is renamed itself, never followed
+            _drop_older_asides(path, target)
             return
     raise OSError("no free name to put the file aside")
+
+
+def _drop_older_asides(path, kept):
+    """Remove the files put aside before `kept`, so that a file put aside at every run does not leave one a run: only the newest is kept.
+    A name that is a link is removed itself, never followed; a folder of that name is left alone; one that cannot be removed stays."""
+    folder, prefix = os.path.dirname(path), os.path.basename(path) + ".aside-"
+    try:
+        names = os.listdir(folder)
+    except OSError:                    # the file is put aside all the same: the older ones stay, and nothing else fails
+        return
+    for name in names:
+        older = os.path.join(folder, name)
+        if not name.startswith(prefix) or older == kept:
+            continue
+        try:
+            if stat.S_ISDIR(os.stat(older, follow_symlinks=False).st_mode):
+                continue
+            os.unlink(older)
+        except OSError:
+            continue
 
 
 def read_searches(index_root):

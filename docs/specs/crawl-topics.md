@@ -31,7 +31,7 @@ fixed share ("The bound", "Serving a request").
 - **The approval covers the bytes of the topics file** (`population.md`; `kb/crawlapprove.py`, `digest_of`). A topic written into that
   file stops every run until the owner approves again. So agent topics are kept outside it. **[builder]**
 - **A topic's share is its weight over the sum of the weights, and a section's weight is given to each of its topics**
-  (`kb/crawltopics.py`, `shares` and `quota`). As built, a section with more topics takes a larger share. The fixed share below is a
+  (`kb/crawltopics.py`, `shares`). As built, a section with more topics takes a larger share. The fixed share below is a
   change to that rule.
 - **A kept book knows the topic that found it.** A queue row found from a topic carries the topic, and the book's `crawl_found` event
   records it. A row found by following citations carries no topic (`kb/discover.py`).
@@ -50,8 +50,8 @@ fixed share ("The bound", "Serving a request").
 - **Card vectors lag new cards** (they are built in the idle window), so a topic is seen as loaded some time after its books arrive.
 - **The crawl's scans hold some kept books** out of the index until the owner releases them (512 on 2026-12-05, 437 of them for
   embedded content); a held book is not available and does not load a topic.
-- **Weights are whole numbers** (`kb/crawltopics.py`, `_checked` and `quota`; `kb/crawlqueue.py`, `MAX_WEIGHT`), so that the day's
-  quota is the same on every machine.
+- **Weights are whole numbers** (`kb/crawltopics.py`, `_checked`; `kb/crawlqueue.py`, `MAX_WEIGHT`), so that the order of the
+  picks is the same on every machine.
 - **A row found by following citations has no topic** (`kb/discover.py`), so up to `wander_share` of the kept books count for no topic.
 - **Topic text leaves the machine.** It goes to the model that writes the queries on `ned` (`kb/crawlqueries.py`), and the queries go
   to OpenAlex, arXiv, Wikipedia and LangSearch. An agent topic's test questions are written by the query model on `ned` and embedded
@@ -210,6 +210,7 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   the next page of results. It is kept in a file of its own in the index root (`crawl/topic-cursor.sqlite`, mode 600, created when
   missing, with a strict check of its shape), not in `candidates.sqlite`, whose strict shape check would refuse a new table and stop
   every run. A cursor file that cannot be read is put aside, logged, and started again from the first query; nothing else stops.
+  Only the newest file put aside is kept, so one put aside at every run does not leave a file a run.
   The file is outside the approval, so it holds no text but the key of a topic, and every value is range-checked when it is read (a
   query index under `queries_per_topic`, a page from 1 to `max_pages`, whole counts of searches and of searches in a row that queued
   nothing new); a row out of range is reset to the start, with a note in the log. The streak towards unserved is kept here; the day's
@@ -219,8 +220,8 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   checks each); the web search engines are asked only on a topic's first page, as built, and not at all for a later page, so that their
   daily number of queries is not spent on results already seen. After `max_pages` (5) pages of every query the cursor
   starts again at the first query and page, and what it finds again is skipped as already seen. So refills that run every few hours
-  ask new queries and new pages, and do not ask the first query's first page again and again. The cursor replaces the day's quota
-  (`crawltopics.quota`) for the order of picks; the decayed weights still set each topic's share.
+  ask new queries and new pages, and do not ask the first query's first page again and again. The cursor replaced the day's quota
+  for the order of picks (its code is removed); the decayed weights still set each topic's share.
 - **[builder]** **What counts as a search** of a topic: a query that was asked of at least one source. A query skipped (no letter or
   digit), sources all off for the day, or a refill ended by `queued_total` or by a stop, count for nothing, and do not move a topic
   towards unserved.
@@ -238,8 +239,10 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   - when an agent topic is first searched, the query model on `ned` writes its **test questions**, `test_questions` (5) short
     questions that cover the topic's parts, cached like the queries (`kb/crawlqueries.py`). They pass the same checks as a query
     (`crawlqueries._plain`, which applies `agenttopics.check_topic`) when they are made and again when they are read back from the
-    store. When no query model is configured, or its reply has no readable line, the topic's own text is its one test question. With
-    a query model, a topic not yet searched waits for its first search. When a call to the query model fails, the topic waits for its
+    store. When no query model is configured, or its reply has no readable line, the topic's own text is its one test question; a
+    reply with no readable line is remembered for the UTC day, so the model is asked for that topic's questions once a day, not at
+    every run, and again the next day (the owner's word of 2026-12-22). With a query model, a topic not yet searched waits for its
+    first search. When a call to the query model fails, the topic waits for its
     questions, neither measured nor decided, while the topics that have theirs go on; no other topic is asked at that run, a topic
     whose questions are cached has them, and each run starts asking at a place chosen by the run's time, so that a topic whose call
     always fails does not keep the others waiting (the owner's decisions of 2026-12-05);

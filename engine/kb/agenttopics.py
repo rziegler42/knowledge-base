@@ -292,6 +292,8 @@ def _open_read(index_root, upgrade):
         return conn, shape
     except sqlite3.Error as e:
         raise KbError(f"the store of agent topics cannot be read ({e})") from None
+    except FileNotFoundError:          # removed between the look that it exists and its checks: no topic, and the seed refills
+        raise KbError("the store of agent topics went away while it was read") from None
 
 
 def _check_values(conn, shape):

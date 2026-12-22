@@ -311,7 +311,8 @@ def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, emb
 
     - **Test questions.** A topic searched at least once with none stored is given them by the query model (`crawlqueries.make_questions`),
       stored, and read back with the checks of a query at the next run. With no query model, or a reply with no readable line, the
-      topic's own text is its one question, and nothing is stored. With a query model, a topic not yet searched waits for its questions.
+      topic's own text is its one question, and nothing is stored; a reply with no readable line is not asked again that UTC day. With a
+      query model, a topic not yet searched waits for its questions.
     - **Loaded.** The questions are embedded and compared with the available books (`topicloaded`); each stored question's best
       closeness so far is kept.
     - **Unserved.** The cursor's streak (not when the cursors last this run only) or the rows of this life all taken and none kept.
@@ -353,7 +354,8 @@ def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, emb
         else:
             need.append(text)
     for text in _rotated(need, now):            # a different first topic at each run: one whose call always fails holds no other for ever
-        made, by_model = crawlqueries.make_questions(text, plan["test_questions"], not_asked if failed else asking, cache)
+        made, by_model = crawlqueries.make_questions(text, plan["test_questions"], not_asked if failed else asking, cache,
+                                                     day=_stamp(now)[:10])     # a reply with no readable line: asked again the next UTC day
         if not by_model and failed:
             waiting.add(text)                   # its call failed, or it was not asked after one: it waits, and holds no other topic
             continue

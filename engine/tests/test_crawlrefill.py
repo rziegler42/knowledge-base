@@ -1339,6 +1339,16 @@ class AgentTopics(Case):
         self.assertGreater(ctx.refill_report["added"], 0)
         self.assertTrue([l for l in self.lines() if "store of agent topics" in (l.get("reason") or "")])
 
+    def test_a_store_that_goes_away_while_it_is_read_is_noted_and_the_seed_refills(self):
+        # the store is removed between the look that it exists and the check of its owner and mode
+        from kb import agenttopics
+        self.add_agent("Opponent modelling")
+        with mock.patch.object(agenttopics, "_private", side_effect=FileNotFoundError(2, "No such file or directory", "/x/agent-topics.sqlite")):
+            ctx = self.step()
+        self.assertGreater(ctx.refill_report["added"], 0)
+        notes = [l["reason"] for l in self.lines() if "no agent topic is used" in (l.get("reason") or "")]
+        self.assertEqual(notes, ["no agent topic is used: the store of agent topics went away while it was read"])
+
     def test_with_no_store_nothing_is_made(self):
         from kb import agenttopics
         self.step()
@@ -1419,6 +1429,38 @@ class CursorFile(Case):
         os.remove(self.cursor_path())
         self.step()
         self.assertEqual(self.new_searches(), 4)
+
+    def test_a_new_topic_search_that_no_source_answered_counts_against_the_cap(self):
+        # a search counts when it was asked of at least one source (`crawl-topics.md`), so a source that refuses for the refill only
+        # does not let a new topic be asked again at every run
+        self.fill_queue(100)
+        self.plan.update(max_outstanding=2)
+        self.sources["openalex"] = Source("openalex", refuse="rate limited", for_day=False)
+        self.add_now("Opponent modelling")
+        for _ in range(4):
+            self.step()
+            self.now += datetime.timedelta(minutes=15)
+        self.assertEqual(self.new_searches(), 2)
+
+    def test_a_new_topic_search_ended_by_the_queues_total_does_not_count(self):
+        self.fill_queue(100)
+        self.plan.update(max_outstanding=1, queued_total=101)        # the first row the new topic finds fills the queue
+        self.add_now("Opponent modelling")
+        self.step()
+        self.assertEqual(self.new_searches(), 1)
+        self.assertEqual(self.conn.execute("SELECT n FROM counters WHERE key = 'new_topic_searches'").fetchall(), [])
+
+    def test_a_new_topic_asked_of_no_source_does_not_count(self):
+        # with every source off for the day no search is made, and none is counted, so the topic is still searched new the next day
+        self.fill_queue(100)
+        self.plan.update(max_outstanding=1)
+        self.sources["openalex"] = Source("openalex", refuse="refused")
+        self.add_now("Opponent modelling")
+        self.step()                                             # one request, refused for the day: it counts
+        self.step()                                             # the source is off: no request, nothing counted
+        self.assertEqual(self.new_searches(), 1)
+        count = self.conn.execute("SELECT n FROM counters WHERE key = 'new_topic_searches'").fetchall()
+        self.assertEqual([n for (n,) in count], [1])
 
     def test_a_topic_renewed_after_it_loads_is_not_searched_new_past_the_cap(self):
         from kb import agenttopics
@@ -1707,6 +1749,20 @@ class LoadedAndUnserved(Case):
         self.assertEqual((self.row()["state"], self.row()["questions"]), ("unserved", []))
         self.assertIn([self.TOPIC], self.embeds)                               # its own text was its question
         self.assertFalse(any("query model" in n for n in self.notes()), self.notes())
+
+    def test_a_reply_with_no_readable_line_is_asked_once_a_day(self):
+        self.configure_model()
+        self.add_agent()
+        self.questions_reply = "https://example.org/a\n"
+        asked = lambda: sum(1 for _e, p in self.chat_calls if "covers a topic" in p)   # noqa: E731
+        for _ in range(3):
+            self.step()
+            self.drain()
+            self.now += datetime.timedelta(minutes=15)
+        self.assertEqual(asked(), 1)
+        self.now += datetime.timedelta(days=1)
+        self.step()
+        self.assertEqual(asked(), 2)
 
     def test_one_topic_whose_questions_fail_does_not_hold_another(self):
         self.configure_model()

@@ -21,6 +21,8 @@ _PROMPT = (
     "topic, each from a different angle.\n"
     "Answer with one query on each line, with no numbering, no quotation marks, no comment and no other text.\n")
 QUESTION_VERSION = "crawl-question-1"   # the test questions' own: their cache is never the queries'
+UNREADABLE_VERSION = "crawl-question-unreadable-1"   # the day a topic's questions had no readable line: never read as questions
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _QUESTION_PROMPT = (
     "You help a librarian check whether a library covers a topic.\n"
     "Topic: {topic}\n"
@@ -167,30 +169,41 @@ def checked_questions(value, n=None):
     return kept if n is None else kept[:n]
 
 
-def make_questions(topic, n, chat, cache):
+def make_questions(topic, n, chat, cache, day=None):
     """`(questions, made)`: at most `n` test questions for an agent topic, each passing the checks of a query (a question mark at the end
     taken off), and whether the model made them. They are cached as the queries are, under `QUESTION_VERSION`, and read again before
     they are trusted. With no model, a model that is down (a `KbError`) or a reply with no readable line, the topic's own text is its one
-    question, `made` is false, and nothing is cached, so that a later refill asks again (`docs/specs/crawl-topics.md`, "Serving a
-    request")."""
+    question and `made` is false. Nothing is cached for a model that is down, so that a later run asks again; a reply with no readable
+    line is remembered for the UTC `day` given (`YYYY-MM-DD`), under a key of its own (`UNREADABLE_VERSION`), so that the topic costs one
+    call of the model a day, not one a run, and a later day asks again (`docs/specs/crawl-topics.md`, "Serving a request"). With no
+    `day` nothing is remembered."""
     _topic(topic)
     _number(n)
     if not isinstance(cache, MutableMapping):
         raise _refuse("the cache is a dictionary that can be written")
     if chat is not None and not callable(chat):
         raise _refuse("the model is a function of the prompt, or None")
+    if day is not None and (not isinstance(day, str) or not _DAY.fullmatch(day)):
+        raise _refuse("the day is a date written YYYY-MM-DD")
     key = f"{QUESTION_VERSION}|{n}|{topic}"
     hit = _cached(cache.get(key), n)
     if hit:
         return list(hit), True
     if chat is None:
         return [topic], False
+    mark = f"{UNREADABLE_VERSION}|{n}|{topic}"
+    if day is not None and cache.get(mark) == [day]:
+        return [topic], False                       # its reply had no readable line today: asked again another day
     try:
         reply = chat(_QUESTION_PROMPT.format(topic=topic, n=n))
     except KbError:
         return [topic], False
     made = _read(reply, n, questions=True)
     if made is None:
+        if day is not None:
+            cache[mark] = [day]
         return [topic], False
     cache[key] = made
+    if mark in cache:
+        del cache[mark]
     return list(made), True

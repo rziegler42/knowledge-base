@@ -350,6 +350,24 @@ def _registry(plan):
             "web_search": srclangsearch if plan["web_search_engine"] == "langsearch" else srcwebsearch}
 
 
+def _once_down(chat):
+    """`chat`, not asked again in this refill after a call that failed (a `KbError`): a model that is down fails each call only after its
+    timeout, so the rest of the refill uses what the cache holds and the plain queries (`crawlqueries.make_queries`), as the measure of
+    the topics does after a failure (`crawlrefill._settle`). A reply with no readable line is not a failure."""
+    down = []
+
+    def asked(prompt):
+        if down:
+            raise KbError("the query model is not asked again in this refill")
+        try:
+            return chat(prompt)
+        except KbError:
+            down.append(True)
+            raise
+
+    return asked
+
+
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
          arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None,
          outstanding=(), since=None, cursor=None, new_topic_cap=None, repo_max_mb=0, site_stopped=None):
@@ -409,6 +427,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             raise _refuse(f"{name} is a function")
         if function is None and name in checks:
             raise _refuse(f"{name} is a function")
+    if chat is not None:
+        chat = _once_down(chat)
     if cache is None:
         cache = {}
     if not isinstance(cache, MutableMapping):
@@ -662,9 +682,11 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
         for index in fresh:
             if result["capped"] or not any(name not in off for name in asking):
                 break
-            before = result["searches"]
+            # counted when the search was asked of at least one source (`crawl-topics.md`, "What counts as a search"), answered or not,
+            # so that a source refusing for the refill only does not let a new topic be asked again at every run
+            before = sum(result["requests"].values())
             search(index, False, lambda: False)
-            if result["searches"] > before:
+            if sum(result["requests"].values()) > before and not result["capped"]:   # one ended by `queued_total` counts for nothing
                 _bump(conn, key_day, NEW_TOPIC_SEARCHES)
 
     state["extra"] = claim == "again"      # set here: the searches for new topics above are the day's own
@@ -743,9 +765,11 @@ def _model_state(load_config):
     return {"configured": True, "would_call": True, "calls": 0, "why": "tasks.crawl-query names a chat entry"}
 
 
-def _check_order(plan, topics, agent_topics, outstanding):
+def _check_order(plan, topics, agent_topics, outstanding, made=None):
     """The searches of a run from an empty queue, every cursor fresh and the day's counters at nothing, as `fill` would order them if
-    every search counted: `[(index, query index, page), ...]`, the indexes into the seed topics followed by the agent topics."""
+    every search counted: `[(index, query index, page), ...]`, the indexes into the seed topics followed by the agent topics. `made`
+    gives the number of queries a topic has, by its index, when it is known (no model is called): the cursor goes round those and then
+    to the next page, as `fill` does; when it is None, the plan's `queries_per_topic` stands for it."""
     every = list(topics) + list(agent_topics)
     cursor = topiccursor.Memory(queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     keys = [cursor_key(t[0]) for t in every]
@@ -758,7 +782,7 @@ def _check_order(plan, topics, agent_topics, outstanding):
     def take(index, seed_side):
         place = cursor.get(keys[index])
         order.append((index, place["query"], place["page"]))
-        cursor.advance(keys[index], new_rows=True, pages=pages)
+        cursor.advance(keys[index], new_rows=True, pages=pages, queries=made(index) if made is not None else None)
         counts["searched"] += 1
         counts["seed"] += 1 if seed_side else 0
 
@@ -785,17 +809,21 @@ def check(plan_path, topics_path, *, now=None, load_config=config.load, agent=No
     agent = agent or {"topics": [], "outstanding": [], "dropped": [], "unusable": None}
     agent_topics = list(agent["topics"])
     every = list(topics) + agent_topics
-    order, rows, counts = _check_order(plan, topics, agent_topics, agent.get("outstanding", []))
     model = _model_state(load_config)
+    made = {}
+
+    def made_of(index):        # the plain queries a topic has with no model, made once
+        if index not in made:
+            made[index] = crawlqueries.make_queries(every[index][0], plan["queries_per_topic"], None, {}, crawlqueries.PROMPT_VERSION)
+        return len(made[index])
+
+    order, rows, counts = _check_order(plan, topics, agent_topics, agent.get("outstanding", []),
+                                       made=None if model["would_call"] else made_of)
     if model["would_call"]:
         model["calls"] = len({i for i, _, _ in order})
         queries = None
     else:
-        made, queries = {}, []
-        for index, query, _page in order:
-            if index not in made:
-                made[index] = crawlqueries.make_queries(every[index][0], plan["queries_per_topic"], None, {}, crawlqueries.PROMPT_VERSION)
-            queries.append(made[index][query % len(made[index])])
+        queries = [made[index][query] for index, query, _page in order]
     shown = {}
     for name in SOURCES:
         asked = [n for n, (_, _, page) in enumerate(order) if plan[name] and (page == 1 or name in PAGED)]
