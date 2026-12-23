@@ -964,6 +964,49 @@ class PdfTest(CaptureCase):
         self.assertEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
         self.assertEqual(self.store.read_book(book)["kind"], "paper")
 
+    def stop_after_filing(self, path, **kw):
+        """Capture `path` and stop right after its payload is filed, before the title and the stage are written."""
+        real = self.store.file_payload
+
+        def filed_then_stopped(*a, **k):
+            real(*a, **k)
+            raise OSError("stopped")
+        with mock.patch.object(self.store, "file_payload", side_effect=filed_then_stopped):
+            with self.assertRaises(OSError):
+                self.capture(path, types=BOTH, pdf_max_bytes=10_000, **kw)
+        (book,) = self.store.list_books()
+        return book
+
+    def test_a_pdf_resumed_after_a_stop_gets_the_title_from_discovery(self):
+        # plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment E
+        self.site.add("/p", PDF, content_type="application/pdf")
+        book = self.stop_after_filing("/p", title="A Paper")
+        self.assertEqual(self.store.read_book(book)["title"], "")
+        again = self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual((again["status"], again["book_id"], self.site.count("/p")), ("held", book, 1))
+        self.assertEqual(self.store.read_book(book)["title"], "A Paper")
+
+    def test_an_unfinished_pdf_found_by_its_final_address_gets_the_title_when_it_is_resumed(self):
+        self.site.add("/p", PDF, content_type="application/pdf")
+        self.site.add("/via", body=b"", status=302, headers={"Location": self.site.url("/p")}, content_type=None)
+        book = self.stop_after_filing("/p")
+        again = self.capture("/via", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual((again["status"], again["book_id"]), ("held", book))
+        self.assertEqual(self.store.read_book(book)["title"], "A Paper")
+
+    def test_a_resumed_pdf_that_has_a_title_keeps_it(self):
+        self.site.add("/p", PDF, content_type="application/pdf")
+        book = self.stop_after_filing("/p")
+        self.store.set_metadata(book, title="The Owner's Title")
+        self.capture("/p", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual(self.store.read_book(book)["title"], "The Owner's Title")
+
+    def test_a_resumed_web_page_gets_no_title_from_discovery(self):
+        self.site.add("/w", b"<html><head><title>Its Own</title></head><body>hello</body></html>")
+        book = self.stop_after_filing("/w")
+        again = self.capture("/w", types=BOTH, pdf_max_bytes=10_000, title="A Paper")
+        self.assertEqual((again["status"], self.store.read_book(book)["title"]), ("held", ""))
+
     def test_a_pdf_with_no_binary_byte_in_its_head_is_still_refused_when_the_caller_gave_no_pdf_limit(self):
         self.site.add("/p", b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n", content_type="application/pdf")
         result = self.capture("/p", types=BOTH)

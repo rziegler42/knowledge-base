@@ -350,11 +350,20 @@ def _result(status, book_id, version_id, reason=None):
     return out
 
 
-def _resume(store, ident, book_id, version_id):
+def _set_title(store, book_id, title):
+    """Give a paper the title from discovery when it has none (`set_metadata` cleans it as every title is)."""
+    if title and textutil.title(title, store_module.TITLE_CHARS).strip() and not (store.read_book(book_id).get("title") or "").strip():
+        store.set_metadata(book_id, title=title)
+
+
+def _resume(store, ident, book_id, version_id, title=None):
     """If an earlier capture filed its payload before it stopped, check and adopt it. Returns a result to hand back,
-    or None when there is nothing filed and the page has to be fetched (or stored) now."""
+    or None when there is nothing filed and the page has to be fetched (or stored) now. An adopted PDF (its primary
+    file is `paper.pdf`) gets `title` as a first try gives it."""
     outcome = stages.reconcile(store, book_id, version_id, "fetched", "original")
     if outcome == "adopted":
+        if store.read_version(book_id, version_id).get("primary") == "paper.pdf":
+            _set_title(store, book_id, title)
         _register_from_source(store, ident, book_id, version_id)
         source = store.read_version(book_id, version_id)["source"]
         if not any(e["event"] == "filed" and e.get("sha256") == source["sha256"] for e in store.read_events(book_id)):
@@ -453,7 +462,7 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
     that says the limit; one that is not readable text is a failed fetch with the reason `NOT_TEXT`. With no `text_max_bytes` a response of a text type is a failed fetch (`TEXT_AS_PAGE`), never a page.
 
     **`title`**, the title discovery found for the address (the crawl gives OpenAlex's for a work), is set on a book filed as a **paper** that has no title, on the
-    first try and on a retry that reuses the book a failed try made; it is cleaned as any title is, and one with nothing left is not set. A web page or a text gets
+    first try, on a retry that reuses the book a failed try made, and when a capture stopped after its PDF was filed is resumed; it is cleaned as any title is, and one with nothing left is not set. A web page or a text gets
     none, so the title of its own conversion is taken later, and a book that has a title keeps it. A title that is not a text is a `KbError`, before any request."""
     if title is not None and not isinstance(title, str):
         raise KbError("the title from discovery must be a text")
@@ -473,7 +482,7 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
         version_id = _current_version(store, book_id)
         if stages.read(store, book_id, version_id)["stages"]["fetched"]["status"] in ("done", "skipped"):
             return _result("held", book_id, version_id)
-        resumed = _resume(store, ident, book_id, version_id)  # a payload may have been filed before a stop
+        resumed = _resume(store, ident, book_id, version_id, title)  # a payload may have been filed before a stop
         if resumed:
             return resumed
 
@@ -533,7 +542,7 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
         # not a duplicate: the book that holds this address is an earlier capture of the same page that never finished
         book_id, other = other, None
         version_id = _current_version(store, book_id)
-        resumed = _resume(store, ident, book_id, version_id)
+        resumed = _resume(store, ident, book_id, version_id, title)
         if resumed:
             return resumed
     if other:
@@ -557,8 +566,8 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
     came = "paper" if is_pdf else "text" if is_text_kind else "web page"
     if retried and came != "web page" and store.read_book(book_id).get("kind") == "web page":   # the kind a failed fetch gives; no other is changed, and only once the file is filed
         store.set_metadata(book_id, kind=came)
-    if is_pdf and title and textutil.title(title, store_module.TITLE_CHARS).strip() and not (store.read_book(book_id).get("title") or "").strip():
-        store.set_metadata(book_id, title=title)   # a paper's title from discovery; `set_metadata` cleans it as every title is
+    if is_pdf:
+        _set_title(store, book_id, title)   # a paper's title from discovery
     _register_from_source(store, ident, book_id, version_id)
     store.append_event(book_id, "filed", address_asked=asked, address_final=final, sha256=digest, retrieved=retrieved)
     stages.mark(store, book_id, version_id, "fetched", "done", tool=TOOL)
