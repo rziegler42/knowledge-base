@@ -858,6 +858,64 @@ class Updates(Files):
         self.assertEqual(errors, [])
 
 
+class AddressOfTheCopy(Files):
+    """Validators and a 304 only for the address a copy was stored from (plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment B)."""
+    NEW_URL = "https://lists2.example/phishing-domains-ACTIVE.txt"
+
+    def test_a_list_whose_address_changed_is_due_at_once_and_asked_for_with_no_validator(self):
+        m = self.stocked()
+        fake = Fake({self.NEW_URL: ok(SAMPLE, etag='"n1"'), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, T0 + datetime.timedelta(hours=1), plan(phishing_domains_url=self.NEW_URL))
+        asked = [c for c in fake.calls if c[0] == self.NEW_URL]
+        self.assertEqual(len(asked), 1)                       # not "not-due", though the copy was checked an hour ago
+        self.assertEqual(asked[0][1], {})
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
+        self.assertEqual(report["lists"]["public_suffix"]["status"], "not-due")
+
+    def test_a_304_from_the_new_address_is_not_believed_and_the_copy_stays(self):
+        m = self.stocked()
+        with open(os.path.join(self.lists, "phishing_domains.meta.json"), encoding="utf-8") as f:
+            before = json.load(f)
+        report = m.update(Fake({self.NEW_URL: (304, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=1), plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+        with open(os.path.join(self.lists, "phishing_domains.meta.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), before)
+        self.assertIsNotNone(m.blocked("bad.example"))
+
+    def test_the_same_address_is_still_asked_with_its_validators_when_due(self):
+        m = self.stocked()
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, T0 + datetime.timedelta(hours=12), plan())
+        self.assertEqual({c[0]: c[1] for c in fake.calls}[PHISH_URL], {"If-None-Match": '"v1"', "If-Modified-Since": "Sun, 15 Nov 2026 20:28:50 GMT"})
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "unchanged")
+
+    def test_a_304_that_came_from_another_address_is_not_believed(self):
+        m = self.stocked()
+        fake = Fake({PHISH_URL: lambda: webclient.Result(304, {}, b"", "https://cdn.example/phishing.txt"), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, T0 + datetime.timedelta(hours=12), plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertIn("another address", report["lists"]["phishing_domains"]["reason"])
+
+    def test_a_304_that_says_it_came_from_the_address_asked_is_believed(self):
+        m = self.stocked()
+        fake = Fake({PHISH_URL: lambda: webclient.Result(304, {}, b"", PHISH_URL), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, T0 + datetime.timedelta(hours=12), plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "unchanged")
+
+    def test_a_redirected_200_is_stored_with_no_validator_so_a_later_304_is_not_believed(self):
+        m = self.matcher()
+        redirected = lambda: webclient.Result(200, {"etag": '"cdn1"', "last-modified": "Sun, 15 Nov 2026 20:28:50 GMT"}, SAMPLE, "https://cdn.example/phishing.txt")
+        report = m.update(Fake({PHISH_URL: redirected, PSL_URL: ok(PSL)}), T0, plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
+        with open(os.path.join(self.lists, "phishing_domains.meta.json"), encoding="utf-8") as f:
+            meta = json.load(f)
+        self.assertEqual((meta["etag"], meta["last_modified"]), (None, None))
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, T0 + datetime.timedelta(hours=12), plan())
+        self.assertEqual([c[1] for c in fake.calls if c[0] == PHISH_URL], [{}])
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+
+
 class SecurityFixes(Files):
     """Faults found by the security review of Increment D, each shown by a test that failed before the fix."""
 

@@ -504,25 +504,29 @@ class Matcher:
 
     def _refresh(self, name, url, cfg, get, now):
         meta = self._meta.get(name)
-        if meta is not None and datetime.timedelta(0) <= now - _from_iso(meta["checked"]) < datetime.timedelta(hours=cfg["refresh_hours"]):
+        same = meta is not None and meta.get("source") == url    # a copy from another address (the plan's address changed) is due at once, and its validators are not sent
+        if same and datetime.timedelta(0) <= now - _from_iso(meta["checked"]) < datetime.timedelta(hours=cfg["refresh_hours"]):
             return {"status": "not-due"}
         headers = {}
         damaged = False
-        if meta is not None:
+        if same:
             try:
                 self._read_copy(name)
             except ListError:
                 damaged = True    # the files on disk do not agree with the record: ask for the whole list, and believe no 304
-        if meta is not None and not damaged:
+        if same and not damaged:
             if self._plain(meta.get("etag")):
                 headers["If-None-Match"] = meta["etag"]
             if self._plain(meta.get("last_modified")):
                 headers["If-Modified-Since"] = meta["last_modified"]
         limit = int(cfg["list_max_mb"] * 1024 * 1024)
         try:
-            status, reply, body = get(url, headers, limit)
+            answer = get(url, headers, limit)
+            status, reply, body = answer
         except Exception as e:   # a refusal, a failed connection, a timeout, anything the downloader raises
             return {"status": "failed", "reason": textutil.clean(str(e) or type(e).__name__, 300)}
+        final = getattr(answer, "final", None)       # the address that answered, when the downloader's answer says it (`.final`); a plain tuple says nothing, and is read as the address asked
+        moved = final is not None and final != url
         if not isinstance(status, int) or isinstance(status, bool):
             return {"status": "failed", "reason": "the downloader gave no status"}
         if status == 304:
@@ -532,6 +536,8 @@ class Matcher:
                 return {"status": "failed", "reason": "the server said not modified, but the stored copy is damaged, so it is not believed"}
             if not headers:
                 return {"status": "failed", "reason": "the server said not modified, but no validator was sent, so it is not believed"}
+            if moved:
+                return {"status": "failed", "reason": "the server said not modified from another address than the one asked, so it is not believed"}
             try:
                 self._install(name, {**meta, "checked": _iso(now)})
             except OSError as e:
@@ -546,7 +552,7 @@ class Matcher:
         if len(body) > limit:
             return {"status": "refused", "reason": f"over the size limit ({cfg['list_max_mb']} MB)"}
         try:
-            return self._accept(name, body, reply if isinstance(reply, dict) else {}, url, cfg, now)
+            return self._accept(name, body, reply if isinstance(reply, dict) and not moved else {}, url, cfg, now)   # validators that another address gave are not kept, so they are never sent back
         except OSError as e:
             return {"status": "failed", "reason": f"the copy could not be stored ({e.strerror})"}
         except Exception as e:   # a list that makes the reader raise is a failed list, not a crash of the run
