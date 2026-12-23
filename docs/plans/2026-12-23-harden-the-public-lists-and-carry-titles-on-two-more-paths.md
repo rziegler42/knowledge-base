@@ -1,6 +1,6 @@
 # Harden the public lists and carry titles on two more paths
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-23
 Candidate: none (corrections that follow from the security review of the crawl faults plan and from the runs of 2026-12-23)
 Specs: population.md
@@ -234,4 +234,111 @@ ceiling of 5), and round 4 (`gpt-6.1-sol`) converged with no finding: `no_meanin
 
 ## Result
 
-Empty until work starts.
+Built in a git worktree (branch `lists-titles`, base `fb21258`) in the order A, B, D, E, C, because C changes the module that
+B's review was reading. Every test run used the engine's virtual environment, `-B -W error::ResourceWarning` and an empty
+`KB_CONFIG_DIR`. Each increment was reviewed by the project's read-only `reviewer` agent; no round found anything blocking.
+
+**Increment A — https hops only.** `crawllists.list_hook(index_root, matcher, exempt)` refuses an address that is not https,
+then looks at the stop file, then asks the matcher. It is given to the list policy and to the URLhaus source; `address_hook`
+is unchanged.
+- Tests: class `ListHook` in `test_crawllists`. Before the code, 5 of its 6 tests failed; the sixth checks the unchanged
+  `address_hook`.
+- Verification: `test_crawllists`, `test_urlhaus` and `test_webclient` ran 255 tests, OK.
+- Review, 1 round: nothing blocking. Two notes:
+  - the docstring named the `exempt` argument before C used it; C made that true;
+  - the end-to-end test fakes the redirect hop and relies on `webclient._ask` being called on each hop.
+
+**Increment B — validators and a 304 for the stored address only.**
+- In `_refresh`, a copy is not due only when its `source` is the address asked, and only then are validators sent.
+- A 304 whose `.final` is another address is not believed.
+- The validators of a 200 from another address are not kept.
+- Tests: class `AddressOfTheCopy` in `test_weblists`. Before the code, 4 of its 6 tests failed; the other two check behaviour
+  that stays.
+- One contract test (the module makes no request) failed once, because a new comment named the web client; the comment was
+  reworded.
+- Verification: `test_weblists` and `test_crawllists` ran 156 tests, OK.
+- Review, 1 round: nothing blocking.
+  - A comment said "host" for "address"; corrected.
+  - The validator rule sits in `_refresh` (it hands `_accept` empty headers), not in `_accept` as step 2 worded it; the
+    effect is the same.
+  - A list whose new address keeps failing is downloaded in full at every run. This is noted, not changed: a refused list
+    on an unchanged address is already asked again at every run.
+
+**Increment D — a title on the rows of another open copy.**
+- `srcopenalex.copies` asks for `id,display_name,locations` and returns `{"copies", "title"}` for each work.
+- `crawlcopies._place` gives the copy the old row's title, cleaned by the new `srcopenalex.title_of`, else the work's title.
+- Tests: `CopiesTitleTest` and class `Titles`. Before the code, 4 of the 5 new tests failed.
+- Two existing tests pinned the old request and were updated to the new one: in `test_crawlcopies`, and in `test_crawlrefill`,
+  which is not in D's affected areas or its verification line. `test_crawlrefill` was run because it pins this request.
+- Verification:
+  - first `test_srcopenalex`, `test_crawlcopies` and `test_crawlqueue`, 203 tests, OK, and `test_crawlrefill`, 171 OK;
+  - after the review fix, the four together ran 375 tests, OK.
+- Review, round 1: nothing blocking, but a stored title reached the queue unchecked. A value the queue refuses would have
+  ended the lookup on every run. Fixed by cleaning it; the new test failed against the old code with the queue's refusal of
+  the title.
+  - Also applied: a test of a stored value that is not text, and the module docstring.
+- Review, round 2: nothing blocking. The `_place` docstring and the spec now say the stored title is cleaned.
+
+**Increment E — the title of a capture resumed after a stop.**
+- `_resume` takes the title at both of its calls, and sets it on an adopted payload whose primary file is `paper.pdf`.
+- `_set_title` holds the rule the first try already used.
+- Tests: 4 new tests in `test_capture_url`. The two that expect a title failed before the code with `'' != 'A Paper'`.
+- Verification: `test_capture_url` and `test_crawlfetch` ran 303 tests, OK.
+- Review, 1 round: nothing blocking. Two notes are left as they are:
+  - On resume, the title is set after the stage is marked done. A second stop in those few writes leaves the book untitled,
+    the same window the address records already have.
+  - A resumed PDF whose book a failed try made keeps the kind `web page` and now gets the title. The kind is deferred by this
+    plan.
+
+**Increment C — hosts a public host list never blocks.**
+- `weblists.FIXED_HOSTS` holds the ten source hosts.
+- `Matcher.blocked(address, exempt=...)` lets an exact fixed or exempt host through the public host lists only.
+- `weblists.list_hosts` gives the hosts of the two list addresses. The list step passes them, with URLhaus's host when it is
+  on, as `exempt` to its own check.
+- `crawlapprove` names both sets in the preview, worked out as the step works them out.
+- Spec: the `pinned_hosts` line, the allow-file line, "How an entry matches", the approval summary and acceptance
+  criterion 12.
+- Tests: classes `FixedHosts` and `ListHostsExempt`, and a preview test. Before the code, 14 failures and 4 errors.
+- Two existing assertions changed:
+  - one expected `github.com`, now a fixed host, to be blocked by the phishing list; it now uses `bad.example`;
+  - one checked the whole preview for the absence of `api.github.com` with GitHub off; it now checks only the part before
+    "Public lists".
+- Verification: `test_weblists`, `test_crawllists`, `test_crawlapprove`, `test_crawlplan`, `test_urlhaus` and
+  `test_crawlfetch` ran 621 tests, OK.
+- The other test modules that use the matcher were searched for a host-list block of a fixed host, and none was found. They
+  were not run.
+- Review, round 1: nothing blocking. Applied:
+  - F1, the allow-file line;
+  - F2, URLhaus's host is exempt only when URLhaus is on, with a new test that errored against the old step;
+  - F3, the preview uses the step's own working;
+  - F4, the redirect wording;
+  - F6, two docstrings.
+  The six modules then ran 622 tests, OK. F5 is left as it is: the list hosts are read in a second `try` with the same
+  refusal as `update`'s, and the test of a bad lists block cannot tell the two apart.
+- Review, round 2: nothing blocking. The plan's assumptions name URLhaus's host without "when it is on", and say only that a
+  redirect to another host gets no exemption. As built, URLhaus's host is exempt only while URLhaus is on, and a redirect
+  between list hosts keeps the exemption. Both still meet criteria 3 and 4, and the spec says it precisely; the plan text is
+  left as approved.
+
+**The copy to main.** On the owner's word, the stop file was written. Run `20261223T134642Z-60ba95` ended at
+2026-12-23T13:57:21Z, and the lock was then free. The worktree commits were then copied in order, each committed through the
+helper:
+- A `b353a04`;
+- B `6277d93`;
+- D `6934840`;
+- E `1e7bec9`;
+- the D fix `590a7c3` (trailer `#D`);
+- C `7cb7735`.
+
+`git diff 7cb7735 c7d820a -- engine docs/specs` is empty: main and the worktree are byte-identical there.
+
+**Verification of the plan as a whole**, in main at `7cb7735`: the tests of every increment and the crawl contract test, run
+once together (`test_crawllists`, `test_urlhaus`, `test_webclient`, `test_weblists`, `test_crawlapprove`, `test_crawlplan`,
+`test_crawlfetch`, `test_srcopenalex`, `test_crawlcopies`, `test_crawlqueue`, `test_crawlrefill`, `test_capture_url`,
+`test_crawlrun`), ran 1346 tests, OK. The full suite was not run.
+
+**Left for the owner:**
+- the security review of A and C, which the plan's risks name;
+- `crawl-approve` for the changed engine;
+- removing the stop file;
+- reading the next run's log for each list's status.
