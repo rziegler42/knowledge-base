@@ -7,6 +7,7 @@ private copy of it through the kit runner with nothing beside it.
     safe-git commit     make one local commit of exactly the named files (see `parse_commit`)
     safe-git remove     preview, and with --confirm delete, exact paths of the repository
     safe-git push-check report, read-only, what a push of the current branch would send (see `command_push_check`)
+    safe-git advise     the status line: the context used, and when it is above 60% with a clean tree, the /compact line
 
 The rules are in ``docs/specs/safe-git.md``. It starts one program, ``git``, found on a PATH entry
 outside the repository, with an environment built here, and only in one of the shapes listed in
@@ -325,11 +326,12 @@ def _resolve_git(argv, cwd):
     return found, entries
 
 
-def run(argv, cwd, check=True, timeout=GIT_TIMEOUT, env_extra=None):
+def run(argv, cwd, check=True, timeout=None, env_extra=None):
     """Run `argv` (``git`` and a command in an allowed shape) in `cwd`; return the finished process.
     Raises ``Refused`` for a shape that is not allowed, a missing git, a timeout, or (with `check`) a
-    nonzero exit."""
+    nonzero exit. With no `timeout`, the bound is ``GIT_TIMEOUT`` as it is when the call is made."""
     import subprocess   # the one program this helper starts; imported here, below the read-only part
+    timeout = GIT_TIMEOUT if timeout is None else timeout
     found, entries = _resolve_git(argv, cwd)
     try:
         result = subprocess.run([found] + argv[1:], cwd=cwd, capture_output=True, text=True,
@@ -2760,8 +2762,155 @@ def command_push_check(argv, cwd, out, err):
     return 0
 
 
+# --- advise: the status line ---------------------------------------------------------------------
+# Plan `2026-12-22-module-hook-rendering`, increment F. Claude Code runs a status line often and shows its output only after
+# it exits 0 (decision `2026-12-22-modules-declare-advisory-hooks-and-a-status-line`, evidence), so it always exits 0 with one
+# short line of plain text, never a JSON value. It reads `context_window.used_percentage` from the session data on standard
+# input; above the threshold it asks git whether the tree is clean, by the rules of "How it runs git", and only after the
+# repository's own configuration names no filter, no submodule is recorded and nothing could not be read: a clean filter
+# and a submodule's configuration are programs git would start for `status`.
+
+ADVISE_THRESHOLD = 60
+ADVISE_INPUT = 256 * 1024
+ADVISE_TIMEOUT = 5       # seconds for each git call: the next update cancels a slow status line anyway
+ADVISE_CONFIG_LIMIT = 1024 * 1024   # bytes of the listing of every configuration scope; a longer one checks nothing
+ADVISE_STATUS = ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
+_UNKNOWN = "context: not known yet"
+# The findings of `repo_program_findings` that `status` does not act on here: it runs no hook, and the runner switches the
+# file system monitor off. Any other finding checks nothing (security review L2 of the plan's increment F).
+_STATUS_SAFE = re.compile(r"hook:.*|core\.hookspath|core\.fsmonitor", re.I)
+# A filter that converts what status reads, defined in any scope, the owner's own included (review L1, the owner's choice).
+_FILTER_KEY = re.compile(r"filter\..*\.(clean|process)", re.I)
+
+
+class _Cancelled(Exception):
+    """A signal that ends the run: the cleanup of the git it started runs as the exception passes (review M1)."""
+
+
+def _no_constant(text):
+    raise ValueError("no %s" % text)
+
+
+def _used_percentage(data):
+    """The context used, a finite number from 0 to 1000, or None for anything else."""
+    import math
+    try:
+        if len(data) > ADVISE_INPUT:
+            return None
+        # Not `jsonstrict`: the percentage is a fraction, which it refuses. NaN and Infinity are still refused.
+        document = json.loads(data.decode("utf-8"), parse_constant=_no_constant)
+        window = document.get("context_window") if isinstance(document, dict) else None
+        value = window.get("used_percentage") if isinstance(window, dict) else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                or not 0 <= value <= 1000:
+            return None
+        return int(value)
+    except _Cancelled:
+        raise
+    except Exception:   # any input it cannot read gives the short line: a number too large for a float included
+        return None
+
+
+def _defines_filter(root):
+    """Whether any configuration scope, the owner's global and system ones included, defines a clean or process filter; one
+    that cannot be listed counts as one."""
+    text, truncated = run_capped(["git", "config", "--list", "-z"], root, ADVISE_CONFIG_LIMIT, separator="\0")
+    if truncated:
+        return True
+    return any(_FILTER_KEY.fullmatch(entry.partition("\n")[0]) for entry in text.split("\0") if entry)
+
+
+def _tree_state(cwd):
+    """``clean``, ``changed`` or ``unchecked``: git's status of the repository holding `cwd`, read only where no program the
+    repository's configuration names could run for it."""
+    try:
+        root = git_root(cwd)
+        if not all(_STATUS_SAFE.fullmatch(finding) for finding in repo_program_findings(root)) or _defines_filter(root):
+            return "unchecked"
+        text, truncated = run_capped(ADVISE_STATUS, root, 4096)
+        return "changed" if text or truncated else "clean"
+    except (Refused, OSError, ValueError, UnicodeError):
+        return "unchecked"
+
+
+def advise_line(data, cwd):
+    """The status line for the session data `data` (bytes) in the directory `cwd`."""
+    percent = _used_percentage(data)   # a whole number: the advice follows the percentage the line shows
+    if percent is None:
+        return _UNKNOWN
+    shown_percent = "context %d%%" % percent
+    if percent <= ADVISE_THRESHOLD:
+        return shown_percent
+    state = _tree_state(cwd)
+    if state == "clean":
+        return shown_percent + " - tree clean: a good moment to /compact"
+    if state == "changed":
+        return shown_percent + " - uncommitted changes"
+    return shown_percent + " - tree not checked"
+
+
+def command_advise(argv, cwd, out, err, stdin=None):
+    """``safe-git advise``: print the status line and exit 0, whatever happens. Takes no option. A SIGTERM, SIGHUP or SIGINT,
+    as Claude Code may send to cancel a status line still running, ends the run through ``_Cancelled``, so the git it
+    started is stopped on the way out (security review M1). The handler raises at most once: a later signal, and one that
+    lands while the handlers are put back, does nothing. A SIGKILL cannot be caught, and nothing bounds the git it leaves:
+    that git runs until it finishes."""
+    import signal
+    global GIT_TIMEOUT
+
+    over = []
+
+    def cancel(number, frame):
+        if not over:   # the first signal raises, any later one does nothing (security looks N1 and A)
+            over.append(True)
+            raise _Cancelled(number)
+
+    def restore():
+        global GIT_TIMEOUT
+        GIT_TIMEOUT = kept
+        for number, handler in handlers.items():
+            try:
+                signal.signal(number, handler)
+            except (ValueError, OSError, TypeError):
+                pass
+
+    kept, handlers, line = GIT_TIMEOUT, {}, _UNKNOWN
+    GIT_TIMEOUT = ADVISE_TIMEOUT
+    try:
+        try:
+            # Every original handler is recorded before any is replaced, so a signal during the install still has them
+            # all put back (fifth security look C). One Python cannot name (None: set outside Python) is left alone.
+            originals = {}
+            for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                original = signal.getsignal(number)
+                if original is not None:
+                    originals[number] = original
+            handlers = originals
+            try:
+                for number in originals:
+                    signal.signal(number, cancel)
+            except (ValueError, OSError):   # not the main thread: nothing was installed, so nothing is put back
+                handlers = {}
+            source = stdin if stdin is not None else sys.stdin.buffer
+            line = advise_line(source.read(ADVISE_INPUT + 1), cwd)
+        except Exception:
+            line = _UNKNOWN
+        finally:
+            over.append(True)
+            restore()
+    except _Cancelled:   # the one signal landed while an error was handled or before the run marked itself over
+        line = _UNKNOWN
+        restore()
+    try:
+        out.write(display.ascii_text(line)[:120] + "\n")
+        out.flush()
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 COMMANDS = {"commit": command_commit, "describe": command_describe, "remove": command_remove,
-            "push-check": command_push_check}
+            "push-check": command_push_check, "advise": command_advise}
 
 
 def main(argv, out, err, cwd):

@@ -35,6 +35,16 @@
       ]
     }
   },
+  "hooks": [
+    {
+      "harness": "claude",
+      "event": "SessionStart",
+      "matcher": "compact",
+      "timeout": 30,
+      "command": "code-work",
+      "argument": "resume"
+    }
+  ],
   "approval": {
     "command": "code-work",
     "argument": "region",

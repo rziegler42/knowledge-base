@@ -18,7 +18,8 @@
         "commit",
         "remove",
         "push-check",
-        "describe"
+        "describe",
+        "advise"
       ],
       "describes": [
         "remove",
@@ -34,5 +35,12 @@
         "remove"
       ]
     }
-  }
+  },
+  "status_line": [
+    {
+      "harness": "claude",
+      "command": "safe-git",
+      "argument": "advise"
+    }
+  ]
 }
