@@ -256,12 +256,17 @@ def _resolve(work):
     return ("rejected", refused) if refused else None
 
 
+def title_of(value):
+    """A text cleaned and cut as a book title is, or None when it is not a text or nothing usable is left."""
+    title = textutil.title(value, TITLE_CHARS) if isinstance(value, str) else ""
+    return title if title.strip() else None
+
+
 def _title(work):
     """`{"title": ...}` for a work's `display_name` cleaned and cut as a book title is, or `{}` when it is not a text or nothing usable is
     left. The capture gives it to a paper that has no title; a web page keeps the title of its own conversion."""
-    name = work.get("display_name")
-    title = textutil.title(name, TITLE_CHARS) if isinstance(name, str) else ""
-    return {"title": title} if title.strip() else {}
+    title = title_of(work.get("display_name"))
+    return {"title": title} if title else {}
 
 
 def _count(work):

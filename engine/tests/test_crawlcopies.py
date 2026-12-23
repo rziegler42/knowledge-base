@@ -103,6 +103,17 @@ class Titles(Case):
         new, = self.copies()
         self.assertEqual(new["title"], "The title OpenAlex gives")
 
+    def test_a_stored_title_that_is_not_text_or_not_clean_gives_way_to_the_works(self):
+        for stored, expected in ((b"bytes", "The title OpenAlex gives"), ("\u200b", "The title OpenAlex gives"), ("A\x07 bell", "A bell")):
+            with self.subTest(stored=stored):
+                self.setUp()
+                ident = self.row()
+                self.conn.execute("UPDATE candidates SET title = ? WHERE id = ?", (stored, ident))
+                said = self.run_pass(Get({"W1": [place(PMC)]}, titles={"W1": "The title OpenAlex gives"}))
+                self.assertEqual(said["queued"], 1)
+                new, = self.copies()
+                self.assertEqual(new["title"], expected)
+
     def test_else_the_copy_has_none(self):
         self.row()
         self.run_pass(Get({"W1": [place(PMC)]}))

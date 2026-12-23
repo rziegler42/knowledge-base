@@ -1,7 +1,7 @@
 """Another open copy of a paper that a site refused (`docs/specs/population.md`, "Another copy after a refusal"; the plan `2026-12-12-try-another-open-copy-when-a-site-refuses-a-paper`).
 
 `run` takes the works of OpenAlex whose row says that a site refused it, or that the site it leads to is stopped for the day, asks OpenAlex for their locations (one request for at most `BATCH` works) and queues
-the best open copy of each as a new row. **It gets past no refusal:** only a copy that OpenAlex lists as open, and no address queued is at a site that refused: not on the domain of the refused address, nor on one
+the best open copy of each as a new row, with the title of the old row or, failing that, of the work (asked for in the same request). **It gets past no refusal:** only a copy that OpenAlex lists as open, and no address queued is at a site that refused: not on the domain of the refused address, nor on one
 charged a refusal on the day of the row or of this lookup (which covers the site that answered after a redirect; the row does not keep it). The rule is of the address queued: where its redirects lead is held by
 the fetch's own limits, which turn away a site that is stopped or at its limit. A work is asked about once: a counter that never resets records it
 (`copy:<work>` under the day `permanent`), and one under a day where it should be asked again another day. It changes rows and counters only through `crawlstate`, and adds rows through `crawlqueue`."""
@@ -64,10 +64,11 @@ def _refusing_sites(conn, rows, zone, now, wall_site=None):
 
 
 def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_address, is_blocked, site_of, sites, title=None):
-    """Queue the best of `copies` for the work and give up its queued rows, or record that there is none. Returns 1 when a row was queued. The row queued carries the old row's title
-    when it is text, else `title` (the work's, from the lookup), else none."""
+    """Queue the best of `copies` for the work and give up its queued rows, or record that there is none. Returns 1 when a row was queued. The row queued carries the old row's title,
+    cleaned as a title from the source is, when something usable is left of it, else `title` (the work's, from the lookup), else none."""
     old = rows[0]
-    title = old.get("title") if isinstance(old.get("title"), str) and old["title"] else title
+    stored = srcopenalex.title_of(old.get("title"))       # cleaned as a title from the source is, so a stored value that the queue would not take falls back to the work's
+    title = stored or title
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pdf_left = False
     for kind, address, identity_key in copies:
