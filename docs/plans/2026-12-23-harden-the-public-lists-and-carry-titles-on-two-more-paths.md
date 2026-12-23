@@ -337,8 +337,39 @@ once together (`test_crawllists`, `test_urlhaus`, `test_webclient`, `test_weblis
 `test_crawlfetch`, `test_srcopenalex`, `test_crawlcopies`, `test_crawlqueue`, `test_crawlrefill`, `test_capture_url`,
 `test_crawlrun`), ran 1346 tests, OK. The full suite was not run.
 
+**Security review of A and C**, on the owner's word, by the `security-reviewer` agent (run `lists-hardening-ac`).
+- How it was run: on a copy of `engine/` at `c16d5d4`. The real redirect loop of `webclient.get` was used, with fake
+  resolution and requests. There was no network and the key was made up.
+- The tree was unchanged: the hash of `engine/` was the same before and after. The agent did not see the diffs, because
+  git was refused to it.
+- No Critical or High finding.
+
+Found sound, by test:
+- 41 redirect spellings: no http address and no port other than 443 reached a request.
+- Odd spellings of the exempt and fixed hosts: lookalikes, hosts below or beside them, IDN forms and IP forms are still
+  blocked by a host list.
+- 648 combinations of the order of checks (blacklist, pinned, allow, host lists, URL lists) agree with the module's rule.
+- After the step, the shared matcher still blocks the list hosts, and the preview's list hosts equal the step's.
+
+Findings:
+- **Medium:** the URLhaus entries kept from earlier runs apply to no request of the list step. The matcher is built fresh
+  each run, and the kept entries are loaded only after the list refresh, so a list redirected to a URL on that list would be
+  requested. Not reachable while `urlhaus_recent` is off, as in the plan in use. The correction would load the kept entries
+  before the refresh.
+- **Medium, only if a list address redirects:** the exemption covers the hosts of the configured addresses, not the hosts
+  they redirect to. A hostile list that names its redirect target would freeze its own refresh, and the owner's allow file
+  is the remedy. Whether `phish.co.za` or `publicsuffix.org` redirect was not checked. The correction would record the
+  redirect hosts of the last accepted download and exempt them for the list downloads only.
+- **Low:** a hostile Public Suffix List rule can split the site of a fixed host (`export.arxiv.org`), so the gap and caps
+  for that site no longer apply to it.
+- **Low:** an IPv6 list address carrying an IPv4 address is not folded by `list_hosts`, so the exemption fails closed.
+- **Low:** a list address on a shared host (`raw.githubusercontent.com`) exempts every path of that host for the list
+  downloads.
+
+Each finding is on the todo list. None is fixed in this plan.
+
 **Left for the owner:**
-- the security review of A and C, which the plan's risks name;
+- the decision on the two Medium findings of the security review;
 - `crawl-approve` for the changed engine;
 - removing the stop file;
 - reading the next run's log for each list's status.
