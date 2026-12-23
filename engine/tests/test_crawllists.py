@@ -396,6 +396,66 @@ class Policy(Case):
         self.assertTrue(any(c.url == PSL_URL and not c.verdict for c in self.fetch.calls))      # and not an address that is not listed
 
 
+class ListHook(Case):
+    """The list step's own check (plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment A): https on every hop, the stop file, then the matcher."""
+
+    def matcher(self):
+        return weblists.Matcher(self.black, self.allow, crawllists.lists_folder(self.index), [])
+
+    def test_an_address_that_is_not_https_is_refused_with_a_reason(self):
+        check = crawllists.list_hook(self.index, self.matcher())
+        verdict = check("http://lists.example/phishing.txt")
+        self.assertTrue(verdict)
+        self.assertIn("https", str(verdict))
+        self.assertIsNone(check("https://lists.example/phishing.txt"))
+
+    def test_the_stop_file_refuses_every_address(self):
+        check = crawllists.list_hook(self.index, self.matcher())
+        open(os.path.join(self.index, "crawl.stop"), "w").close()
+        self.assertIn("stop file", str(check("https://lists.example/phishing.txt")))
+
+    def test_otherwise_the_matcher_decides(self):
+        check = crawllists.list_hook(self.index, self.matcher())
+        self.assertEqual(check("https://evil.example/list.txt").reason, "owner")
+
+    def test_a_list_whose_download_asks_for_an_http_hop_fails_and_keeps_its_copy(self):
+        self.step()
+        self.now += datetime.timedelta(hours=13)
+        real = self.fetch
+
+        def stepped_down(url, *, policy, **kw):     # the server redirects to the same file in the clear: the client asks the check about that hop before any request to it
+            if url == PHISH_URL:
+                verdict = policy.check("http" + PHISH_URL[len("https"):])
+                if verdict:
+                    raise webclient.Refused(f"a redirect to an address that is not allowed was refused: {verdict}")
+            return real(url, policy=policy, **kw)
+        ctx = self.step(fetch=stepped_down)
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertIn("https", ctx.lists_report["lists"]["phishing_domains"]["reason"])
+        self.assertIsNotNone(ctx.matcher.blocked("bad1.example"))            # the last good copy stays
+
+    def test_the_address_hook_of_the_other_steps_still_lets_an_http_address_through(self):
+        check = crawllists.address_hook(self.index, self.matcher())
+        self.assertIsNone(check("http://good.example/page"))
+
+    def test_the_urlhaus_source_is_given_the_list_check(self):
+        self.urlhaus_on()
+        self.key()
+        seen = {}
+
+        class Source:
+            def __init__(self, *a, **k):
+                pass
+
+            def update(self, fetch, now, lists_plan, *, matcher, check):
+                seen["check"] = check
+                return {"status": "off"}
+        with mock.patch.object(urlhaus, "Source", Source):
+            self.step()
+        self.assertTrue(seen["check"]("http://" + urlhaus.HOST + "/v1/urls/recent/"))
+        self.assertIsNone(seen["check"]("https://" + urlhaus.HOST + "/v1/urls/recent/"))
+
+
 class UrlHaus(Case):
     URL = urlhaus.RECENT_URL
 

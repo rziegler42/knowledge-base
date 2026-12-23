@@ -5,7 +5,7 @@
 1. builds the **matcher** (`weblists.Matcher`) from the owner's blacklist (read afresh every run: a bad line is a refusal that names its number and never its text), the allow file (the plan's, which a run has made
    the **approved copy**), the stored copies of the public lists and the pinned source hosts;
 2. refreshes the public lists that are due (`refresh_hours`) through the shared client under **one policy**: the honest generic user agent, the plan's gap and jitter, no credential, text types only, and an
-   address hook that looks at the stop file before each request and refuses an address the matcher blocks. A failed download or a list that is refused (too large, far smaller, changed too much, no valid entry) leaves the last
+   address hook (`list_hook`) that refuses an address that is not https on every hop, looks at the stop file before each request and refuses an address the matcher blocks. A failed download or a list that is refused (too large, far smaller, changed too much, no valid entry) leaves the last
    good copy in use; a required list with no copy at all makes the step raise `crawlrun.StepRefused`, so that the run refuses and no step after it runs;
 3. when the plan turns URLhaus recent mode on, lets `urlhaus.Source` ask for the recent URLs with the owner's key: the key is read only if the file is a plain file of the owner's with mode 600; it goes only in the
    `Auth-Key` header, over https, to its own host, in a call that follows no redirect (the client refuses anything else before a request); it is given to the log as a **secret** the moment it is read; any refusal,
@@ -52,6 +52,18 @@ def address_hook(index_root, matcher):
     return check
 
 
+def list_hook(index_root, matcher, exempt=frozenset()):
+    """The check of the list downloads and of the URLhaus request: an address that is not https is refused (the client asks it on every hop, so a step down to http is refused before
+    any request is sent there), then the stop file is looked at and the matcher asked, with `exempt` hosts let through its public host lists."""
+    def check(address):
+        if not isinstance(address, str) or not address.lower().startswith("https://"):
+            return "a list is downloaded over https only"
+        if crawlguard.stop_requested(index_root):
+            return "the stop file is present"
+        return (matcher.blocked(address, exempt=exempt) if exempt else matcher.blocked(address)) or None
+    return check
+
+
 def _remember_key(log, key_path):
     try:
         log.add_secrets([urlhaus.read_key(key_path)])
@@ -66,7 +78,7 @@ def _run(ctx, fetch, key_path):
         matcher = weblists.Matcher(plan["blacklist"], plan["allow"], folder, plan["pinned_hosts"])      # the folder is made by the matcher's refresh and by the URLhaus source, in mode 700
     except KbError as e:                       # `ListError` is one: its message is safe to log and names a line, not its text
         raise crawlrun.StepRefused(f"the lists, the owner's blacklist or the allow file cannot be used: {e}") from None
-    hook = address_hook(ctx.index_root, matcher)
+    hook = list_hook(ctx.index_root, matcher)
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=plan["min_gap_s"], jitter=plan["jitter"], follow_redirects=True, types=LIST_TYPES, check=hook,
                               suffixes=matcher.suffixes() or None)
     lists_plan = crawlplan.lists_plan(plan)
