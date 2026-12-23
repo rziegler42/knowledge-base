@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment C, Steps 1–2",
+      "problem": "The stated list-host exemption includes URLhaus, but Step 2 derives exempt hosts only from `weblists.check_plan`, which exposes the two configured list URLs and not URLhaus's fixed `urlhaus-api.abuse.ch` endpoint. Thus a public host-list entry for that endpoint would still block URLhaus, contrary to the plan's scope and completion criterion.",
+      "severity": "major",
+      "suggestion": "Explicitly add URLhaus's fixed host to the exemption set when URLhaus is enabled, and add a test that its refresh proceeds despite a matching public host-list entry while URL-list and blacklist checks remain effective."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "Increment C omits the URLhaus host from its planned exemption construction.",
+  "verdict": "changes_needed"
+}

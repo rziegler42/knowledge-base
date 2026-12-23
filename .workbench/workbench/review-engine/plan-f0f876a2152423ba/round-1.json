@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment B, Steps 1–2",
+      "problem": "The proposed address check compares a 304 response’s `.final` only to the address requested, while the stored `source` remains that requested URL. A successful 200 that followed a redirect can therefore store bytes received from a different final address, then later trust a 304 from the original URL. That violates the stated goal that validators and “not modified” responses are trusted only for the address the copy was stored from.",
+      "severity": "major",
+      "suggestion": "Define and test the source identity using the response’s final address. Either reject redirected list responses, or persist the final address and make subsequent conditional requests and 304 validation use that same address; add a 200-redirect-then-304 regression test."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment C, Affected areas / Step 4",
+      "problem": "The plan does not explicitly update Acceptance criterion 12 in `population.md`, which currently says the scholarly and search hosts are never blocked by a public list. The planned behavior instead permits URL-list blocking for the fixed hosts, so leaving that criterion unchanged would contradict both the implementation and the revised “How an entry matches” text.",
+      "severity": "minor",
+      "suggestion": "Name Acceptance criterion 12 as an affected spec location and revise it to distinguish public host lists from public URL lists, including the exact-host exception."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs a correction to preserve and validate the actual response address for conditional list refreshes; it also should explicitly align the affected acceptance criterion.",
+  "verdict": "changes_needed"
+}

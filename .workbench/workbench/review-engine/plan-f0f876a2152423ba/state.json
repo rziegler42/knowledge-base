@@ -1,0 +1,159 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-23T13:19:52Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Validators from a redirected 200 are now dropped when stored, so they are never sent back and a later 304 is not believed; test added to B."
+    },
+    {
+      "at": "2026-12-23T13:19:53Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Increment C now names acceptance criterion 12 of the spec and revises it to split host lists from URL lists."
+    },
+    {
+      "at": "2026-12-23T13:21:58Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Increment C now adds the URLhaus host to the exempt set from the urlhaus module, with a test of its request through the list check."
+    },
+    {
+      "at": "2026-12-23T13:22:50Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "The plan now says the pinned hosts keep their existing bypass of the URL lists, narrows criterion 3 and the spec wording to match, and adds a test that pins it."
+    }
+  ],
+  "format": 1,
+  "generation": 10,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths.md",
+  "rounds": [
+    {
+      "at": "2026-12-23T13:19:28Z",
+      "bridge": "ask-codex",
+      "document_sha256": "a0a040341f5f7fc0ccfee384c422af1e3511717252f7c949f9d09d1e949bc7c4",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "4c5a9002c6ce8d2bc0e567f520d1b51e11878c8c4ee46f3cad4bcbf6fb267dd3",
+      "usage": {
+        "input_tokens": 458931,
+        "output_tokens": 3407,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-23T13:21:52Z",
+      "bridge": "ask-codex",
+      "document_sha256": "e7be2a7fa1c98f03afe6cebd00bdd5fbb5762a6962fcf06d171ead89fdbbbcb9",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "28fa291ab66ff4e0a6c1a86044d40f35d8e65b7b414a4f296447a805002e22c1",
+      "usage": {
+        "input_tokens": 676140,
+        "output_tokens": 3746,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-23T13:22:33Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5666033b84416a3492098c97111b75445c82c8eff158e944add925d3c65964b1",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "c746536f5f99aa8374a496ed816a54490f61cea5104cb9f3443cf3cd68b7a87d",
+      "usage": {
+        "input_tokens": 195515,
+        "output_tokens": 718,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-23T13:35:37Z",
+      "bridge": "ask-codex",
+      "document_sha256": "4805d9741154016a5268d824914e1100c48ac5b854f8515e181c106795c9cd85",
+      "file": "round-4.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "ecfd2c2b49238b9f2f49de8c081fd211e8dc76a1631893b5d184c4e67b28a3ff",
+      "usage": {
+        "input_tokens": 200055,
+        "output_tokens": 459,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "36152bd41d638eba5505b3058d30dd9ae0c6fd12e92eb06a8d335743214c255a",
+  "window": {
+    "bound": 4,
+    "first": 1
+  }
+}

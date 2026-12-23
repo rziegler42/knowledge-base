@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment C, Steps 1–2; Completion criterion 3",
+      "problem": "The promise that URL lists still block fixed hosts is not met when those hosts are also covered by the plan's pinned_hosts. Matcher.blocked currently returns before checking URL lists for pinned hosts; the default pins cover five fixed hosts. Step 2 preserves that ordering, and the github.com test does not exercise this case.",
+      "severity": "major",
+      "suggestion": "Resolve the interaction explicitly: either check URL lists for fixed hosts even when pinned and test a default-pinned host, or narrow the plan's outcome, completion criterion and spec wording to acknowledge that pinned_hosts still bypass URL lists."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One remaining gap: the URL-list blocking guarantee conflicts with the preserved pinned-host bypass.",
+  "verdict": "changes_needed"
+}
