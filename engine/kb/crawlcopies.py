@@ -63,9 +63,11 @@ def _refusing_sites(conn, rows, zone, now, wall_site=None):
     return sites
 
 
-def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_address, is_blocked, site_of, sites):
-    """Queue the best of `copies` for the work and give up its queued rows, or record that there is none. Returns 1 when a row was queued."""
+def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_address, is_blocked, site_of, sites, title=None):
+    """Queue the best of `copies` for the work and give up its queued rows, or record that there is none. Returns 1 when a row was queued. The row queued carries the old row's title
+    when it is text, else `title` (the work's, from the lookup), else none."""
     old = rows[0]
+    title = old.get("title") if isinstance(old.get("title"), str) and old["title"] else title
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pdf_left = False
     for kind, address, identity_key in copies:
@@ -82,6 +84,8 @@ def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_addres
         candidate = {"address": address, "source": "openalex", "source_id": old["source_id"], "found_from": f"copy:{old['source_id']}", "topic": old["topic"], "weight": old["weight"], "depth": old["depth"]}
         if identity_key:
             candidate["identity_key"] = identity_key
+        if isinstance(title, str) and title:
+            candidate["title"] = title
         said = crawlqueue.enqueue(conn, candidate, canon_address=canon_address, site_of=site_of, limits=limits, now=stamp)
         if said == "capped":
             crawlstate.mark_copy(conn, number, today)
@@ -124,6 +128,7 @@ def run(conn, plan, get, now, *, pdfs, canon_address, is_blocked, site_of, wall_
         return {"asked": len(works), "queued": 0, "refused": refused.reason}
     queued = 0
     for number, rows in works.items():
-        queued += _place(conn, plan, number, rows, found.get(number, []), stamp=stamp, today=today, pdfs=pdfs, canon_address=canon_address, is_blocked=is_blocked, site_of=site_of,
+        work = found.get(number, {"copies": [], "title": None})
+        queued += _place(conn, plan, number, rows, work["copies"], title=work["title"], stamp=stamp, today=today, pdfs=pdfs, canon_address=canon_address, is_blocked=is_blocked, site_of=site_of,
                          sites=_refusing_sites(conn, rows, plan["timezone"], now, wall_site))
     return {"asked": len(works), "queued": queued, "refused": None}

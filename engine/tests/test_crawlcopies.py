@@ -38,13 +38,13 @@ def site_of(host):
 class Get:
     """A fake OpenAlex: it answers each request with the locations of the works named in it, out of `works` (`{number: [location, ...]}`)."""
 
-    def __init__(self, works=None, status=200, body=None):
-        self.works, self.status, self.body, self.urls = works or {}, status, body, []
+    def __init__(self, works=None, status=200, body=None, titles=None):
+        self.works, self.status, self.body, self.urls, self.titles = works or {}, status, body, [], titles or {}
 
     def __call__(self, url, headers=None, timeout=None):
         self.urls.append(url)
         asked = unquote(urlsplit(url).query).split("openalex:", 1)[1].split("&")[0].split("|")
-        results = [{"id": f"https://openalex.org/{n}", "locations": self.works[n]} for n in asked if n in self.works]
+        results = [{"id": f"https://openalex.org/{n}", "locations": self.works[n], **({"display_name": self.titles[n]} if n in self.titles else {})} for n in asked if n in self.works]
         return self.status, {}, self.body if self.body is not None else json.dumps({"results": results}).encode()
 
 
@@ -57,7 +57,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.conn.close)
         self.added = 0
 
-    def row(self, number="W1", status="failed", reason=REFUSED, address=None, source="openalex", day=EARLIER, topic="logic"):
+    def row(self, number="W1", status="failed", reason=REFUSED, address=None, source="openalex", day=EARLIER, topic="logic", title=None):
         self.added += 1
         address = address or f"https://doi.org/10.1/{self.added}"
         if status == "failed":
@@ -67,7 +67,10 @@ class Case(unittest.TestCase):
                           "VALUES (?,?,?,?,?,7,1,?,?,?,1,?,?,?)",
                           (address, address, source, f"openalex:{number}" if number else None, topic, site_of(urlsplit(address).hostname), status, reason, stamp, stamp,
                            "2026-11-17T10:00:00Z" if status == "queued" else None))
-        return self.conn.execute("SELECT max(id) FROM candidates").fetchone()[0]
+        ident = self.conn.execute("SELECT max(id) FROM candidates").fetchone()[0]
+        if title is not None:
+            self.conn.execute("UPDATE candidates SET title = ? WHERE id = ?", (title, ident))
+        return ident
 
     def rows(self, where="1", *values):
         cur = self.conn.execute(f"SELECT * FROM candidates WHERE {where} ORDER BY id", values)
@@ -83,6 +86,28 @@ class Case(unittest.TestCase):
         extra = {} if wall_site is None else {"wall_site": wall_site}
         return crawlcopies.run(self.conn, plan, get, now, pdfs=pdfs, canon_address=crawlrefill._without_keys(list(held)),
                                is_blocked=lambda a: "owner" if any(b in a for b in blocked) else None, site_of=site_of, **extra)
+
+
+class Titles(Case):
+    """A copy row carries a title (plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment D)."""
+
+    def test_the_copy_takes_the_old_rows_title_when_it_has_one(self):
+        self.row(title="The title of the row")
+        self.run_pass(Get({"W1": [place(PMC)]}, titles={"W1": "The title OpenAlex gives"}))
+        new, = self.copies()
+        self.assertEqual(new["title"], "The title of the row")
+
+    def test_else_the_copy_takes_the_title_of_the_work(self):
+        self.row()
+        self.run_pass(Get({"W1": [place(PMC)]}, titles={"W1": "The title OpenAlex gives"}))
+        new, = self.copies()
+        self.assertEqual(new["title"], "The title OpenAlex gives")
+
+    def test_else_the_copy_has_none(self):
+        self.row()
+        self.run_pass(Get({"W1": [place(PMC)]}))
+        new, = self.copies()
+        self.assertIsNone(new["title"])
 
 
 class Choosing(Case):
@@ -302,7 +327,7 @@ class Rows(Case):
         get = Get()
         self.run_pass(get)
         url, = get.urls
-        self.assertEqual(unquote(url), "https://api.openalex.org/works?filter=openalex:" + "|".join(f"W{n}" for n in range(1, 21)) + "&per_page=20&select=id,locations")
+        self.assertEqual(unquote(url), "https://api.openalex.org/works?filter=openalex:" + "|".join(f"W{n}" for n in range(1, 21)) + "&per_page=20&select=id,display_name,locations")
 
 
 class RequestLinks(Case):

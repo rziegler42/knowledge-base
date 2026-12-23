@@ -238,7 +238,7 @@ class Filling(Case):
 class Copies(Case):
     """The refill step asks for another open copy of a refused paper (`crawlcopies`, tested there), whether or not the queue needs a refill."""
 
-    URL = "https://api.openalex.org/works?filter=openalex:W1&per_page=1&select=id,locations"
+    URL = "https://api.openalex.org/works?filter=openalex:W1&per_page=1&select=id,display_name,locations"
 
     def setUp(self):
         super().setUp()

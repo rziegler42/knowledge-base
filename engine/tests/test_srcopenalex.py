@@ -101,6 +101,34 @@ class TitleTest(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT title FROM candidates").fetchall(), [("A Title",)])
 
 
+class CopiesTitleTest(unittest.TestCase):
+    """The open-copy lookup also gives each work's title (plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment D)."""
+
+    def lookup(self, works):
+        asked = []
+
+        def get(url, headers=None, timeout=None):
+            asked.append(url)
+            return 200, {}, json.dumps({"results": works}).encode()
+        return srcopenalex.copies([w["id"].rsplit("/", 1)[1] for w in works], get), asked
+
+    def test_it_asks_for_the_display_name_with_the_locations(self):
+        _found, asked = self.lookup([{"id": "https://openalex.org/W1", "display_name": "A", "locations": []}])
+        self.assertEqual(parse_qs(urlsplit(asked[0]).query)["select"], ["id,display_name,locations"])
+
+    def test_each_work_gives_its_title_cleaned_as_the_search_cleans_it_or_none(self):
+        long = "x" * 400
+        found, _ = self.lookup([{"id": "https://openalex.org/W1", "display_name": "  A  title\n", "locations": []},
+                                {"id": "https://openalex.org/W2", "display_name": None, "locations": []},
+                                {"id": "https://openalex.org/W3", "display_name": long, "locations": []},
+                                {"id": "https://openalex.org/W4", "display_name": "   ", "locations": []}])
+        self.assertEqual(found["W1"]["title"], srcopenalex._title({"display_name": "  A  title\n"})["title"])
+        self.assertIsNone(found["W2"]["title"])
+        self.assertEqual(found["W3"]["title"], srcopenalex._title({"display_name": long})["title"])
+        self.assertIsNone(found["W4"]["title"])
+        self.assertEqual(found["W1"]["copies"], [])
+
+
 class SearchRequestTest(unittest.TestCase):
     def test_one_request_to_the_works_endpoint_with_the_query_the_filter_the_page_size_and_the_fields(self):
         fake = Fake(ok(fixture("openalex_search.json")))

@@ -351,18 +351,19 @@ def _copies(work):
 
 
 def copies(numbers, get):
-    """The open copies of the works `numbers` (`W123`, at most 100), as `{number: [(kind, address, identity_key or None), ...]}`, from one request that sends the numbers and nothing else of
-    ours. A work that the answer does not hold (merged or gone) is not a key. A refusal of the source is a `SourceRefused`."""
+    """The open copies of the works `numbers` (`W123`, at most 100) and their titles, as `{number: {"copies": [(kind, address, identity_key or None), ...], "title": text or None}}`, from one
+    request that sends the numbers and nothing else of ours. The title is the work's `display_name`, cleaned as the search cleans it (`_title`). A work that the answer does not hold (merged or
+    gone) is not a key. A refusal of the source is a `SourceRefused`."""
     if not isinstance(numbers, list) or not 1 <= len(numbers) <= BATCH or not all(work_number(f"openalex:{n}") for n in numbers):
         raise _refuse(f"copies takes 1 to {BATCH} work numbers")
-    url = _url("/works", [("filter", "openalex:" + "|".join(numbers), ":,|"), ("per_page", str(len(numbers)), ""), ("select", "id,locations", ",")])
+    url = _url("/works", [("filter", "openalex:" + "|".join(numbers), ":,|"), ("per_page", str(len(numbers)), ""), ("select", "id,display_name,locations", ",")])
     found = {}
     for work in _results(_fetch(_get(get), url), len(numbers)):
         source_id = _source_id(work)
         if source_id is not None and source_id[len("openalex:"):] in numbers:
             if not isinstance(work.get("locations"), list):
                 raise SourceRefused("the locations of a work are not a list")  # not "no copy": nothing is marked
-            found[source_id[len("openalex:"):]] = _copies(work)
+            found[source_id[len("openalex:"):]] = {"copies": _copies(work), "title": _title(work).get("title")}
     return found
 
 
