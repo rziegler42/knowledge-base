@@ -23,7 +23,7 @@ import shutil
 import stat
 import sys
 
-from . import KbError, crawlplan, crawltopics, textutil, webaddr
+from . import KbError, crawlplan, crawltopics, textutil, urlhaus, webaddr, weblists
 
 CRAWL_TASKS = ("card-notes", "card", "card-check", "card-more", "place", "card-embed", "place-embed", "crawl-query", "shelf-name")
 ENTRY_FIELDS = ("bridge", "server", "model", "max_output", "thinking", "timeout", "kind", "dimension", "query_prefix", "document_prefix")
@@ -197,6 +197,17 @@ def _switch(value):
     return "on" if value else "off"
 
 
+def _list_hosts(plan):
+    """The hosts the list step lets through the public host lists for its own downloads: those of the two list addresses, and URLhaus's when it is on."""
+    try:
+        hosts = set(weblists.list_hosts(weblists.check_plan(crawlplan.lists_plan(plan))))    # as the list step works them out
+    except KbError:
+        hosts = set()                         # a lists block the step would refuse: it exempts nothing, as no list is downloaded
+    if plan["urlhaus_recent"]:
+        hosts.add(urlhaus.HOST)
+    return hosts
+
+
 def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
     """The plain summary the owner reads before approving, without the digest line."""
     sections = {}
@@ -276,6 +287,8 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
     lines += [
         f"Public lists: phishing_domains: {_switch(plan['phishing_domains'])}; urlhaus_recent: {_switch(plan['urlhaus_recent'])}; refreshed at most every {plan['refresh_hours']} hours; "
         f"pinned sites never blocked by a public list: {', '.join(plan['pinned_hosts'])}.",
+        f"  Hosts no public host list blocks, matched exactly (your blacklist and the URL lists still apply): {', '.join(sorted(weblists.FIXED_HOSTS))}. "
+        f"For the list downloads only: {', '.join(sorted(_list_hosts(plan)))}.",
     ]
     if plan["urlhaus_recent"]:
         lines.append("  URLhaus (abuse.ch) is used with your key, for non-profit use under fair-use limits: its terms are for you to have read.")

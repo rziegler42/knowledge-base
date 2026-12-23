@@ -12,11 +12,12 @@ import os
 import stat
 import tempfile
 import unittest
+import urllib.parse
 from unittest import mock
 
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 
-from kb import KbError, crawlapprove, crawlplan, models
+from kb import KbError, crawlapprove, crawlplan, models, urlhaus, weblists
 
 NOW = datetime.datetime(2026, 11, 16, 12, 0, tzinfo=datetime.timezone.utc)
 PLAN_TEXT = "# a plan\n[limits]\nbatch = 4\nfetches_per_day = 12\n[sources]\nweb_search = off\n[judge]\nthreshold = 0.4\n"
@@ -374,6 +375,18 @@ class Preview(Case):
         self.assertIn("abuse.ch", text)
         self.assertIn("for you to have read", text)
 
+    def test_it_names_the_hosts_no_public_host_list_blocks_and_the_list_hosts(self):
+        # plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment C
+        text, _ = self.preview()
+        for host in sorted(weblists.FIXED_HOSTS):
+            self.assertIn(host, text.split("Public lists")[1])
+        for url in (weblists.DEFAULTS["phishing_domains_url"], weblists.DEFAULTS["public_suffix_url"]):
+            self.assertIn(urllib.parse.urlsplit(url).hostname, text.split("Public lists")[1])
+        self.assertNotIn("abuse.ch", text)
+        self.set_plan("[lists]\nurlhaus_recent = on\n")
+        text, _ = self.approve()
+        self.assertIn(urlhaus.HOST, text.split("Public lists")[1])
+
     def test_it_says_when_the_openalex_key_is_used_and_where_it_comes_from_and_says_nothing_when_it_is_not(self):
         text, _ = self.preview()
         self.assertNotIn("openalex.key", text)
@@ -407,7 +420,7 @@ class Preview(Case):
         # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment D
         text, _ = self.preview()
         self.assertIn("GitHub: off", text)
-        self.assertNotIn("api.github.com", text)
+        self.assertNotIn("api.github.com", text.split("Public lists")[0])    # the lists' line names it among the hosts no host list blocks, on or off
         self.set_plan("[sources]\ngithub = on\ngithub_min_stars = 25\ngithub_per_day = 12\n[repository]\nrepo_max_mb = 25\n")
         text, _ = self.approve()
         self.assertIn("GitHub: on", text)

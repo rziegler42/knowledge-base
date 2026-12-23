@@ -456,6 +456,59 @@ class ListHook(Case):
         self.assertIsNone(seen["check"]("https://" + urlhaus.HOST + "/v1/urls/recent/"))
 
 
+class ListHostsExempt(Case):
+    """The list downloads are not blocked by a host list naming their own hosts, while a crawl candidate on those hosts is (Increment C)."""
+    PHISH_HOST = urllib.parse.urlsplit(PHISH_URL).hostname
+    PSL_HOST = urllib.parse.urlsplit(PSL_URL).hostname
+
+    def test_a_list_whose_own_host_is_on_the_stored_copy_is_still_refreshed_and_the_shared_matcher_still_blocks_that_host(self):
+        self.fetch.replies[PHISH_URL] = (200, {}, hosts("bad1.example", "bad2.example", self.PHISH_HOST, self.PSL_HOST))
+        self.step()
+        self.now += datetime.timedelta(hours=13)
+        self.fetch.calls.clear()
+        ctx = self.step()
+        asked = {c.url: c.verdict for c in self.fetch.calls}
+        self.assertEqual((asked.get(PHISH_URL), asked.get(PSL_URL)), (None, None))
+        self.assertNotEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertEqual(ctx.matcher.blocked(self.PHISH_HOST).reason, "list:phishing_domains")
+        self.assertEqual(ctx.matcher.blocked(f"https://{self.PSL_HOST}/page").reason, "list:phishing_domains")
+
+    def test_urlhauss_host_is_exempt_only_when_urlhaus_is_on(self):
+        self.fetch.replies[PHISH_URL] = (200, {}, hosts("bad1.example", "bad2.example", urlhaus.HOST))
+        self.step()
+        self.now += datetime.timedelta(hours=13)
+        self.fetch.calls.clear()
+        self.step()
+        check = self.fetch.calls[0].policy.check
+        self.assertEqual(check("https://" + urlhaus.HOST + "/v1/urls/recent/").reason, "list:phishing_domains")
+
+    def test_a_bad_lists_block_is_still_a_refused_step(self):
+        plan = dict(self.plan, phishing_domains_url="ftp://lists.example/x")
+        with self.assertRaises(crawlrun.StepRefused):
+            self.step(self.ctx(plan))
+
+    def test_the_urlhaus_request_is_asked_through_the_list_check_with_its_host_exempt_but_the_blacklist_still_blocks_it(self):
+        self.fetch.replies[PHISH_URL] = (200, {}, hosts("bad1.example", "bad2.example", urlhaus.HOST))
+        self.urlhaus_on()
+        self.key()
+        seen = {}
+
+        class Source:
+            def __init__(self, *a, **k):
+                pass
+
+            def update(self, fetch, now, lists_plan, *, matcher, check):
+                seen["check"] = check
+                return {"status": "off"}
+        with mock.patch.object(urlhaus, "Source", Source):
+            ctx = self.step()
+        self.assertIsNone(seen["check"]("https://" + urlhaus.HOST + "/v1/urls/recent/"))
+        self.assertEqual(ctx.matcher.blocked(urlhaus.HOST).reason, "list:phishing_domains")
+        self.put("black.txt", urlhaus.HOST + "\n")
+        ctx.matcher.reload()
+        self.assertEqual(seen["check"]("https://" + urlhaus.HOST + "/v1/urls/recent/").reason, "owner")
+
+
 class UrlHaus(Case):
     URL = urlhaus.RECENT_URL
 

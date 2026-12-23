@@ -263,7 +263,7 @@ class PublicLists(Files):
         self.assertIsNone(m.blocked("openalex.org"))
         self.assertIsNone(m.blocked("api.openalex.org"))
         self.assertIsNone(m.blocked("http://api.openalex.org/works?x=1"))
-        self.assertEqual(m.blocked("github.com").reason, "list:phishing_domains")    # not pinned
+        self.assertEqual(m.blocked("bad.example").reason, "list:phishing_domains")    # not pinned (github.com, in the sample too, is now a fixed host)
         self.write(self.black, "openalex.org\n")
         m.reload()
         self.assertEqual(m.blocked("api.openalex.org").reason, "owner")
@@ -914,6 +914,64 @@ class AddressOfTheCopy(Files):
         report = m.update(fake, T0 + datetime.timedelta(hours=12), plan())
         self.assertEqual([c[1] for c in fake.calls if c[0] == PHISH_URL], [{}])
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+
+
+class FixedHosts(Files):
+    """Hosts a public host list never blocks (plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`, Increment C)."""
+    FIXED = ("api.openalex.org", "export.arxiv.org", "arxiv.org", "en.wikipedia.org", "api.langsearch.com", "doi.org", "api.github.com", "github.com",
+             "codeload.github.com", "html.duckduckgo.com")
+
+    def listed(self, *extra, pinned=()):
+        body = ("\n".join(self.FIXED + ("evil.github.com", "x.doi.org", "bad.example", "lists.example") + extra) + "\n").encode()
+        return self.stocked(body=body, pinned=pinned)
+
+    def test_the_fixed_set_is_the_hosts_the_sources_contact(self):
+        self.assertEqual(weblists.FIXED_HOSTS, frozenset(self.FIXED))
+
+    def test_a_public_host_list_blocks_none_of_them_and_still_blocks_a_host_below_one(self):
+        m = self.listed()
+        for host in self.FIXED:
+            with self.subTest(host=host):
+                self.assertIsNone(m.blocked(host))
+                self.assertIsNone(m.blocked(f"https://{host}/x"))
+        self.assertEqual(m.blocked("evil.github.com").reason, "list:phishing_domains")
+        self.assertEqual(m.blocked("x.doi.org").reason, "list:phishing_domains")
+        self.assertEqual(m.blocked("bad.example").reason, "list:phishing_domains")
+
+    def test_the_plans_pinned_hosts_cannot_unpin_them(self):
+        m = self.listed(pinned=())                           # a plan that names none of them
+        self.assertIsNone(m.blocked("api.openalex.org"))
+        self.assertIsNone(m.blocked("arxiv.org"))
+
+    def test_the_owners_blacklist_still_blocks_a_fixed_host(self):
+        self.write(self.black, "doi.org\n")
+        m = self.listed()
+        self.assertEqual(m.blocked("doi.org").reason, "owner")
+
+    def test_a_url_list_still_blocks_a_url_on_a_fixed_host_that_is_not_pinned(self):
+        m = self.listed()
+        m.set_urls("urlhaus_recent", ["https://github.com/owner/repo"])
+        self.assertEqual(m.blocked("https://github.com/owner/repo").reason, "list:urlhaus_recent")
+        self.assertIsNone(m.blocked("https://github.com/other"))
+
+    def test_a_fixed_host_that_the_plan_pins_keeps_its_bypass_of_the_url_lists_as_before(self):
+        m = self.listed(pinned=("openalex.org",))
+        m.set_urls("urlhaus_recent", ["https://api.openalex.org/works/x"])
+        self.assertIsNone(m.blocked("https://api.openalex.org/works/x"))
+
+    def test_exempt_hosts_pass_the_host_lists_only_for_the_caller_that_names_them(self):
+        m = self.listed()
+        self.assertEqual(m.blocked("lists.example").reason, "list:phishing_domains")
+        self.assertIsNone(m.blocked("lists.example", exempt=frozenset({"lists.example"})))
+        m.set_urls("urlhaus_recent", ["https://lists.example/bad"])
+        self.assertEqual(m.blocked("https://lists.example/bad", exempt=frozenset({"lists.example"})).reason, "list:urlhaus_recent")
+        self.write(self.black, "lists.example\n")
+        m.reload()
+        self.assertEqual(m.blocked("lists.example", exempt=frozenset({"lists.example"})).reason, "owner")
+
+    def test_list_hosts_are_the_hosts_of_the_two_list_addresses(self):
+        cfg = weblists.check_plan(plan(phishing_domains_url="https://Phish.Example/list.txt"))
+        self.assertEqual(weblists.list_hosts(cfg), frozenset({"phish.example", "lists.example"}))
 
 
 class SecurityFixes(Files):

@@ -1,12 +1,13 @@
 """The owner's blacklist, the allow file and the public lists of known-malicious sites (`docs/specs/population.md`, "Sites that are off limits"; the plan
 `2026-11-16-harden-the-fetch-for-the-unattended-crawl`, Increment D).
 
-`Matcher.blocked(address_or_host)` says whether an address may not be requested, as `None` (it may) or a `Block` with a reason (`owner`, `list:<name>`, or `unusable` for text that is no address or host). The
+`Matcher.blocked(address_or_host, exempt=frozenset())` says whether an address may not be requested, as `None` (it may) or a `Block` with a reason (`owner`, `list:<name>`, or `unusable` for text that is no address or host). The
 check is made on canonical forms (`webaddr`), so `evil.com`, `evil.com.`, `EVIL.com`, `evil.com:80` and an internationalised spelling are one entry. In this order:
 
   1. **The owner's blacklist** (a plain file of hostnames, outside the repository) blocks the host and every host below it. Nothing overrides it. A missing file is an empty list; a bad line is an error naming
      the line number, and the list in use stays.
-  2. **The pinned hosts** (the scholarly and search sources) are never blocked by a public list: a host and every host below it.
+  2. **The pinned hosts** (the scholarly and search sources) are never blocked by a public list: a host and every host below it. Apart from them, the hosts the sources contact (`FIXED_HOSTS`) are
+     never blocked by a public **host** list, matched exactly, whatever the plan pins; the URL lists still apply to them (plan `2026-12-23-harden-the-public-lists-and-carry-titles-on-two-more-paths`).
   3. **The allow file** (part of the approved plan) lets through, for the host written in it only, what a public list would block. It never overrides the blacklist.
   4. **A public host list** (Phishing.Database) blocks that exact hostname only, so that an entry for one subdomain cannot block a whole service.
   5. **A public URL list** (URLhaus; its entries are put in by `set_urls`) blocks that exact canonical URL, and a whole host only when the entry's host is a bare IP address: on 2026-11-16 one entry of that list had the
@@ -54,6 +55,8 @@ DEFAULTS = {
     "urlhaus_keep_days": 30,
     "pinned_hosts": ["openalex.org", "arxiv.org", "wikipedia.org", "api.langsearch.com"],
 }
+FIXED_HOSTS = frozenset({   # the hosts the sources contact, which no public **host** list blocks (matched exactly; the owner's blacklist and the URL lists still apply, and the plan cannot remove them)
+    "api.openalex.org", "export.arxiv.org", "arxiv.org", "en.wikipedia.org", "api.langsearch.com", "doi.org", "api.github.com", "github.com", "codeload.github.com", "html.duckduckgo.com"})
 FORMATS = ("domains",)
 LISTS = (   # name, the plan key that turns it on (None: always), the plan key of its address, whether a run cannot go on without a copy
     ("phishing_domains", "phishing_domains", "phishing_domains_url", True),
@@ -274,6 +277,11 @@ def check_plan(lists_plan):
     return cfg
 
 
+def list_hosts(cfg):
+    """The hosts of the two list addresses of a checked lists plan (`check_plan`): the list step lets them through the public host lists for its own downloads only."""
+    return frozenset(h for h in (urlsplit(cfg[key]).hostname for key in ("phishing_domains_url", "public_suffix_url")) if h)
+
+
 def _iso(moment):
     return moment.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -439,8 +447,9 @@ class Matcher:
         labels = host.split(".")
         return [".".join(labels[i:]) for i in range(len(labels))]
 
-    def blocked(self, address_or_host):
-        """`None` if the address or host may be requested, else a `Block` whose reason is `owner`, `list:<name>`, or `unusable`."""
+    def blocked(self, address_or_host, exempt=frozenset()):
+        """`None` if the address or host may be requested, else a `Block` whose reason is `owner`, `list:<name>`, or `unusable`. A host in `FIXED_HOSTS`, or in `exempt` (the caller's own,
+        exact canonical hosts), is let through the public host lists, and only them."""
         target = self._target(address_or_host)
         if target is None:
             return Block("unusable")
@@ -453,9 +462,10 @@ class Matcher:
             return None
         if host in s.allow:
             return None
-        for name, hosts in s.public.items():
-            if host in hosts:
-                return Block(f"list:{name}")
+        if host not in FIXED_HOSTS and host not in exempt:
+            for name, hosts in s.public.items():
+                if host in hosts:
+                    return Block(f"list:{name}")
         for name, (urls, bare) in s.urls.items():
             if (url is not None and url in urls) or host in bare:
                 return Block(f"list:{name}")

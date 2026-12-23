@@ -5,7 +5,8 @@
 1. builds the **matcher** (`weblists.Matcher`) from the owner's blacklist (read afresh every run: a bad line is a refusal that names its number and never its text), the allow file (the plan's, which a run has made
    the **approved copy**), the stored copies of the public lists and the pinned source hosts;
 2. refreshes the public lists that are due (`refresh_hours`) through the shared client under **one policy**: the honest generic user agent, the plan's gap and jitter, no credential, text types only, and an
-   address hook (`list_hook`) that refuses an address that is not https on every hop, looks at the stop file before each request and refuses an address the matcher blocks. A failed download or a list that is refused (too large, far smaller, changed too much, no valid entry) leaves the last
+   address hook (`list_hook`) that refuses an address that is not https on every hop, looks at the stop file before each request and refuses an address the matcher blocks, except that the hosts of the list
+   addresses (and URLhaus's, when it is on) are let through the public host lists for these downloads only. A failed download or a list that is refused (too large, far smaller, changed too much, no valid entry) leaves the last
    good copy in use; a required list with no copy at all makes the step raise `crawlrun.StepRefused`, so that the run refuses and no step after it runs;
 3. when the plan turns URLhaus recent mode on, lets `urlhaus.Source` ask for the recent URLs with the owner's key: the key is read only if the file is a plain file of the owner's with mode 600; it goes only in the
    `Auth-Key` header, over https, to its own host, in a call that follows no redirect (the client refuses anything else before a request); it is given to the log as a **secret** the moment it is read; any refusal,
@@ -60,7 +61,7 @@ def list_hook(index_root, matcher, exempt=frozenset()):
             return "a list is downloaded over https only"
         if crawlguard.stop_requested(index_root):
             return "the stop file is present"
-        return (matcher.blocked(address, exempt=exempt) if exempt else matcher.blocked(address)) or None
+        return matcher.blocked(address, exempt=exempt) or None
     return check
 
 
@@ -78,10 +79,14 @@ def _run(ctx, fetch, key_path):
         matcher = weblists.Matcher(plan["blacklist"], plan["allow"], folder, plan["pinned_hosts"])      # the folder is made by the matcher's refresh and by the URLhaus source, in mode 700
     except KbError as e:                       # `ListError` is one: its message is safe to log and names a line, not its text
         raise crawlrun.StepRefused(f"the lists, the owner's blacklist or the allow file cannot be used: {e}") from None
-    hook = list_hook(ctx.index_root, matcher)
+    lists_plan = crawlplan.lists_plan(plan)
+    try:
+        exempt = weblists.list_hosts(weblists.check_plan(lists_plan)) | ({urlhaus.HOST} if plan["urlhaus_recent"] else set())   # the list downloads are not blocked by a host list naming their own hosts; other steps' are
+    except KbError as e:
+        raise crawlrun.StepRefused(f"the lists cannot be refreshed: {e}") from None
+    hook = list_hook(ctx.index_root, matcher, exempt)
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=plan["min_gap_s"], jitter=plan["jitter"], follow_redirects=True, types=LIST_TYPES, check=hook,
                               suffixes=matcher.suffixes() or None)
-    lists_plan = crawlplan.lists_plan(plan)
 
     def list_get(url, headers, max_bytes):
         return fetch(url, policy=policy, headers=headers, max_bytes=max_bytes)
