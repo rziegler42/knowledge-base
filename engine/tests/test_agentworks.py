@@ -796,6 +796,53 @@ class AddressesRefused(AddressCase):
         self.refused_address("https://arxiv.org/abs/2101.00001", "pdf", plan=address_plan(self.cfgdir) | {"pdf_max_mb": 0})
 
 
+class AddressesAfterTheSecurityReview(AddressCase):
+    """The plan `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`, increment A."""
+
+    def test_a_variant_of_a_removed_address_is_refused_and_another_path_is_not(self):
+        made = self.by_address("https://blog.example.org/post")
+        agentworks.remove(self.root, request=made["id"], now=at(5))
+        for value in ("http://blog.example.org/post", "https://www.blog.example.org/post", "https://blog.example.org/post/",
+                      "https://blog.example.org/Post", "https://blog.example.org//post", "https://blog.example.org/post?x=1"):
+            with self.subTest(value=value):
+                self.refused_address(value, "only the owner")
+        self.assertEqual(self.by_address("https://blog.example.org/other")["by"], "address")
+
+    def test_a_removed_request_by_arxiv_id_refuses_an_address_of_that_paper(self):
+        agentworks.remove(self.root, request=self.add("arxiv", "2101.00001")["id"], now=at(1))
+        self.refused_address("https://arxiv.org/abs/2101.00001v2", "only the owner")
+
+    def test_an_ipv6_literal_is_refused(self):
+        self.assertIn("IPv6", self.refused_address("http://[2606:4700:4700::1111]/a", "IPv6"))
+        self.assertEqual(self.listed(), [])
+
+    def test_a_removed_request_by_doi_refuses_an_address_of_that_doi(self):
+        agentworks.remove(self.root, request=self.add("doi", "10.1234/abc")["id"], now=at(1))
+        self.refused_address("https://doi.org/10.1234/abc", "only the owner")
+
+    def test_a_github_root_with_a_slash_and_a_query_is_stored_as_the_root(self):
+        made = self.by_address("https://github.com/Someone/Some-Tool/?tab=readme")
+        self.assertEqual(made["asked"], "https://github.com/Someone/Some-Tool")
+
+    def test_a_github_root_with_a_query_is_stored_as_the_root(self):
+        made = self.by_address("https://github.com/Someone/Some-Tool?tab=readme")
+        self.assertEqual((made["by"], made["asked"]), ("address", "https://github.com/Someone/Some-Tool"))
+        self.refused_address("http://www.github.com/someone/some-tool?tab=readme", "already open")
+        self.refused_address("http://www.github.com/Other/Tool?tab=readme", "repositories", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})
+        self.refused_address("https://github.com/Other/Tool?tab=readme", "repositories", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})
+
+    def test_the_loose_form_and_the_github_root(self):
+        self.assertEqual(agentworks.loose("https://www.Blog.example.org//a//Post/?x=1"), "blog.example.org/a/post")
+        self.assertEqual(agentworks.loose("http://blog.example.org"), "blog.example.org")
+        self.assertEqual(agentworks.github_root("http://www.github.com/A/B?tab=x"), "https://github.com/A/B")
+        self.assertEqual(agentworks.github_root("https://github.com/A/B/?tab=x"), "https://github.com/A/B")
+        self.assertEqual(agentworks.github_root("HTTPS://WWW.GitHub.com:443/A/B"), "https://github.com/A/B")      # a hop as a server wrote it
+        for value in ("https://github.com/A", "https://github.com/A/B/tree/main", "https://gist.github.com/A/B", "ftp://github.com/A/B",
+                      "https://github.com:abc/A/B", "https://github.com:8443/A/B", "https://u@github.com/A/B"):
+            with self.subTest(value=value):
+                self.assertIsNone(agentworks.github_root(value))
+
+
 class AddressesShown(AddressCase):
     def test_the_command_takes_an_address(self):
         plan = self.plan

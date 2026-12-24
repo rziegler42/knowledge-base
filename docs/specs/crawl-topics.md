@@ -399,10 +399,16 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** `crawl-work add --address <address>` asks for a source by its address. The add makes no request and resolves no name.
   - **The form:** the address is stored in the canonical form (`webaddr.canon_address`: http or https, no user name or password, the
     scheme's default port), of at most 1,000 characters once canonical. Two requests are for the same source when their canonical
-    addresses are equal, and a GitHub repository root is compared in lower case, as its book is filed.
+    addresses are equal, and a GitHub repository root is compared in lower case, as its book is filed. A GitHub root written with `http`,
+    the host `www.github.com` or a query is stored as the `https` root with no query.
+  - **The owner's removal** refuses the removed address and every address of the same loose form: no scheme, the host in lower case with
+    no leading `www.`, the path in lower case with each run of `/` made one and no trailing `/`, and no query (the plan
+    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`). A page in that class can no longer be asked for by
+    any request; the owner can still file it with `kb capture`. The removal vetoes a name, not a page: another path or a redirector to
+    the same content is not refused, and the blacklist is the veto on a site.
   - **Admitted:** it is refused, without repeating it, when the owner's blacklist, a stored public list or a kept URLhaus URL blocks it;
-    when its host is an IP address that is not public, `localhost`, a single label or a name ending in `.localhost`, `.local` or
-    `.internal`; and when no fetcher takes it under the approved plan's sizes. That covers a host a fetcher holds, an arXiv address with
+    when its host is an IP address that is not public, any IPv6 address (the queue takes a site only by a name or an IPv4 address),
+    `localhost`, a single label or a name ending in `.localhost`, `.local` or `.internal`; and when no fetcher takes it under the approved plan's sizes. That covers a host a fetcher holds, an arXiv address with
     PDFs off, and a repository root with repositories off, which would otherwise be taken as a page.
   - **Routed:** after it is admitted, an address the arXiv fetcher claims is stored as a request by arXiv id, and a `doi.org` or
     `dx.doi.org` address as a request by DOI, under every check of a new DOI. A `doi.org` address that holds no DOI is refused.

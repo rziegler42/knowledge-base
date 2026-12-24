@@ -164,9 +164,11 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   - The address is put in the canonical form (`webaddr.canon_address`): http or https, no user name or password, at most 1,000 characters
     once canonical (1,000 is the assistant's call, of the order of the agent topic text limit).
   - It is checked against the owner's blacklist, the stored public lists and the kept URLhaus URLs. A host that is an IP address that is
-    not public, or a name that is never public, is refused, and so is an address no fetcher takes under the approved plan's sizes.
+    not public, any IPv6 address, or a name that is never public, is refused, and so is an address no fetcher takes under the approved
+    plan's sizes. So is a variant of an address the owner removed (its loose form, `crawl-topics.md`).
   - Then an address that the `arxiv` fetcher claims is stored as an `arxiv` request, and a `doi.org` address as a `doi` request. The work
-    is then named by what it is, and the existing route serves it.
+    is then named by what it is, and the existing route serves it. A GitHub root written with `http`, `www.` or a query is stored as the
+    `https` root the repository fetcher claims.
 - **[builder]** **When it is served:** the crawl's request step searches the library and the queue for the address (a GitHub repository
   root in lower case). A held book ends the request with that book, as for a work, even a page a crawl or an owner command filed at a
   repository root, and a row the queue holds there, of any source, is linked to it. Otherwise the address is queued with the source `request` and linked. The fetch step takes the row ahead of the crawl's

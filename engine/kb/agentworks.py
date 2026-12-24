@@ -147,21 +147,52 @@ def _address(raw):
     return asked, capture_repo.repository_key(*repo) if repo else asked
 
 
+def loose(address):
+    """The loose form of a canonical address, used only to compare it with an address the owner removed (the plan
+    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`): no scheme, the host in lower case with no leading
+    `www.`, the path in lower case as text with each run of `/` made one and no trailing `/`, and no query (a canonical address has no
+    fragment)."""
+    import re
+    from urllib.parse import urlsplit
+    parts = urlsplit(address)
+    host = (parts.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = re.sub(r"/+", "/", parts.path.lower()).rstrip("/")
+    return host + path
+
+
+def github_root(address):
+    """The `https` root of an address on `github.com` or `www.github.com`, by `http` or `https`, whose path is exactly
+    `/<owner>/<repo>` (a trailing `/` aside), whatever its query; None for any other. The root is the one the repository fetcher claims,
+    with no trailing `/`. The address is put in its canonical form first, so a redirect hop as a server wrote it is judged as the crawl
+    would fetch it; one with no canonical form is None."""
+    from urllib.parse import urlsplit
+    from . import capture_repo, webaddr
+    try:
+        parts = urlsplit(webaddr.canon_address(address))
+        host = (parts.hostname or "").lower()
+    except (KbError, ValueError):
+        return None
+    if parts.scheme not in ("http", "https") or host not in ("github.com", "www.github.com"):
+        return None
+    https = "https://github.com" + parts.path.rstrip("/")
+    return https if capture_repo.root(https) else None
+
+
 def _routed(address):
     """`(kind, value)`: an address the arXiv fetcher claims names the paper, and a `doi.org` address names its DOI; any other stays an
     address. A `doi.org` address that holds no DOI is refused. A GitHub repository root written with `http` or the host `www.github.com`
-    is the `https` root, which the repository fetcher claims and its book is filed under."""
+    is the `https` root, which the repository fetcher claims and its book is filed under, and so is a root with a query (`github_root`)."""
     from urllib.parse import unquote, urlsplit
-    from . import capture_repo
     from .fetchers import arxiv
     paper = arxiv.arxiv_id(address)
     if paper is not None:
         return "arxiv", paper
     parts = urlsplit(address)
-    if parts.hostname in ("github.com", "www.github.com") and (parts.scheme != "https" or parts.hostname != "github.com"):
-        https = "https://github.com" + address[len(f"{parts.scheme}://{parts.netloc}"):]
-        if capture_repo.root(https):
-            return "address", https
+    root = github_root(address)
+    if root is not None:
+        return "address", root
     if parts.hostname in DOI_HOSTS:
         doi = unquote(parts.path[1:])
         if parts.query or parts.fragment or not _DOI.fullmatch(doi):
@@ -334,6 +365,9 @@ def add(index_root, *, kind, value, reason, project, bound, now, admit=None):
 
     def act(conn, rows):
         same = [r for r in rows if _work_of(r[2], r[4]) == _work_of(kind, key)]
+        if kind == "address":                     # a variant of a removed address is the owner's removal too
+            near = loose(asked)
+            same += [r for r in rows if r[2] == "address" and r[8] is not None and loose(r[3]) == near]
         if any(r[8] is not None for r in same):
             raise KbError("the owner removed a request for this work: only the owner can ask for it again")
         if any(_is_open(r) for r in same):
@@ -354,12 +388,14 @@ def add(index_root, *, kind, value, reason, project, bound, now, admit=None):
 LOCAL_SUFFIXES = (".localhost", ".local", ".internal")      # names that are never public, as the helper's (`package/kb/helper/kb`)
 BLOCKED = "the address is blocked by the owner's blacklist or a public list"
 PRIVATE = "the address is on a private network, or its host is a name that is never public"
+IPV6 = "the crawl takes no IPv6 address as a host: give the address by its name"
 
 
 def admitter(plan, index_root, *, registry=None, now=None):
     """The check of a new request by address under a crawl plan, as `add` takes it: the owner's blacklist, the stored public lists and the
     kept URLhaus URLs (`capture_any.load_matcher`, the crawl's own matcher, with no request); a host given as an IP address that is not
-    public, and a name that is never public (the name is not resolved here: the crawl's policy refuses a private answer at fetch time); and
+    public, any IPv6 address (the queue takes a site only by a name or an IPv4 address), and a name that is never public (the name is not
+    resolved here: the crawl's policy refuses a private answer at fetch time); and
     a fetcher of the registry that takes it under the plan's limits (`capture_any.limits`, with none of the crawl's probes of memory), so a
     held host, an arXiv address with PDFs off and a repository root with repositories off are refused. It makes no request, and a refusal
     never repeats the address."""
@@ -380,9 +416,11 @@ def admitter(plan, index_root, *, registry=None, now=None):
             ip = None
         if ip is not None and not capture_url.is_public(ip):
             raise KbError(PRIVATE)
+        if ip is not None and ip.version == 6:           # the queue takes a site only by a name or an IPv4 address: it would hold a place in `requests_open` for ever
+            raise KbError(IPV6)
         if ip is None and ("." not in host or host == "localhost" or host.endswith(LOCAL_SUFFIXES)):
             raise KbError(PRIVATE)
-        target = _routed(address)[1] if urlsplit(address).hostname in ("github.com", "www.github.com") else address   # a root written with http or www is chosen for as the https root it is stored as
+        target = github_root(address) or address        # a root written with http, www or a query is chosen for as the https root it is stored as
         fetcher, _claim, prepared = fetchers.choose(target, lambda f, c: f.prepare(limits, {}, False), registry)
         if fetcher is None or isinstance(prepared, fetchers.Rejected):
             raise KbError("no fetcher takes this address under the approved crawl plan" + (f": {prepared.reason}" if prepared is not None else ""))
