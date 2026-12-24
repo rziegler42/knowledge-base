@@ -1,7 +1,7 @@
 # Library growth
 
 Status: Active
-Updated: 2026-12-06
+Updated: 2026-12-24
 
 ## Purpose
 
@@ -90,6 +90,48 @@ in `population.md` as designed and built later.
   source that needs a key, hosts other than GitHub, and repositories at a branch, tag or commit.
 - Trigger: the owner asks for a plan.
 
+### fetcher-registry: Choose how to fetch an address from one list of fetchers
+
+- ID: fetcher-registry
+- Outcome: the routes the engine takes today (an arXiv paper, a GitHub repository, a web page, PDF or text) are fetchers in one ordered
+  list in the engine, which the owner's commands and the crawl both ask (`docs/specs/fetchers.md`). A host that a fetcher holds
+  exclusively is refused to every other fetcher, on every redirect hop. Nothing the owner or a project sees changes.
+- Dependencies: none.
+- Boundary: in, the fetcher contract, the registry and its order, the exclusive-host check, and the crawl's fetch step asking the
+  registry. Out, new fetchers, new commands and requests by address.
+- Trigger: the owner asks for a plan.
+
+### capture-by-address: One owner command captures any address through the fetchers
+
+- ID: capture-by-address
+- Outcome: the owner runs one capture command with an address, and the fetcher that claims it takes the source and is named in the
+  result. The existing capture commands stay, so other projects that run them do not break.
+- Dependencies: fetcher-registry.
+- Boundary: in, the command, its output and its documentation. Out, changes to what any fetcher does.
+- Trigger: the owner asks for a plan.
+
+### requests-by-address: Let an agent ask for a source by its address
+
+- ID: requests-by-address
+- Outcome: an agent in a project session asks for a web page, a PDF, a Markdown file or a GitHub repository by its address, within the
+  bounds of requests in the crawl plan, and the source arrives as a book without the owner at the keyboard (the decision
+  `2026-12-24-agents-may-ask-for-a-source-by-its-address`). A trial like the one for requests for a work shows it.
+- Dependencies: fetcher-registry.
+- Boundary: in, the address kind of request, its checks when added and when fetched, its serving through the registry and its news.
+  Out, following links from what is fetched, and new bounds.
+- Trigger: the owner asks for a plan.
+
+### site-fetcher-liquipedia: Take Liquipedia's wikis through their API
+
+- ID: site-fetcher-liquipedia
+- Outcome: the first site fetcher. Liquipedia's pages are taken through the API its terms require, with its pacing and gzip, and
+  `liquipedia.net` is held exclusively so that no other route requests its pages. It shows that a new site needs one module and a
+  line in the registry.
+- Dependencies: fetcher-registry. The owner's decision on sending a contact to Liquipedia, and the contact file the owner writes.
+- Boundary: in, the fetcher, its owner setting and its tests, and the crawl plan key that turns it on. Out, other wikis and getting past
+  any block.
+- Trigger: the owner asks for a plan.
+
 ## Deferred work
 
 None yet.
@@ -97,4 +139,5 @@ None yet.
 ## Decisions
 
 - `2026-12-04-agents-add-crawl-topics-within-a-bound`
+- `2026-12-24-agents-may-ask-for-a-source-by-its-address`
 - `2026-11-04-knowledge-base-is-a-standalone-package`

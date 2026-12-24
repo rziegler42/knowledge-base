@@ -1,0 +1,204 @@
+# Fetchers
+
+Status: Draft
+
+This is the design for two changes the owner asked for on 2026-12-24. The first is a way to add a fetcher made for one site, or one kind
+of site, without adding special cases through the shared code. The second is a way for an agent to ask for a source by its address. It
+was written without questions, at the owner's word. Each call the assistant made is marked **[proposed]**. **The owner approved this
+design on 2026-12-24**, the calls marked [proposed] included, as the working position.
+
+- **[owner]** The owner said it on 2026-12-24.
+- **[proposed]** The assistant's call. The owner has not decided it.
+- **[idea]** Exploratory, and not a requirement.
+
+It needs a new decision record, because it reverses part of the accepted decision
+`2026-12-17-agents-ask-for-a-specific-work-within-a-bound` (see "What this changes").
+
+## Scope
+
+- **[owner]** **Fetchers.** A fetcher takes a source from one site, or one kind of site, the way that site needs. A new site that needs
+  something special gets a new fetcher. It does not get a special case in the web client, the page capture and the crawl.
+- **[owner]** **Requests by address.** An agent can ask for a source by its address. What comes back may be a web page, a PDF, a
+  Markdown file, a GitHub repository or another kind a fetcher takes.
+- **[proposed]** The same set of fetchers serves three callers:
+  - the owner's capture command;
+  - the crawl's fetch step;
+  - agent requests.
+
+  A site is then fetched the same way whoever asks for it.
+
+## Non-goals
+
+- **[proposed]** Getting past a block or a bot check. A fetcher uses only what a site itself publishes for programs, such as an API, an
+  export or an archive address. It never presents itself as a browser, solves a challenge, uses a proxy or tries an address the site
+  does not publish (the non-goals of `walled-sites.md`).
+- **[proposed]** Logging in, or sending cookies or the owner's accounts. A fetcher may use a key or a contact that the owner wrote into a
+  file of their own config (see "Owner settings of a fetcher"), and nothing else.
+- **[proposed]** Loading a fetcher from outside the engine. Fetchers are code in `engine/kb/`, so adding or changing one is an engine
+  change: it is reviewed and committed, and it needs a new crawl approval, as every engine change does. Nothing in a project, a library or
+  a config file can add a fetcher.
+- **[proposed]** Following the links of a fetched page. A request by address takes that one source. It starts no search, as a request for
+  a work starts none.
+- **[proposed]** A new converter. A fetcher stores what it fetched as the original files of a book. Turning them into text stays the work
+  of the conversion stage (`book.md`, "Conversion and structure"). A fetcher that brings a format with no converter waits for one.
+- **[proposed]** The browser capture of the page open in Firefox. It is a separate idea, though it could use a fetcher once one exists.
+
+## What exists today
+
+The engine already has fetchers in all but name. Read at commit `8eef4f2` on 2026-12-24:
+
+- `capture_url` takes a web page, a PDF, plain text or Markdown with one guarded GET.
+- `capture_arxiv` takes an arXiv paper from its API and its PDF.
+- `capture_repo` takes a GitHub repository root as the archive of its default branch, pinned to a commit, with every redirect hop checked
+  against two shapes.
+- `capture_file` takes a PDF from the owner's disk. It makes no request, and it is not a fetcher in this design.
+- The crawl chooses among the first three with an if-chain in `crawlfetch._Run.one`: a repository root, then an arXiv id, then the page
+  capture.
+- The owner's commands are `capture-url`, `capture-arxiv` and the repository route of the crawl. Each knows its own route.
+- What needs a site's own route is added by hand where it is met. The Liquipedia plan of 2026-12-24 shows how far such a special case
+  spreads: one site's rule had to go into the web client, the page capture and the crawl's reasons.
+
+## Behavior
+
+### What a fetcher is
+
+- **[proposed]** A fetcher is one module under `engine/kb/fetchers/`. Each module declares:
+  - **a name**, which is stored in the source record of every book it files and shown in the logs;
+  - **what it claims**: a pure test of an address, with no request, that says whether the fetcher takes the address and gives back the
+    address in the fetcher's own canonical form. A site fetcher claims by host; a type fetcher claims by shape (an arXiv id, a repository
+    root, a MediaWiki page);
+  - **the hosts it contacts**: every host a request or a redirect hop may reach. The guarded client refuses any other host for that
+    fetch;
+  - **the hosts it holds exclusively**: hosts that no other fetcher may contact, not even the general web fetcher and not even through a
+    redirect. This is how a site's rule that pages must go through its API (Liquipedia's) is written once, in the site's own fetcher;
+  - **its limits**: the least gap between its requests, its cap on bytes, the content types it accepts, and its timeouts. They can be
+    tighter than the crawl plan's and never looser;
+  - **the kinds of book it files** (`book.md`, "Kinds and their profiles") and the identity keys it registers;
+  - **what it needs from the owner**, if anything: a key or a contact file (see "Owner settings of a fetcher"). A fetcher that needs one is
+    off until the file is there;
+  - **its fixed reasons**: the texts of its refusals and failures. No text a server chose reaches a log, an agent or a card's source
+    record.
+- **[proposed]** A fetcher makes its requests only through `webclient`, under the policy of its caller with its own limits applied on top.
+  The rules every fetch already follows still apply: no private network, the owner's blacklist, the public lists, the size caps, the
+  deadline, the per-site limits of the crawl and the pacer.
+- **[proposed]** A fetcher returns the result of today's captures: `filed`, `duplicate`, `failed` with a fixed reason, or a refusal. The
+  callers then do what they do today: register identity, record events and stages, weed, and count towards the breaker or a site.
+
+### Choosing a fetcher
+
+- **[proposed]** The registry is a fixed, ordered list in code, the most specific first. The first fetcher that claims an address takes
+  it. **The general web fetcher (today's `capture_url`) is last and claims any http or https address** that no other fetcher claimed and
+  that no fetcher holds exclusively.
+- **[proposed]** An address on a host that a fetcher holds exclusively, and that the fetcher does not claim, is refused with a fixed
+  reason. The same check runs on every redirect hop of every fetch. One site's rule is then kept for every caller in one place.
+- **[proposed]** When two fetchers could claim the same address, the registry's order settles it, and a test holds that order. Adding a
+  fetcher means placing it in the list and adding a test of what it takes from the fetcher after it.
+- **[proposed]** The first fetchers, in order:
+  1. `arxiv`: an arXiv id, or an arXiv address of an abstract or a PDF (today's `capture_arxiv`);
+  2. `github-repo`: a GitHub repository root (today's `capture_repo`);
+  3. site and type fetchers as they are added, such as `mediawiki-api` for Liquipedia's wikis, which holds `liquipedia.net` exclusively;
+  4. `web`: a page, a PDF, plain text or Markdown (today's `capture_url`).
+
+### The callers
+
+- **[proposed]** **The owner** runs `kb capture <address>`. It goes through the registry and prints the fetcher it chose with the result.
+  `capture-url` and `capture-arxiv` stay, as names for the `web` and `arxiv` fetchers, so nothing the owner or another project runs
+  breaks.
+- **[proposed]** **The crawl** asks the registry for each queued address in place of the if-chain in `crawlfetch._Run.one`. The checks
+  around it stay as they are: the address already held, a PDF-only row, the plan's PDF, text and repository limits. A fetcher the plan has
+  not turned on is skipped like an off source. **A new fetcher is off in the crawl until the crawl plan turns it on**, so the owner's
+  approval decides when the unattended crawl starts using it.
+- **[proposed]** **An agent** asks with `crawl-work add --address <address> --reason ... --project ...` (see "Requests by address").
+
+### Requests by address
+
+- **[owner]** An agent may ask for a source by its address.
+- **[proposed]** A request by address is a fourth kind of request beside `arxiv`, `doi` and `title`. It is kept in the same store
+  (`crawl/agent-works.sqlite`), under the same bounds (`requests_open`, `requests_per_day`), the same rule that only the owner removes a
+  request, the same news to the project (`request-news`) and the same fixed list of end reasons.
+- **[proposed]** **When it is added:**
+  - The address is put in the canonical form (`webaddr.canon_address`). It must be http or https, have no user name or password, and be
+    at most 1,000 characters (the agent topic text limit is of the same order; 1,000 is the assistant's call).
+  - An address that the `arxiv` fetcher claims is stored as an `arxiv` request, and a `doi.org` address as a `doi` request. The work is
+    then named by what it is, and the existing route serves it.
+  - The address is checked against the owner's blacklist and the public lists when it is added, and again when it is fetched. An address
+    on a private network, or one that no fetcher claims, is refused when it is added.
+  - The library and the queue are searched for the address first. A held book ends the request with that book, as for a work.
+- **[proposed]** **When it is served:** in the crawl's fetch step, ahead of the crawl's own work, counted in `fetch_request`, through the
+  registry, with the per-site limits, the batch and `filed_total` of the plan. It is not limited to PDFs, as a request for a work is: an
+  address names the very source wanted, so the page, the text or the repository is the source.
+- **[proposed]** **Keeping it:** as a requested work is kept. Every check stays (the scan, the size limits, a failed conversion, too little
+  text, a login, error or bot-check page, an empty card), but the judgement of nearness to a shelf or a topic does not apply. Its `via` is
+  `request`.
+- **[proposed]** A failed request by address is not counted by the circuit breaker, and a refusal is charged to its site, as for a work.
+
+### Owner settings of a fetcher
+
+- **[proposed]** A fetcher that a site requires to carry a key or a contact reads it from a file of the owner's own config, with the key
+  file rules of the engine (a regular file, not a link, mode 600, owned by the owner, one printable line). Only the owner writes it. The
+  value is a secret: it is never logged, stored in a book, shown to an agent or put in a test, and an answer that echoes it is refused.
+- **[proposed]** **Sending the owner's contact to a site is an exception** to `population.md`, which says that nothing may send the owner's
+  name, email or address to any outside service. Each fetcher that needs it is the owner's decision, made in that fetcher's plan, and the
+  spec names each site that has it.
+
+## What this changes
+
+- **[proposed]** In the decision `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`, point 1 says an agent "never gives an
+  address". The alternative it rejected, an agent giving the address of the work, was rejected because "it lets text an agent writes, or
+  was steered into writing, choose what the crawler connects to". A new decision record supersedes that point. It keeps the bounds and
+  the rest of the 2026-12-17 decision. The new record has to state these consequences honestly:
+  - **An agent, or text that steered one, chooses what the crawler connects to**, up to `requests_per_day` a day. The blacklist, the
+    public lists, the private-network refusal and the size caps limit what it can reach; nothing limits it to sites the owner knows.
+  - **An address can carry data out.** An agent steered by a page could put words from a private project into the path or query of an
+    address it asks for, and the site would see them. The 1,000-character limit and the daily bound limit this; they do not prevent it.
+  - **The library takes what the agent asked for**, of use to no one else or written to steer whoever reads it, as it already does for a
+    requested work. It enters scanned and marked as untrusted text.
+- **[owner]** The owner accepted the decision `2026-12-24-agents-may-ask-for-a-source-by-its-address` on 2026-12-24. `crawl-topics.md`,
+  "Requests for a work", says so. `population.md` says how requests are served once requests by address are built.
+- **[proposed]** The Liquipedia plan of 2026-12-24 (`2026-12-24-capture-liquipedia-pages-through-its-api`) is closed unbuilt. Its API
+  work becomes the first site fetcher, and the findings of its two reviews (the contact as a secret, the echo check, gzip, pacing) carry
+  over to that fetcher's plan.
+
+## Order of the work
+
+**[proposed]** The work falls into four plans, each useful by itself. The first two change no behavior that anyone sees.
+
+1. **The contract and the registry.** Wrap `capture_arxiv`, `capture_repo` and `capture_url` as the first three fetchers, add the
+   exclusive-host check on every hop, and make the crawl's fetch step choose through the registry. The tests of today's routes must pass
+   unchanged.
+2. **The owner's `kb capture <address>`.**
+3. **Requests by address,** after the owner accepts the new decision.
+4. **The first site fetcher, for Liquipedia's wikis through their API.** It holds `liquipedia.net` exclusively. It needs the owner's
+   decision on sending a contact, and the contact file.
+
+These belong to the roadmap `library-growth`, whose purpose covers "which sources the crawl and the loading of files take" and "who points
+the crawl, and how". **[owner]** The owner added them on 2026-12-24 as `library-growth#fetcher-registry`,
+`#capture-by-address`, `#requests-by-address` and `#site-fetcher-liquipedia`.
+
+## Acceptance criteria
+
+- Every route the engine takes today goes through the registry, and the existing tests of `capture_url`, `capture_arxiv`, `capture_repo`
+  and `crawlfetch` pass unchanged.
+- A test holds the order of the registry and what each fetcher claims.
+- An address, or a redirect hop, on a host that a fetcher holds exclusively is refused for every other fetcher. Tests cover the owner's
+  command, the crawl and a request.
+- A new fetcher can be added by writing one module and one line in the registry, with no change to `webclient`, `capture_url` or
+  `crawlfetch`. The first site fetcher shows it.
+- An agent's request by address for a page, a PDF, a Markdown file and a GitHub repository each ends as an available book, in a trial like
+  the 2026-12-17 one.
+- No log, book, card or agent reply holds a key or a contact of the owner's, or a text a server chose.
+
+## Open questions
+
+- **[proposed]** Whether a request by address should be kept without the judgement of nearness, as a requested work is. The assistant's
+  call is yes, for the same reason: it was asked for by name.
+- **[idea]** Whether the general MediaWiki fetcher can serve other wikis that publish an API, and whether `walled-sites.md` should say,
+  for each walled site, whether a fetcher could take it by what it publishes.
+
+## Governing decisions and references
+
+- Decisions: `docs/decisions/2026-12-17-agents-ask-for-a-specific-work-within-a-bound.md` (to be superseded in part);
+  `docs/decisions/2026-12-04-agents-add-crawl-topics-within-a-bound.md`.
+- Specs: `population.md`, `crawl-topics.md`, `book.md`, `walled-sites.md`.
+- References: Liquipedia API terms of use, `https://liquipedia.net/api-terms-of-use`, retrieved 2026-12-24, sha256
+  `43c9cb23b3bded951af1f5610333ba8ee138217cb71c31d7075de7f830a1d8b4`.

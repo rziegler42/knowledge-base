@@ -392,8 +392,11 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 
 ### Requests for a work
 
-- **[owner]** An agent may ask for one specific work, named by its arXiv id, its DOI or its title, and never by an address (the decision
+- **[owner]** An agent may ask for one specific work, named by its arXiv id, its DOI or its title (the decision
   `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`). A request is not a topic: it starts no search for other works.
+- **[owner]** An agent may also ask for a source by its address (the decision `2026-12-24-agents-may-ask-for-a-source-by-its-address`,
+  which supersedes the 2026-12-17 decision's "never an address"; the design is `fetchers.md`). It is not built yet: `crawl-work add`
+  takes no address until the plan for the candidate `library-growth#requests-by-address` is done.
 - **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store
   and, like it, outside the approval's digest. `crawl-work add --arxiv|--doi|--title ... --reason ... --project ...` makes one, within an
   approved crawl plan; `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.
