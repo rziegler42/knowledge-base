@@ -170,7 +170,17 @@ def _guarded_handlers(allow_private, live):
     return HTTP(), HTTPS()
 
 
-def make_redirect_handler(allow_private, max_redirects):
+def _ask_hop(hop_check, address):
+    """The fixed reason `hop_check` gives for an address, or None; a check that fails is a refusal (`fetchers.hop_check`: a host another fetcher holds)."""
+    if hop_check is None:
+        return None
+    try:
+        return hop_check(address)
+    except Exception:
+        return "the address check failed"
+
+
+def make_redirect_handler(allow_private, max_redirects, hop_check=None):
     class Handler(urllib.request.HTTPRedirectHandler):
         max_redirections = max_redirects
 
@@ -183,19 +193,22 @@ def make_redirect_handler(allow_private, max_redirects):
                 raise FetchError("a redirect carrying a user name or password was refused")
             if "%" in parts.hostname:
                 raise FetchError("a redirect to a host written with percent escapes was refused")
+            why = _ask_hop(hop_check, newurl)            # before the host is resolved: a held host is never looked up
+            if why:
+                raise FetchError(f"a redirect was refused: {why}")
             check_host_allowed(parts.hostname, parts.port or identity.DEFAULT_PORT[scheme], allow_private)
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     return Handler()
 
 
-def _opener(allow_private, max_redirects, live):
+def _opener(allow_private, max_redirects, live, hop_check=None):
     """An opener with only the http and https handlers (no file, ftp or data), no proxy from the environment, and
     connections that go to the address that was checked."""
     opener = urllib.request.OpenerDirector()
     http_handler, https_handler = _guarded_handlers(allow_private, live)
     for handler in (urllib.request.ProxyHandler({}), http_handler, https_handler,
-                    urllib.request.HTTPDefaultErrorHandler(), make_redirect_handler(allow_private, max_redirects),
+                    urllib.request.HTTPDefaultErrorHandler(), make_redirect_handler(allow_private, max_redirects, hop_check),
                     urllib.request.HTTPErrorProcessor()):
         opener.add_handler(handler)
     return opener
@@ -211,7 +224,7 @@ def _timed_out(exc):
         isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, (socket.timeout, TimeoutError)))
 
 
-def _fetch(address, allow_private, max_bytes, timeout, total_timeout, max_redirects, types, what, accept, live):
+def _fetch(address, allow_private, max_bytes, timeout, total_timeout, max_redirects, types, what, accept, live, hop_check=None):
     request = urllib.request.Request(address, headers={
         "User-Agent": USER_AGENT,
         "Accept": accept,
@@ -219,7 +232,7 @@ def _fetch(address, allow_private, max_bytes, timeout, total_timeout, max_redire
     })
     deadline = time.monotonic() + total_timeout
     try:
-        response = _opener(allow_private, max_redirects, live).open(request, timeout=timeout)
+        response = _opener(allow_private, max_redirects, live, hop_check).open(request, timeout=timeout)
     except urllib.error.HTTPError as e:
         e.close()
         if 300 <= e.code < 400:
@@ -279,9 +292,10 @@ def _fetch(address, allow_private, max_bytes, timeout, total_timeout, max_redire
 
 def fetch(address, allow_private=False, max_bytes=MAX_BYTES, timeout=TIMEOUT, total_timeout=TOTAL_TIMEOUT,
           max_redirects=MAX_REDIRECTS, types=PAGE_TYPES, what="web page",
-          accept="text/html,application/xhtml+xml;q=0.9,*/*;q=0.1"):
+          accept="text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", hop_check=None):
     """One GET of an already-normalised address, with a deadline over the whole of it. Only a response whose content
-    type is in `types` is taken (`what` names it in the refusal). Returns a Page or raises FetchError."""
+    type is in `types` is taken (`what` names it in the refusal). `hop_check`, when given, is asked about each redirect
+    (`fetchers.hop_check`). Returns a Page or raises FetchError."""
     live = []  # the sockets the fetch opens, so that they can be cut if the deadline passes
 
     def cut():
@@ -294,7 +308,7 @@ def fetch(address, allow_private=False, max_bytes=MAX_BYTES, timeout=TIMEOUT, to
 
     # the thread's limit sits a little after the fetch's own, so the fetch normally reports its own reason first
     return _with_deadline(lambda: _fetch(address, allow_private, max_bytes, timeout, total_timeout, max_redirects,
-                                         types, what, accept, live), total_timeout + 0.3, on_timeout=cut)
+                                         types, what, accept, live, hop_check), total_timeout + 0.3, on_timeout=cut)
 
 
 def policy_fetch(policy, address, max_bytes, timeout, total_timeout, types=None, accept=None):
@@ -438,7 +452,7 @@ def _limit(name, value):
 
 def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, timeout=TIMEOUT,
             total_timeout=TOTAL_TIMEOUT, policy=None, types=None, auto_filed=False, pdf_max_bytes=None, page_max_bytes=None, text_max_bytes=None,
-            title=None):
+            title=None, hop_check=None):
     """Capture one web page into the library. Returns a dict whose status is:
 
     filed      the page was fetched and stored as a new book (or into a book whose earlier fetch had failed or stopped);
@@ -463,13 +477,19 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
 
     **`title`**, the title discovery found for the address (the crawl gives OpenAlex's for a work), is set on a book filed as a **paper** that has no title, on the
     first try, on a retry that reuses the book a failed try made, and when a capture stopped after its PDF was filed is resumed; it is cleaned as any title is, and one with nothing left is not set. A web page or a text gets
-    none, so the title of its own conversion is taken later, and a book that has a title keeps it. A title that is not a text is a `KbError`, before any request."""
+    none, so the title of its own conversion is taken later, and a book that has a title keeps it. A title that is not a text is a `KbError`, before any request.
+
+    **`hop_check`** (`fetchers.hop_check`, the owner's commands give it) is asked about the address before anything is looked up or recorded, and a reason it gives is a
+    `KbError`; with no policy it is asked again at each redirect, before the host is resolved, and a reason then is a failed fetch."""
     if title is not None and not isinstance(title, str):
         raise KbError("the title from discovery must be a text")
     _limit("pdf_max_bytes", pdf_max_bytes)
     _limit("page_max_bytes", page_max_bytes)
     _limit("text_max_bytes", text_max_bytes)
     asked = identity.normalize_address(address) if policy is None else webaddr.canon_address(address)
+    why = _ask_hop(hop_check, asked)             # a host another fetcher holds (`fetchers.hop_check`): refused before anything is looked up or recorded
+    if why:
+        raise KbError(why)
     store._guard()
     if policy is None:
         require_allowed(asked, allow_private, total_timeout)
@@ -489,7 +509,7 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
     is_pdf = is_text_kind = False
     try:
         if policy is None:
-            page = fetch(asked, allow_private, max_bytes, timeout, total_timeout, **({} if types is None else {"types": tuple(types)}))
+            page = fetch(asked, allow_private, max_bytes, timeout, total_timeout, hop_check=hop_check, **({} if types is None else {"types": tuple(types)}))
         else:
             page = policy_fetch(policy, asked, max_bytes, timeout, total_timeout, types)
         kind_of = str(page.headers.get("content-type") or "").split(";")[0].strip().lower()

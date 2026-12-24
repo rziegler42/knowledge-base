@@ -6,7 +6,7 @@ import sys
 
 from . import (KbError, __version__, approvals, capture_arxiv, capture_file, capture_url, card, cardmake, catalog, config, convert_html,
                convert_pdf, convert_repo, convert_text, identity, index, library, models, process, read, scan, search, stages, textutil, trial)
-from . import cardmarks, cardqueue
+from . import cardmarks, cardqueue, fetchers
 from . import placeapply, placement, placereview, shelfbuild, shelfschema, shelfvectors, themerun, themereflag, themevectors, walk, weave
 from . import cardsample
 from . import discover
@@ -847,10 +847,11 @@ def main(argv=None):
             return 0 if healthy else 1
         if args.command == "capture-arxiv":
             store = Store.open()
-            out = capture_arxiv.capture(store, identity.Identity(store.cfg["index_root"]), args.arxiv_id,
-                                        allow_private=args.allow_private, api_base=args.api_base,
-                                        pdf_base=args.pdf_base, max_bytes=args.max_bytes, timeout=args.timeout,
-                                        total_timeout=args.total_timeout)
+            fetcher = fetchers.by_name("arxiv")          # the command is the name of one fetcher: it keeps its route, with the check of the hosts other fetchers hold
+            out = fetcher.capture(store, identity.Identity(store.cfg["index_root"]), None, args.arxiv_id,
+                                  allow_private=args.allow_private, api_base=args.api_base,
+                                  pdf_base=args.pdf_base, max_bytes=args.max_bytes, timeout=args.timeout,
+                                  total_timeout=args.total_timeout, hop_check=fetchers.hop_check(fetcher))
             print(json.dumps(out))
             if out["status"] == "failed":
                 print(f"failed: {out['reason']}", file=sys.stderr)
@@ -869,9 +870,10 @@ def main(argv=None):
             return 1 if counts["refused"] else 0
         if args.command == "capture-url":
             store = Store.open()
-            out = capture_url.capture(store, identity.Identity(store.cfg["index_root"]), args.address,
-                                      allow_private=args.allow_private, max_bytes=args.max_bytes,
-                                      timeout=args.timeout, total_timeout=args.total_timeout)
+            fetcher = fetchers.by_name("web")            # the command is the name of one fetcher: it keeps its route, with the check of the hosts other fetchers hold
+            out = fetcher.capture(store, identity.Identity(store.cfg["index_root"]), args.address, None,
+                                  allow_private=args.allow_private, max_bytes=args.max_bytes,
+                                  timeout=args.timeout, total_timeout=args.total_timeout, hop_check=fetchers.hop_check(fetcher))
             print(json.dumps(out))
             if out["status"] == "failed":
                 print(f"failed: {out['reason']}", file=sys.stderr)

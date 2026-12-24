@@ -202,10 +202,10 @@ def _held_or_resumed(store, ident, book_id, label):
     return _resume(store, ident, book_id, version_id)
 
 
-def _get(policy, address, allow_private, max_bytes, timeout, total_timeout, types, what, accept):
-    """One request: the old bounded fetch, or the shared client under a policy."""
+def _get(policy, address, allow_private, max_bytes, timeout, total_timeout, types, what, accept, hop_check=None):
+    """One request: the old bounded fetch (with `hop_check` asked about each redirect), or the shared client under a policy."""
     if policy is None:
-        return capture_url.fetch(address, allow_private, max_bytes, timeout, total_timeout, types=types, what=what, accept=accept)
+        return capture_url.fetch(address, allow_private, max_bytes, timeout, total_timeout, types=types, what=what, accept=accept, hop_check=hop_check)
     return capture_url.policy_fetch(policy, address, max_bytes, timeout, total_timeout, types, accept)
 
 
@@ -228,16 +228,21 @@ def _record_failure(store, ident, book_id, base_id, label, meta, error, auto_fil
 
 def capture(store, ident, arxiv_id, allow_private=False, api_base=API_BASE, pdf_base=PDF_BASE,
             max_bytes=PDF_MAX_BYTES, metadata_max_bytes=METADATA_MAX_BYTES, timeout=capture_url.TIMEOUT,
-            total_timeout=capture_url.TOTAL_TIMEOUT, policy=None, auto_filed=False):
+            total_timeout=capture_url.TOTAL_TIMEOUT, policy=None, auto_filed=False, hop_check=None):
     """Capture one version of an arXiv paper. With no version in the id, the latest is captured. Returns a dict whose
     status is filed, held (that version is already stored, and nothing was downloaded) or failed (the reason is
     recorded in the stage state, and a later call retries it). A bad id or address raises KbError and records nothing.
 
     With a `policy` (a `webclient.Policy`) the metadata and file requests are made by the shared client under it, with the types of arXiv's own answers; a refusal by the policy raises `webclient.Refused` and
     records nothing. `auto_filed` marks a book made by this call as filed by the unattended crawl. Under a policy `allow_private` is not used (the policy's own `allow_private` decides), and a version
-    that is already held is returned without any request or hook."""
+    that is already held is returned without any request or hook. `hop_check` (`fetchers.hop_check`) is asked about the two bases before any request, a reason it gives
+    being a `KbError`, and about each redirect of the fetches with no policy, a reason then being a failed fetch."""
     base_id, wanted = parse_id(arxiv_id)
     api, pdf = _check_base(api_base), _check_base(pdf_base)
+    for base in (api, pdf):
+        why = capture_url._ask_hop(hop_check, base)          # a base on a host another fetcher holds (`fetchers.hop_check`): refused before any request
+        if why:
+            raise KbError(why)
     store._guard()
     if policy is None:
         capture_url.require_allowed(api, allow_private, total_timeout)
@@ -252,7 +257,7 @@ def capture(store, ident, arxiv_id, allow_private=False, api_base=API_BASE, pdf_
     try:
         page = _get(policy, f"{api}?id_list={base_id}" + (f"v{wanted}" if wanted else ""), allow_private,
                     metadata_max_bytes, timeout, total_timeout, METADATA_TYPES,
-                    "metadata answer", "application/atom+xml, application/xml;q=0.9")
+                    "metadata answer", "application/atom+xml, application/xml;q=0.9", hop_check)
         meta = parse_atom(page.body, base_id, wanted)
     except FetchError as e:
         if policy is not None and capture_url.is_refusal(e):
@@ -267,7 +272,7 @@ def capture(store, ident, arxiv_id, allow_private=False, api_base=API_BASE, pdf_
     pdf_address = f"{pdf}/{base_id}{label}"
     try:
         page = _get(policy, pdf_address, allow_private, max_bytes, timeout, total_timeout,
-                    ("application/pdf",), "PDF", "application/pdf")
+                    ("application/pdf",), "PDF", "application/pdf", hop_check)
         if not page.body.startswith(b"%PDF-"):
             raise FetchError("not a PDF: the file does not start like one")
     except FetchError as e:

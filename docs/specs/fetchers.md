@@ -99,6 +99,35 @@ The engine already has fetchers in all but name. Read at commit `8eef4f2` on 202
   3. site and type fetchers as they are added, such as `mediawiki-api` for Liquipedia's wikis, which holds `liquipedia.net` exclusively;
   4. `web`: a page, a PDF, plain text or Markdown (today's `capture_url`).
 
+### What is built
+
+These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one-list-of-fetchers`.
+
+- **[builder]** **The contract and the registry** are in `engine/kb/fetchers/__init__.py`.
+  - A `Fetcher` declares the parts of "What a fetcher is", with its fixed reasons as `Reason` entries. The identity keys it registers are
+    left to its capture module, as before.
+  - It also declares `held_key` (what the crawl looks up before a request), `duplicate_requested`, `prepare` (how the crawl's limits
+    and a row apply to it) and `general`.
+  - `choose` asks a held host's holder only.
+  - `hop_check` refuses, before the caller's own check, a host that another fetcher holds (`HELD`) or that is not in the fetcher's
+    `contacts` (`OFF_CONTACTS`, exact hosts). A host is compared in the canonical form of `webaddr.canon_host`. While some fetcher holds
+    a host, or the fetcher limits its contacts, a host with none is refused (`UNREADABLE`); with nothing guarded the check reads no host.
+  - `apply_limits` keeps the tighter of the caller's limits and the fetcher's, and only the content types the fetcher declares.
+- **[builder]** **The first three fetchers** are `fetchers/arxiv.py`, `fetchers/github_repo.py` and `fetchers/web.py`, in that order.
+  None holds a host or limits its contacts, and none needs anything from the owner.
+- **[builder]** **The crawl** (`crawlfetch._Run.one`) chooses through the registry, with no branch on a fetcher's name.
+  - The fetchers' reasons are in `crawlfetch.REASONS`, and the registry's own join them once a fetcher holds a host or limits its
+    contacts (`fetchers.listed_reasons`). The agents' helper keeps a copy of that list, which must change with it.
+  - Their texts for an agent are in `crawlworks`.
+- **[builder]** **The owner's commands.** `capture-url` and `capture-arxiv` (`engine/kb/__main__.py`) call the `web` and `arxiv` fetchers
+  by name and keep their routes. The check is asked in `capture_url.capture`, `capture_url.make_redirect_handler` and `capture_arxiv.capture`. They pass `hop_check`, so that an address or a base on a host another fetcher holds is refused before any request, and a
+  redirect to such a host fails the fetch.
+- **[builder]** **Not built yet:**
+  - the fetcher's name in a book's source record;
+  - the reading of a fetcher's `needs`;
+  - a crawl plan key that turns a fetcher on;
+  - a check of held hosts by IP address.
+
 ### The callers
 
 - **[proposed]** **The owner** runs `kb capture <address>`. It goes through the registry and prints the fetcher it chose with the result.

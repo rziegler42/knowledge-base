@@ -1151,6 +1151,65 @@ class CommandLineTest(CaptureCase):
         self.assertIn("HTTP 404", done.stderr)
 
 
+def held_check(*hosts):
+    """The registry's hop check of the fetcher `web`, with a test fetcher that holds `hosts` exclusively."""
+    from kb import fetchers
+    from kb.fetchers import web
+    site = fetchers.Fetcher(name="held-site", claim=lambda a: None, call=None, exclusive_hosts=hosts)
+    return fetchers.hop_check(web.FETCHER, None, (site, web.FETCHER))
+
+
+class HeldHostTest(CaptureCase):
+    """A host that another fetcher holds (the plan `2026-12-24-choose-how-to-fetch-an-address-from-one-list-of-fetchers`, Increment C)."""
+
+    def test_an_address_on_a_held_host_is_refused_before_any_request_and_leaves_no_book(self):
+        self.site.add("/page")
+        with self.assertRaises(KbError):
+            self.capture("/page", hop_check=held_check("127.0.0.1"))
+        for address in ("http://held.example/x", "http://HELD.example./x", "http://www.held.example/x", "http://bücher.example/x"):
+            with self.assertRaises(KbError):
+                self.capture(address, hop_check=held_check("held.example", "xn--bcher-kva.example"))
+        self.assertEqual((self.site.count(), self.store.list_books()), (0, []))
+
+    def test_a_redirect_to_a_held_host_is_refused_and_the_book_is_failed(self):
+        self.site.add("/old", body=b"", status=302, headers={"Location": "http://held.example./page"}, content_type=None)
+        with mock.patch.object(capture_url, "check_host_allowed", wraps=capture_url.check_host_allowed) as dialled:
+            result = self.capture("/old", hop_check=held_check("held.example"))
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("the site is taken only by its own fetcher", result["reason"])
+        self.assertEqual([c.args[0] for c in dialled.call_args_list], ["127.0.0.1"])       # the held host is never resolved
+        self.assertEqual(self.site.count(), 1)
+
+    def test_with_no_host_held_an_unusual_host_is_not_refused_by_the_check(self):
+        from kb import fetchers
+        from kb.fetchers import web
+        self.assertIsNone(fetchers.hop_check(web.FETCHER)("http://my_host.example/page"))
+
+    def test_with_no_check_a_capture_is_as_before(self):
+        self.site.add("/page")
+        self.assertEqual(self.capture("/page")["status"], "filed")
+
+
+class CommandRouteTest(CaptureCase):
+    """`capture-url` is the name of the fetcher `web`: it keeps its route whatever another fetcher would claim."""
+
+    def test_capture_url_takes_any_address_as_a_page_with_the_hop_check_of_web(self):
+        from kb import __main__ as cli
+        seen = []
+
+        def spy(store, ident, address, **kw):
+            seen.append((address, kw))
+            return {"status": "held", "book_id": "B", "version_id": "V"}
+
+        with mock.patch.object(capture_url, "capture", spy), mock.patch("sys.stdout"):
+            for address in ("https://github.com/owner/repo", "https://arxiv.org/abs/2101.00001"):
+                self.assertEqual(cli.main(["capture-url", address]), 0)
+        self.assertEqual([a for a, _kw in seen], ["https://github.com/owner/repo", "https://arxiv.org/abs/2101.00001"])
+        for _a, kw in seen:
+            self.assertTrue(callable(kw["hop_check"]))
+            self.assertIsNone(kw["hop_check"]("https://example.org/"))
+
+
 class StoreAdditionsTest(StoreCase):
     def test_events_are_appended_and_read_back_in_order(self):
         book = self.store.create_book(title="t", kind="web page")

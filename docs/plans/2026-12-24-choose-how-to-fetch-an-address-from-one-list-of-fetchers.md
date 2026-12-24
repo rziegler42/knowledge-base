@@ -1,6 +1,6 @@
 # Choose how to fetch an address from one list of fetchers
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-24
 Candidate: library-growth#fetcher-registry
 Specs: fetchers.md, population.md
@@ -325,4 +325,51 @@ No wider run is named:
 
 ## Result
 
-Empty until work starts.
+Completed on 2026-12-24. The work was built in a worktree, reviewed there increment by increment, and copied to main after a crawl run
+had ended and before another began. It is three local commits: A `138c8e8`, B `fc86476`, and C, which also holds this Result.
+
+**Verification as run.** Each run was from the repository root, with `KB_CONFIG_DIR` set to an empty folder, using
+`python -B -W error::ResourceWarning -m unittest`.
+- **A**, in main: `test_fetchers`, `test_crawlfetch`, `test_crawlrefetch` and `test_capture_repo` passed, 267 tests.
+- **B**, in main: `test_crawlfetch`, `test_crawlworks`, `test_crawlrefetch`, `test_fetchers`, `test_capture_url`, `test_capture_arxiv`,
+  `test_capture_repo` and `test_capture_policy` passed, 582 tests.
+- **C and the plan as a whole**, in main: the union of the increments' tests passed, 590 tests.
+- In the worktree, the same set with `test_package` added also passed, 899 tests with 182 skipped. The helper's checks need a workbench
+  checkout and were skipped. A direct comparison showed that the helper's copy of the fetch reasons equals `crawlfetch.REASONS`.
+- Two lines of noise in the output appear the same on the unchanged main checkout: a `ResourceWarning` about a temporary folder, and a
+  `TypeError` in the fake server of `test_webclient`.
+- **Test first.** The new tests of B and C were run before the code and failed for the expected reasons. The tests of A were written with
+  the code.
+
+**Review.** The reviewer agent reviewed each increment once, with none at its cap.
+- **A: no blocking findings.** Applied:
+  - a fetcher's own limit now applies when the caller gives none;
+  - the content types are cut with no policy too;
+  - `contacts` are exact hosts;
+  - a declared host with no canonical form fails closed;
+  - a test holds that names are unique and that held hosts do not overlap;
+  - tests of each fetcher's claim alone were added.
+
+  Not applied: a fetcher's gap raises the policy's default and every site gap, which is tighter than the plan's "on the fetcher's sites".
+  No fetcher has a gap yet, so this is left to the site fetcher.
+- **B: one blocking finding, applied.** Listing the registry's reasons in `crawlfetch.REASONS` would have put that list out of step with
+  its copy in the agents' helper (`package/kb/helper/kb`), which the plan does not change. The registry's reasons are now listed only once
+  a fetcher holds a host or limits its contacts (`fetchers.listed_reasons`), which none does. `classify` and request news know them
+  either way. This follows the plan's own statement that `REASONS` gains a reason only when a host is held, rather than step 4's
+  "add them". Also applied: a test of the bare form of a reason, and the docstring of `make_step`.
+- **C: no blocking findings.** Applied:
+  - the check reads no host while nothing is guarded, so `capture-url` still takes the host forms that the canonical form refuses, such
+    as a label with an underscore. The plan's Goal says nothing visible changes;
+  - a non-ASCII test of the owner's path;
+  - the docstrings and the spec lines.
+
+**Differences from the plan's text.**
+- The capture's signature is `capture(store, ident, address, claim, *, override=None, **kwargs)`: the web and repository captures need the
+  address.
+- `choose` takes a `prepare` callback.
+- `general`, `refusal`, `by_name`, `listed_reasons` and the registry's own reasons are additions.
+- In the repository route a hop off GitHub's two shapes is refused by the repository's own check first, as `NO_COMMIT`. The `HELD` test
+  of that route therefore holds `codeload.github.com`.
+
+**Not done.** See Deferred work. The owner runs `crawl-approve` in a terminal, because these commits change the engine and the crawl does
+not run until then.

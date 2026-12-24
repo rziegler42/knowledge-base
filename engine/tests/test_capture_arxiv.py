@@ -594,6 +594,39 @@ class IndexAndCommandLineTest(ArxivCase):
         self.assertIn("incorrect id format", done.stderr)
 
 
+class HeldHostTest(ArxivCase):
+    """A host that another fetcher holds (the plan `2026-12-24-choose-how-to-fetch-an-address-from-one-list-of-fetchers`, Increment C): a base on it is refused before any
+    request, and a redirect to it fails the fetch."""
+
+    def check(self, *hosts):
+        from kb import fetchers
+        from kb.fetchers import arxiv
+        site = fetchers.Fetcher(name="held-site", claim=lambda a: None, call=None, exclusive_hosts=hosts)
+        return fetchers.hop_check(arxiv.FETCHER, None, (site, arxiv.FETCHER))
+
+    def test_a_base_on_a_held_host_is_refused_before_any_request(self):
+        self.serve()
+        with self.assertRaises(KbError):
+            self.capture(f"{ID}v1", hop_check=self.check("127.0.0.1"))
+        with self.assertRaises(KbError):
+            self.capture(f"{ID}v1", pdf_base="http://held.example./pdf", hop_check=self.check("held.example"))
+        self.assertEqual((self.requests(), self.store.list_books()), ([], []))
+
+    def test_a_redirect_to_a_held_host_fails_the_fetch(self):
+        self.site.add(f"/api/query?id_list={ID}v1", body=b"", status=302, headers={"Location": "http://held.example/api"}, content_type=None)
+        result = self.capture(f"{ID}v1", hop_check=self.check("held.example"))
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("the site is taken only by its own fetcher", result["reason"])
+
+    def test_capture_arxiv_goes_through_the_fetcher_arxiv(self):
+        from kb import __main__ as cli
+        seen = []
+        with mock.patch.object(capture_arxiv, "capture", lambda store, ident, arxiv_id, **kw: seen.append((arxiv_id, kw)) or {"status": "held"}), mock.patch("sys.stdout"):
+            self.assertEqual(cli.main(["capture-arxiv", f"{ID}v1"]), 0)
+        self.assertEqual([a for a, _kw in seen], [f"{ID}v1"])
+        self.assertTrue(callable(seen[0][1]["hop_check"]))
+
+
 class StoreAdditionsTest(StoreCase):
     def test_the_current_version_can_be_set_to_an_existing_version_only(self):
         book = self.store.create_book(title="t", kind="preprint")
