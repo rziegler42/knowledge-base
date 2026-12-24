@@ -268,6 +268,24 @@ record. The owner's `crawl-approve` and the second look of the security-reviewer
   - **A row shared with a request of another kind loses its retries** when its name does not resolve. Its request now ends as "the fetch
     failed", as before.
 
+**The second look of the security-reviewer agent**, run on a copy of the working tree at `f746453`, with the repository's fake resolver and
+server and no outside connection. The owner ran `crawl-approve` after the copy (digest `b06562db7ecba`). Its results:
+- **Findings 2 and 4 are closed.**
+  - Every IPv6 spelling tried is refused at add.
+  - A private answer and a failed resolution end alike, at the first hop and behind a redirector, and nothing an agent reads shows the
+    difference.
+- **The veto holds** in its tested orders: a removal between the pass and the lookup, an exception in the pass, and a link to the
+  crawl's own row.
+- **Two Lows are only partly closed**, both by percent escapes that `webaddr.canon_address` keeps:
+  - **Finding 1:** a variant spelled with `%2E`, another escaped path character or `%2F` (such as `/x/%2e%2e/p`, `/post%2Ehtml` or
+    `/p%21`) gets past the loose form. It is admitted and served when the server treats both spellings as one page.
+  - **Finding 3:** a redirect to a root spelled with `%2E` or `//` (such as `https://github.com/o/r/%2E`) is filed as a page, and such
+    an address is admitted with repositories off. A later request for the root is still served as a repository.
+  - The reviewer's correction, for comparison only, is to decode `%2E` and escaped path characters, remove dot segments again and
+    collapse `//`, in both `loose` and `github_root`. That changes the plan's definition of the loose form, so it needs the owner's word.
+- **The limits of its evidence:** the fake server cannot show how real servers or GitHub treat escaped spellings. The probes ran on
+  system Python 3.15, not the virtual environment.
+
 **Differences from the plan's text.**
 - `crawlfetch.py` imports `agentworks` for `github_root`.
 - The first pass of the veto in `crawlworks.run`, and the holding of a vetoed variant's row in `fetch_rows`, go further than step 3. They
