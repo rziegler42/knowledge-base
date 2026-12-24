@@ -38,20 +38,21 @@ from urllib.parse import urlsplit
 from . import (KbError, agenttopics, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
                identity, srcopenalex, stages, webaddr, webclient)
 from . import store as library_store
+from . import fetchers
+from .fetchers import github_repo
 from .fetchers.arxiv import MAX_ARXIV_ID, arxiv_id as _arxiv_id   # where they are kept now; the old names stay for their readers (`crawlrefetch`)
 
 # a common browser's string; the plan's `user_agent = browser` sends it. It names no project, tool or contact (the owner chose a browser's, as `shelf.md` agreed).
 BROWSER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
 PAGE_MAX_BYTES = capture_url.MAX_BYTES               # the plan has no key for the size of a page; this is the capture's own limit
 SITE_REFUSALS = (401, 403, 429, 451)
-PDF_REASON = "pdf not safe to convert"
+PDF_REASON = fetchers.PDF_OFF                         # "pdf not safe to convert"
 NOT_A_PDF = "not a PDF"
 NO_PAPER = "no such paper at arXiv"                     # arXiv answered that it has no paper of the id (`capture_arxiv.parse_atom`): final, as no later try will find one
 NOT_TEXT = "not text"                                  # a response of a text type that is not readable text (`capture_url.is_text`)
 PDFS_OFF = "PDF files are off for this run: the memory of a tool cannot be read here, so a limit of memory could not be enforced"
 REPOS_OFF = "repositories are off for this run: the memory of a tool cannot be read here, so their addresses are fetched as pages"
-NO_COMMIT = "no commit in the final address"               # a repository whose archive was not at a commit of it (`capture_repo.NOT_PINNED`)
-NOT_ARCHIVE = "not a repository archive"                    # (`capture_repo.NOT_ARCHIVE`)
+NO_COMMIT, NOT_ARCHIVE = github_repo.NO_COMMIT, github_repo.NOT_ARCHIVE      # the reasons of the fetcher `github-repo` (`capture_repo.NOT_PINNED`, `capture_repo.NOT_ARCHIVE`)
 RESOLVE = "the host name could not be resolved"                       # the causes of a failed fetch that `classify` names: each from the fixed start of the client's message, never from the host or the text a server put in it
 CONNECT = "the connection was refused or did not answer"
 CERTIFICATE = "the server's certificate was not accepted"
@@ -204,10 +205,9 @@ def classify(error):
         raise error
     text = str(error)
     if isinstance(error, webclient.Refused):
-        if text in ("refused: " + capture_repo.NOT_PINNED, capture_repo.NOT_PINNED):       # a hop off the shapes of a repository's archive (the hook's), or a final address with no commit
-            return Outcome("rejected", NO_COMMIT, False)
-        if text == capture_repo.NOT_ARCHIVE:
-            return Outcome("rejected", NOT_ARCHIVE, False)
+        for said in fetchers.reasons():                        # the fixed refusals of the fetchers and of the registry (a hop off a repository's shapes, a held host), before `_blocked` reads substrings
+            if text in ("refused: " + said.text, said.text):
+                return Outcome(said.kind, said.reason, False)
         # every test below is of the start of one of the client's own fixed messages, or the whole of it: a text a server can put into a message (a content type, an encoding) is never searched
         if text.startswith("refused: "):
             return _blocked(text)
@@ -272,7 +272,9 @@ REFUSED_REASON = re.compile(r"the site refused \(HTTP [0-9]{3}\)")
 # Every fixed text that `classify` gives as a reason, except the two with a status (`HTTP_REASON`, `REFUSED_REASON`): the closed set. The list of an agent topic's fetches (`agenttopics.listed_reason`) shows only these
 REASONS = frozenset({
     RESOLVE, CONNECT, CERTIFICATE, BROKEN, BAD_RESPONSE, TIMED_OUT, FETCH_FAILED, REDIRECT_REFUSED, ADDRESS_CHECK, NOT_A_PAGE, TOO_LARGE, NOT_A_PDF, NO_PAPER, NOT_TEXT, PDF_REASON,
-    NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED})
+    NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED, *(r.reason for r in fetchers.listed_reasons())})
+# what the fetchers are told of the crawl's limits (`fetchers.Fetcher.prepare`)
+CrawlLimits = namedtuple("CrawlLimits", "max_bytes timeout total_timeout pdf_bytes text_bytes repo_bytes page_bytes")
 
 
 def _path_is_pdf(address):
@@ -312,10 +314,10 @@ def owners(library, book):
 class _Run:
     """One run of the step: the context, the library, the policy and the counts."""
 
-    def __init__(self, ctx, fp, library, ident, capture, scan, capture_paper=None, capture_repository=None):
+    def __init__(self, ctx, fp, library, ident, capture, scan, capture_paper=None, capture_repository=None, registry=None):
         self.ctx, self.fp, self.library, self.ident, self.capture = ctx, fp, library, ident, capture
-        self.capture_paper = capture_paper or capture_arxiv.capture
-        self.capture_repository = capture_repository or capture_repo.capture
+        self.registry = registry                                     # the fetchers (`fetchers.registry()` when None; a test gives its own)
+        self.overrides = {"web": capture, "arxiv": capture_paper, "github-repo": capture_repository}     # the captures a test gives; None is the module's own, looked up when it is called
         self.filed = crawlbooks.filed_count(library, scan)
         self.orphans = set(scan.orphans)
         self.state, _restarted = crawlguard.load_state(ctx.index_root)
@@ -412,53 +414,28 @@ class _Run:
             self.finish(row, "rejected", ALREADY_HELD, owner)
             self.say("rejected", row, ALREADY_HELD, owner)
             return
-        repository = capture_repo.root(address) if self.fp.repo_bytes and not self.pdf_only else None
-        if repository is not None:
-            return self._repository(row, address, repository)
-        paper = _arxiv_id(address)
-        if paper is None and row["source"] == "arxiv":
-            return self.outcome(row, Outcome("rejected", "the address is not usable", False))
-        if paper is not None:
-            if self.fp.pdf_bytes is None:
-                return self.outcome(row, Outcome("rejected", PDF_REASON, False))
-            owner = self.ident.lookup("arxiv", paper)
+        limits = CrawlLimits(self.fp.max_bytes, self.fp.timeout, self.fp.total_timeout, self.fp.pdf_bytes, self.fp.text_bytes, self.fp.repo_bytes, PAGE_MAX_BYTES)
+        fetcher, claim, prepared = fetchers.choose(address, lambda f, c: f.prepare(limits, row, self.pdf_only), self.registry)
+        if fetcher is None:
+            return self.outcome(row, Outcome("rejected", prepared.reason if prepared is not None else UNUSABLE, False))
+        if fetcher.general and row["source"] == "arxiv":
+            return self.outcome(row, Outcome("rejected", UNUSABLE, False))          # a row of arXiv's that names no paper (a repository root keeps its precedence: it is not taken by the general fetcher)
+        if isinstance(prepared, fetchers.Rejected):
+            return self.outcome(row, Outcome("rejected", prepared.reason, False))
+        key = fetcher.held_key(claim)
+        if key is not None:
+            owner = self.ident.lookup(*key)
             if owner and not adoptable(self.library, owner, row["id"]):                  # a book that `adopt` would refuse (the owner's, one the crawl has counted, one weeded by someone else): no request is made for it, since the capture would write a newer version into it
                 self.finish(row, "rejected", ALREADY_HELD, owner)
                 self.say("rejected", row, ALREADY_HELD, owner)
                 return
+        policy = self._policy(fetcher)
+        kwargs = fetchers.apply_limits(fetcher, policy, dict(prepared))
         try:
-            if paper is not None:
-                result = self.capture_paper(self.library, self.ident, paper, policy=self._policy(), max_bytes=min(self.fp.pdf_bytes, capture_arxiv.PDF_MAX_BYTES), timeout=self.fp.timeout,
-                                            total_timeout=self.fp.total_timeout, auto_filed=True)
-            else:
-                more = {"pdf_max_bytes": self.fp.pdf_bytes, "page_max_bytes": PAGE_MAX_BYTES} if self.fp.pdf_bytes else {}       # with no PDF limit the capture is called exactly as before
-                if self.fp.pdf_bytes and isinstance(row.get("title"), str) and row["title"]:
-                    more["title"] = row["title"]          # the title the source gave, which the capture sets on a paper with none; a value
-                    #                                       that is not text (a BLOB a writer of the file stored) is no title
-                if self.fp.text_bytes:
-                    more["text_max_bytes"] = self.fp.text_bytes
-                policy = self._policy()
-                if self.pdf_only:
-                    policy.types = ("application/pdf",)
-                result = self.capture(self.library, self.ident, address, policy=policy, types=policy.types, auto_filed=True, max_bytes=self.fp.max_bytes,
-                                      timeout=self.fp.timeout, total_timeout=self.fp.total_timeout, **more)
+            result = fetcher.capture(self.library, self.ident, address, claim, override=self.overrides.get(fetcher.name), policy=policy, auto_filed=True, **kwargs)
         except webclient.Refused as e:
             return self.outcome(row, classify(e))
-        self._filed(row, result)
-
-    def _repository(self, row, address, repository):
-        """A repository's root: no request when a book that `adopt` would refuse holds its key (the owner's, one the crawl has counted, one weeded by someone else); otherwise its archive under its own cap."""
-        owner = self.ident.lookup("url", capture_repo.repository_key(*repository))
-        if owner and not adoptable(self.library, owner, row["id"]):
-            self.finish(row, "rejected", ALREADY_HELD, owner)
-            self.say("rejected", row, ALREADY_HELD, owner)
-            return
-        try:
-            result = self.capture_repository(self.library, self.ident, address, policy=self._policy(), max_bytes=self.fp.repo_bytes, timeout=self.fp.timeout,
-                                             total_timeout=self.fp.total_timeout, auto_filed=True)
-        except webclient.Refused as e:
-            return self.outcome(row, classify(e))
-        self._filed(row, result, requested=result["status"] != "duplicate")         # a repository's duplicate is found before any request: nothing for the breaker
+        self._filed(row, result, requested=fetcher.duplicate_requested or result["status"] != "duplicate")      # a repository's duplicate is found before any request: nothing for the breaker
 
     def _filed(self, row, result, requested=True):
         """The end of a capture that answered: a duplicate, a failure, or a book filed or held that the crawl adopts. `requested` says whether a duplicate made a request (a page's did; a repository's did not)."""
@@ -487,8 +464,8 @@ class _Run:
             if status == "filed":
                 self.note(True)
 
-    def _policy(self):
-        """The policy of this candidate: the shared one, with a hook that also takes a unit of the day of each site a redirect leads to (the first site's units were taken by `reserve`) and refuses a site that is stopped
+    def _policy(self, fetcher):
+        """The policy of this candidate for its fetcher: the shared one, with a hook that also takes a unit of the day of each site a redirect leads to (the first site's units were taken by `reserve`) and refuses a site that is stopped
         or at its limit, so that redirectors cannot aim requests at one site past its limits. **A site is counted once for a candidate, however many requests it makes to it** (a DOI address goes to a publisher
         and on inside it: one paper, one visit): the sites already counted are kept in `self.hop`, which also says the first and the latest site, for the charge of a refusal."""
         own = copy.copy(self.fp.policy)
@@ -514,12 +491,13 @@ class _Run:
                 hop["counted"].add(site)                                      # (a refused hop is not counted, and ends the fetch)
             return None
 
-        own.check = check
+        own.check = fetchers.hop_check(fetcher, check, self.registry)        # a host another fetcher holds, or one this fetcher may not reach, is refused before a unit of its site is taken
         return own
 
 
-def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capture_paper=None, capture_repository=None):
-    """The function for the `fetch` point. `capture`, `open_store`, `statvfs`, `rss_reader` (the reader of the memory of a process group, for `pdf_limit`) and `capture_paper` (the capture of an arXiv paper) replace the real ones (tests)."""
+def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capture_paper=None, capture_repository=None, registry=None):
+    """The function for the `fetch` point. `capture`, `open_store`, `statvfs`, `rss_reader` (the reader of the memory of a process group, for `pdf_limit`), `capture_paper` (the capture of an arXiv paper),
+    `capture_repository` (of a repository) and `registry` (the fetchers, `fetchers.registry()` when None) replace the real ones (tests)."""
 
     def step(ctx):
         if not isinstance(getattr(ctx, "plan_digest", None), str):
@@ -531,7 +509,7 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
         library = (open_store or library_store.Store.open)()
         _sweep(ctx, library)
         outstanding = _outstanding(ctx)
-        run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper, capture_repository)
+        run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper, capture_repository, registry)
         from . import crawlworks                  # here, as `crawlworks` reads this module's reasons
         run.requested, run.held = crawlworks.rows(ctx.conn, ctx.index_root)
         ended = "the step failed"

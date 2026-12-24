@@ -2562,5 +2562,83 @@ class Preconditions(StepCase):
         self.assertEqual(self.row(ident)["status"], "kept")
 
 
+
+def held_registry(*hosts):
+    """The registry with a test fetcher, after `github-repo`, that holds `hosts` exclusively and takes none of their addresses."""
+    from kb import fetchers
+    from kb.fetchers import arxiv, github_repo, web
+    site = fetchers.Fetcher(name="held-site", claim=lambda a: None, call=lambda *a, **k: {"status": "filed"}, exclusive_hosts=hosts)
+    return (arxiv.FETCHER, github_repo.FETCHER, site, web.FETCHER)
+
+
+class HeldHosts(StepCase):
+    """A host that a fetcher holds exclusively (the plan `2026-12-24-choose-how-to-fetch-an-address-from-one-list-of-fetchers`, Increment B): refused to every other fetcher, as an address and at a hop."""
+
+    def test_a_queued_address_on_a_held_host_is_rejected_and_makes_no_request(self):
+        from kb import fetchers
+        self.dns["held.test"] = [ALL_PUBLIC]
+        self.doc("/p")
+        ident = self.add("/p", host="held.test")
+        self.run_step(registry=held_registry("held.test"))
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", fetchers.HELD))
+        self.assertEqual((self.srv.hits, self.dials), ([], []))
+        self.assertEqual(self.store.list_books(), [])
+        self.assertEqual(crawlguard.load_state(self.index)[0]["history"], [])
+
+    def test_a_redirect_to_a_held_host_is_refused_before_its_site_is_charged(self):
+        from kb import fetchers
+        self.dns["held.test"] = [ALL_PUBLIC]
+        self.srv.routes["/go"] = redirect("http://held.test/page")
+        self.doc("/page")
+        ident = self.add("/go")
+        self.run_step(registry=held_registry("HELD.test."))
+        row = self.row(ident)
+        self.assertEqual((row["status"], row["reason"]), ("rejected", fetchers.HELD))
+        self.assertEqual([p for p, _h in self.srv.hits], ["/go"])
+        self.assertNotIn("hop:held.test", {k for (_d, k) in self.counters()})
+        self.assertFalse(any(k.startswith("refus") for (_d, k) in self.counters()), self.counters())
+        self.assertEqual(crawlguard.load_state(self.index)[0]["history"], [])
+        self.assertEqual(self.active_books(), [])
+
+    def test_the_reason_is_told_apart_and_request_news_shows_its_text(self):
+        from kb import crawlworks, fetchers
+        self.assertEqual(crawlworks._FETCH_REASONS[fetchers.HELD], "the address is blocked")
+        for text in ("refused: " + fetchers.HELD, fetchers.HELD):
+            self.assertEqual(crawlfetch.classify(webclient.Refused(text)), crawlfetch.Outcome("rejected", fetchers.HELD, False), text)
+
+    def test_the_listed_reasons_gain_the_held_reason_only_once_a_host_is_held(self):
+        from kb import fetchers
+        self.assertNotIn(fetchers.HELD, crawlfetch.REASONS)                  # no fetcher holds a host: the list, and the helper's copy of it, are as they were
+        self.assertIn(fetchers.HELD, {r.reason for r in fetchers.listed_reasons(held_registry("held.test"))})
+        self.assertLessEqual({r.reason for r in fetchers.listed_reasons()}, crawlfetch.REASONS)
+
+    def test_without_a_held_host_the_registry_changes_nothing(self):
+        self.doc("/p")
+        ident = self.add("/p")
+        self.run_step(registry=held_registry("elsewhere.test"))
+        self.assertEqual(self.row(ident)["status"], "kept")
+
+
+class HeldHostsOfRepositories(Repositories):
+    def test_a_redirect_to_a_held_archive_host_is_refused_with_the_held_reason(self):
+        from kb import fetchers
+        self.serve()
+        ident = self.add_repo()
+        self.go(registry=held_registry("codeload.github.com"))
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", fetchers.HELD))
+        self.assertEqual([p for p, _h in self.srv.hits], ["/Owner/Repo/archive/HEAD.tar.gz"])
+        self.assertEqual(self.active_books(), [])
+
+    def test_an_arxiv_row_with_a_repository_root_is_still_taken_as_a_repository(self):
+        self.plan.update(pdf_max_mb=5)
+        self.serve()
+        ident = self.add_repo()
+        self.conn.execute("UPDATE candidates SET source = 'arxiv' WHERE id = ?", (ident,))
+        self.go()
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept", row)
+        self.assertEqual(self.store.read_book(row["book_id"])["kind"], "repository")
+
+
 if __name__ == "__main__":
     unittest.main()

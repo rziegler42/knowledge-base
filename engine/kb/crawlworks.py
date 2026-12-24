@@ -23,12 +23,12 @@ The only requests it makes are those of `srcopenalex` through the `get` it is gi
 import datetime
 from urllib.parse import quote, urlsplit
 
-from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, identity, srcopenalex, webaddr
+from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, fetchers, identity, srcopenalex, webaddr
 
 ARXIV_DOI = "10.48550/arxiv."
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 _WAIT = object()         # nothing to record for the request at this run
-_FETCH_REASONS = {crawlfetch.TOO_LARGE: "the file is too large", crawlfetch.NO_PAPER: "no such work at the source", crawlfetch.PDF_REASON: "PDF files are not taken",
+_FETCH_REASONS = {**{r.reason: r.agent for r in fetchers.reasons()}, crawlfetch.TOO_LARGE: "the file is too large", crawlfetch.NO_PAPER: "no such work at the source", crawlfetch.PDF_REASON: "PDF files are not taken",
                   crawlfetch.OWNER_BLOCK: "the address is blocked", crawlfetch.LIST_BLOCK: "the address is blocked", crawlfetch.UNUSABLE: "the address is blocked",
                   crawlfetch.NOT_ALLOWED: "the address is blocked",
                   crawlfetch.NOT_A_PDF: "the file could not be used", crawlfetch.NOT_A_PAGE: "the file could not be used", crawlfetch.NOT_TEXT: "the file could not be used"}
