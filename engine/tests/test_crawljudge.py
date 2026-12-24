@@ -802,6 +802,13 @@ class RequestedWorkTest(RecordCase):
         self.addCleanup(patcher.stop)
         return book, version, row
 
+    def test_a_book_whose_row_serves_a_request_by_address_is_kept_whatever_its_nearness(self):
+        # the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment B
+        book, version, row = self.linked(document("gene-editing", 0.2))
+        self.opened.return_value = [{"id": "0123456789abcdef", "by": "address"}]
+        got, _embed = self.judge_book(book, version)
+        self.assertEqual((got["outcome"], self.store.read_book(book)["state"], self.row(row)["status"]), ("kept", "active", "kept"))
+
     def test_when_the_store_of_requests_cannot_be_read_a_linked_book_is_left_for_the_next_run(self):
         # whether its request is open is not known: it is neither weeded for its nearness nor kept as a requested work
         book, version, row = self.linked(document("gene-editing", 0.2))

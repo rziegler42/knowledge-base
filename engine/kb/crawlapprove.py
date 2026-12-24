@@ -255,8 +255,9 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"{plan['unserved_after']} searches in a row that queued nothing new. (The keys: queue_low, queue_high, max_pages in [limits]; "
         "seed_share, backlog_days, start_rate, rate_window_days, max_outstanding, max_per_project, max_live, test_questions, loaded_closeness, "
         "unserved_after in [agents].)",
-        f"Requests for a work: agents in your project sessions may ask for one specific work without asking you, naming it by its arXiv id, its DOI or its title and never by an address. "
-        f"An arXiv id goes to arXiv; a DOI or a title goes to OpenAlex{', with your key' if plan['openalex'] and plan['openalex_key'] else ''}, and nothing else of a request goes out. At most {plan['request_lookups_per_day']} requests are looked up in a day "
+        f"Requests for a work: agents in your project sessions may ask for one specific work without asking you, naming it by its arXiv id, its DOI or its title, or for one source by its address. "
+        f"An arXiv id goes to arXiv; a DOI or a title goes to OpenAlex{', with your key' if plan['openalex'] and plan['openalex_key'] else ''}; an address goes to the site it names, through the fetcher that claims it, "
+        f"after the same checks as the crawl's own addresses (your blacklist, the public lists, no private network), and may carry words the agent chose. At most {plan['request_lookups_per_day']} requests are looked up in a day "
         f"and {plan['requests_open']} are open at once. An open copy of the work is fetched before anything else, at most {plan['requests_per_day']} a day, not counted in fetches_per_day, under the same site limits, scan and size limits. "
         "The work is kept however far it is from your shelves, and a fetch of one that fails does not count towards the circuit breaker. You remove a request with crawl-work remove. "
         "(The keys, in [agents]: requests_per_day, request_lookups_per_day, requests_open.)",
@@ -314,7 +315,7 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         ("Git repositories: off (repo_max_mb is 0): a repository's address is fetched as a page." if plan["repo_max_mb"] == 0 else
          f"Git repositories: a candidate whose address is exactly a repository's root on github.com is taken as the archive of its default branch, up to {plan['repo_max_mb']} MB, from codeload.github.com "
          "at the commit GitHub names (any other redirect is refused before it is requested); the archive is filed unopened, and scanned in the sandbox before anything is made of it, "
-         f"under the same limit of memory ({plan['tool_rss_mb']} MB); nothing in it is built or run. Where the memory of a tool cannot be read, a repository's address is fetched as a page."),
+         f"under the same limit of memory ({plan['tool_rss_mb']} MB); nothing in it is built or run. Where the memory of a tool cannot be read, a repository's address is fetched as a page, except one an agent asked for by its address, which waits for a later try."),
         ("Idle window: none (themes_window_s is 0): no themes are made between runs." if plan["themes_window_s"] == 0 else
          f"Idle window: after each run's fetch, up to {plan['themes_window_s']} seconds (never longer than the run's own time budget) make themes for books that have none, the vectors of the cards that have none, the vectors of the themes, and a repair of the weave when it is due; the stop file ends it"
          + (f"; once the day's fetches are used up the window is up to {plan['themes_window_full_s']} seconds (never past the end of the day, never longer than the run's own time budget)." if plan["themes_window_full_s"]

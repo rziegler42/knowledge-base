@@ -10,6 +10,7 @@ design on 2026-12-24**, the calls marked [proposed] included, as the working pos
 - **[owner]** The owner said it on 2026-12-24.
 - **[proposed]** The assistant's call. The owner has not decided it.
 - **[idea]** Exploratory, and not a requirement.
+- **[builder]** What is built, as the plan that built it records.
 
 It needs a new decision record, because it reverses part of the accepted decision
 `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` (see "What this changes").
@@ -150,29 +151,40 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   around it stay as they are: the address already held, a PDF-only row, the plan's PDF, text and repository limits. A fetcher the plan has
   not turned on is skipped like an off source. **A new fetcher is off in the crawl until the crawl plan turns it on**, so the owner's
   approval decides when the unattended crawl starts using it.
-- **[proposed]** **An agent** asks with `crawl-work add --address <address> --reason ... --project ...` (see "Requests by address").
+- **[builder]** **An agent** asks with `crawl-work add --address <address> --reason ... --project ...` (see "Requests by address").
 
 ### Requests by address
 
 - **[owner]** An agent may ask for a source by its address.
-- **[proposed]** A request by address is a fourth kind of request beside `arxiv`, `doi` and `title`. It is kept in the same store
-  (`crawl/agent-works.sqlite`), under the same bounds (`requests_open`, `requests_per_day`), the same rule that only the owner removes a
-  request, the same news to the project (`request-news`) and the same fixed list of end reasons.
-- **[proposed]** **When it is added:**
-  - The address is put in the canonical form (`webaddr.canon_address`). It must be http or https, have no user name or password, and be
-    at most 1,000 characters (the agent topic text limit is of the same order; 1,000 is the assistant's call).
-  - An address that the `arxiv` fetcher claims is stored as an `arxiv` request, and a `doi.org` address as a `doi` request. The work is
-    then named by what it is, and the existing route serves it.
-  - The address is checked against the owner's blacklist and the public lists when it is added, and again when it is fetched. An address
-    on a private network, or one that no fetcher claims, is refused when it is added.
-  - The library and the queue are searched for the address first. A held book ends the request with that book, as for a work.
-- **[proposed]** **When it is served:** in the crawl's fetch step, ahead of the crawl's own work, counted in `fetch_request`, through the
-  registry, with the per-site limits, the batch and `filed_total` of the plan. It is not limited to PDFs, as a request for a work is: an
-  address names the very source wanted, so the page, the text or the repository is the source.
-- **[proposed]** **Keeping it:** as a requested work is kept. Every check stays (the scan, the size limits, a failed conversion, too little
-  text, a login, error or bot-check page, an empty card), but the judgement of nearness to a shelf or a topic does not apply. Its `via` is
-  `request`.
-- **[proposed]** A failed request by address is not counted by the circuit breaker, and a refusal is charged to its site, as for a work.
+- **[builder]** A request by address is a fourth kind of request beside `arxiv`, `doi` and `title` (the plan
+  `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`). It is kept in the same store (`crawl/agent-works.sqlite`), under the same
+  bounds (`requests_open`, `requests_per_day`, and one of `request_lookups_per_day` for each that is not already held, as an arXiv id's), the same rule
+  that only the owner removes a request, the same news to the project (`request-news`) and the same fixed list of end reasons.
+- **[builder]** **When it is added** (`crawl-topics.md`, "Requests for a work", says it in full), with no request and no name looked up:
+  - The address is put in the canonical form (`webaddr.canon_address`): http or https, no user name or password, at most 1,000 characters
+    once canonical (1,000 is the assistant's call, of the order of the agent topic text limit).
+  - It is checked against the owner's blacklist, the stored public lists and the kept URLhaus URLs. A host that is an IP address that is
+    not public, or a name that is never public, is refused, and so is an address no fetcher takes under the approved plan's sizes.
+  - Then an address that the `arxiv` fetcher claims is stored as an `arxiv` request, and a `doi.org` address as a `doi` request. The work
+    is then named by what it is, and the existing route serves it.
+- **[builder]** **When it is served:** the crawl's request step searches the library and the queue for the address (a GitHub repository
+  root in lower case). A held book ends the request with that book, as for a work, even a page a crawl or an owner command filed at a
+  repository root, and a row the queue holds there, of any source, is linked to it. Otherwise the address is queued with the source `request` and linked. The fetch step takes the row ahead of the crawl's
+  own work, counted in `fetch_request`, through the registry, with the per-site limits, the batch and `filed_total` of the plan. It is not
+  limited to PDFs, as a request for a work is: an address names the very source wanted, so the page, the text or the repository is the
+  source. The address is checked again on every hop, by the crawl's policy, and one that resolves to a private network is refused there.
+- **[builder]** **A repository root is never taken as a page for a request.** When a run has repositories off (`crawlfetch.repo_limit`),
+  a row linked to a request by address at a root fails with a reason of its own and is tried again on a later run, under the queue's
+  retries (`retries` of the plan), while the request waits. Each try is counted as a request fetch, and after the last the request ends as
+  "the fetch failed".
+- **[builder]** **A refusal ends it.** A site's refusal is tried again under the queue's retries, as for any row, and once the row is
+  refused for good the request ends as "the site refused": no other copy of a work is waited for. If the search for other copies moves
+  the link of a row the request shares with a work to another copy, that copy is taken as a copy of a work is (a PDF only), not as the
+  address asked for.
+- **[builder]** **Keeping it:** as a requested work is kept. Every check stays (the scan, the size limits, a failed conversion, too little
+  text, a login, error or bot-check page, an empty card), but the judgement of nearness to a shelf or a topic does not apply.
+- **[builder]** A failed request by address is not counted by the circuit breaker, and a refusal is charged to its site, as for a work.
+- **[builder]** An address the crawl rejected earlier, also for its nearness, ends the request as "rejected earlier", as for a work.
 
 ### Owner settings of a fetcher
 
@@ -232,8 +244,6 @@ the crawl, and how". **[owner]** The owner added them on 2026-12-24 as `library-
 
 ## Open questions
 
-- **[proposed]** Whether a request by address should be kept without the judgement of nearness, as a requested work is. The assistant's
-  call is yes, for the same reason: it was asked for by name.
 - **[idea]** Whether the general MediaWiki fetcher can serve other wikis that publish an API, and whether `walled-sites.md` should say,
   for each walled site, whether a fetcher could take it by what it publishes.
 

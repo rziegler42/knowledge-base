@@ -406,8 +406,8 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
     PDFs off, and a repository root with repositories off, which would otherwise be taken as a page.
   - **Routed:** after it is admitted, an address the arXiv fetcher claims is stored as a request by arXiv id, and a `doi.org` or
     `dx.doi.org` address as a request by DOI, under every check of a new DOI. A `doi.org` address that holds no DOI is refused.
-  - Built so far: the store, the checks and the routing, and its place in `crawl-work list` and `request-news`, with `by: "address"`. The
-    crawl does not serve a request by address yet: it waits, and nothing is asked for it.
+  - It is listed in `crawl-work list` and `request-news` with `by: "address"`. How the crawl serves it is in `fetchers.md`, "Requests by
+    address".
 - **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store
   and, like it, outside the approval's digest. `crawl-work add --arxiv|--doi|--title ... --reason ... --project ...` makes one, within an
   approved crawl plan (or `--address`, above); `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.

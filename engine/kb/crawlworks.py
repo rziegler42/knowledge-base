@@ -59,6 +59,37 @@ def rows(conn, index_root):
     return requested, held
 
 
+def fetch_rows(conn, index_root):
+    """`(requested, held, by_address)` for the fetch step, from one read of the store of requests: `requested` and `held` as `rows` gives
+    them, and `by_address`, the requested rows linked to an open request by address (the plan
+    `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`). The address names the very source wanted, so the fetch takes such a row as
+    what it is and not as a PDF only, whatever its source, but only while the row is at the address asked for: a link that the search for
+    other copies moved to another row (`crawlcopies`) leaves that row a copy of a work, taken as a PDF only. When the store cannot be read,
+    no row is requested and none is by address."""
+    links = crawlstate.work_links(conn)
+    try:
+        opened = agentworks.open_requests(index_root)
+    except (KbError, OSError):
+        opened = None
+    open_ids = {r["id"] for r in opened or ()}
+    keys = {}
+    for r in opened or ():
+        if r.get("by") == "address":
+            try:
+                keys[r["id"]] = {agentworks.check("address", r["asked"])[1], r["asked"]}
+            except KbError:
+                continue
+    requested = frozenset(row for request, (row, _made) in links.items() if request in open_ids)
+    held = frozenset(row for request, (row, made) in links.items() if made and request not in open_ids) - requested
+    by_address = set()
+    for request, (row, _made) in links.items():
+        if request in keys:
+            found = conn.execute("SELECT identity_key, address FROM candidates WHERE id = ?", (row,)).fetchone()
+            if found is not None and (found[0] in keys[request] or found[1] in keys[request]):
+                by_address.add(row)
+    return requested, held, frozenset(by_address)
+
+
 def end_removed(conn, index_root, now):
     """End, as rejected with `REMOVED_ROW`, each queued row that was made for a request the owner removed and that no open request links
     to, so that it no longer waits in the queue. The rows are found by the removed requests the store names; when the store cannot be read,
@@ -115,17 +146,19 @@ def _row(conn, ident):
     return dict(zip([d[0] for d in cur.description], found)) if found else None
 
 
-def _refused(conn, plan, row):
+def _refused(conn, plan, row, by_address=False):
     """What a row that a site refused (or whose page was a bot check) says of a request for its work: `_WAIT` while another open copy is still to be looked for (`crawlcopies` takes only that source's rows), and the link
     moves to the copy; else `the site refused`."""
     number = srcopenalex.work_number(row["source_id"])
+    if by_address:
+        return "the site refused"           # an address names the one source wanted: no other copy is looked for
     if number is not None and row["source"] == "openalex" and plan["openalex"] and not crawlstate.copy_looked_up(conn, number, "permanent"):
         return _WAIT
     return "the site refused"
 
 
-def _outcome(conn, plan, store, now, row):
-    """What has become of a linked row: `_WAIT`, `("book", id)` or a reason."""
+def _outcome(conn, plan, store, now, row, by_address=False):
+    """What has become of a linked row: `_WAIT`, `("book", id)` or a reason. For a request by address a refusal ends it (`_refused`)."""
     if row is None:
         return "the fetch failed"
     status, reason, book = row["status"], row["reason"] or "", row["book_id"]
@@ -140,7 +173,7 @@ def _outcome(conn, plan, store, now, row):
             return said if version and card.generations(store, book, version) else _WAIT
         return said
     if crawlcopies.REFUSED.fullmatch(reason):          # (before the book: a row of a bot check has its book, a row of an HTTP refusal has none)
-        return _refused(conn, plan, row)
+        return _refused(conn, plan, row, by_address)
     if book:
         return _of_book(store, book, "the file could not be used")
     if status == "rejected":
@@ -354,6 +387,32 @@ class _Lookup:
                     return True
         return _end(self.index_root, request, "the address is blocked" if blocked else "no open copy", self.clock())
 
+    def address(self, request, asked):
+        """A request by address: ended with a book held at the address, linked to a row the queue holds there (of any source), or else
+        queued with the source `request` after one of the day's lookups is spent, as an arXiv id's is (nothing is asked of OpenAlex). The
+        key is the stored one (`agentworks.check`): a GitHub repository root in lower case, as its book is filed."""
+        key = agentworks.check("address", asked)[1]
+        addresses = [asked] + ([key] if key != asked else [])
+        if self.held(request, [], addresses):
+            return True
+        if not crawlstate.reserve_lookup(self.conn, self.plan, self.now):
+            return False
+        canonical = self.canonical(asked)
+        if canonical is None or self.is_blocked(canonical):
+            return _end(self.index_root, request, "the address is blocked", self.clock())
+        limits = {"queued_total": self.plan["queued_total"], "queued_per_domain": self.plan["queued_per_domain"]}
+        said = crawlqueue.enqueue(self.conn, {"address": asked, "source": "request", "identity_key": key}, canon_address=self.canon, site_of=self.site_of,
+                                  limits=limits, now=self.now.astimezone(datetime.timezone.utc).strftime(_STAMP))
+        if said == "capped":
+            crawlstate.hold_work(self.conn, self.plan, self.now, request, room=True)
+            return True                    # no room now: the request waits until another day
+        if said in ("queued", "duplicate"):
+            found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key,)).fetchone()
+            if found:
+                self.link(request, found[0], made=said == "queued")
+                return True
+        return _end(self.index_root, request, "the address is blocked", self.clock())
+
     def ask(self, request, find):
         """What OpenAlex answers, or `_WAIT` when it refuses. **A request never turns the source off for the day**, whatever the answer: an
         agent wrote what was asked, and the day's switch stops the owner's discovery. A refusal of the key or of the pace (401, 403, 429)
@@ -385,10 +444,10 @@ class _Lookup:
     def one(self, request):
         """Serve one open request that has no row. False when the day's lookups are used up."""
         ident, kind, asked = request["id"], request["by"], request["asked"]
-        if kind == "address":
-            return True                     # a request by address is not served yet: it waits, and nothing is asked for it
         if crawlstate.work_held(self.conn, self.plan, self.now, ident):
             return True
+        if kind == "address":
+            return self.address(ident, asked)
         if kind == "title":
             if self.titles is None:
                 self.titles = _titles(self.conn, self.store)
@@ -464,10 +523,11 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
     links = crawlstate.work_links(conn)
     lookup = _Lookup(conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock)
     lookups_left = True
+    by_address = {r["id"] for r in open_now if r["by"] == "address"}
     for request in open_now:
         linked = links.get(request["id"])
         if linked is not None:
-            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0])), clock())
+            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0]), request["id"] in by_address), clock())
         elif lookups_left:
             try:
                 lookups_left = lookup.one(request)
@@ -476,7 +536,7 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
                     raise
     for request, (row, _made) in crawlstate.work_links(conn).items():        # a row found in this pass may already have finished
         if request not in links and _still_open(index_root, request):
-            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row)), clock())
+            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row), request in by_address), clock())
     left = {r["id"] for r in agentworks.open_requests(index_root)}
     return {"open": len(open_now), "ended": sum(1 for r in open_now if r["id"] not in left)}
 

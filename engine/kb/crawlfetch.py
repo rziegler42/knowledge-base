@@ -52,6 +52,7 @@ NO_PAPER = "no such paper at arXiv"                     # arXiv answered that it
 NOT_TEXT = "not text"                                  # a response of a text type that is not readable text (`capture_url.is_text`)
 PDFS_OFF = "PDF files are off for this run: the memory of a tool cannot be read here, so a limit of memory could not be enforced"
 REPOS_OFF = "repositories are off for this run: the memory of a tool cannot be read here, so their addresses are fetched as pages"
+REQUEST_REPOS_OFF = "repositories are off for this run: a repository asked for by its address waits for a later try"
 NO_COMMIT, NOT_ARCHIVE = github_repo.NO_COMMIT, github_repo.NOT_ARCHIVE      # the reasons of the fetcher `github-repo` (`capture_repo.NOT_PINNED`, `capture_repo.NOT_ARCHIVE`)
 RESOLVE = "the host name could not be resolved"                       # the causes of a failed fetch that `classify` names: each from the fixed start of the client's message, never from the host or the text a server put in it
 CONNECT = "the connection was refused or did not answer"
@@ -329,6 +330,7 @@ class _Run:
         self.requested = frozenset()   # the rows that serve an open request for one work (`crawlworks.rows`), and those taken for no other reason
         self.held = frozenset()
         self.asked_for = False     # set for each row: it is one of `requested`
+        self.by_address = frozenset()  # the rows linked to an open request by address (`crawlworks.fetch_rows`): taken as what they are, not as a PDF only
 
     def now(self):
         return self.ctx.clock()
@@ -403,10 +405,12 @@ class _Run:
 
     def one(self, row):
         """Take one candidate through the capture. A copy from a repository (`found_from` of a copy, an address that is not an article page of PubMed Central or a paper of arXiv) is taken as a PDF only:
-        the page that may stand behind a PDF address holds an abstract and not the work. So is the row of a requested work, whatever found it."""
+        the page that may stand behind a PDF address holds an abstract and not the work. So is the row of a requested work, whatever found it, except a row of a request by address,
+        which is taken as what it is; and a GitHub repository root asked for by its address is never taken as a page (with repositories off for the run it waits for a later try)."""
         self.asked_for = row["id"] in self.requested
+        by_address = row["id"] in self.by_address
         self.fetcher_name = None                                     # the fetch line names the fetcher once one is chosen
-        self.pdf_only = ((self.asked_for or str(row["found_from"]).startswith("copy:")) and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
+        self.pdf_only = ((self.asked_for or str(row["found_from"]).startswith("copy:")) and not by_address and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
         if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or self.pdf_only or _path_is_pdf(row["address"])):
             return self.outcome(row, Outcome("rejected", PDF_REASON, False))
         try:
@@ -427,6 +431,10 @@ class _Run:
             return self.outcome(row, Outcome("rejected", UNUSABLE, False))          # a row of arXiv's that names no paper (a repository root keeps its precedence: it is not taken by the general fetcher)
         if isinstance(prepared, fetchers.Rejected):
             return self.outcome(row, Outcome("rejected", prepared.reason, False))
+        if by_address and fetcher.general and github_repo.FETCHER.claim(address) is not None:
+            self.finish(row, "failed", REQUEST_REPOS_OFF)         # repositories are off for this run: an asked-for root is not taken as a page, it waits for a later try
+            self.say("skipped", row, REQUEST_REPOS_OFF)
+            return
         key = fetcher.held_key(claim)
         if key is not None:
             owner = self.ident.lookup(*key)
@@ -516,7 +524,7 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
         outstanding = _outstanding(ctx)
         run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper, capture_repository, registry)
         from . import crawlworks                  # here, as `crawlworks` reads this module's reasons
-        run.requested, run.held = crawlworks.rows(ctx.conn, ctx.index_root)
+        run.requested, run.held, run.by_address = crawlworks.fetch_rows(ctx.conn, ctx.index_root)
         ended = "the step failed"
         try:
             ended = _loop(ctx, run, statvfs or os.statvfs, outstanding)

@@ -840,5 +840,13 @@ class Rows(Case):
         self.assertEqual(row["status"], "fetching")
 
 
+class RequestSourceFound(Case):
+    """A book found from a row queued for a request by address (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment B)."""
+
+    def test_the_source_request_is_recorded(self):
+        ident = self.found(source="request", found_from=None, topic=None)
+        self.assertEqual([e["source"] for e in self.events(ident) if e["event"] == "crawl_found"], ["request"])
+
+
 if __name__ == "__main__":
     unittest.main()

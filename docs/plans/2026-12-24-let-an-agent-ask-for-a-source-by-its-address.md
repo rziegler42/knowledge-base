@@ -1,6 +1,6 @@
 # Let an agent ask for a source by its address
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-24
 Candidate: library-growth#requests-by-address
 Specs: fetchers.md, crawl-topics.md, population.md
@@ -440,4 +440,59 @@ No wider run is named:
 
 ## Result
 
-Empty until work starts.
+**Increments A and B are done.** They were built in a worktree, reviewed there increment by increment, and copied to main after a crawl
+run had ended and before another began. They are two local commits: A `437eef0`, and B, which also holds this record. C and D are not
+started. C waits for the owner's `crawl-approve`.
+
+**Verification as run.** Each run was from the repository root, with `KB_CONFIG_DIR` set to an empty folder, using
+`python -B -W error::ResourceWarning -m unittest`.
+- **A.**
+  - In the worktree, the new tests failed first, with 37 errors (no `admitter` and no `admit` argument).
+  - After the code, A's verification (`test_agentworks`, `test_requestnews`, `test_crawlworks`, `test_capture_any`, `test_fetchers`) passed
+    306 tests, and after its review fixes, 323 tests. Three test mistakes were fixed along the way: a repeated keyword, a reason's case,
+    and a DOI case that was not canonical.
+  - In main, at A's own state, it passed 308 tests.
+- **B.**
+  - In the worktree, the new tests failed first, with 14 failures and 3 errors.
+  - After the code, B's verification (`test_crawlworks`, `test_crawlfetch`, `test_crawlqueue`, `test_crawlbooks`, `test_crawljudge`,
+    `test_crawlapprove`, `test_agentworks`, `test_crawlrefill`, `test_crawlstatus`, `test_crawlreport`) passed 1559 tests, then 1561
+    after A's fixes, and 1565 after B's own fixes. Two test mistakes were fixed: a helper name that clashed with a fixture, and the card
+    the second request pass needs, which the file's other tests fake too.
+  - One run printed a `TypeError` line naming no test, and the next run did not. It changed no count.
+- **The union of A and B, in main:** 1671 tests passed.
+
+**Review.** The reviewer agent reviewed each increment once, with no round at its cap and no blocking finding in either.
+- **The review of A read a moving tree.** I built B in the same worktree while A was under review, so the reviewer read some of B's
+  files. A's own commit was checked afterwards: it changed no existing assertion (one import line was rewritten). Later reviews were run on
+  a tree that did not change.
+- **A, applied:**
+  - the whole admit, its build included, is tested under the guard that fails any request or name lookup;
+  - every refusal is tested not to repeat the address, as given or canonical;
+  - a GitHub root written with `http` or `www.github.com` is stored, compared and checked as the `https` root;
+  - `www.doi.org` is routed as `doi.org` is.
+- **A, recorded:**
+  - the crawl plan has no `page_max_mb` key, which step 4 named. The add takes `capture_any`'s page default, which no fetcher's
+    choice reads;
+  - a later change to `webaddr.canon_address` or `capture_repo` could make a stored address row fail its check on read and so make the
+    whole store refused. This is the design of the other kinds, but the address kind leans on more code.
+- **B, applied:**
+  - the fetch step reads the store of requests once (`crawlworks.fetch_rows`), so the requested rows and the rows of address requests
+    cannot disagree;
+  - only a row at the address asked is taken as that address, so a link that the search for other copies moved to another copy is taken
+    as a copy of a work;
+  - a row of an address request that is refused for good ends the request as "the site refused", with no other copy waited for;
+  - the waiting repository root has a reason of its own, and the approval's text on repositories says so;
+  - the spec lines on the lookup, a page book held at a root, the retries and the PDF-only rule were made true of the code, and
+    `fetchers.md` defines `[builder]`.
+- **B, recorded:**
+  - a page book already held at a repository root ends a request for that root with the page. That is the open item, deferred by the plan
+    `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, of taking the archive of a root held only as a page;
+  - a GitHub discovery row in another case than the request gets a second row, which the fetch then ends as already held;
+  - the root that waits with repositories off spends a request fetch at each try and, after the plan's `retries`, ends as "the fetch
+    failed".
+
+**Differences from the plan's text.**
+- B removed `test_crawlworks.AddressesWait`, a test that A had added for A's waiting behaviour, which B replaces. B's affected areas said
+  new tests only.
+- B's fetch tests are in `test_crawlworks.AddressServing`, which runs the fetch step, and not in `test_crawlfetch`.
+- No security review was run. The plan names the surface; it runs only on the owner's word.

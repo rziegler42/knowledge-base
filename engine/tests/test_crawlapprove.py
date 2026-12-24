@@ -1335,6 +1335,16 @@ class WorkRequestSummary(Case):
             self.assertIn(words, line)
 
 
+    def test_the_summary_says_an_address_goes_to_the_site_it_names(self):
+        # the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment B
+        self.set_plan(PLAN_TEXT + "[agents]\nrequests_per_day = 6\nrequest_lookups_per_day = 17\nrequests_open = 12\n")
+        line = [l for l in self.approve()[0].splitlines() if l.startswith("Requests for a work:")][0]
+        for words in ("by its address", "to the site it names", "the fetcher that claims it"):
+            self.assertIn(words, line)
+        for words in ("never by an address", "nothing else of a request goes out"):
+            self.assertNotIn(words, line)
+
+
 class DecaySummary(Case):
     def test_the_summary_states_the_decay_values(self):
         self.set_plan(PLAN_TEXT + "[decay]\ndecay_window = 12\ndecay_threshold = 0.8\ndecay_floor = 0.3\n")

@@ -816,5 +816,21 @@ class ReadTest(QueueCase):
         self.assertEqual(self.rows(), before)
 
 
+class RequestSource(unittest.TestCase):
+    """A row queued for a request by address has the source `request` (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment B)."""
+
+    def test_the_source_request_is_taken(self):
+        self.assertIn("request", crawlqueue.SOURCES)
+        with tempfile.TemporaryDirectory() as folder:
+            conn = crawlqueue.connect(folder)
+            try:
+                said = crawlqueue.enqueue(conn, {"address": "https://blog.example.org/a", "source": "request"}, limits={"queued_total": 10, "queued_per_domain": 10},
+                                          now="2026-12-24T12:00:00Z")
+                self.assertEqual(said, "queued")
+                self.assertEqual(conn.execute("SELECT source FROM candidates").fetchone()[0], "request")
+            finally:
+                conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

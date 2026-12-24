@@ -966,16 +966,213 @@ class TheRefillPoint(unittest.TestCase):
         self.assertLess(run.index("works()"), run.index("discover.fill("))
 
 
-class AddressesWait(Case):
-    """Until the crawl serves a request by address (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment A), it leaves one alone."""
+class AddressServing(Case):
+    """The crawl serves a request by address (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment B)."""
 
-    def test_an_address_request_asks_nothing_and_stays_open(self):
-        ident = agentworks.add(self.index, kind="address", value="https://blog.example.org/a", reason="cited", project="sc2bot", bound=BOUND, now=self.now,
-                               admit=lambda address: None)["id"]
-        get = Get()
+    def setUp(self):
+        super().setUp()
+        from engine.tests.test_capture_repo import ARCHIVE, COMMIT
+        self.archive, self.commit = ARCHIVE, COMMIT
+        for host in ("a.test", "github.com", "codeload.github.com", "evil.example", "held.test"):
+            self.dns[host] = [test_crawlfetch.ALL_PUBLIC]
+        tls = mock.patch.object(test_crawlfetch.webclient, "_tls_wrap", lambda sock, host: sock)
+        tls.start()
+        self.addCleanup(tls.stop)
+
+    def address(self, value):
+        return agentworks.add(self.index, kind="address", value=value, reason="cited", project="sc2bot", bound=BOUND, now=self.now,
+                              admit=lambda address: None)["id"]
+
+    def lookups_spent(self):
+        return self.counters().get((self.now.strftime("%Y-%m-%d"), crawlstate.LOOKUPS), 0)
+
+    def cycle(self, **kw):
+        """A refill's request step, the fetch, and the request step again, which ends what the fetch finished."""
+        self.serve()
+        self.run_step(**kw)
+        with mock.patch.object(card, "generations", return_value=[1]):          # the card step has made its card
+            self.serve()
+
+    def version_of(self, book):
+        return self.store.read_version(book, self.store.read_book(book)["current_version"])
+
+    def serve_repository(self, owner="Someone", repo="Some-Tool"):
+        self.srv.routes[f"/{owner}/{repo}/archive/HEAD.tar.gz"] = test_crawlfetch.reply(
+            302, headers=[("Location", f"https://codeload.github.com/{owner}/{repo}/tar.gz/{self.commit}")], ctype="text/html")
+        self.srv.routes[f"/{owner}/{repo}/tar.gz/{self.commit}"] = test_crawlfetch.reply(200, body=self.archive, ctype="application/x-gzip")
+
+    # -- what is held
+    def test_a_held_book_at_the_address_ends_the_request_with_it(self):
+        book = self.book(key=("url", "http://a.test/p"))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual((self.rows(), self.lookups_spent()), ([], 0))
+
+    def test_a_held_repository_asked_for_in_another_case_ends_the_request_with_it(self):
+        book = self.book(key=("url", "https://github.com/someone/some-tool"))
+        ident = self.address("https://github.com/Someone/Some-Tool")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+
+    def test_a_row_the_queue_holds_at_the_address_is_linked_whatever_its_source(self):
+        row = self.add("/p", source="web-search")
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+        self.assertEqual(len(self.rows()), 1)
+
+    # -- what is queued
+    def test_otherwise_the_address_is_queued_for_the_request_and_one_lookup_is_spent(self):
+        ident = self.address("http://a.test/p")
+        get = test_crawlworks_get()
         self.serve(get)
-        self.assertEqual((get.urls, self.rows(), crawlstate.work_links(self.conn)), ([], [], {}))
-        self.assertEqual(self.ended(ident)[0], "waiting")
+        [row] = self.rows()
+        self.assertEqual((row["source"], row["identity_key"], row["address"], row["status"], row["topic"]), ("request", "http://a.test/p", "http://a.test/p", "queued", None))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row["id"], True)})
+        self.assertEqual((get.urls, self.lookups_spent()), ([], 1))
+
+    def test_with_the_days_lookups_used_up_it_waits(self):
+        self.plan.update(request_lookups_per_day=1)
+        self.conn.execute("INSERT INTO counters(day, key, n) VALUES (?, ?, 1)", (self.now.strftime("%Y-%m-%d"), crawlstate.LOOKUPS))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual((self.rows(), self.ended(ident)[0]), ([], "waiting"))
+
+    def test_the_requested_row_is_taken_before_a_topics_row(self):
+        self.doc("/topic")
+        self.doc("/asked")
+        self.add("/topic")
+        self.address("http://a.test/asked")
+        self.serve()
+        self.plan.update(batch=1)
+        self.run_step()
+        taken = [r["address"] for r in self.rows() if r["status"] != "queued"]
+        self.assertEqual(taken, ["http://a.test/asked"])
+
+    # -- what is filed
+    def test_a_page_is_filed_and_the_request_ends_with_its_book(self):
+        self.doc("/p")
+        ident = self.address("http://a.test/p")
+        self.cycle()
+        state, _why, book = self.ended(ident)
+        self.assertEqual(state, "available")
+        self.assertEqual((self.store.read_book(book)["kind"], self.version_of(book)["source"]["fetcher"]), ("web page", "web"))
+
+    def test_a_markdown_file_is_filed(self):
+        self.srv.routes["/notes.md"] = test_crawlfetch.reply(200, body=b"# Notes\n\nSome words in Markdown about a build order.\n", ctype="text/markdown")
+        ident = self.address("http://a.test/notes.md")
+        self.cycle()
+        state, _why, book = self.ended(ident)
+        self.assertEqual(state, "available")
+        self.assertEqual(self.version_of(book)["source"]["fetcher"], "web")
+
+    def test_a_repository_root_is_filed_as_a_repository(self):
+        self.plan.update(repo_max_mb=5)
+        self.serve_repository()
+        ident = self.address("https://github.com/Someone/Some-Tool")
+        self.cycle(rss_reader=test_crawlfetch.readable)
+        state, _why, book = self.ended(ident)
+        self.assertEqual(state, "available")
+        self.assertEqual((self.store.read_book(book)["kind"], self.version_of(book)["source"]["fetcher"]), ("repository", "github-repo"))
+
+    def test_a_page_whose_row_came_from_another_source_is_filed_with_pdfs_off(self):
+        self.doc("/w")
+        row = self.add("/w", source="web-search")
+        ident = self.address("http://a.test/w")
+        self.cycle()
+        self.assertEqual(self.row(row)["status"], "kept")
+        self.assertEqual(self.ended(ident)[0], "available")
+
+    def test_a_requested_works_row_is_still_refused_with_pdfs_off(self):
+        row = self.add("/abstract")
+        crawlstate.link_work(self.conn, self.ask("arxiv", "2101.00009"), row, made=True)
+        self.address("http://a.test/other")
+        self.run_step()
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", crawlfetch.PDF_REASON))
+
+    # -- what ends as blocked
+    def test_a_redirect_to_a_blacklisted_host_ends_as_blocked_and_the_breaker_is_not_given_it(self):
+        self.plan.update(consecutive_failures=1)
+        self.srv.routes["/go"] = test_crawlfetch.redirect("http://evil.example/p")
+        ident = self.address("http://a.test/go")
+        self.cycle()
+        self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
+        self.assertEqual((crawlguard.load_state(self.index)[0]["history"], self.tripped), ([], []))
+
+    def test_a_name_that_resolves_to_a_private_address_ends_as_blocked(self):
+        self.dns["inside.test"] = ["10.0.0.5"]
+        self.doc("/p")
+        ident = self.address("http://inside.test/p")
+        self.cycle()
+        self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
+        self.assertEqual(self.srv.hits, [])
+
+    def test_a_redirect_to_a_held_host_ends_as_blocked(self):
+        self.srv.routes["/go"] = test_crawlfetch.redirect("http://held.test/p")
+        self.doc("/p")
+        ident = self.address("http://a.test/go")
+        self.cycle(registry=test_crawlfetch.held_registry("held.test"))
+        self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
+
+    # -- repositories off for the run
+    def test_with_repositories_off_for_the_run_a_requested_root_is_left_for_a_later_try(self):
+        self.plan.update(repo_max_mb=5)
+        self.serve_repository()
+        self.srv.routes["/Someone/Some-Tool"] = test_crawlfetch.reply(200, body=b"<html><body>the repository page</body></html>")
+        ident = self.address("https://github.com/Someone/Some-Tool")
+        self.cycle(rss_reader=test_crawlfetch.unreadable)
+        [row] = self.rows()
+        self.assertEqual((row["status"], row["reason"], row["next_try"] is not None, row["book_id"]), ("queued", crawlfetch.REQUEST_REPOS_OFF, True, None))
+        self.assertEqual((self.srv.hits, self.ended(ident)[0]), ([], "waiting"))
+        self.assertEqual(self.store.list_books(), [])
+
+    def test_a_link_moved_to_another_copy_is_not_taken_as_the_address(self):
+        row = self.add("/p")
+        copy = self.add("/copy.pdf")
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(crawlworks.fetch_rows(self.conn, self.index)[2], frozenset({row}))
+        crawlstate.move_work_links(self.conn, {row}, copy, made=True)              # as the search for other copies moves it
+        requested, _held, by_address = crawlworks.fetch_rows(self.conn, self.index)
+        self.assertEqual((requested, by_address), (frozenset({copy}), frozenset()))
+
+    def test_a_finally_refused_row_ends_the_request_and_no_other_copy_is_waited_for(self):
+        row = self.add("/p")
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.conn.execute("UPDATE candidates SET status = 'failed', reason = ?, source_id = 'openalex:W7' WHERE id = ?", ("failed 3 times: the site refused (HTTP 403)", row))
+        self.serve()
+        self.assertEqual(self.ended(ident)[:2], ("ended", "the site refused"))
+
+    def test_the_fetch_step_reads_the_store_of_requests_once(self):
+        self.doc("/p")
+        self.address("http://a.test/p")
+        self.serve()
+        with mock.patch.object(agentworks, "open_requests", wraps=agentworks.open_requests) as opened:
+            self.run_step()
+        self.assertEqual(opened.call_count, 1)
+
+    def test_when_the_store_cannot_be_read_no_row_is_by_address(self):
+        self.address("http://a.test/p")
+        self.serve()
+        with mock.patch.object(agentworks, "open_requests", side_effect=KbError("cannot be read")):
+            self.assertEqual(crawlworks.fetch_rows(self.conn, self.index), (frozenset(), frozenset({self.rows()[0]["id"]}), frozenset()))
+
+    def test_with_repositories_off_for_the_run_a_topics_root_is_still_a_page(self):
+        self.plan.update(repo_max_mb=5)
+        self.srv.routes["/Someone/Some-Tool"] = test_crawlfetch.reply(200, body=b"<html><body>the repository page</body></html>")
+        self.dns["github.com"] = [test_crawlfetch.ALL_PUBLIC]
+        address = "https://github.com/Someone/Some-Tool"
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                          (address, address, "web-search", "web:q", "verification", "github.com", 1, "queued", "2026-11-16T10:00:01Z", "2026-11-16T10:00:01Z"))
+        self.run_step(rss_reader=test_crawlfetch.unreadable)
+        [row] = self.rows()
+        self.assertEqual(self.store.read_book(row["book_id"])["kind"], "web page")
+
+
+def test_crawlworks_get():
+    return Get()
 
 
 if __name__ == "__main__":
