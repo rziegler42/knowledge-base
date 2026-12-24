@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, step 3",
+      "problem": "Routing an arXiv or DOI address happens before `admit`, while step 3 says only an address that remains kind `address` is admitted. Those routed addresses therefore bypass the required add-time blacklist/public-list, private-network, and fetcher checks, contrary to completion criterion 1 and the accepted decision.",
+      "severity": "major",
+      "suggestion": "Apply the address admission checks before routing (while retaining the canonical address for routing), and add tests for blocked and non-public arXiv/DOI addresses."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Non-goals; Deferred work",
+      "problem": "The plan explicitly defers the real-project trial, but the roadmap candidate requires a trial to show the outcome and `fetchers.md` requires one for address requests. This leaves the candidate and spec acceptance criterion unmet when the plan is complete.",
+      "severity": "major",
+      "suggestion": "Include a bounded trial increment with its success criteria, or revise the candidate/spec through the applicable owner-approved direction process before approving this plan."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has two material gaps: routed addresses skip mandated admission checks, and it defers the trial required by its candidate and spec.",
+  "verdict": "changes_needed"
+}

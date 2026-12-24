@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, step 4; Increment B, steps 1 and 4; Increment C, steps 1–4",
+      "problem": "The plan does not preserve the requirement that a GitHub repository address is taken by the repository fetcher. `fetchers.choose` falls through when `github-repo.prepare` passes because `repo_max_mb` is zero, letting the general web fetcher accept the repository root. The proposed tests and trial only require an available book, so a captured repository landing page could pass while the requested repository was never fetched.",
+      "severity": "major",
+      "suggestion": "Specify that a repository-root address is refused when repository capture is disabled (or otherwise cannot be prepared), rather than falling through to `web`; test the selected fetcher and resulting repository kind, and make the real-source trial verify them."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment B, affected areas and steps 6–7",
+      "problem": "`fetchers.md` retains an open question about whether address requests are kept without nearness, although the accepted decision and this plan settle that behavior. The listed spec update does not explicitly retire or resolve that stale question.",
+      "severity": "minor",
+      "suggestion": "Update the open-question entry in `fetchers.md` as part of the documentation change, recording that the decision and implementation choose keeping requested addresses without the nearness judgment."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has a major gap that can silently fetch a GitHub repository root as a web page when repository capture is disabled; it also leaves one resolved spec question stale.",
+  "verdict": "changes_needed"
+}
