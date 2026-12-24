@@ -35,7 +35,7 @@ import re
 from collections import namedtuple
 from urllib.parse import urlsplit
 
-from . import (KbError, agenttopics, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
+from . import (KbError, agenttopics, agentworks, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
                identity, srcopenalex, stages, webaddr, webclient)
 from . import store as library_store
 from . import fetchers
@@ -52,6 +52,7 @@ NO_PAPER = "no such paper at arXiv"                     # arXiv answered that it
 NOT_TEXT = "not text"                                  # a response of a text type that is not readable text (`capture_url.is_text`)
 PDFS_OFF = "PDF files are off for this run: the memory of a tool cannot be read here, so a limit of memory could not be enforced"
 REPOS_OFF = "repositories are off for this run: the memory of a tool cannot be read here, so their addresses are fetched as pages"
+REPO_HOP = "a request by address does not follow a redirect to a repository"      # (classified as NOT_ALLOWED: its words name no owner, list or unusable address)
 REQUEST_REPOS_OFF = "repositories are off for this run: a repository asked for by its address waits for a later try"
 NO_COMMIT, NOT_ARCHIVE = github_repo.NO_COMMIT, github_repo.NOT_ARCHIVE      # the reasons of the fetcher `github-repo` (`capture_repo.NOT_PINNED`, `capture_repo.NOT_ARCHIVE`)
 RESOLVE = "the host name could not be resolved"                       # the causes of a failed fetch that `classify` names: each from the fixed start of the client's message, never from the host or the text a server put in it
@@ -330,6 +331,7 @@ class _Run:
         self.requested = frozenset()   # the rows that serve an open request for one work (`crawlworks.rows`), and those taken for no other reason
         self.held = frozenset()
         self.asked_for = False     # set for each row: it is one of `requested`
+        self.for_address = False      # whether the row taken serves a request by address
         self.by_address = frozenset()  # the rows linked to an open request by address (`crawlworks.fetch_rows`): taken as what they are, not as a PDF only
 
     def now(self):
@@ -383,6 +385,8 @@ class _Run:
         """The end of a try that failed, was refused or was rejected, from `classify`: the row and the log. (A stop leaves the next turn of the loop to end the batch: it looks at the stop file first.)"""
         if self.pdf_only and out.reason == NOT_A_PAGE:
             out = Outcome("rejected", NOT_A_PDF, False)      # what came back was not the PDF that was listed
+        if self.for_address and out.reason == RESOLVE:
+            out = Outcome("rejected", RESOLVE, False)        # a request by address: a name that does not resolve ends at once, as a private answer does
         if out.kind in ("blocked", "rejected"):
             self.finish(row, "rejected", out.reason, book)
             self.say(out.kind, row, out.reason, book)
@@ -408,7 +412,7 @@ class _Run:
         the page that may stand behind a PDF address holds an abstract and not the work. So is the row of a requested work, whatever found it, except a row of a request by address,
         which is taken as what it is; and a GitHub repository root asked for by its address is never taken as a page (with repositories off for the run it waits for a later try)."""
         self.asked_for = row["id"] in self.requested
-        by_address = row["id"] in self.by_address
+        by_address = self.for_address = row["id"] in self.by_address
         self.fetcher_name = None                                     # the fetch line names the fetcher once one is chosen
         self.pdf_only = ((self.asked_for or str(row["found_from"]).startswith("copy:")) and not by_address and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
         if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or self.pdf_only or _path_is_pdf(row["address"])):
@@ -442,7 +446,7 @@ class _Run:
                 self.finish(row, "rejected", ALREADY_HELD, owner)
                 self.say("rejected", row, ALREADY_HELD, owner)
                 return
-        policy = self._policy(fetcher)
+        policy = self._policy(fetcher, by_address)
         kwargs = fetchers.apply_limits(fetcher, policy, dict(prepared))
         try:
             result = fetcher.capture(self.library, self.ident, address, claim, override=self.overrides.get(fetcher.name), policy=policy, auto_filed=True, **kwargs)
@@ -477,7 +481,7 @@ class _Run:
             if status == "filed":
                 self.note(True)
 
-    def _policy(self, fetcher):
+    def _policy(self, fetcher, by_address=False):
         """The policy of this candidate for its fetcher: the shared one, with a hook that also takes a unit of the day of each site a redirect leads to (the first site's units were taken by `reserve`) and refuses a site that is stopped
         or at its limit, so that redirectors cannot aim requests at one site past its limits. **A site is counted once for a candidate, however many requests it makes to it** (a DOI address goes to a publisher
         and on inside it: one paper, one visit): the sites already counted are kept in `self.hop`, which also says the first and the latest site, for the charge of a refusal."""
@@ -489,6 +493,8 @@ class _Run:
             why = base(address)
             if why:
                 return why
+            if by_address and fetcher.general and agentworks.github_root(address) is not None:
+                return REPO_HOP                                               # a request by address never files a repository's root as a page
             site = webaddr.site_of(urlsplit(address).hostname or "", suffixes)
             hop["last"] = site
             if hop["first"] is None:

@@ -1100,12 +1100,12 @@ class AddressServing(Case):
         self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
         self.assertEqual((crawlguard.load_state(self.index)[0]["history"], self.tripped), ([], []))
 
-    def test_a_name_that_resolves_to_a_private_address_ends_as_blocked(self):
+    def test_a_name_that_resolves_to_a_private_address_ends_as_the_fetch_failed(self):
         self.dns["inside.test"] = ["10.0.0.5"]
         self.doc("/p")
         ident = self.address("http://inside.test/p")
         self.cycle()
-        self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
+        self.assertEqual(self.ended(ident)[:2], ("ended", "the fetch failed"))        # as a name that does not resolve: the ending tells no internal name
         self.assertEqual(self.srv.hits, [])
 
     def test_a_redirect_to_a_held_host_ends_as_blocked(self):
@@ -1114,6 +1114,92 @@ class AddressServing(Case):
         ident = self.address("http://a.test/go")
         self.cycle(registry=test_crawlfetch.held_registry("held.test"))
         self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
+
+    # -- the plan `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`, increment B
+    def test_a_name_that_does_not_resolve_ends_in_one_pass_as_the_fetch_failed(self):
+        ident = self.address("http://nowhere.test/p")
+        self.cycle()
+        self.assertEqual(self.ended(ident)[:2], ("ended", "the fetch failed"))
+        [row] = self.rows()
+        self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.RESOLVE))
+
+    def test_a_private_answer_is_refused_as_the_client_says(self):
+        self.dns["inside.test"] = ["10.0.0.5"]
+        self.address("http://inside.test/p")
+        self.serve()
+        self.run_step()
+        [row] = self.rows()
+        self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.NOT_ALLOWED))
+
+    def test_a_variant_of_a_removed_address_already_queued_is_ended_and_its_row_is_not_fetched(self):
+        self.doc("/p")
+        first = self.address("http://a.test/p")
+        second = self.address("http://a.test/p?x=1")
+        self.serve()
+        self.assertEqual(len(self.rows()), 2)
+        agentworks.remove(self.index, request=first, now=self.now)
+        self.serve()
+        self.assertEqual(self.ended(second), ("ended", "held for the owner", None))
+        self.assertEqual({(r["status"], r["reason"]) for r in self.rows()}, {("rejected", crawlworks.REMOVED_ROW)})
+        self.run_step()
+        self.assertEqual(self.srv.hits, [])
+
+    def test_a_variant_of_a_removed_address_not_yet_served_is_ended_and_nothing_is_queued(self):
+        first = self.address("http://a.test/p")
+        second = self.address("http://www.a.test/P/")
+        agentworks.remove(self.index, request=first, now=self.now)
+        self.serve()
+        self.assertEqual((self.ended(second), self.rows(), self.lookups_spent()), (("ended", "held for the owner", None), [], 0))
+
+    def test_a_variant_vetoed_after_the_request_step_is_not_fetched(self):
+        self.doc("/p")
+        first = self.address("http://a.test/p")
+        second = self.address("http://a.test/p?x=1")
+        self.serve()
+        agentworks.remove(self.index, request=first, now=self.now)
+        self.assertEqual(crawlworks.fetch_rows(self.conn, self.index)[2], frozenset())
+        self.run_step()
+        self.assertEqual(self.srv.hits, [])
+        self.assertEqual(self.ended(second)[0], "waiting")
+
+    def test_a_request_that_fails_in_the_pass_does_not_keep_a_variant_from_its_veto(self):
+        older = self.address("http://a.test/q")
+        first = self.address("http://a.test/p")
+        second = self.address("http://a.test/p?x=1")
+        agentworks.remove(self.index, request=first, now=self.now)
+        with mock.patch.object(crawlworks._Lookup, "one", side_effect=KbError("the lookup failed")):
+            with self.assertRaises(KbError):
+                self.serve()
+        self.assertEqual(self.ended(second), ("ended", "held for the owner", None))
+        self.assertEqual(self.ended(older)[0], "waiting")
+
+    def test_a_name_that_does_not_resolve_ends_a_request_for_a_work_as_the_fetch_failed(self):
+        self.assertEqual(crawlworks._FETCH_REASONS[crawlfetch.RESOLVE], "the fetch failed")
+
+    def test_another_path_on_the_host_of_a_removed_address_is_served(self):
+        first = self.address("http://a.test/p")
+        agentworks.remove(self.index, request=first, now=self.now)
+        other = self.address("http://a.test/q")
+        self.serve()
+        self.assertEqual(self.ended(other)[0], "waiting")
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_redirect_to_a_github_root_is_refused_with_repositories_on_and_off(self):
+        self.srv.routes["/owner/repo"] = test_crawlfetch.reply(200, body=b"<html><body>the repository page, long enough to keep</body></html>")
+        for n, (target, reader) in enumerate((("https://github.com/owner/repo", test_crawlfetch.readable), ("https://github.com/owner/repo?tab=readme-ov-file", test_crawlfetch.readable),
+                                              ("https://github.com/owner/repo", test_crawlfetch.unreadable), ("http://www.github.com/owner/repo?tab=x", test_crawlfetch.unreadable))):
+            with self.subTest(target=target, reader=reader):
+                self.plan.update(repo_max_mb=5)
+                self.srv.routes[f"/go{n}"] = test_crawlfetch.redirect(target)
+                ident = self.address(f"http://a.test/go{n}")
+                self.cycle(rss_reader=reader)
+                self.assertEqual(self.ended(ident), ("ended", "the fetch failed", None))
+                [row] = [r for r in self.rows() if r["id"] == crawlstate.work_links(self.conn)[ident][0]]
+                self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.NOT_ALLOWED))
+        self.assertNotIn("/owner/repo", [hit[0] for hit in self.srv.hits])
+        root = self.address("https://github.com/owner/repo")
+        self.serve()
+        self.assertEqual(self.ended(root)[0], "waiting")
 
     # -- repositories off for the run
     def test_with_repositories_off_for_the_run_a_requested_root_is_left_for_a_later_try(self):

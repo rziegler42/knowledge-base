@@ -175,7 +175,21 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   own work, counted in `fetch_request`, through the registry, with the per-site limits, the batch and `filed_total` of the plan. It is not
   limited to PDFs, as a request for a work is: an address names the very source wanted, so the page, the text or the repository is the
   source. The address is checked again on every hop, by the crawl's policy, and one that resolves to a private network is refused there.
-- **[builder]** **A repository root is never taken as a page for a request.** When a run has repositories off (`crawlfetch.repo_limit`),
+- **[builder]** **The owner's removal holds when it is served** (the plan
+  `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`): an open request by address whose loose form
+  (`crawl-topics.md`) is that of a removed request's address is ended as "held for the owner", whether or not a row is linked to it yet,
+  and a queued row made for it that no other open request links is ended as a removed request's row is. It is the request step's first
+  pass, before any lookup, and the fetch step counts such a request as removed too, so a row made for it is not taken even when the
+  owner removed the other request after the request step. A row the crawl holds for its own work at that address is the crawl's, and
+  is fetched as the crawl's.
+- **[builder]** **A private name tells nothing:** a request by address whose host resolves to an address that is not fetched, and one
+  whose host does not resolve, both end as "the fetch failed": the fetch rejects the row at once in either case (a name that does not
+  resolve is not tried again), and the next request step ends the request. A lookup that times out is a failed try like any other,
+  and is tried again. During a resolver outage every request by address the fetch takes ends this way. A request whose host is on the owner's blacklist or a public list, or a host a fetcher holds, still ends as "the address is
+  blocked".
+- **[builder]** **A repository root is never taken as a page for a request.** A redirect hop of a page fetch to a GitHub root (on
+  `github.com` or `www.github.com`, by `http` or `https`, with or without a query) is refused, and the request ends as "the fetch failed".
+  When a run has repositories off (`crawlfetch.repo_limit`),
   a row linked to a request by address at a root fails with a reason of its own and is tried again on a later run, under the queue's
   retries (`retries` of the plan), while the request waits. Each try is counted as a request fetch, and after the last the request ends as
   "the fetch failed".

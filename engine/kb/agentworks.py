@@ -481,6 +481,11 @@ def removed_ids(index_root):
     return frozenset(r[1] for r in _read(index_root) if r[8] is not None)
 
 
+def removed_loose(index_root):
+    """The crawl's: the loose forms (`loose`) of the addresses of the requests by address the owner removed."""
+    return frozenset(loose(r[3]) for r in _read(index_root) if r[8] is not None and r[2] == "address")
+
+
 def _whereabouts(index_root, plan, now, store):
     """A function of an open request's id and kind that says where it is, as `(state, why)`: from the row the crawl linked to it, the
     day's counters and the book, all read only. Of a row only its status and whether it is due are read, so nothing a server or a host

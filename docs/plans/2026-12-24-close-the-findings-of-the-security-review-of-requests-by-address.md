@@ -1,6 +1,6 @@
 # Close the findings of the security review of requests by address
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-24
 Candidate: none (corrections that follow from the findings of a security review the owner asked for)
 Specs: docs/specs/fetchers.md, docs/specs/crawl-topics.md, docs/specs/population.md
@@ -226,4 +226,49 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+**Increments A and B are done.** They were built in two worktrees, so that each review read a tree that did not change, and copied to
+main after a crawl run had ended and before another began. They are two local commits: A `b02cc5b`, and B, which also holds this
+record. The owner's `crawl-approve` and the second look of the security-reviewer agent are still to come.
+
+**Verification as run.** Each run was from the repository root, with `KB_CONFIG_DIR` set to an empty folder, using
+`python -B -W error::ResourceWarning -m unittest`.
+- **A.**
+  - The new tests failed first: 8 failures in subtests and 1 error. The test that pins an arXiv removal passed already, as the plan says.
+  - After the code, A's verification passed 332 tests, and after its review fixes, 334.
+  - In main, at A's own state, it passed 334 tests.
+- **B.**
+  - The new tests failed first: 9 failures in `AddressServing`. The test of the private answer's classification passed already, which
+    confirms the plan's assumption.
+  - After the code, B's verification passed 1628 tests, then 1630 after the rebase onto A's fixes, and 1633 after B's own fixes.
+  - `test_package`, with `KB_WORKBENCH_CHECKOUT` set, passed 311 tests.
+  - Some runs printed `TypeError: a bytes-like object is required, not 'bool'`, naming no test, with the result OK. It was seen once
+    before this plan. Its source is not found; it is on the owner's list.
+- **The union of A and B, in main:** 1687 tests passed (B's set with `test_capture_any` and `test_fetchers`), and `test_package` 311.
+
+**Review.** The reviewer agent reviewed each increment once, with no blocking finding in either.
+- **A, applied:**
+  - `github_root` gives the root with no trailing slash;
+  - it puts its input in the canonical form first, so B can use it on a redirect hop as a server wrote it, and a bad port gives None;
+  - the docstring of `admitter` names the IPv6 refusal;
+  - a test pins the removed DOI case.
+- **B, applied:**
+  - the veto is the request step's first pass, before any lookup, and reads the links as they stand. Before, an exception raised by an
+    earlier request in the pass, or a removal between the request step and the fetch, could let a variant's row be fetched once. And a
+    stale view of the links could reject a row that a request of another kind had just linked;
+  - `fetch_rows` counts a vetoed variant as removed, so its made row is held and not taken;
+  - a name that does not resolve ends a request of any kind as "the fetch failed", not "the file could not be used";
+  - the spec lines say that the request ends at the next request step, that a timed-out lookup is still tried again, that an outage of
+    the resolver ends every request by address the fetch takes, and that a crawl row at a vetoed address is the crawl's;
+  - the test of the hop refusal checks its classification.
+- **B, recorded and not changed:**
+  - **A lookup that times out is still retried**, so a name whose server does not answer waits while a private answer ends. This is a
+    smaller form of finding 4, outside criterion 6's words; it is on the owner's list.
+  - **A resolver outage ends every request by address the fetch takes**, as "the fetch failed", and a new request for the same address
+    then ends as "rejected earlier". The plan accepts this for a moment's failure; an outage is wider.
+  - **A row shared with a request of another kind loses its retries** when its name does not resolve. Its request now ends as "the fetch
+    failed", as before.
+
+**Differences from the plan's text.**
+- `crawlfetch.py` imports `agentworks` for `github_root`.
+- The first pass of the veto in `crawlworks.run`, and the holding of a vetoed variant's row in `fetch_rows`, go further than step 3. They
+  close what the review found in it.

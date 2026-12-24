@@ -31,7 +31,7 @@ _WAIT = object()         # nothing to record for the request at this run
 _FETCH_REASONS = {**{r.reason: r.agent for r in fetchers.reasons()}, crawlfetch.TOO_LARGE: "the file is too large", crawlfetch.NO_PAPER: "no such work at the source", crawlfetch.PDF_REASON: "PDF files are not taken",
                   crawlfetch.OWNER_BLOCK: "the address is blocked", crawlfetch.LIST_BLOCK: "the address is blocked", crawlfetch.UNUSABLE: "the address is blocked",
                   crawlfetch.NOT_ALLOWED: "the address is blocked",
-                  crawlfetch.NOT_A_PDF: "the file could not be used", crawlfetch.NOT_A_PAGE: "the file could not be used", crawlfetch.NOT_TEXT: "the file could not be used"}
+                  crawlfetch.RESOLVE: "the fetch failed", crawlfetch.NOT_A_PDF: "the file could not be used", crawlfetch.NOT_A_PAGE: "the file could not be used", crawlfetch.NOT_TEXT: "the file could not be used"}
 
 
 REMOVED_ROW = "the request for this work was removed"   # the reason a queued row made for a removed request ends with
@@ -64,11 +64,14 @@ def fetch_rows(conn, index_root):
     them, and `by_address`, the requested rows linked to an open request by address (the plan
     `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`). The address names the very source wanted, so the fetch takes such a row as
     what it is and not as a PDF only, whatever its source, but only while the row is at the address asked for: a link that the search for
-    other copies moved to another row (`crawlcopies`) leaves that row a copy of a work, taken as a PDF only. When the store cannot be read,
-    no row is requested and none is by address."""
+    other copies moved to another row (`crawlcopies`) leaves that row a copy of a work, taken as a PDF only. An open request by address
+    that is a variant of a removed one (`agentworks.loose`) counts as removed here, so a row made for it is held and not taken, even when
+    the request step has not ended it yet. When the store cannot be read, no row is requested and none is by address."""
     links = crawlstate.work_links(conn)
     try:
         opened = agentworks.open_requests(index_root)
+        vetoed = agentworks.removed_loose(index_root)
+        opened = [r for r in opened if not (r.get("by") == "address" and agentworks.loose(r["asked"]) in vetoed)]
     except (KbError, OSError):
         opened = None
     open_ids = {r["id"] for r in opened or ()}
@@ -177,6 +180,8 @@ def _outcome(conn, plan, store, now, row, by_address=False):
     if book:
         return _of_book(store, book, "the file could not be used")
     if status == "rejected":
+        if by_address and reason in (crawlfetch.NOT_ALLOWED, crawlfetch.RESOLVE):
+            return "the fetch failed"               # a private answer and a name that does not resolve end alike: the ending tells no internal name
         return _FETCH_REASONS.get(reason, "the file could not be used")
     return "the fetch failed"
 
@@ -520,10 +525,15 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
     if not open_now:
         return None
     store = open_store()
+    counted = open_now
+    by_address = {r["id"] for r in open_now if r["by"] == "address"}
+    vetoed = agentworks.removed_loose(index_root) if by_address else frozenset()
+    for request in [r for r in open_now if r["id"] in by_address and agentworks.loose(r["asked"]) in vetoed]:     # first, before any lookup or link of this pass
+        _end_vetoed(conn, index_root, request["id"], now, clock())
+    open_now = [r for r in open_now if _still_open(index_root, r["id"])] if vetoed else open_now
     links = crawlstate.work_links(conn)
     lookup = _Lookup(conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock)
     lookups_left = True
-    by_address = {r["id"] for r in open_now if r["by"] == "address"}
     for request in open_now:
         linked = links.get(request["id"])
         if linked is not None:
@@ -538,7 +548,21 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
         if request not in links and _still_open(index_root, request):
             _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row), request in by_address), clock())
     left = {r["id"] for r in agentworks.open_requests(index_root)}
-    return {"open": len(open_now), "ended": sum(1 for r in open_now if r["id"] not in left)}
+    return {"open": len(counted), "ended": sum(1 for r in counted if r["id"] not in left)}
+
+
+def _end_vetoed(conn, index_root, request, now, stamp):
+    """End a request by address whose loose form is that of an address the owner removed (the plan
+    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`) as held for the owner, and end a queued row made for it
+    that no other open request links to, as a removed request's row is ended. The links and the open requests are read as they stand."""
+    links = crawlstate.work_links(conn)
+    linked = links.get(request)
+    if linked is not None and linked[1]:
+        open_ids = {r["id"] for r in agentworks.open_requests(index_root)}
+        others = {row for other, (row, _made) in links.items() if other != request and other in open_ids}
+        if linked[0] not in others:
+            _reject_queued(conn, linked[0], now)
+    _end_quietly(index_root, request, "held for the owner", stamp)
 
 
 def _still_open(index_root, request):
