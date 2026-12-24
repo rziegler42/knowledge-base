@@ -1,6 +1,6 @@
 # One owner command captures any address through the fetchers
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-24
 Candidate: library-growth#capture-by-address
 Specs: fetchers.md, book.md
@@ -140,7 +140,10 @@ in a book changes.
   writes the chosen fetcher's name on the `fetch` line of a candidate once a fetcher is chosen;
 - `engine/kb/crawllog.py` and `engine/kb/crawlstatus.py`: an eleventh log field, `fetcher`, after `seconds`. It is `null` where no
   fetcher applies, and it is a name from the registry, never a server's text. The status reader accepts it as a short text and
-  passes it on. `engine/tests/test_crawllog.py` and `engine/tests/test_crawlstatus.py`: new tests only;
+  passes it on. `engine/tests/test_crawllog.py` and `engine/tests/test_crawlstatus.py`: new tests, and the existing checks of the
+  log's form expect the eleventh field (the list of the spec's fields, and the whole of a written line). Any other existing check of
+  the fields of a whole log line, such as the contract test of `engine/tests/test_crawlrun.py`, also expects it. No other existing
+  assertion changes;
 - `docs/specs/population.md`: the field in the list of the log's fields;
 - `engine/tests/test_fetchers.py`, `engine/tests/test_capture_url.py`, `engine/tests/test_capture_arxiv.py`,
   `engine/tests/test_capture_repo.py` and `engine/tests/test_crawlfetch.py`: new tests only;
@@ -170,7 +173,10 @@ in a book changes.
 
 **Verification:** `test_fetchers`, `test_capture_url`, `test_capture_arxiv`, `test_capture_repo`, `test_capture_policy`,
 `test_crawlfetch`, `test_crawlworks`, `test_crawllog`, `test_crawlstatus`, `test_card`. The crawl's tests pass through both the captures passed in and the real ones. The card's
-tests show that the new key changes no card.
+tests show that the new key changes no card. Once, because the new field is on every log line and any test that checks a whole line
+could see it: the crawl test modules that read the log, `test_crawlbooks`, `test_crawlcards`, `test_crawlchain`, `test_crawldays`,
+`test_crawlguard`, `test_crawlidle`, `test_crawlrun`, `test_crawlmove`, `test_crawljudge`, `test_crawlrefill`, `test_crawlsoak`,
+`test_crawlreport`, `test_crawlshelves` and `test_crawlsteps`.
 **Evidence:** the one local commit, with the trailer
 `Plan: 2026-12-24-one-owner-command-captures-any-address-through-the-fetchers#A`.
 
@@ -341,4 +347,61 @@ lines. The owner's command prints the name in its own output (Increment B).
 
 ## Result
 
-Empty until work starts.
+Completed on 2026-12-24. The work was built in a worktree, reviewed there increment by increment, and copied to main after a crawl run
+had ended and before another began. It is two local commits: A `344c038`, and B, which also holds this Result.
+
+**Approvals.** The plan was approved three times on the owner's word. The second and third approvals changed only Increment A, as
+implementation showed two gaps:
+- the existing checks of the log's form had to expect the new field;
+- an existing contract test in `test_crawlrun` checks the fields of a whole log line, so it had to change too, and Increment A's
+  verification gained a once-only run of the crawl test modules that read the log.
+
+**Verification as run.** Each run was from the repository root, with `KB_CONFIG_DIR` set to an empty folder, using
+`python -B -W error::ResourceWarning -m unittest`.
+- **A, in the worktree:** its verification passed, 1136 tests, and again after the review fixes, 1137 tests. The once-only run of the
+  14 crawl test modules that read the log passed, 1341 tests. That run found the `test_crawlrun` contract test, which was then
+  updated; no other check of a whole line exists.
+- **A, in main:** its verification with `test_crawlrun` added passed, 1265 tests.
+- **B, in the worktree:** its verification passed, 636 tests, and again after the review fixes, 639 tests.
+- **The plan as a whole, in main:** the union of the increments' tests passed, 1330 tests.
+- The tests of A were written first and failed for the expected reasons: an unknown keyword, a missing `fetcher` key, and the old field
+  lists.
+- The tests of `test_capture_any` were written after a first draft of `capture_any.py`, not before. To show they can fail, three broken
+  copies of the module were run:
+  - with no lists hook, four tests failed (the blacklist, the stored list, a redirect to a blacklisted host, the stop file);
+  - with every type on, the test of a turned-off type failed;
+  - with the plan's gap ignored, the pacing test failed.
+
+  The URLhaus test added in review was written first and failed.
+
+**Review.** The reviewer agent reviewed each increment once, with none at its cap.
+- **A: one blocking finding, applied after the third approval.** `test_crawlrun`'s contract test still expected the ten-field line.
+  Also applied:
+  - a test that every fetcher's name has the form the log takes, since a name outside it would stop every crawl run, and a spec line
+    stating the form;
+  - the field is described as the fetcher chosen for a candidate, since it is set once a fetcher is chosen, whatever the outcome;
+  - a stale docstring in `crawlstatus`;
+  - an arXiv test that could pass without checking anything;
+  - a `book.md` sentence: a crash between writing the source and filing the payload can leave `fetcher` on a version whose next try
+    fails, as `sha256` already can.
+- **B: one blocking finding, applied.** `kb capture` did not check the URLhaus URLs that the crawl keeps. It now loads them from their
+  saved state when the plan turns URLhaus recent mode on, reading no key and asking nothing of URLhaus, with a test of each case. Also
+  applied, as lines in the README:
+  - the pacing spaces the requests of one run only, and waits neither for a crawl running at the same time nor for another run of the
+    command;
+  - the command reads the current plan and allow file, not the copies `crawl-approve` approved.
+
+**Differences from the plan's text.**
+- **Risks overstates the pacing.** It says the command is held to "the same per-site pacing as the crawl, so it is no route around
+  them". That holds for the lists, the stop file and the held hosts on every hop. The pacing holds only within one run of the command,
+  as the README now says.
+- **No plan file.** When there is no `crawl-plan.txt`, the command looks for the blacklist and the allow file in the config folder
+  (`config.config_dir()`). The spec's defaults name a path under the home folder, which a test with its own config folder would
+  otherwise read. A plan file with no `[files]` section still takes the spec's defaults. In normal use the two are the same file.
+- **The override check.** The crawl's web capture is treated as no override by an identity check in `_Run` (`capture is
+  capture_url.capture`), rather than in `make_step`. The effect is what step 4 asks.
+- **`stored_lists()`** names the public block lists in use (the Public Suffix List is not one).
+- **A plan file that opens and then fails on read** raises `OSError`, which exits 1 rather than 2. Only an error of the disk can do that.
+
+**Not done.** See Deferred work. The owner runs `crawl-approve` in a terminal, because these commits change the engine and the crawl does
+not run until then.

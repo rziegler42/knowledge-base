@@ -122,8 +122,21 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
 - **[builder]** **The owner's commands.** `capture-url` and `capture-arxiv` (`engine/kb/__main__.py`) call the `web` and `arxiv` fetchers
   by name and keep their routes. The check is asked in `capture_url.capture`, `capture_url.make_redirect_handler` and `capture_arxiv.capture`. They pass `hop_check`, so that an address or a base on a host another fetcher holds is refused before any request, and a
   redirect to such a host fails the fetch.
+- **[builder]** **The fetcher's name**, from the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, is
+  given by `Fetcher.capture` to its module's capture, never to an override. The capture writes it as `fetcher` in the source of a version
+  it files. The crawl gives none of its own when no capture was passed, so its web captures are named too. The crawl log's `fetch` line
+  of a candidate carries it in the eleventh field, `fetcher`, once a fetcher is chosen. The log takes only a name of lower-case
+  letters, digits and hyphens, at most 40 long, starting with a letter or digit (`crawllog.FETCHER_NAME`), and a test holds every
+  fetcher's name to it.
+- **[builder]** **The owner's `kb capture <address>`** (`engine/kb/capture_any.py`) chooses through the registry and captures under one
+  shared-client policy:
+  - the generic user agent and the crawl plan's pacing;
+  - the content types of the kinds that are on;
+  - on every hop, the fetcher's `hop_check` around the crawl's `address_hook`: the stop file, the owner's blacklist and the stored copies
+    of the public lists. It reads them with no request, and says so when no copy is stored.
+
+  Its sizes map as the crawl's do. The result carries `fetcher`.
 - **[builder]** **Not built yet:**
-  - the fetcher's name in a book's source record;
   - the reading of a fetcher's `needs`;
   - a crawl plan key that turns a fetcher on;
   - a check of held hosts by IP address.

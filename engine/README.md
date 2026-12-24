@@ -73,6 +73,37 @@ under the bulk root as `books/<last two characters of its id>/<id>/`:
   (`blocked`). Nothing here overwrites a payload.
 - Nothing here takes a lock. Two programs changing the same book at the same time are not supported yet.
 
+## Capturing any address
+
+```sh
+cd engine
+python3 -m kb capture https://example.org/some/page          # a page, a PDF, a plain text or a Markdown file
+python3 -m kb capture https://arxiv.org/abs/2101.00001       # an arXiv paper
+python3 -m kb capture https://github.com/owner/repo          # a GitHub repository, as its archive at a commit
+```
+
+The fetcher that claims the address takes it (`docs/specs/fetchers.md`): `arxiv` for a paper of arXiv, `github-repo` for a repository root, and `web` for
+everything else. It prints one JSON line with the capture's own fields and `fetcher`, and exits 0 on `filed`, `held` or `duplicate`, 1 on `failed` (the reason is
+recorded in the book, and a run again retries into it) and 2 on a refusal, before or during the fetch, which records nothing.
+
+- **One policy for every fetcher.** The honest generic user agent, whatever the crawl plan's `user_agent` says; the crawl plan's pacing (`min_gap_s`, `jitter`,
+  and `min_gap_arxiv_s` for arXiv); and on every hop the stop file, the owner's blacklist and the stored copies of the public lists, as the crawl checks them,
+  with the hosts another fetcher holds. The plan is `crawl-plan.txt` in the config folder; with none, the spec's defaults, and the blacklist and allow file are
+  looked for in the config folder. The lists are not downloaded here: with no stored copy (the crawl's lists step stores them), only the blacklist applies and the
+  output says `"lists": "owner blacklist only"`. When the plan turns URLhaus recent mode on, the URLs the crawl kept from it are checked too (their saved state
+  is read; the key is not, and nothing is asked of URLhaus). The plan and the allow file read are the current files, not the copies `crawl-approve` approved. The
+  pacing spaces the requests of one run of the command; it does not wait for a crawl running at the same time, or for another run of the command.
+- **Sizes**, in MiB and KiB as in the crawl plan: `--page-max-mb` (20), `--pdf-max-mb` (50), `--text-max-kb` (2048, at most the page limit) and `--repo-max-mb`
+  (50). A request's cap is the larger of the page and PDF limits. A value of 0 turns that kind off: a PDF or a text is then refused, an arXiv address is refused,
+  and a repository root is taken as a page. `--timeout` and `--total-timeout` are as for `capture-url`; `--allow-private` allows this machine and private networks.
+- **What it refuses that `capture-url` takes:** an address in a form with no canonical form, such as a host label with an underscore or a port other than the
+  scheme's default; and a response of a type the policy does not take (`capture-url` records that as a failed book instead).
+- **What it takes that `capture-url` does not:** PDFs, plain text and Markdown, and repositories. They are filed even where the conversion sandbox cannot limit a
+  tool's memory; `kb process` then says why a book stays unconverted.
+- A repository root the library already holds as a page (from `capture-url`) is answered `duplicate`, and the archive is not taken. The arXiv fetcher drops a
+  version named in an address (`…/abs/2101.00001v1` takes the latest); `capture-arxiv 2101.00001v1` takes v1.
+- Every version a fetcher files records the fetcher's name in its source (`fetcher`), and so does every crawl `fetch` line in the log.
+
 ## Capturing a web page
 
 ```sh

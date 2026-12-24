@@ -54,6 +54,9 @@ def _no_prepare(_limits, _row, _pdf_only):
     return PASS
 
 
+CallerLimits = namedtuple("CallerLimits", "max_bytes timeout total_timeout pdf_bytes text_bytes repo_bytes page_bytes")   # a caller's limits, as `prepare` reads them (`None` turns a kind off)
+
+
 @dataclass(frozen=True)
 class Fetcher:
     name: str

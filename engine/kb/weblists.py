@@ -414,6 +414,10 @@ class Matcher:
     def _data_name(name, sha256):
         return f"{name}.{sha256[:16]}.{EXTENSIONS[name]}"
 
+    def stored_lists(self):
+        """The names of the public block lists whose stored copy is in use (the Public Suffix List is not one), sorted; empty when none was read."""
+        return tuple(sorted(self._s.public))
+
     def suffixes(self):
         """The rules of the stored Public Suffix List, for `webaddr.site_of` (empty if there is no copy)."""
         return self._s.suffixes

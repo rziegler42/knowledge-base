@@ -6,7 +6,7 @@ import sys
 
 from . import (KbError, __version__, approvals, capture_arxiv, capture_file, capture_url, card, cardmake, catalog, config, convert_html,
                convert_pdf, convert_repo, convert_text, identity, index, library, models, process, read, scan, search, stages, textutil, trial)
-from . import cardmarks, cardqueue, fetchers
+from . import capture_any, cardmarks, cardqueue, fetchers
 from . import placeapply, placement, placereview, shelfbuild, shelfschema, shelfvectors, themerun, themereflag, themevectors, walk, weave
 from . import cardsample
 from . import discover
@@ -34,6 +34,16 @@ def main(argv=None):
     s.add_argument("--allow-main-disk", action="store_true",
                    help="allow the bulk root to be on the main disk (the owner's choice, made once)")
     sub.add_parser("check", help="check that writing to the library is safe")
+    ca_ = sub.add_parser("capture", help="fetch any address through the fetcher that claims it (a page, a PDF, a text, an arXiv paper or a GitHub repository) "
+                                         "and store it in the library, under the owner's blacklist and the stored public lists")
+    ca_.add_argument("address")
+    ca_.add_argument("--allow-private", action="store_true", help="allow addresses on this machine or a private network (and redirects to them)")
+    ca_.add_argument("--page-max-mb", type=int, default=capture_any.PAGE_MB, help="the largest page, in MiB")
+    ca_.add_argument("--pdf-max-mb", type=int, default=capture_any.PDF_MB, help="the largest PDF, in MiB; 0 takes none")
+    ca_.add_argument("--text-max-kb", type=int, default=capture_any.TEXT_KB, help="the largest plain text or Markdown file, in KiB (at most the page limit); 0 takes none")
+    ca_.add_argument("--repo-max-mb", type=int, default=capture_any.REPO_MB, help="the largest archive of a GitHub repository, in MiB; 0 takes a repository root as a page")
+    ca_.add_argument("--timeout", type=float, default=capture_url.TIMEOUT, help="seconds for each network read")
+    ca_.add_argument("--total-timeout", type=float, default=capture_url.TOTAL_TIMEOUT, help="seconds for each fetch")
     c = sub.add_parser("capture-url", help="fetch one web page and store it in the library")
     c.add_argument("address")
     c.add_argument("--allow-private", action="store_true",
@@ -868,6 +878,19 @@ def main(argv=None):
                         print(f"refused: {row['file_name']}: {row['reason']}", file=sys.stderr, flush=True)
             print(", ".join(f"{name} {n}" for name, n in counts.items()))
             return 1 if counts["refused"] else 0
+        if args.command == "capture":
+            store = Store.open()
+            index_root = store.cfg["index_root"]
+            plan = capture_any.plan_of()
+            out = capture_any.capture(store, identity.Identity(index_root), args.address, index_root=index_root, plan=plan,
+                                      limits=capture_any.limits(page_mb=args.page_max_mb, pdf_mb=args.pdf_max_mb, text_kb=args.text_max_kb, repo_mb=args.repo_max_mb,
+                                                                timeout=args.timeout, total_timeout=args.total_timeout),
+                                      allow_private=args.allow_private, matcher=capture_any.load_matcher(plan, index_root))
+            print(json.dumps(out))
+            if out["status"] == "failed":
+                print(f"failed: {out['reason']}", file=sys.stderr)
+                return 1
+            return 0
         if args.command == "capture-url":
             store = Store.open()
             fetcher = fetchers.by_name("web")            # the command is the name of one fetcher: it keeps its route, with the check of the hosts other fetchers hold

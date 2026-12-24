@@ -274,7 +274,7 @@ REASONS = frozenset({
     RESOLVE, CONNECT, CERTIFICATE, BROKEN, BAD_RESPONSE, TIMED_OUT, FETCH_FAILED, REDIRECT_REFUSED, ADDRESS_CHECK, NOT_A_PAGE, TOO_LARGE, NOT_A_PDF, NO_PAPER, NOT_TEXT, PDF_REASON,
     NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED, *(r.reason for r in fetchers.listed_reasons())})
 # what the fetchers are told of the crawl's limits (`fetchers.Fetcher.prepare`)
-CrawlLimits = namedtuple("CrawlLimits", "max_bytes timeout total_timeout pdf_bytes text_bytes repo_bytes page_bytes")
+CrawlLimits = fetchers.CallerLimits                    # the caller's limits a fetcher's `prepare` reads (moved to `fetchers`, which the owner's `kb capture` uses too)
 
 
 def _path_is_pdf(address):

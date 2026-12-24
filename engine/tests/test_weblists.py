@@ -1286,5 +1286,16 @@ class Contract(unittest.TestCase):
             self.assertNotIn(word, source, word)
 
 
+class StoredLists(Files):
+    """`Matcher.stored_lists()`: the public block lists whose stored copy is in use (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment B)."""
+
+    def test_none_before_a_copy_is_stored(self):
+        self.assertEqual(self.matcher().stored_lists(), ())
+
+    def test_a_stored_copy_is_named_by_a_new_matcher_and_the_suffix_list_is_not(self):
+        self.stocked()
+        self.assertEqual(self.matcher().stored_lists(), ("phishing_domains",))
+
+
 if __name__ == "__main__":
     unittest.main()
