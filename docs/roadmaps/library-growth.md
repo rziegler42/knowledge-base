@@ -107,7 +107,8 @@ in `population.md` as designed and built later.
 - Outcome: the owner runs one capture command with an address, and the fetcher that claims it takes the source and is named in the
   result. The existing capture commands stay, so other projects that run them do not break.
 - Dependencies: fetcher-registry.
-- Boundary: in, the command, its output and its documentation. Out, changes to what any fetcher does.
+- Boundary: in, the command, its output and its documentation, and the fetcher's name in the source of each version a fetcher files.
+  Out, changes to what any fetcher fetches or how.
 - Trigger: the owner asks for a plan.
 
 ### requests-by-address: Let an agent ask for a source by its address

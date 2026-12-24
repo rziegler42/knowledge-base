@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Goal/Scope and Increment A (lines 15-17, 29, 130-159); roadmap candidate `library-growth#capture-by-address` (Boundary)",
+      "problem": "The candidate explicitly puts “changes to what any fetcher does” out of scope. Increment A changes every fetcher/capture path to write a new source field, which is a change to what fetchers file and do. Saying it does not change what they fetch does not resolve that broader boundary.",
+      "severity": "blocker",
+      "suggestion": "Either remove the source-record work from this plan and give it a candidate whose boundary includes it, or have the owner change the roadmap candidate boundary before approving this plan."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment B, capture policy and command inputs (lines 207-234); `fetchers.md`, “What a fetcher is”",
+      "problem": "The proposed owner-command policy does not take the crawl plan’s pacing configuration (`min_gap_s`, `min_gap_arxiv_s`, `jitter`) or establish the configured per-site pacing. It instead specifies only a generic user agent, address checks, suffixes, and types. This drifts from the fetcher spec, which requires every fetch to retain the crawl’s per-site limits and pacer.",
+      "severity": "major",
+      "suggestion": "Specify construction of the policy with the relevant crawl-plan pacing values, including the arXiv site gap and pacer behavior, and add tests showing the command honors those values."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment B, `capture_any.capture` and command behavior (lines 207-225)",
+      "problem": "The specified `capture_any.capture` signature has no `index_root`, but its required policy hook calls `crawllists.address_hook(index_root, matcher)`. It also requires reporting whether a stored public-list copy exists, while `Matcher` has no stated public status API for that. The plan therefore leaves both the stop-file hook and the promised `lists` output without a defined implementation path.",
+      "severity": "major",
+      "suggestion": "Define where `index_root` comes from (for example, an explicit argument or the opened store configuration), add a supported matcher status/query API for stored copies, and test both the stop-file refusal and the no-copy output."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has one roadmap-boundary conflict and two material gaps in the shared-policy and list-status design.",
+  "verdict": "changes_needed"
+}
