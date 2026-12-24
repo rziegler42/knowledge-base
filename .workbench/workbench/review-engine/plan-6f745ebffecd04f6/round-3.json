@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment B, Step 2",
+      "problem": "Rejecting every source=arxiv row whose selected fetcher is not arxiv changes the current repository route. Today, an enabled GitHub repository root is captured before the source=arxiv validation runs. The proposed check would reject that same queued row, contradicting the plan's promise to preserve existing route choices.",
+      "severity": "major",
+      "suggestion": "Preserve the repository route's existing precedence over this validation, using a declared fetcher property if necessary to avoid branching on names. Add a regression test for a source=arxiv row containing a GitHub repository root with repository and PDF limits enabled."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One remaining route-preservation defect in the placement of the arxiv-source validation.",
+  "verdict": "changes_needed"
+}

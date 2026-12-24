@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, Step 2 (fetcher contract)",
+      "problem": "The proposed contract does not include the per-fetcher limits required by `fetchers.md` (gap, byte cap, accepted types, and timeout), and explicitly defers enforcement of declared `contacts`. Passing existing crawl limits into `prepare` is not a declaration of tighter per-fetcher limits or a guard that rejects unlisted hosts. This leaves the registry unable to provide two stated parts of the fetcher contract and means a future site fetcher cannot be added as only a module and registry entry.",
+      "severity": "major",
+      "suggestion": "Include declared limits in the contract and apply both limits and `contacts` through the fetcher's policy in this plan, including tests. If either is intentionally deferred, revise the candidate/spec through the applicable direction process before marking those fetcher behaviors built."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Scope and Increment C, Steps 2–3",
+      "problem": "The roadmap candidate says the owner's commands and the crawl both ask the ordered registry. Increment C only passes an exclusive-host check to `capture-url` and `capture-arxiv`; it never has those commands select or validate their route through `choose`. Consequently, for example, `capture-url` can still capture a GitHub repository root as `web` rather than following the registry's `github-repo` claim.",
+      "severity": "major",
+      "suggestion": "Specify and test how each legacy owner command consults the registry: either dispatch through `choose`, or validate that its pinned fetcher is the selected fetcher and refuse a mismatch. Preserve the intended legacy-command compatibility explicitly."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan omits required registry contract behavior and does not make the owner commands use the registry as the roadmap candidate requires.",
+  "verdict": "changes_needed"
+}

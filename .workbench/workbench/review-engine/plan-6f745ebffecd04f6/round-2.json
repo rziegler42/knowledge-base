@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Non-goals; Increment A, Step 2 (fetcher contract)",
+      "problem": "The plan explicitly defers recording a fetcher's name in each source record, although fetchers.md requires that name to be stored for every filed book and shown in logs. Declaring a name without carrying it through filing leaves the proposed registry short of the named spec's fetcher contract.",
+      "severity": "major",
+      "suggestion": "Include the source-record and crawl-log plumbing in this plan, with tests that each existing route records its registered fetcher name; or narrow/update the governing spec before relying on the plan."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment A, Step 2 (limits); Completion criterion 1",
+      "problem": "The contract declares byte and time limits and gap, but not the accepted content types. It instead leaves types implicit inside capture modules. This conflicts with fetchers.md, which makes accepted content types part of each fetcher's declared limits, and prevents the registry test from holding the complete declaration required by the spec.",
+      "severity": "major",
+      "suggestion": "Add accepted content types to the fetcher declaration, have the relevant prepare/apply path use that declaration, and test the declared values and their interaction with caller limits."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan still drifts from the named fetcher specification in two required parts of the fetcher contract.",
+  "verdict": "changes_needed"
+}

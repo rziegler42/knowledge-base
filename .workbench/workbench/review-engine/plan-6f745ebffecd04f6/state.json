@@ -1,0 +1,170 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-24T19:08:34Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Each fetcher now declares its own limits, applied as the tighter of caller and fetcher; contacts is enforced by the hop check with tests; only needs stays deferred because no fetcher has one yet"
+    },
+    {
+      "at": "2026-12-24T19:08:34Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "The two legacy commands now take their fetcher from the registry by name and call it with its hop check; a test holds that they keep their current route, and dispatch by claim stays with the later capture command"
+    },
+    {
+      "at": "2026-12-24T19:10:35Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "A plan may build part of a spec; storing the name changes what every book records and what the card source keys read, which is outside a refactor meant to change nothing visible; it is deferred to the owner capture command plan"
+    },
+    {
+      "at": "2026-12-24T19:10:35Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "Each fetcher now declares its content types, the caller types are cut to them, and a test holds the declarations equal to what the capture modules set"
+    },
+    {
+      "at": "2026-12-24T19:11:32Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "The arxiv source rejection now runs only when the choice falls to the general fetcher, so a repository root keeps its precedence as today, with a regression test"
+    }
+  ],
+  "format": 1,
+  "generation": 11,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-24-choose-how-to-fetch-an-address-from-one-list-of-fetchers.md",
+  "rounds": [
+    {
+      "at": "2026-12-24T19:07:43Z",
+      "bridge": "ask-codex",
+      "document_sha256": "d4ee2642f1e7a3484bebbf8629d9742901e1cc4ed7cf288007b08e0b9a7e3f61",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "d9d44b972d12322d889778393b8babc1a6d1d02904d40fd7b838a60c11cca331",
+      "usage": {
+        "input_tokens": 169737,
+        "output_tokens": 3820,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-24T19:10:12Z",
+      "bridge": "ask-codex",
+      "document_sha256": "b6d696197661139aa9d4da648cf6178fc3563bcd6e3ad4e2bf557c0a1665b583",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "ec56d99c201469da15b9a1711f07b59ee829ab0678b9f90c8ae41e5db3b7b946",
+      "usage": {
+        "input_tokens": 250510,
+        "output_tokens": 3438,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-24T19:11:18Z",
+      "bridge": "ask-codex",
+      "document_sha256": "4faa288ac1183aa34b9371d833ee97a6390da933d12176cdf67b804ccb6ce793",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "d86717d2ccf949e8f6dc002993efe9034c86310c4fb79f77c8bea0bef5a82546",
+      "usage": {
+        "input_tokens": 311202,
+        "output_tokens": 994,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-24T19:20:14Z",
+      "bridge": "ask-codex",
+      "document_sha256": "0924d1a351615886dbf17fdf407cd55ddc9c95051178b0c2d485875b0c8a1f5a",
+      "file": "round-4.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.1-sol",
+        "options": {}
+      },
+      "sha256": "466e7df032e5682cd7d42522bd76bfd7979165b40514fda43c83389a9e1ba394",
+      "usage": {
+        "input_tokens": 175774,
+        "output_tokens": 452,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "d856117b1328219d09c5727c2bca41b6045e3294ee6a0f30d55f51e005f4e6bf",
+  "window": {
+    "bound": 4,
+    "first": 1
+  }
+}
