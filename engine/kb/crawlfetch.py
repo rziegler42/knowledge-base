@@ -38,13 +38,13 @@ from urllib.parse import urlsplit
 from . import (KbError, agenttopics, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
                identity, srcopenalex, stages, webaddr, webclient)
 from . import store as library_store
+from .fetchers.arxiv import MAX_ARXIV_ID, arxiv_id as _arxiv_id   # where they are kept now; the old names stay for their readers (`crawlrefetch`)
 
 # a common browser's string; the plan's `user_agent = browser` sends it. It names no project, tool or contact (the owner chose a browser's, as `shelf.md` agreed).
 BROWSER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
 PAGE_MAX_BYTES = capture_url.MAX_BYTES               # the plan has no key for the size of a page; this is the capture's own limit
 SITE_REFUSALS = (401, 403, 429, 451)
 PDF_REASON = "pdf not safe to convert"
-MAX_ARXIV_ID = 40                                    # a real id is at most 20 characters (`math.GT/0309136`); a longer one is not read as a paper's
 NOT_A_PDF = "not a PDF"
 NO_PAPER = "no such paper at arXiv"                     # arXiv answered that it has no paper of the id (`capture_arxiv.parse_atom`): final, as no later try will find one
 NOT_TEXT = "not text"                                  # a response of a text type that is not readable text (`capture_url.is_text`)
@@ -273,17 +273,6 @@ REFUSED_REASON = re.compile(r"the site refused \(HTTP [0-9]{3}\)")
 REASONS = frozenset({
     RESOLVE, CONNECT, CERTIFICATE, BROKEN, BAD_RESPONSE, TIMED_OUT, FETCH_FAILED, REDIRECT_REFUSED, ADDRESS_CHECK, NOT_A_PAGE, TOO_LARGE, NOT_A_PDF, NO_PAPER, NOT_TEXT, PDF_REASON,
     NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED})
-
-
-def _arxiv_id(address):
-    """The id of the paper that a canonical address names (`webaddr.identity_key` reads it: the hosts `arxiv.org`, `www.arxiv.org` and `export.arxiv.org`, an `/abs/` or `/pdf/` path, a legacy id with a slash, a version and a
-    final `.pdf` that it drops), or `None` when the address is not a paper's. The version is dropped on purpose: the crawl takes the latest. It makes no request."""
-    try:
-        key = webaddr.identity_key(address)
-    except KbError:
-        return None
-    paper = key[6:] if key.startswith("arxiv:") else None
-    return paper if paper is not None and len(paper) <= MAX_ARXIV_ID else None        # a legacy id has no length of its own: a long one is junk, and would be sent to arXiv, kept as a key and tried again
 
 
 def _path_is_pdf(address):

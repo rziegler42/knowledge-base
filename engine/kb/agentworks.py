@@ -34,7 +34,7 @@ from . import KbError, agenttopics, capture_arxiv, textutil
 FILE = os.path.join("crawl", "agent-works.sqlite")
 FORMAT = 1
 KINDS = ("arxiv", "doi", "title")
-MAX_ARXIV_ID = 40        # as `crawlfetch.MAX_ARXIV_ID`: a legacy id has no length of its own
+MAX_ARXIV_ID = 40        # as `fetchers.arxiv.MAX_ARXIV_ID`: a legacy id has no length of its own
 MAX_DOI = 200
 MAX_SEARCH = 1500        # a title as it stands in a search address, percent-encoded: with the rest of the address and the owner's key it stays under `webaddr.MAX_ADDRESS`
 MAX_TIME = 253402300800  # the first second of the year 10000, which no stamp can show
