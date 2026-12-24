@@ -385,6 +385,8 @@ class _Lookup:
     def one(self, request):
         """Serve one open request that has no row. False when the day's lookups are used up."""
         ident, kind, asked = request["id"], request["by"], request["asked"]
+        if kind == "address":
+            return True                     # a request by address is not served yet: it waits, and nothing is asked for it
         if crawlstate.work_held(self.conn, self.plan, self.now, ident):
             return True
         if kind == "title":

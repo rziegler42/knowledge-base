@@ -602,5 +602,29 @@ class EndedAt(Case):
         self.assertIsNone(rows["2101.00007"]["ended_at"])                   # a removed request shows no end
 
 
+class Addresses(Case):
+    """A request by address (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment A)."""
+
+    def address(self, value, t):
+        return agentworks.add(self.root, kind="address", value=value, reason="the page", project="cribbage", bound=WORKS, now=at(t),
+                              admit=lambda address: None)["id"]
+
+    def test_an_address_that_arrived_is_listed_by_its_kind(self):
+        ident = self.address("https://blog.example.org/a", 0)
+        self.end(ident, 60, book="b1")
+        [entry] = [c for c in self.news(1000)["changes"] if c["kind"] == "paper"]
+        self.assertEqual((entry["by"], entry["asked"], entry["book"]), ("address", "https://blog.example.org/a", "b1"))
+
+    def test_long_addresses_stay_within_the_budget_and_page_through(self):
+        for i in range(60):
+            self.end(self.address(f"https://blog.example.org/{i:03d}/" + "a" * 970, 0), 100, reason="the fetch failed")
+        first = self.news(1000)
+        self.assertLessEqual(len(json.dumps(first, indent=1)), requestnews.BUDGET)
+        self.assertTrue(first["more"])
+        self.assertTrue(all(len(c["asked"]) > 900 for c in first["changes"]))
+        got, _last = self.all_pages(1000)
+        self.assertEqual(len(got), 60)
+
+
 if __name__ == "__main__":
     unittest.main()

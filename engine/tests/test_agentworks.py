@@ -6,13 +6,15 @@ import datetime
 import io
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import threading
 import unittest
 from unittest import mock
 
-from kb import KbError, __main__ as cli, agentworks, config, crawlapprove, crawlplan, crawlqueue, crawlstate
+from engine.tests import test_weblists
+from kb import KbError, __main__ as cli, agentworks, config, crawlapprove, crawlplan, crawlqueue, crawlstate, webaddr, weblists
 
 T0 = datetime.datetime(2026, 12, 17, 12, 0, 0, tzinfo=datetime.timezone.utc)
 BOUND = {"requests_per_day": 2, "request_lookups_per_day": 5, "requests_open": 3}
@@ -580,6 +582,240 @@ class Command(StoreCase):
         for argv in (["add", "--reason", "r", "--project", "p"], ["add", "--arxiv", "2101.00001", "--title", TITLE, "--reason", "r", "--project", "p"]):
             self.assertNotEqual(self.run_cli(*argv)[0], 0)
         self.assertEqual(self.listed(), [])
+
+
+# Requests by address (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment A)
+
+REPO = "https://github.com/someone/some-tool"
+
+
+def address_plan(folder, **kw):
+    """An approved plan as the add reads it, with the blacklist and the allow file in `folder` (never the owner's)."""
+    black, allow = os.path.join(folder, "black.txt"), os.path.join(folder, "allow.txt")
+    for path, text in ((black, "evil.example\n"), (allow, "")):
+        if not os.path.exists(path):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.chmod(path, 0o600)
+    return dict(crawlplan.defaults(), blacklist=black, allow=allow, pdf_max_mb=50, repo_max_mb=50, **kw)
+
+
+class NoNetwork:
+    """Any name lookup or connection fails the test."""
+
+    def __init__(self, case):
+        self.case = case
+
+    def __enter__(self):
+        def refuse(*_a, **_kw):
+            raise AssertionError("the add made a request or looked up a name")
+        self.patches = [mock.patch.object(socket, "getaddrinfo", refuse), mock.patch.object(socket, "gethostbyname", refuse),
+                        mock.patch.object(socket, "create_connection", refuse), mock.patch.object(socket.socket, "connect", refuse)]
+        for p in self.patches:
+            p.start()
+        return self
+
+    def __exit__(self, *exc):
+        for p in self.patches:
+            p.stop()
+
+
+class AddressCase(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.cfgdir = os.path.join(self.root, "cfg")
+        os.makedirs(self.cfgdir)
+        self.plan = address_plan(self.cfgdir)
+        self.registry = None
+
+    def by_address(self, value, *, plan=None, now=T0, bound=None):
+        with NoNetwork(self):
+            admit = agentworks.admitter(plan or self.plan, self.root, registry=self.registry)
+            return agentworks.add(self.root, kind="address", value=value, reason="the page the method is on", project="sc2bot",
+                                  bound=bound or dict(BOUND, requests_per_day=9, requests_open=9), now=now, admit=admit)
+
+    def refused_address(self, value, words, **kw):
+        with self.assertRaises(KbError) as caught:
+            self.by_address(value, **kw)
+        said = str(caught.exception)
+        self.assertIn(words, said)
+        self.assertNotIn(value, said)
+        try:
+            self.assertNotIn(webaddr.canon_address(value), said)
+        except KbError:
+            pass
+        return said
+
+
+class AddressesStored(AddressCase):
+    def test_an_address_is_stored_in_its_canonical_form(self):
+        made = self.by_address("HTTPS://Blog.Example.ORG/2026/rushes?p=20025")
+        self.assertEqual((made["by"], made["asked"]), ("address", "https://blog.example.org/2026/rushes?p=20025"))
+        [row] = self.listed()
+        self.assertEqual((row["by"], row["asked"], row["state"]), ("address", "https://blog.example.org/2026/rushes?p=20025", "waiting"))
+
+    def test_a_repository_root_is_one_work_in_any_case(self):
+        self.by_address("https://github.com/Someone/Some-Tool")
+        with self.assertRaises(KbError) as caught:
+            self.by_address(REPO)
+        self.assertIn("already open", str(caught.exception))
+        self.assertEqual(agentworks.check("address", "https://github.com/Someone/Some-Tool"),
+                         ("https://github.com/Someone/Some-Tool", "https://github.com/someone/some-tool"))
+
+    def test_the_same_address_twice_is_one_work_and_the_bound_and_removal_apply(self):
+        made = self.by_address("https://blog.example.org/a")
+        self.refused_address("https://blog.example.org/a", "already open")
+        agentworks.remove(self.root, request=made["id"], now=at(5))
+        self.refused_address("https://blog.example.org/a", "only the owner")
+        self.by_address("https://blog.example.org/b", bound=dict(BOUND, requests_open=1))
+        self.refused_address("https://blog.example.org/c", "at most 1", bound=dict(BOUND, requests_open=1))
+
+    def test_a_stored_value_is_checked_again_as_it_is(self):
+        value = self.by_address("https://blog.example.org/caf%C3%A9")["asked"]
+        self.assertEqual(agentworks.check("address", value), (value, value))
+
+    def test_a_stored_address_that_is_not_canonical_makes_the_store_refused(self):
+        self.by_address("https://blog.example.org/a")
+        with sqlite3.connect(agentworks.path_of(self.root)) as conn:
+            conn.execute("UPDATE requests SET asked = 'HTTPS://Blog.Example.org/a', key = 'HTTPS://Blog.Example.org/a'")
+        conn.close()
+        with self.assertRaises(KbError):
+            self.listed()
+
+    def test_without_an_admit_the_kind_is_refused(self):
+        with self.assertRaises(KbError):
+            self.add("address", "https://blog.example.org/a")
+        self.assertEqual(self.listed(), [])
+
+
+class AddressesRouted(AddressCase):
+    def test_an_arxiv_address_becomes_a_request_for_the_paper(self):
+        for value in ("https://arxiv.org/abs/2101.00001v2", "https://arxiv.org/pdf/2101.00002.pdf"):
+            made = self.by_address(value)
+            self.assertEqual(made["by"], "arxiv")
+        self.assertEqual(sorted((r["by"], r["asked"]) for r in self.listed()), [("arxiv", "2101.00001"), ("arxiv", "2101.00002")])
+
+    def test_a_doi_address_becomes_a_request_by_doi(self):
+        for value in ("https://doi.org/10.1609/AIIDE.v11i1.12780", "https://dx.doi.org/10.1234/x%28y%29"):
+            self.assertEqual(self.by_address(value)["by"], "doi")
+        self.assertEqual(sorted(r["asked"] for r in self.listed()), ["10.1234/x(y)", "10.1609/aiide.v11i1.12780"])
+
+    def test_a_doi_address_on_www_is_routed_too(self):
+        self.assertEqual(self.by_address("https://www.doi.org/10.1234/w")["by"], "doi")
+
+    def test_a_github_root_written_with_http_or_www_is_the_https_root(self):
+        made = self.by_address("http://www.github.com/Someone/Some-Tool")
+        self.assertEqual((made["by"], made["asked"]), ("address", "https://github.com/Someone/Some-Tool"))
+        self.refused_address("http://github.com/someone/some-tool", "already open")
+        self.refused_address("http://github.com/Other/Tool", "repositories", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})
+
+    def test_a_doi_address_with_no_doi_is_refused(self):
+        for value in ("https://doi.org/nothing", "https://doi.org/", "https://doi.org/10.1234", "https://doi.org/10.1234/x?y=1"):
+            self.refused_address(value, "DOI")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_doi_address_is_held_to_the_checks_of_a_new_doi(self):
+        self.refused_address("https://doi.org/10.1234/a@b", "@")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_routed_address_is_checked_before_it_is_routed(self):
+        with open(self.plan["blacklist"], "a", encoding="utf-8") as f:
+            f.write("arxiv.org\ndoi.org\n")
+        self.refused_address("https://arxiv.org/abs/2101.00001", "blocked")
+        self.refused_address("https://doi.org/10.1234/x", "blocked")
+        self.assertEqual(self.listed(), [])
+
+
+class AddressesRefused(AddressCase):
+    def test_what_has_no_canonical_form(self):
+        for value, words in (("ftp://example.org/a", "http and https"), ("https://example.org:8080/a", "default port"), ("not an address", "address"),
+                             ("https://ex_ample.org/a", "label"), ("", "empty")):
+            with self.subTest(value):
+                with self.assertRaises(KbError) as caught:
+                    self.by_address(value)
+                self.assertIn(words, str(caught.exception))
+                if value:
+                    self.assertNotIn(value, str(caught.exception))
+
+    def test_a_user_name_or_password(self):
+        self.refused_address("https://someone:secret@example.org/a", "user name or password")
+
+    def test_over_a_thousand_characters_once_canonical(self):
+        self.by_address("https://example.org/" + "a" * 980)
+        grows = "https://example.org/" + "é" * 200                    # 220 characters, 1,220 once its letters are escaped
+        self.assertLess(len(grows), 1000)
+        self.refused_address(grows, "1,000")
+        self.refused_address("https://example.org/" + "b" * 981, "1,000")
+        self.assertEqual(len(self.listed()), 1)
+
+    def test_a_host_on_the_blacklist(self):
+        self.refused_address("https://evil.example/a", "blocked")
+
+    def test_a_host_on_a_stored_public_list(self):
+        floors = mock.patch.dict(weblists.MIN_ENTRIES, {"phishing_domains": 1, "public_suffix": 1})
+        floors.start()
+        self.addCleanup(floors.stop)
+        from kb import capture_any
+        matcher = capture_any.load_matcher(self.plan, self.root)
+        report = matcher.update(test_weblists.Fake({"https://lists.example/phishing-domains-ACTIVE.txt": test_weblists.ok(b"listed.example\n"),
+                                                    "https://lists.example/public_suffix_list.dat": test_weblists.ok(b"com\norg\nexample\n")}),
+                                T0, test_weblists.plan())
+        self.assertFalse(report["stop"], report)
+        self.refused_address("https://listed.example/a", "blocked")
+
+    def test_an_address_urlhaus_gave(self):
+        from kb import crawllists
+        folder = crawllists.lists_folder(self.root)
+        weblists.ensure_private_dir(folder)
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        path = os.path.join(folder, "urlhaus.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "entries": {"https://bad.example.org/payload": today}, "last": None, "off_day": None}, f)
+        os.chmod(path, 0o600)
+        self.refused_address("https://bad.example.org/payload", "blocked", plan=address_plan(self.cfgdir, urlhaus_recent=True))
+        self.by_address("https://bad.example.org/payload")           # with URLhaus off the address is not on a list
+
+    def test_a_private_address_or_a_name_that_cannot_be_public(self):
+        for value in ("http://127.0.0.1/a", "http://10.1.2.3/a", "http://[::1]/a", "http://169.254.1.1/a", "http://localhost/a", "http://intranet/a",
+                      "http://printer.local/a", "http://app.localhost/a", "http://db.internal/a", "http://[::ffff:10.0.0.1]/a"):
+            with self.subTest(value):
+                self.refused_address(value, "private")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_host_another_fetcher_holds(self):
+        from kb import fetchers
+        site = fetchers.Fetcher(name="site", claim=lambda a: None, call=lambda *a, **k: {}, exclusive_hosts=("held.test",))
+        self.registry = (site, *fetchers.registry())
+        self.refused_address("https://held.test/a", "fetcher")
+
+    def test_a_repository_root_when_repositories_are_off(self):
+        self.refused_address(REPO, "repositories", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})
+        self.by_address(REPO + "/blob/main/README.md", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})   # a file of it is a page
+
+    def test_an_arxiv_address_when_pdfs_are_off(self):
+        self.refused_address("https://arxiv.org/abs/2101.00001", "pdf", plan=address_plan(self.cfgdir) | {"pdf_max_mb": 0})
+
+
+class AddressesShown(AddressCase):
+    def test_the_command_takes_an_address(self):
+        plan = self.plan
+
+        def load(*_a, **_kw):
+            return {"plan": plan}
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(config, "load", return_value={"index_root": self.root}), \
+                mock.patch.object(crawlapprove, "load_approved", side_effect=load), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), NoNetwork(self):
+            code = cli.main(["crawl-work", "add", "--address", "https://blog.example.org/a", "--reason", "r", "--project", "p"])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["by"], "address")
+        with mock.patch.object(config, "load", return_value={"index_root": self.root}), \
+                mock.patch.object(crawlapprove, "load_approved", side_effect=load), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err2:
+            with self.assertRaises(SystemExit):
+                cli.main(["crawl-work", "add", "--address", "https://blog.example.org/b", "--title", TITLE, "--reason", "r", "--project", "p"])
+        self.assertEqual(len(self.listed()), 1)
 
 
 if __name__ == "__main__":

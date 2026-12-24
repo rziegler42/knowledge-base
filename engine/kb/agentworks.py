@@ -1,7 +1,10 @@
 """The requests of agents for one specific work, within a bound (`docs/specs/crawl-topics.md`, "Requests for a work"; the decision
 `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`; the plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`).
 
-An agent names a work by its arXiv id, its DOI or its title. One SQLite file in the index root holds the requests, outside what the crawl
+An agent names a work by its arXiv id, its DOI or its title, or names a source by its address (the decision
+`2026-12-24-agents-may-ask-for-a-source-by-its-address`; the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`): an address
+is checked when it is added by `admit`, which `command` builds from the approved crawl plan and which makes no request, and an arXiv or
+`doi.org` address is stored as a request by arXiv id or by DOI. One SQLite file in the index root holds the requests, outside what the crawl
 approval's digest covers, so that asking does not stop the crawl:
 
     crawl/agent-works.sqlite
@@ -33,7 +36,9 @@ from . import KbError, agenttopics, capture_arxiv, textutil
 
 FILE = os.path.join("crawl", "agent-works.sqlite")
 FORMAT = 1
-KINDS = ("arxiv", "doi", "title")
+KINDS = ("arxiv", "doi", "title", "address")
+MAX_ADDRESS = 1000       # an address as stored, in its canonical form (the decision's limit)
+DOI_HOSTS = ("doi.org", "dx.doi.org", "www.doi.org")
 MAX_ARXIV_ID = 40        # as `fetchers.arxiv.MAX_ARXIV_ID`: a legacy id has no length of its own
 MAX_DOI = 200
 MAX_SEARCH = 1500        # a title as it stands in a search address, percent-encoded: with the rest of the address and the owner's key it stays under `webaddr.MAX_ADDRESS`
@@ -123,7 +128,46 @@ def check(kind, raw):
         if not key:
             raise KbError("a title holds at least one letter or digit")
         return title, key
-    raise KbError("a work is asked for by its arXiv id, its DOI or its title")
+    if kind == "address":
+        return _address(raw)
+    raise KbError("a work is asked for by its arXiv id, its DOI or its title, or a source by its address")
+
+
+def _address(raw):
+    """`(asked, key)` of an address: its canonical form (`webaddr.canon_address`, which gives a stored value back unchanged), of at most
+    `MAX_ADDRESS` characters; the key is that form, except for a GitHub repository root, whose key is the one its book is filed under (in
+    lower case). It reads no file and makes no request, and a refusal never repeats the address."""
+    from . import capture_repo, webaddr
+    if not isinstance(raw, str):
+        raise KbError("an address is text")
+    asked = webaddr.canon_address(raw)
+    if len(asked) > MAX_ADDRESS:
+        raise KbError(f"the address is over {MAX_ADDRESS:,} characters once canonical")
+    repo = capture_repo.root(asked)
+    return asked, capture_repo.repository_key(*repo) if repo else asked
+
+
+def _routed(address):
+    """`(kind, value)`: an address the arXiv fetcher claims names the paper, and a `doi.org` address names its DOI; any other stays an
+    address. A `doi.org` address that holds no DOI is refused. A GitHub repository root written with `http` or the host `www.github.com`
+    is the `https` root, which the repository fetcher claims and its book is filed under."""
+    from urllib.parse import unquote, urlsplit
+    from . import capture_repo
+    from .fetchers import arxiv
+    paper = arxiv.arxiv_id(address)
+    if paper is not None:
+        return "arxiv", paper
+    parts = urlsplit(address)
+    if parts.hostname in ("github.com", "www.github.com") and (parts.scheme != "https" or parts.hostname != "github.com"):
+        https = "https://github.com" + address[len(f"{parts.scheme}://{parts.netloc}"):]
+        if capture_repo.root(https):
+            return "address", https
+    if parts.hostname in DOI_HOSTS:
+        doi = unquote(parts.path[1:])
+        if parts.query or parts.fragment or not _DOI.fullmatch(doi):
+            raise KbError("a doi.org address that holds no DOI: give the DOI itself, or the address of the work's own page")
+        return "doi", doi
+    return "address", address
 
 
 def _work_of(kind, key):
@@ -269,8 +313,15 @@ def _is_open(row):
     return row[8] is None and row[9] is None
 
 
-def add(index_root, *, kind, value, reason, project, bound, now):
-    """Ask for one work, open from now. Returns the request's id, what it asks for and when it was made."""
+def add(index_root, *, kind, value, reason, project, bound, now, admit=None):
+    """Ask for one work, open from now. Returns the request's id, what it asks for and when it was made. A request by address is checked by
+    `admit` (of `admitter`) before it is routed, and without one it is refused."""
+    if kind == "address":
+        if admit is None:
+            raise KbError("a request by address is checked against the approved crawl plan, and none was given")
+        address = check("address", value)[0]
+        admit(address)
+        kind, value = _routed(address)
     asked, key = check(kind, value)
     if kind == "doi" and _DOI_REFUSED.search(asked):                                  # (here and not in `check`: a row stored before the rule is still read)
         raise KbError("not a DOI: a DOI holds no email address, no @ and no address with ://")
@@ -298,6 +349,46 @@ def add(index_root, *, kind, value, reason, project, bound, now):
         return {"id": ident, "by": kind, "asked": asked, "added": _stamp(t)}
 
     return _write(index_root, act)
+
+
+LOCAL_SUFFIXES = (".localhost", ".local", ".internal")      # names that are never public, as the helper's (`package/kb/helper/kb`)
+BLOCKED = "the address is blocked by the owner's blacklist or a public list"
+PRIVATE = "the address is on a private network, or its host is a name that is never public"
+
+
+def admitter(plan, index_root, *, registry=None, now=None):
+    """The check of a new request by address under a crawl plan, as `add` takes it: the owner's blacklist, the stored public lists and the
+    kept URLhaus URLs (`capture_any.load_matcher`, the crawl's own matcher, with no request); a host given as an IP address that is not
+    public, and a name that is never public (the name is not resolved here: the crawl's policy refuses a private answer at fetch time); and
+    a fetcher of the registry that takes it under the plan's limits (`capture_any.limits`, with none of the crawl's probes of memory), so a
+    held host, an arXiv address with PDFs off and a repository root with repositories off are refused. It makes no request, and a refusal
+    never repeats the address."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    from . import capture_any, capture_url, fetchers
+    from .fetchers import github_repo
+    matcher = capture_any.load_matcher(plan, index_root, now)
+    limits = capture_any.limits(pdf_mb=plan["pdf_max_mb"], text_kb=plan["text_max_kb"], repo_mb=plan["repo_max_mb"])
+
+    def admit(address):
+        if matcher.blocked(address):
+            raise KbError(BLOCKED)
+        host = urlsplit(address).hostname or ""
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None and not capture_url.is_public(ip):
+            raise KbError(PRIVATE)
+        if ip is None and ("." not in host or host == "localhost" or host.endswith(LOCAL_SUFFIXES)):
+            raise KbError(PRIVATE)
+        target = _routed(address)[1] if urlsplit(address).hostname in ("github.com", "www.github.com") else address   # a root written with http or www is chosen for as the https root it is stored as
+        fetcher, _claim, prepared = fetchers.choose(target, lambda f, c: f.prepare(limits, {}, False), registry)
+        if fetcher is None or isinstance(prepared, fetchers.Rejected):
+            raise KbError("no fetcher takes this address under the approved crawl plan" + (f": {prepared.reason}" if prepared is not None else ""))
+        if fetcher.general and github_repo.FETCHER.claim(target) is not None:
+            raise KbError("repositories are not taken under the approved crawl plan, and a repository's root would be taken as a page")
+    return admit
 
 
 def _named(rows, request):
@@ -486,7 +577,8 @@ def command(index_root, cfg, action, *, kind=None, value=None, reason=None, proj
             approved = crawlapprove.load_approved(index_root, cfg, kb_root)
         except crawlapprove.NotApproved as e:
             raise KbError(f"agents ask for a work only within an approved crawl plan: {e}") from None
-        return add(index_root, kind=kind, value=value, reason=reason, project=project, bound=crawlplan.work_bound(approved["plan"]), now=now)
+        return add(index_root, kind=kind, value=value, reason=reason, project=project, bound=crawlplan.work_bound(approved["plan"]), now=now,
+                   admit=admitter(approved["plan"], index_root, now=now) if kind == "address" else None)
     if action == "remove":
         return remove(index_root, request=request, now=now)
     if action == "list":

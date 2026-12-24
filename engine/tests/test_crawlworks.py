@@ -966,5 +966,17 @@ class TheRefillPoint(unittest.TestCase):
         self.assertLess(run.index("works()"), run.index("discover.fill("))
 
 
+class AddressesWait(Case):
+    """Until the crawl serves a request by address (the plan `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`, increment A), it leaves one alone."""
+
+    def test_an_address_request_asks_nothing_and_stays_open(self):
+        ident = agentworks.add(self.index, kind="address", value="https://blog.example.org/a", reason="cited", project="sc2bot", bound=BOUND, now=self.now,
+                               admit=lambda address: None)["id"]
+        get = Get()
+        self.serve(get)
+        self.assertEqual((get.urls, self.rows(), crawlstate.work_links(self.conn)), ([], [], {}))
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -315,12 +315,15 @@ def main(argv=None):
             "remove one; the store is crawl/agent-works.sqlite in the index root; prints one JSON object")
     cwp = sub.add_parser("crawl-work", help=said, description=said)
     cwsub = cwp.add_subparsers(dest="action", required=True)
-    cwa = cwsub.add_parser("add", help="ask the crawl for one work, named by its arXiv id, its DOI or its title: an id goes to arXiv and a DOI or a title "
-                                       "to OpenAlex, so write nothing private; refused past the most requests open at once")
+    cwa = cwsub.add_parser("add", help="ask the crawl for one work, named by its arXiv id, its DOI or its title, or for one source by its address: an id goes "
+                                       "to arXiv, a DOI or a title to OpenAlex and an address to the site it names, so write nothing private; refused past "
+                                       "the most requests open at once")
     cwn = cwa.add_mutually_exclusive_group(required=True)
     cwn.add_argument("--arxiv", metavar="ID", help="the paper's arXiv id, such as 2101.00001")
     cwn.add_argument("--doi", metavar="DOI", help="the work's DOI, such as 10.1234/abc.56, and no address")
     cwn.add_argument("--title", metavar="TITLE", help="the work's whole title, at most 300 characters; it is found only if one work has exactly this title")
+    cwn.add_argument("--address", metavar="URL", help="the http or https address of a page, a PDF, a text or a GitHub repository, at most 1,000 characters "
+                                                     "once canonical; it is checked against the owner's blacklist and the public lists, and sent to that site")
     cwa.add_argument("--reason", required=True, help=f"why it is wanted, at most {agenttopics.MAX_REASON} characters")
     cwa.add_argument("--project", required=True, help=f"the project that wants it, at most {agenttopics.MAX_PROJECT} characters")
     cwl = cwsub.add_parser("list", help="every request ever made, with what became of it")

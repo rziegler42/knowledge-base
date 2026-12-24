@@ -395,11 +395,22 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[owner]** An agent may ask for one specific work, named by its arXiv id, its DOI or its title (the decision
   `2026-12-17-agents-ask-for-a-specific-work-within-a-bound`). A request is not a topic: it starts no search for other works.
 - **[owner]** An agent may also ask for a source by its address (the decision `2026-12-24-agents-may-ask-for-a-source-by-its-address`,
-  which supersedes the 2026-12-17 decision's "never an address"; the design is `fetchers.md`). It is not built yet: `crawl-work add`
-  takes no address until the plan for the candidate `library-growth#requests-by-address` is done.
+  which supersedes the 2026-12-17 decision's "never an address"; the design is `fetchers.md`).
+- **[builder]** `crawl-work add --address <address>` asks for a source by its address. The add makes no request and resolves no name.
+  - **The form:** the address is stored in the canonical form (`webaddr.canon_address`: http or https, no user name or password, the
+    scheme's default port), of at most 1,000 characters once canonical. Two requests are for the same source when their canonical
+    addresses are equal, and a GitHub repository root is compared in lower case, as its book is filed.
+  - **Admitted:** it is refused, without repeating it, when the owner's blacklist, a stored public list or a kept URLhaus URL blocks it;
+    when its host is an IP address that is not public, `localhost`, a single label or a name ending in `.localhost`, `.local` or
+    `.internal`; and when no fetcher takes it under the approved plan's sizes. That covers a host a fetcher holds, an arXiv address with
+    PDFs off, and a repository root with repositories off, which would otherwise be taken as a page.
+  - **Routed:** after it is admitted, an address the arXiv fetcher claims is stored as a request by arXiv id, and a `doi.org` or
+    `dx.doi.org` address as a request by DOI, under every check of a new DOI. A `doi.org` address that holds no DOI is refused.
+  - Built so far: the store, the checks and the routing, and its place in `crawl-work list` and `request-news`, with `by: "address"`. The
+    crawl does not serve a request by address yet: it waits, and nothing is asked for it.
 - **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store
   and, like it, outside the approval's digest. `crawl-work add --arxiv|--doi|--title ... --reason ... --project ...` makes one, within an
-  approved crawl plan; `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.
+  approved crawl plan (or `--address`, above); `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.
 - **[builder]** An arXiv id is stored without its version. A DOI is printable ASCII of at most 200 characters, stored in lower case. A
   title passes the text checks of a topic and is short enough to stand in a search address (1500 characters percent-encoded). Two requests
   are for the same work when they name it by the same kind and the value is equal, for a title without case, spacing or punctuation, and
