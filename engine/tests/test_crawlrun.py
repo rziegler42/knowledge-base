@@ -1493,7 +1493,7 @@ class Contract(Case):
         self.assertEqual(sorted(state), ["entries_down", "history", "model_down_since"])
         lines = self.log_lines()
         for line in lines:
-            self.assertEqual(list(line), ["ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds"])
+            self.assertEqual(list(line), ["ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds", "fetcher"])
             self.assertIn(line["step"], crawllog.STEPS)
             self.assertIn(line["outcome"], crawllog.OUTCOMES)
         self.assertEqual(os.listdir(self.crawl("log")), ["crawl-2026-11-16.jsonl"])

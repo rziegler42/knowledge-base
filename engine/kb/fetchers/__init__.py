@@ -72,10 +72,11 @@ class Fetcher:
     general: bool = False
 
     def capture(self, store, ident, address, claim, *, override=None, **kwargs):
-        """Its capture, or `override` when the caller gives one (the crawl's tests give theirs)."""
+        """Its capture, or `override` when the caller gives one (the crawl's tests give theirs). Its own capture is given the fetcher's name,
+        which the version it files records; an override is not."""
         if override is not None:
             return self.call(store, ident, address, claim, fn=override, **kwargs)
-        return self.call(store, ident, address, claim, **kwargs)
+        return self.call(store, ident, address, claim, fetcher=self.name, **kwargs)
 
 
 def _host(host):

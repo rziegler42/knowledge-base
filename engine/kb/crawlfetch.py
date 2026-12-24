@@ -317,7 +317,9 @@ class _Run:
     def __init__(self, ctx, fp, library, ident, capture, scan, capture_paper=None, capture_repository=None, registry=None):
         self.ctx, self.fp, self.library, self.ident, self.capture = ctx, fp, library, ident, capture
         self.registry = registry                                     # the fetchers (`fetchers.registry()` when None; a test gives its own)
-        self.overrides = {"web": capture, "arxiv": capture_paper, "github-repo": capture_repository}     # the captures a test gives; None is the module's own, looked up when it is called
+        web = None if capture is capture_url.capture else capture   # `make_step` gives the module's own when none was passed: that is no override, so the web fetcher names itself
+        self.fetcher_name = None
+        self.overrides = {"web": web, "arxiv": capture_paper, "github-repo": capture_repository}     # the captures a test gives; None is the module's own, looked up when it is called
         self.filed = crawlbooks.filed_count(library, scan)
         self.orphans = set(scan.orphans)
         self.state, _restarted = crawlguard.load_state(ctx.index_root)
@@ -333,7 +335,8 @@ class _Run:
 
     def say(self, outcome, row, reason=None, book=None, step="fetch"):
         log = self.ctx.log
-        self.ctx.log.write(step, outcome, candidate=row["id"], host=log.safe(row["domain"], "host"), book=book, reason=log.safe(reason), now=self.now())
+        self.ctx.log.write(step, outcome, candidate=row["id"], host=log.safe(row["domain"], "host"), book=book, reason=log.safe(reason),
+                           fetcher=self.fetcher_name if step == "fetch" else None, now=self.now())
         if step == "fetch":
             self.counts[outcome] = self.counts.get(outcome, 0) + 1
 
@@ -402,6 +405,7 @@ class _Run:
         """Take one candidate through the capture. A copy from a repository (`found_from` of a copy, an address that is not an article page of PubMed Central or a paper of arXiv) is taken as a PDF only:
         the page that may stand behind a PDF address holds an abstract and not the work. So is the row of a requested work, whatever found it."""
         self.asked_for = row["id"] in self.requested
+        self.fetcher_name = None                                     # the fetch line names the fetcher once one is chosen
         self.pdf_only = ((self.asked_for or str(row["found_from"]).startswith("copy:")) and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
         if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or self.pdf_only or _path_is_pdf(row["address"])):
             return self.outcome(row, Outcome("rejected", PDF_REASON, False))
@@ -416,6 +420,7 @@ class _Run:
             return
         limits = CrawlLimits(self.fp.max_bytes, self.fp.timeout, self.fp.total_timeout, self.fp.pdf_bytes, self.fp.text_bytes, self.fp.repo_bytes, PAGE_MAX_BYTES)
         fetcher, claim, prepared = fetchers.choose(address, lambda f, c: f.prepare(limits, row, self.pdf_only), self.registry)
+        self.fetcher_name = fetcher.name if fetcher is not None else None
         if fetcher is None:
             return self.outcome(row, Outcome("rejected", prepared.reason if prepared is not None else UNUSABLE, False))
         if fetcher.general and row["source"] == "arxiv":

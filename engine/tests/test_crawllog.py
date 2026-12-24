@@ -21,7 +21,7 @@ from kb import KbError, crawllog
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 30, 5, tzinfo=UTC)
-FIELDS = ["ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds"]
+FIELDS = ["ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds", "fetcher"]
 SPEC_STEPS = ["run_start", "refuse", "list_update", "discover", "enqueue", "block", "fetch", "capture", "scan", "hold", "convert", "index", "judge", "reject", "card", "propose", "move", "shelf", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "weave-fit-together", "weave-alike", "fail",
               "breaker", "stop", "run_end", "report"]
 SPEC_OUTCOMES = ["ok", "skipped", "rejected", "failed", "blocked", "held", "refused", "tripped"]
@@ -64,7 +64,7 @@ class Form(Case):
         self.assertEqual([list(json.loads(line)) for line in raw], [FIELDS, FIELDS])
         first, second = (json.loads(line) for line in raw)
         self.assertEqual(first, {"ts": "2026-11-16T12:30:05Z", "run": "run-1", "step": "fetch", "outcome": "ok", "candidate": 7, "book": "b-1", "host": "example.org", "reason": "fine", "n": 1234,
-                                 "seconds": 1.5})
+                                 "seconds": 1.5, "fetcher": None})
         self.assertEqual({k: v for k, v in second.items() if v is not None}, {"ts": "2026-11-16T12:30:05Z", "run": "run-1", "step": "run_start", "outcome": "ok"})
 
     def test_every_step_and_every_outcome_is_taken_and_nothing_else(self):
@@ -621,6 +621,21 @@ class Wiring(Case):
         for word in ("socket", "urllib", "http.client", "subprocess", "os.environ", "getenv", "webclient", "models"):
             self.assertNotIn(word, source, word)
         self.assertEqual(len(re.findall(r"\bos\.write\(", source)), 1)
+
+
+class FetcherField(Case):
+    """The eleventh field names the fetcher that took a candidate (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A)."""
+
+    def test_a_fetcher_name_is_written_in_its_place_after_seconds(self):
+        self.log.write("fetch", "ok", now=NOW, candidate=3, fetcher="github-repo")
+        line = self.lines()[0]
+        self.assertEqual(list(line)[-2:], ["seconds", "fetcher"])
+        self.assertEqual(line["fetcher"], "github-repo")
+
+    def test_a_name_that_is_not_one_a_fetcher_could_have_is_refused(self):
+        for bad in ("Web", "a b", "web\n", "", "x" * 41, 7, "-web", "w\u202eb"):
+            with self.assertRaises(KbError, msg=repr(bad)):
+                self.log.write("fetch", "ok", now=NOW, fetcher=bad)
 
 
 if __name__ == "__main__":

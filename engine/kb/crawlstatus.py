@@ -46,7 +46,7 @@ PARAM_WITHHELD = "[withheld]"
 STEPS = ("run_start", "refuse", "list_update", "discover", "enqueue", "block", "fetch", "capture", "scan", "hold", "convert", "index", "judge",
          "reject", "card", "propose", "move", "shelf", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "weave-fit-together", "weave-alike", "fail", "breaker", "stop", "run_end", "report")
 OUTCOMES = ("ok", "skipped", "rejected", "failed", "blocked", "held", "refused", "tripped")
-FIELDS = ("ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds")
+FIELDS = ("ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds", "fetcher")     # `fetcher` is missing from a line written before it was added: read as null
 BREAKER_KINDS = ("consecutive_failures", "failure_share", "model_down", "stage_bound")  # the runner plan's contract for `crawl/breaker.json`
 MAX_LOCK_LINE = 256               # the most of the lock's line that is read
 QUEUE_WAIT_S = 2                  # the most seconds the queue is waited for (it is read while a runner may be writing to it)
@@ -77,7 +77,7 @@ GIB = 10 ** 9                     # a floor of the plan is in decimal gigabytes,
 PLAN_VALUES = ("fetches_per_day", "per_domain_per_day", "cards_per_day", "filed_total", "timezone", "bulk_floor_gb", "index_floor_gb",
                "domain_refusals", "phishing_domains", "urlhaus_recent", "requests_per_day", "request_lookups_per_day", "queued_total", "openalex")
 
-_TEXT_FIELDS = ("book", "host", "reason")
+_TEXT_FIELDS = ("book", "host", "reason", "fetcher")
 MAX_COUNT = 2 ** 63 - 1           # the log writer's largest whole number
 _TS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -256,8 +256,8 @@ def _text_ok(value):
 
 def parse_line(line):
     """`(record, None)` for a good line of the log, or `(None, kind)` for a bad one. The kinds: `blank`, `too_long`, `nul`, `not_utf8`, `not_json`,
-    `not_object`, `duplicate_key`, `non_finite`, `missing_field`, `bad_ts`, `bad_step`, `bad_outcome` and `bad_field`. A good record has exactly the ten fields
-    of the spec (`ts`, `run`, `step`, `outcome`, `candidate`, `book`, `host`, `reason`, `n`, `seconds`; the last six may be absent or null) and nothing
+    `not_object`, `duplicate_key`, `non_finite`, `missing_field`, `bad_ts`, `bad_step`, `bad_outcome` and `bad_field`. A good record has exactly the eleven fields
+    of the spec (`ts`, `run`, `step`, `outcome`, `candidate`, `book`, `host`, `reason`, `n`, `seconds`, `fetcher`; the last seven may be absent or null, as `fetcher` is on a line written before it was added) and nothing
     else: any other key of the line is dropped. The texts are as the line gave them: print them through `clean`."""
     if not isinstance(line, (bytes, bytearray)):
         raise _refuse("a log line is bytes")

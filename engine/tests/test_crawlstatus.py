@@ -381,7 +381,7 @@ class ParseLineTest(unittest.TestCase):
     def test_a_good_line_has_exactly_the_ten_fields(self):
         rec, kind = cs.parse_line(raw(candidate=12, book="b-1", host="example.org", reason="x", n=5, seconds=0.5))
         self.assertIsNone(kind)
-        self.assertEqual(set(rec), {"ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds"})
+        self.assertEqual(set(rec), {"ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds", "fetcher"})
         self.assertEqual((rec["n"], rec["seconds"], rec["host"], rec["candidate"]), (5, 0.5, "example.org", 12))
 
     def test_a_field_that_is_not_in_the_spec_is_dropped_and_never_copied(self):
@@ -3836,6 +3836,23 @@ class BooksContractTest(StoreCase):
         self.assertEqual([(e["reason"], e["score"]) for e in got["rejected"]], [("below the threshold", 0.31)])
         self.assertEqual(sorted(e["book"] for e in got["left_default"]), sorted([unplaced, plain]))
         self.assertEqual(crawlreport.unreviewed(self.store)["unreviewed"], 4)
+
+
+class FetcherFieldTest(unittest.TestCase):
+    """The log's eleventh field (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A)."""
+
+    def test_a_line_with_a_fetcher_is_read_and_passes_it_on(self):
+        rec, kind = cs.parse_line(raw(fetcher="web"))
+        self.assertIsNone(kind)
+        self.assertEqual(rec["fetcher"], "web")
+
+    def test_an_older_line_without_it_is_read_as_null(self):
+        rec, kind = cs.parse_line(raw(drop=("fetcher",)) if "fetcher" in record() else raw())
+        self.assertIsNone(kind)
+        self.assertIsNone(rec["fetcher"])
+
+    def test_a_fetcher_that_is_not_text_is_a_bad_field(self):
+        self.assertEqual(cs.parse_line(raw(fetcher=7))[1], "bad_field")
 
 
 if __name__ == "__main__":

@@ -1245,5 +1245,39 @@ class StoreAdditionsTest(StoreCase):
         self.assertEqual(self.store.read_version(book, version)["source"], {"b": 2})
 
 
+class FetcherNameTest(CaptureCase):
+    """The name of the fetcher that filed a version is in its source (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A)."""
+
+    def test_a_page_a_pdf_and_a_text_filed_through_web_record_its_name(self):
+        from kb.fetchers import web
+        self.site.add("/page")
+        self.site.add("/p", PDF, content_type="application/pdf")
+        self.site.add("/n", NOTES, content_type="text/plain; charset=utf-8")
+        for path, kw in (("/page", {}), ("/p", {"types": BOTH, "pdf_max_bytes": 10_000}), ("/n", {"types": TEXTS, "text_max_bytes": 10_000})):
+            address = self.site.url(path)
+            result = web.FETCHER.capture(self.store, self.ident, address, address, allow_private=True, **kw)
+            self.assertEqual(result["status"], "filed", path)
+            self.assertEqual(self.store.read_version(result["book_id"], result["version_id"])["source"]["fetcher"], "web", path)
+
+    def test_a_capture_called_with_no_name_writes_no_fetcher(self):
+        self.site.add("/page")
+        result = self.capture("/page")
+        self.assertNotIn("fetcher", self.store.read_version(result["book_id"], result["version_id"])["source"])
+
+    def test_a_failed_capture_records_no_fetcher(self):
+        self.site.add("/gone", status=503, body=b"x")
+        result = self.capture("/gone", fetcher="web")
+        self.assertEqual(result["status"], "failed")
+        self.assertNotIn("fetcher", self.store.read_version(result["book_id"], result["version_id"])["source"])
+
+    def test_a_retry_that_files_records_the_name(self):
+        self.site.add("/later", status=503, body=b"x")
+        failed = self.capture("/later", fetcher="web")
+        self.site.add("/later")
+        result = self.capture("/later", fetcher="web")
+        self.assertEqual((result["status"], result["book_id"]), ("filed", failed["book_id"]))
+        self.assertEqual(self.store.read_version(result["book_id"], result["version_id"])["source"]["fetcher"], "web")
+
+
 if __name__ == "__main__":
     unittest.main()

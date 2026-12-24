@@ -228,7 +228,7 @@ def _record_failure(store, ident, book_id, base_id, label, meta, error, auto_fil
 
 def capture(store, ident, arxiv_id, allow_private=False, api_base=API_BASE, pdf_base=PDF_BASE,
             max_bytes=PDF_MAX_BYTES, metadata_max_bytes=METADATA_MAX_BYTES, timeout=capture_url.TIMEOUT,
-            total_timeout=capture_url.TOTAL_TIMEOUT, policy=None, auto_filed=False, hop_check=None):
+            total_timeout=capture_url.TOTAL_TIMEOUT, policy=None, auto_filed=False, hop_check=None, fetcher=None):
     """Capture one version of an arXiv paper. With no version in the id, the latest is captured. Returns a dict whose
     status is filed, held (that version is already stored, and nothing was downloaded) or failed (the reason is
     recorded in the stage state, and a later call retries it). A bad id or address raises KbError and records nothing.
@@ -285,6 +285,8 @@ def capture(store, ident, arxiv_id, allow_private=False, api_base=API_BASE, pdf_
                                       "primary_category", "doi", "published", "updated")},
               "address_pdf": pdf_address, "http_status": page.status, "retrieved": now(), "headers": page.headers,
               "sha256": digest, "bytes": len(page.body)}
+    if fetcher:
+        source["fetcher"] = fetcher            # the fetcher that filed it (`docs/specs/fetchers.md`); only a filed version's source has it
     if not book_id:
         book_id = ids.new_book_id()
         ident.reassign("arxiv", base_id, book_id)  # recorded first, so a stop after the book is made still finds it

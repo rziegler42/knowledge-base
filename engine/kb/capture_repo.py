@@ -143,7 +143,7 @@ def _register(store, ident, book_id, version_id):
     ident.register("sha256", source["sha256"], book_id)
 
 
-def capture(store, ident, address, *, policy, max_bytes, timeout=capture_url.TIMEOUT, total_timeout=capture_url.TOTAL_TIMEOUT, auto_filed=False):
+def capture(store, ident, address, *, policy, max_bytes, timeout=capture_url.TIMEOUT, total_timeout=capture_url.TOTAL_TIMEOUT, auto_filed=False, fetcher=None):
     """Capture the repository whose root `address` names (`root`; any other address raises KbError and records nothing). Returns a dict whose status is:
 
     filed      the archive was fetched and stored, in a new book or in a book of the kind `repository` whose earlier fetch had failed;
@@ -210,6 +210,8 @@ def capture(store, ident, address, *, policy, max_bytes, timeout=capture_url.TIM
     digest = hashlib.sha256(page.body).hexdigest()
     source = {"repository": key, "address_asked": asked, "address_request": request, "address_final": page.final, "commit": commit, "http_status": page.status, "retrieved": now(),
               "headers": page.headers, "sha256": digest, "bytes": len(page.body)}
+    if fetcher:
+        source["fetcher"] = fetcher            # the fetcher that filed it (`docs/specs/fetchers.md`); only a filed version's source has it
     if not book_id:
         book_id = ids.new_book_id()
         ident.reassign("url", key, book_id)

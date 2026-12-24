@@ -238,5 +238,29 @@ class OverrideTest(unittest.TestCase):
             self.assertEqual((out, seen), ({"status": "held"}, [args]), fetcher.name)
 
 
+class NameTest(unittest.TestCase):
+    """A fetcher gives its module's capture its name, and gives an override none (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A)."""
+
+    def test_the_module_capture_is_given_the_name(self):
+        for fetcher, module, address, claim in ((web.FETCHER, capture_url, "https://example.org/", "https://example.org/"),
+                                                (arxiv.FETCHER, capture_arxiv, "https://arxiv.org/abs/2101.00001", "2101.00001"),
+                                                (github_repo.FETCHER, capture_repo, "https://github.com/o/r", ("o", "r"))):
+            seen = []
+            with mock.patch.object(module, "capture", lambda *a, **k: seen.append(k) or {"status": "held"}):
+                fetcher.capture("s", "i", address, claim, policy="p")
+            self.assertEqual(seen, [{"policy": "p", "fetcher": fetcher.name}], fetcher.name)
+
+    def test_every_name_has_the_form_the_crawl_log_takes(self):
+        from kb import crawllog
+        for fetcher in fetchers.registry():
+            self.assertRegex(fetcher.name, crawllog.FETCHER_NAME.pattern + r"\Z")
+
+    def test_an_override_is_not_given_the_name(self):
+        for fetcher in (web.FETCHER, arxiv.FETCHER, github_repo.FETCHER):
+            seen = []
+            fetcher.capture("s", "i", "https://example.org/", "c", override=lambda *a, **k: seen.append(k) or {"status": "held"}, policy="p")
+            self.assertEqual(seen, [{"policy": "p"}], fetcher.name)
+
+
 if __name__ == "__main__":
     unittest.main()

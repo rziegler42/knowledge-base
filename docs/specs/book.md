@@ -149,6 +149,9 @@ they have their own specs.
 - **[proposed]** New upstream versions of a source are looked for by steady-mode crawling of the shelf, and also when the owner
   or an agent asks for a check of one book.
 - **[proposed]** A version can record alternate sources of the same content, for example a preprint and a publisher copy.
+- **[builder]** A version a fetcher files records the fetcher's name in its source as `fetcher` (`docs/specs/fetchers.md`). Only the
+  source written when a version is filed has it: a failed fetch does not write it, a resumed version keeps the source its first try wrote, and a
+  version filed before fetchers named themselves has none.
 - **[idea]** Search covers only the current version by default, with older versions available on request.
 - **[idea]** A **growing source**, such as a discussion thread, a feed or a changelog, only adds content. Appended text is not a
   replacement, so a similarity threshold would either lose new replies as sightings or make a version for each reply. For such a

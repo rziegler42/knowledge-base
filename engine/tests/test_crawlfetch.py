@@ -2571,6 +2571,51 @@ def held_registry(*hosts):
     return (arxiv.FETCHER, github_repo.FETCHER, site, web.FETCHER)
 
 
+class FetcherName(StepCase):
+    """A crawl step made with no capture passed files through the web fetcher's own capture, which names it (the plan
+    `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A); a capture a test passes in is not given the name."""
+
+    def test_a_filed_page_records_the_web_fetcher(self):
+        self.doc("/p")
+        ident = self.add("/p")
+        self.run_step()
+        row = self.row(ident)
+        self.assertEqual(row["status"], "kept")
+        version = self.store.read_book(row["book_id"])["current_version"]
+        self.assertEqual(self.store.read_version(row["book_id"], version)["source"]["fetcher"], "web")
+
+    def test_a_capture_passed_in_is_not_given_the_name(self):
+        seen = []
+
+        def fake(store, ident, address, **kw):
+            seen.append(kw)
+            return capture_url.capture(store, ident, address, **kw)        # the module's capture, given what the step gave the override
+
+        self.doc("/p")
+        ident = self.add("/p")
+        self.run_step(capture=fake)
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("fetcher", seen[0])
+        row = self.row(ident)
+        version = self.store.read_book(row["book_id"])["current_version"]
+        self.assertNotIn("fetcher", self.store.read_version(row["book_id"], version)["source"])
+
+    def test_the_fetch_line_names_the_fetcher_and_a_line_before_a_choice_names_none(self):
+        self.doc("/p")
+        kept = self.add("/p")
+        self.srv.routes["/gone"] = reply(503, body=b"x")
+        failed = self.add("/gone")
+        bad = self.add("/doc.pdf")                                   # PDFs are off: rejected before any fetcher is chosen
+        self.run_step()
+        by_row = {line["candidate"]: line for line in self.lines() if line["step"] == "fetch" and line["candidate"] is not None}
+        self.assertEqual((by_row[kept]["outcome"], by_row[kept]["fetcher"]), ("ok", "web"))
+        self.assertEqual((by_row[failed]["outcome"], by_row[failed]["fetcher"]), ("failed", "web"))
+        self.assertIsNone(by_row[bad]["fetcher"])
+        for line in self.lines():
+            if line["step"] != "fetch":
+                self.assertIsNone(line["fetcher"], line)
+
+
 class HeldHosts(StepCase):
     """A host that a fetcher holds exclusively (the plan `2026-12-24-choose-how-to-fetch-an-address-from-one-list-of-fetchers`, Increment B): refused to every other fetcher, as an address and at a hop."""
 

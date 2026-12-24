@@ -667,5 +667,28 @@ class StoreAdditionsTest(StoreCase):
                 self.store.set_metadata(book, **bad)
 
 
+class FetcherNameTest(ArxivCase):
+    """The name of the fetcher that filed a version is in its source (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A)."""
+
+    def test_a_paper_filed_through_arxiv_records_its_name(self):
+        from kb.fetchers import arxiv
+        self.serve()
+        result = arxiv.FETCHER.capture(self.store, self.ident, f"https://arxiv.org/abs/{ID}v1", f"{ID}v1", allow_private=True, api_base=self.api, pdf_base=self.pdf)
+        self.assertEqual(result["status"], "filed")
+        self.assertEqual(self.store.read_version(result["book_id"], result["version_id"])["source"]["fetcher"], "arxiv")
+
+    def test_a_capture_called_with_no_name_writes_no_fetcher(self):
+        self.serve()
+        result = self.capture(f"{ID}v1")
+        self.assertNotIn("fetcher", self.store.read_version(result["book_id"], result["version_id"])["source"])
+
+    def test_a_failed_capture_records_no_fetcher(self):
+        self.site.add(f"/api/query?id_list={ID}v1", body=atom(ID, 1), content_type="application/atom+xml")   # the metadata, and no file: the PDF request fails
+        result = self.capture(f"{ID}v1", fetcher="arxiv")
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(result.get("version_id"), result)
+        self.assertNotIn("fetcher", self.store.read_version(result["book_id"], result["version_id"])["source"])
+
+
 if __name__ == "__main__":
     unittest.main()

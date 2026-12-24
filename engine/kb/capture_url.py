@@ -452,7 +452,7 @@ def _limit(name, value):
 
 def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, timeout=TIMEOUT,
             total_timeout=TOTAL_TIMEOUT, policy=None, types=None, auto_filed=False, pdf_max_bytes=None, page_max_bytes=None, text_max_bytes=None,
-            title=None, hop_check=None):
+            title=None, hop_check=None, fetcher=None):
     """Capture one web page into the library. Returns a dict whose status is:
 
     filed      the page was fetched and stored as a new book (or into a book whose earlier fetch had failed or stopped);
@@ -570,6 +570,8 @@ def capture(store, ident, address, allow_private=False, max_bytes=MAX_BYTES, tim
 
     source = {"address_asked": asked, "address_final": final, "http_status": page.status, "retrieved": retrieved,
               "headers": page.headers, "sha256": digest, "bytes": len(page.body)}
+    if fetcher:
+        source["fetcher"] = fetcher            # the fetcher that filed it (`docs/specs/fetchers.md`); only a filed version's source has it
     retried = bool(book_id)
     if book_id:
         store.set_version_source(book_id, version_id, source)

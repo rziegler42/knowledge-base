@@ -1,7 +1,8 @@
 """The crawl's log (`docs/specs/population.md`, "Safeguards", the log; the plan `2026-11-16-build-the-safeguards-of-the-unattended-crawl`, Increment C).
 
-`Log(index_root, run).write(step, outcome, candidate=, book=, host=, reason=, n=, seconds=, now=)` appends **one JSON line** to `<index root>/crawl/log/crawl-YYYY-MM-DD.jsonl`, the day being the UTC day of the line. Every line
-holds the same ten fields in the same order (`ts` in UTC, `run`, `step`, `outcome`, `candidate`, `book`, `host`, `reason`, `n`, `seconds`; a field that does not apply is `null`), and `step` and `outcome` are only the
+`Log(index_root, run).write(step, outcome, candidate=, book=, host=, reason=, n=, seconds=, fetcher=, now=)` appends **one JSON line** to `<index root>/crawl/log/crawl-YYYY-MM-DD.jsonl`, the day being the UTC day of the line. Every line
+holds the same eleven fields in the same order (`ts` in UTC, `run`, `step`, `outcome`, `candidate`, `book`, `host`, `reason`, `n`, `seconds`, `fetcher`, the name of the fetcher chosen for a candidate, a
+name of the registry's form and never a server's text; a field that does not apply is `null`), and `step` and `outcome` are only the
 spec's names. The line is made as ASCII (so a file never holds a character that a terminal could act on) and goes out in **one `O_APPEND` write**, so two processes that append leave whole lines only.
 
 The text fields are cleaned of control, invisible and direction characters and cut to a length. A text that looks like a **credential** is refused, not logged: a header line (`Auth-Key: ...`, `Authorization: ...`, a cookie,
@@ -26,7 +27,8 @@ from . import KbError, textutil
 STEPS = ("run_start", "refuse", "list_update", "discover", "enqueue", "block", "fetch", "capture", "scan", "hold", "convert", "index", "judge", "reject", "card", "propose", "move", "shelf", "idle", "themes", "card_vectors", "theme_vectors", "weave", "weave-same-problem", "weave-fit-together", "weave-alike", "fail",
          "breaker", "stop", "run_end", "report")
 OUTCOMES = ("ok", "skipped", "rejected", "failed", "blocked", "held", "refused", "tripped")
-FIELDS = ("ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds")
+FIELDS = ("ts", "run", "step", "outcome", "candidate", "book", "host", "reason", "n", "seconds", "fetcher")
+FETCHER_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")     # the form of a fetcher's name (`kb.fetchers`): the field is never a server's text
 LIMITS = {"reason": 500, "book": 120, "host": 253}
 MARGIN = 256                    # the patterns look at the text that is logged and this much past it, so that a shape that straddles the cut is seen and the cost stays in proportion to what is logged
 LINE_MAX = 8192
@@ -135,7 +137,7 @@ class Log:
             raise KbError(f"the log's {field} is a whole number from 0")
         return value
 
-    def _line(self, step, outcome, now, candidate, book, host, reason, n, seconds):
+    def _line(self, step, outcome, now, candidate, book, host, reason, n, seconds, fetcher=None):
         if step not in STEPS or not isinstance(step, str):
             raise KbError("the log's step is not one of the spec's")
         if outcome not in OUTCOMES or not isinstance(outcome, str):
@@ -146,9 +148,11 @@ class Log:
             if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds < 0 or seconds > 10**9 or not math.isfinite(seconds):
                 raise KbError("the log's seconds is a number from 0")
             seconds = round(seconds, 3)
+        if fetcher is not None and (not isinstance(fetcher, str) or not FETCHER_NAME.fullmatch(fetcher)):
+            raise KbError("the log's fetcher is the name of a fetcher")
         record = {"ts": now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "run": self.run, "step": step, "outcome": outcome,
                   "candidate": self._count(candidate, "candidate"), "book": self._text(book, "book"), "host": self._text(host, "host"), "reason": self._text(reason, "reason"),
-                  "n": self._count(n, "n"), "seconds": seconds}
+                  "n": self._count(n, "n"), "seconds": seconds, "fetcher": fetcher}
         dump = lambda: (json.dumps(record, ensure_ascii=True, separators=(",", ":")) + "\n").encode("ascii")  # noqa: E731
         data = dump()
         if len(data) > LINE_MAX:
@@ -161,9 +165,9 @@ class Log:
                 raise KbError("a log line is over its limit and cannot be cut to it")
         return record["ts"][:10], data
 
-    def write(self, step, outcome, *, candidate=None, book=None, host=None, reason=None, n=None, seconds=None, now=None):
+    def write(self, step, outcome, *, candidate=None, book=None, host=None, reason=None, n=None, seconds=None, fetcher=None, now=None):
         """Append one line. Raises `KbError` for a field that is not valid or looks like a credential, and for a log that cannot be written."""
-        day, data = self._line(step, outcome, now if now is not None else self._clock(), candidate, book, host, reason, n, seconds)
+        day, data = self._line(step, outcome, now if now is not None else self._clock(), candidate, book, host, reason, n, seconds, fetcher)
         crawl = os.path.join(self.index_root, "crawl")
         folder = os.path.join(crawl, "log")
         _private_dir(crawl)

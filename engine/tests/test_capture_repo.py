@@ -281,5 +281,27 @@ class Capture(StoreCase, Net):
             self.assertEqual(self.take()["status"], "filed")
 
 
+class FetcherName(Capture):
+    """The name of the fetcher that filed a version is in its source (the plan `2026-12-24-one-owner-command-captures-any-address-through-the-fetchers`, Increment A)."""
+
+    def test_a_repository_filed_through_github_repo_records_its_name(self):
+        from kb.fetchers import github_repo
+        self.serve()
+        address = "https://github.com/Owner/Repo"
+        result = github_repo.FETCHER.capture(self.store, self.ident, address, github_repo.FETCHER.claim(address), policy=self.policy(), max_bytes=1_000_000, timeout=3, total_timeout=10)
+        self.assertEqual(result["status"], "filed", result)
+        self.assertEqual(self.store.read_version(result["book_id"], result["version_id"])["source"]["fetcher"], "github-repo")
+
+    def test_a_capture_called_with_no_name_writes_no_fetcher(self):
+        self.serve()
+        result = self.take()
+        self.assertNotIn("fetcher", self.store.read_version(result["book_id"], result["version_id"])["source"])
+
+    def test_a_failed_capture_records_no_fetcher(self):
+        result = self.take(fetcher="github-repo")                    # nothing is served: HTTP 404
+        self.assertEqual(result["status"], "failed", result)
+        self.assertNotIn("fetcher", self.store.read_version(result["book_id"], result["version_id"])["source"])
+
+
 if __name__ == "__main__":
     unittest.main()
