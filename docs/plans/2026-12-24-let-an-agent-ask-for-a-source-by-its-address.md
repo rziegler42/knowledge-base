@@ -495,4 +495,35 @@ started. C waits for the owner's `crawl-approve`.
 - B removed `test_crawlworks.AddressesWait`, a test that A had added for A's waiting behaviour, which B replaces. B's affected areas said
   new tests only.
 - B's fetch tests are in `test_crawlworks.AddressServing`, which runs the fetch step, and not in `test_crawlfetch`.
-- No security review was run. The plan names the surface; it runs only on the owner's word.
+- The owner asked for a security review once A and B were in main. The security-reviewer agent ran it on a copy of `ac89c09`, with
+  the repository's fake resolver and server and no outside connection. It reported no Critical or High finding: every network check held
+  for about 120 hostile addresses at add, for rows written straight into the store and for redirects, and the per-day bounds held. Its
+  findings, none fixed yet:
+  - **Medium:** the owner's removal of a request, and the check that one is already open, compare the exact canonical address, so a
+    variant (another scheme, a query, a trailing slash, `www.`, another case of the path) is taken as a new request and can be served.
+  - **Low:** a public IPv6 literal is admitted but the queue never takes it, so it holds a place in `requests_open` until the owner
+    removes it.
+  - **Low:** a requested address that redirects to a GitHub repository root is filed as a page, and so is a root with a query when
+    repositories are off. A later request for that root then ends with the page.
+  - **Low:** a name that resolves only on a private network ends as blocked, and one that does not resolve ends as failed, so the result
+    tells an agent whether an internal name exists.
+  Its evidence is limited to fakes: real DNS and the real GitHub, arXiv and doi.org were not exercised.
+
+**Increment C, the trial set**, written on 2026-12-24 after the owner's `crawl-approve` (plan digest `993984a5575b`) and before any
+request was made.
+- **How they were checked.** None is a book found by `kb search` on its title or subject, and no row of the queue holds its address.
+  Each address answered HTTP 200 with what it names when read once on 2026-12-24, and the `User-agent: *` rules of its site's robots
+  file do not refuse the path (`raw.githubusercontent.com` and `codeload.github.com` have no robots file).
+- **The four sources:**
+  - **A GitHub repository:** `https://github.com/BurnySc2/python-sc2`, for `sc2bot`. It is the Python library for writing StarCraft II
+    bots, and the library holds papers about such bots but not the code they are written with.
+  - **A Markdown file:** `https://raw.githubusercontent.com/Blizzard/s2client-proto/master/docs/protocol.md`, for `sc2bot`. It is the
+    description of the StarCraft II API that a bot speaks, and no book holds it.
+  - **A PDF:** `https://www.cs.cornell.edu/~alexn/papers/calibration.icml05.crc.rev3.pdf`, for `cribbage`. It is Niculescu-Mizil and
+    Caruana, *Predicting Good Probabilities With Supervised Learning* (ICML 2005), on Platt scaling and isotonic regression. The
+    `cribbage` project reports a win probability and once asked for sources on checking one; the library holds later calibration papers
+    that cite this one, but not this one.
+  - **A web page:** `https://en.wikipedia.org/wiki/Platt_scaling`, for `cribbage`, for the same need: the method the PDF compares.
+- **The requests**, made with `kb crawl-work add --address` at main `ac89c09`, each admitted at once: the repository `5d7242e019ca51d6`
+  (22:28:47Z), the Markdown file `9e3be3f15e9b0f5d` (22:28:53Z), the PDF `310371210c85c223` (22:28:55Z) and the web page
+  `10f032a69b576b84` (22:28:57Z). Their state after a day of crawl runs is still to be recorded.
