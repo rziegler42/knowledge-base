@@ -1,6 +1,6 @@
 # Take Liquipedia pages through a site fetcher
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-25
 Candidate: library-growth#site-fetcher-liquipedia
 Specs: docs/specs/fetchers.md, docs/specs/population.md, docs/specs/book.md
@@ -734,3 +734,20 @@ commit helper: `88d137f` (A), `e8503a5` (B), `3e6e43c` (C), `aace914` (D) and `7
 `package/` then equal the worktree branch's last commit. The union of the five increments' test modules, run once in main with
 `KB_CONFIG_DIR` set to an empty folder and `KB_WORKBENCH_CHECKOUT` set: "Ran 2054 tests in 186.334s / OK", none skipped. Next: the
 owner's `crawl-approve`, then Increment F.
+
+### Increment F, the live capture
+
+Run on 2026-12-25 in main at `1546683`, after the owner's `crawl-approve` (digest `7555af92aceebb06ef336ae87d0fb222`).
+- The first `python3 -m kb capture https://liquipedia.net/starcraft2/Walling` printed "refused: refused: the stop file is present",
+  with no request sent: the owner's capture honours the crawl's stop file. On the owner's word the stop file was removed and the command
+  run once more. It printed `{"status": "filed", "book_id": "01MAQ2BVZTHT5EP4Q3YC60V26J", "version_id": "v1", "fetcher": "liquipedia-api"}`.
+- The book: title "Walling", kind `web page`, version labelled `r2708088` (wiki `starcraft2`, page id 2180, revision 2708088), retrieved
+  2026-12-25T17:00:51Z, licence `CC-BY-SA 3.0`, attribution `Liquipedia`, `api.json` of 40,184 bytes; fetched by `liquipedia-api 0.0.2`.
+- `python3 -m kb process --book 01MAQ2BVZTHT5EP4Q3YC60V26J` printed `scanned`, `converted` and `indexed`, each `done`; the conversion
+  used `trafilatura 2.3.1-kb1 + kb-html-std 0.0.2`. `kb search 'walling'` finds the book.
+- The count, by a scratch script that reads the git name and email itself and prints only counts (after resolving character references,
+  NFKC and case folding): 0 of each in all 13 files of the book (`book.json`, `events.jsonl`, the stage state, the version, `page.html`,
+  `api.json` and the outputs of `kb-scan`, `trafilatura` and `kb-html-std`), 0 in every text column of `search.sqlite`, `identity.sqlite`
+  and `candidates.sqlite`, and 0 rows for a phrase search of either value in the index.
+
+Completion criterion 8 holds. The plan is complete.
