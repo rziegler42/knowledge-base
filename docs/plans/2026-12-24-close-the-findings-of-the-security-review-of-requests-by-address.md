@@ -1,6 +1,6 @@
 # Close the findings of the security review of requests by address
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-24
 Candidate: none (corrections that follow from the findings of a security review the owner asked for)
 Specs: docs/specs/fetchers.md, docs/specs/crawl-topics.md, docs/specs/population.md
@@ -326,3 +326,31 @@ server and no outside connection. The owner ran `crawl-approve` after the copy (
 - `crawlfetch.py` imports `agentworks` for `github_root`.
 - The first pass of the veto in `crawlworks.run`, and the holding of a vetoed variant's row in `fetch_rows`, go further than step 3. They
   close what the review found in it.
+
+**Increment C is done**, added to the plan with the owner's new approval after the second look, and built in its own worktree.
+- **Verification as run:**
+  - the new tests failed first, with 17 failures in subtests;
+  - one expectation was corrected before the code: `https://github.com/o/r/%2E%2E/x` spells `/o/x`, which is itself a root;
+  - after the code, the set the increment names passed 1692 tests, and after the review fixes 1694, in the worktree and again in main.
+- **The reviewer agent** gave one blocking finding, applied. The code made runs of `/` one before it removed dot segments, against the
+  order the plan and the spec give, so `/a//%2E%2E/p` got past a removal of `/a/p`. It now removes them first, as RFC 3986 reads a
+  path. A server that merges slashes first would read that spelling as `/p`; that reading is not compared. Also applied:
+  - tests of every root spelling the plan names, with repositories off and as a redirect;
+  - the redirect test checks that the row was refused at the hop;
+  - the docstrings and specs say what is decoded.
+- **Criterion 8 against the steps:** criterion 8 says what is stored is unchanged, but steps 1 and 3 store an escaped GitHub root as the
+  root it spells. The code follows the steps, and the specs now say so.
+- **The security-reviewer agent's look**, on a copy of the worktree, with system Python 3.15:
+  - **Closed:** no escaped spelling of `.` or `/` it tried got past the loose form or `github_root`, at add, at serve or at fetch,
+    across a sweep and 120,000 fuzzed inputs. Nothing but a `KbError` was raised.
+  - **One Low from C, applied:** the add asked the lists only about the spelling as given, so an escaped spelling of a listed GitHub root
+    was admitted (the fetch still refused it). The add now also asks about the root it stores.
+  - **Two older Lows, outside the plan, on the owner's list:**
+    - non-ASCII spellings of a removed address (another case, NFD, Latin-1, fullwidth or overlong forms) pass. This matters only on
+      servers that fold or normalise them;
+    - an escaped arXiv address passes a removed arXiv request and is taken as a page.
+- **Difference from the plan's text:** the add's second question to the lists goes past C's steps. It closes what the security look
+  found in C.
+
+**The plan is complete.** Its items left undone (the timed-out lookup, a resolver outage, the two older Lows and the stray test line)
+are on the owner's list. The owner runs `crawl-approve` after this commit.

@@ -1176,6 +1176,30 @@ class AddressServing(Case):
     def test_a_name_that_does_not_resolve_ends_a_request_for_a_work_as_the_fetch_failed(self):
         self.assertEqual(crawlworks._FETCH_REASONS[crawlfetch.RESOLVE], "the fetch failed")
 
+    def test_an_escaped_variant_open_before_the_removal_is_ended_and_held(self):
+        self.doc("/p")
+        first = self.address("http://a.test/p")
+        second = self.address("http://a.test/x/%2e%2e/p")
+        self.serve()
+        agentworks.remove(self.index, request=first, now=self.now)
+        self.assertEqual(crawlworks.fetch_rows(self.conn, self.index)[2], frozenset())
+        self.serve()
+        self.assertEqual(self.ended(second), ("ended", "held for the owner", None))
+        self.run_step()
+        self.assertEqual(self.srv.hits, [])
+
+    def test_a_redirect_to_an_escaped_root_is_refused(self):
+        self.srv.routes["/o/r/%2E"] = test_crawlfetch.reply(200, body=b"<html><body>the repository page, long enough to keep</body></html>")
+        for n, target in enumerate(("https://github.com/o/r/%2E", "https://github.com/%2E/o/r", "https://github.com/o/%2E/r", "https://github.com//o/r",
+                                    "https://github.com/o/next%2Ejs")):
+            with self.subTest(target=target):
+                self.srv.routes[f"/esc{n}"] = test_crawlfetch.redirect(target)
+                ident = self.address(f"http://a.test/esc{n}")
+                self.cycle()
+                self.assertEqual(self.ended(ident), ("ended", "the fetch failed", None))
+                [row] = [r for r in self.rows() if r["id"] == crawlstate.work_links(self.conn)[ident][0]]
+                self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.NOT_ALLOWED))       # refused at the hop, not a page that was not found
+
     def test_another_path_on_the_host_of_a_removed_address_is_served(self):
         first = self.address("http://a.test/p")
         agentworks.remove(self.index, request=first, now=self.now)

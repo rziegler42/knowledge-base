@@ -147,24 +147,40 @@ def _address(raw):
     return asked, capture_repo.repository_key(*repo) if repo else asked
 
 
+def _compared_path(path):
+    """A canonical path as it is compared, never stored or fetched (the plan
+    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`, increment C): each escape of a character that
+    `webaddr` keeps safe in a path (`.` and `/` among them) decoded, the dot segments removed again as RFC 3986 reads them, then each run
+    of `/` made one, so that a spelling with `%2E`, `%2F` or `//` is the path it spells."""
+    import re
+    from . import webaddr
+
+    def decoded(match):
+        char = chr(int(match.group(1), 16))
+        return char if char in webaddr._PATH_SAFE else match.group(0)
+
+    return re.sub(r"/+", "/", webaddr._dot_segments(re.sub(r"%([0-9A-Fa-f]{2})", decoded, path)))
+
+
 def loose(address):
     """The loose form of a canonical address, used only to compare it with an address the owner removed (the plan
     `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`): no scheme, the host in lower case with no leading
-    `www.`, the path in lower case as text with each run of `/` made one and no trailing `/`, and no query (a canonical address has no
-    fragment)."""
+    `www.`, the path as it is compared (`_compared_path`: each escape of a character kept safe in a path decoded, dot segments removed, runs
+    of `/` made one) in lower case as text with
+    no trailing `/`, and no query (a canonical address has no fragment)."""
     import re
     from urllib.parse import urlsplit
     parts = urlsplit(address)
     host = (parts.hostname or "").lower()
     if host.startswith("www."):
         host = host[4:]
-    path = re.sub(r"/+", "/", parts.path.lower()).rstrip("/")
+    path = _compared_path(parts.path).lower().rstrip("/")
     return host + path
 
 
 def github_root(address):
     """The `https` root of an address on `github.com` or `www.github.com`, by `http` or `https`, whose path is exactly
-    `/<owner>/<repo>` (a trailing `/` aside), whatever its query; None for any other. The root is the one the repository fetcher claims,
+    `/<owner>/<repo>` (a trailing `/` aside), whatever its query, the path read as it is compared (`_compared_path`); None for any other. The root is the one the repository fetcher claims,
     with no trailing `/`. The address is put in its canonical form first, so a redirect hop as a server wrote it is judged as the crawl
     would fetch it; one with no canonical form is None."""
     from urllib.parse import urlsplit
@@ -176,7 +192,7 @@ def github_root(address):
         return None
     if parts.scheme not in ("http", "https") or host not in ("github.com", "www.github.com"):
         return None
-    https = "https://github.com" + parts.path.rstrip("/")
+    https = "https://github.com" + _compared_path(parts.path).rstrip("/")
     return https if capture_repo.root(https) else None
 
 
@@ -407,7 +423,8 @@ def admitter(plan, index_root, *, registry=None, now=None):
     limits = capture_any.limits(pdf_mb=plan["pdf_max_mb"], text_kb=plan["text_max_kb"], repo_mb=plan["repo_max_mb"])
 
     def admit(address):
-        if matcher.blocked(address):
+        target = github_root(address) or address        # a root written with http, www, a query or escapes is judged as the https root it is stored as
+        if matcher.blocked(address) or (target != address and matcher.blocked(target)):
             raise KbError(BLOCKED)
         host = urlsplit(address).hostname or ""
         try:
@@ -420,7 +437,6 @@ def admitter(plan, index_root, *, registry=None, now=None):
             raise KbError(IPV6)
         if ip is None and ("." not in host or host == "localhost" or host.endswith(LOCAL_SUFFIXES)):
             raise KbError(PRIVATE)
-        target = github_root(address) or address        # a root written with http, www or a query is chosen for as the https root it is stored as
         fetcher, _claim, prepared = fetchers.choose(target, lambda f, c: f.prepare(limits, {}, False), registry)
         if fetcher is None or isinstance(prepared, fetchers.Rejected):
             raise KbError("no fetcher takes this address under the approved crawl plan" + (f": {prepared.reason}" if prepared is not None else ""))

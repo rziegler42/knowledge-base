@@ -400,9 +400,10 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
   - **The form:** the address is stored in the canonical form (`webaddr.canon_address`: http or https, no user name or password, the
     scheme's default port), of at most 1,000 characters once canonical. Two requests are for the same source when their canonical
     addresses are equal, and a GitHub repository root is compared in lower case, as its book is filed. A GitHub root written with `http`,
-    the host `www.github.com` or a query is stored as the `https` root with no query.
+    the host `www.github.com`, a query, escapes or `//` is stored as the `https` root it spells, with no query.
   - **The owner's removal** refuses the removed address and every address of the same loose form: no scheme, the host in lower case with
-    no leading `www.`, the path in lower case with each run of `/` made one and no trailing `/`, and no query (the plan
+    no leading `www.`, the path with each escape of a character kept safe in a path decoded (`%2E` and `%2F` among them), the dot
+    segments removed again as RFC 3986 reads them, then each run of `/` made one, in lower case and with no trailing `/`, and no query (the plan
     `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`). A page in that class can no longer be asked for by
     any request; the owner can still file it with `kb capture`. The removal vetoes a name, not a page: another path or a redirector to
     the same content is not refused, and the blacklist is the veto on a site.

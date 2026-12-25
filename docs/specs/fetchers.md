@@ -167,8 +167,8 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
     not public, any IPv6 address, or a name that is never public, is refused, and so is an address no fetcher takes under the approved
     plan's sizes. So is a variant of an address the owner removed (its loose form, `crawl-topics.md`).
   - Then an address that the `arxiv` fetcher claims is stored as an `arxiv` request, and a `doi.org` address as a `doi` request. The work
-    is then named by what it is, and the existing route serves it. A GitHub root written with `http`, `www.` or a query is stored as the
-    `https` root the repository fetcher claims.
+    is then named by what it is, and the existing route serves it. A GitHub root written with `http`, `www.`, a query, escapes or `//` is
+    stored as the `https` root the repository fetcher claims, and the blacklist and the lists are asked about that root as well.
 - **[builder]** **When it is served:** the crawl's request step searches the library and the queue for the address (a GitHub repository
   root in lower case). A held book ends the request with that book, as for a work, even a page a crawl or an owner command filed at a
   repository root, and a row the queue holds there, of any source, is linked to it. Otherwise the address is queued with the source `request` and linked. The fetch step takes the row ahead of the crawl's
@@ -188,7 +188,9 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   and is tried again. During a resolver outage every request by address the fetch takes ends this way. A request whose host is on the owner's blacklist or a public list, or a host a fetcher holds, still ends as "the address is
   blocked".
 - **[builder]** **A repository root is never taken as a page for a request.** A redirect hop of a page fetch to a GitHub root (on
-  `github.com` or `www.github.com`, by `http` or `https`, with or without a query) is refused, and the request ends as "the fetch failed".
+  `github.com` or `www.github.com`, by `http` or `https`, with or without a query, its path read as it is compared: each escape of a
+  character kept safe in a path decoded, dot segments removed, then each run of `/` made one, so `/o/r/%2E` and `//o/r` are the root
+  `/o/r`) is refused, and the request ends as "the fetch failed".
   When a run has repositories off (`crawlfetch.repo_limit`),
   a row linked to a request by address at a root fails with a reason of its own and is tried again on a later run, under the queue's
   retries (`retries` of the plan), while the request waits. Each try is counted as a request fetch, and after the last the request ends as

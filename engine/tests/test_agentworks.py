@@ -843,6 +843,54 @@ class AddressesAfterTheSecurityReview(AddressCase):
                 self.assertIsNone(agentworks.github_root(value))
 
 
+class EscapedSpellings(AddressCase):
+    """The plan `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`, increment C."""
+
+    def test_an_escaped_spelling_of_a_removed_address_is_refused(self):
+        for removed, spellings in (("https://a.test/p", ("https://a.test/x/%2e%2e/p", "https://a.test/%2E/p", "https://a.test/%2Fp")),
+                                   ("https://a.test/post.html", ("https://a.test/post%2Ehtml",)),
+                                   ("https://a.test/p!", ("https://a.test/p%21",))):
+            agentworks.remove(self.root, request=self.by_address(removed)["id"], now=at(5))
+            for value in spellings:
+                with self.subTest(value=value):
+                    self.refused_address(value, "only the owner")
+
+    def test_an_escaped_root_is_the_root_it_spells(self):
+        for value in ("https://github.com/o/r/%2E", "https://github.com/%2E/o/r", "https://github.com/o/%2E/r", "https://github.com//o/r"):
+            with self.subTest(value=value):
+                self.assertEqual(agentworks.github_root(value), "https://github.com/o/r")
+        self.assertEqual(agentworks.github_root("https://github.com/o/next%2Ejs"), "https://github.com/o/next.js")
+        self.assertEqual(agentworks.github_root("https://github.com/o/r/%2E%2E/x"), "https://github.com/o/x")     # the root it spells
+        for value in ("https://github.com/o/r/tree/HEAD", "https://github.com/o/r/blob/main/a.md", "https://github.com/o/r/%2E%2E"):
+            with self.subTest(value=value):
+                self.assertIsNone(agentworks.github_root(value))
+
+    def test_an_escaped_dot_next_to_a_double_slash_is_read_as_rfc_3986_reads_it(self):
+        agentworks.remove(self.root, request=self.by_address("https://a.test/a/p")["id"], now=at(5))
+        self.refused_address("https://a.test/a//%2E%2E/p", "only the owner")
+        self.assertEqual(agentworks.loose("https://a.test/a/%2F%2E%2E/p"), "a.test/a/p")
+
+    def test_a_listed_root_is_refused_in_any_spelling(self):
+        from kb import crawllists
+        folder = crawllists.lists_folder(self.root)
+        weblists.ensure_private_dir(folder)
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        path = os.path.join(folder, "urlhaus.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "entries": {"https://github.com/bad/tool": today}, "last": None, "off_day": None}, f)
+        os.chmod(path, 0o600)
+        for value in ("https://github.com/bad%2Ftool", "https://github.com/x/%2E%2E/bad/tool", "https://github.com/bad/tool?tab=x",
+                      "http://www.github.com/bad/tool"):
+            with self.subTest(value=value):
+                self.refused_address(value, "blocked", plan=address_plan(self.cfgdir, urlhaus_recent=True))
+
+    def test_an_escaped_root_is_refused_with_repositories_off(self):
+        for value in ("https://github.com/o/r/%2E", "https://github.com/%2E/o/r", "https://github.com/o/%2E/r", "https://github.com//o/r",
+                      "https://github.com/o/next%2Ejs"):
+            with self.subTest(value=value):
+                self.refused_address(value, "repositories", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})
+
+
 class AddressesShown(AddressCase):
     def test_the_command_takes_an_address(self):
         plan = self.plan
