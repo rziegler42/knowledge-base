@@ -144,7 +144,33 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   the agent as "the address is blocked". A held host of a fetcher that is off stays refused to every other fetcher. The owner's
   `kb capture` takes it whatever the plan says. The key holds only names of fetchers that declare `named_only`, each once; a plan that names
   another is refused when it is read. The approval's summary says which fetchers the key names, and under the line gives each named fetcher's own `crawl_note`: what it sends, and to whom. The reason joins the listed reasons once
-  some fetcher declares `named_only`. No fetcher of today does, so nothing changes until one is added.
+  some fetcher declares `named_only`; since Increment D `liquipedia-api` does.
+- **[builder]** **The first site fetcher, `liquipedia-api`** (`fetchers/liquipedia.py`), from the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, sits between
+  `github-repo` and `web`. It holds `liquipedia.net` exclusively and contacts only it, waits to be named (`named_only`), and claims
+  `https://liquipedia.net/<wiki>/<title>` with a wiki of `[a-z0-9]+` other than `api`, a title of at most 255 bytes with no `.` or `..` segment
+  between its slashes (which MediaWiki refuses and an address resolves into another page's), no query and no fragment; every other address of the host
+  is refused as held, also on a redirect hop. A title the API gives makes a page address only when that address claims the same title back. It takes a page through two API requests: a query that gives the canonical title, page id and
+  latest revision, then the parse of that revision, JSON only, gzip taken, no redirect followed. A page held under the asked or the canonical
+  address sends no parse; the asked address joins it as an alias.
+  - **The contact, which `liquipedia.net` is the one site sent:** the git `user.name` and `user.email` of the engine's checkout, read with
+    git's own variables removed, by the owner's decision of 2026-12-25, which replaces the config file of "Owner settings of a fetcher" for this
+    fetcher. Both are secrets: in the client's secret values for that host only, scrubbed from errors, and looked for in every string and kept
+    header of an answer with character references, percent escapes, tags (removed, and read as a space) and runs of white space undone, and also
+    as the library's own cleaning leaves the text (hidden and control characters dropped, with and without compatibility forms such as fullwidth
+    letters folded), so that no split the library or a converter joins again reaches a book; an answer that holds one is refused,
+    and so is one with a repeated key or a constant such as `NaN`, so that what is checked is all of what is filed.
+    Without both, `prepare` refuses every address with a fixed reason and no request is made. Its `log_secrets` names them to the crawl log
+    before its first request, and its `crawl_note` tells the owner in the approval's summary what is sent.
+  - **The pacing of the terms,** one request per 2 seconds and one parse per 30, is kept across processes in `capture/liquipedia.json` in the
+    index root (with the crawl plan's `min_gap_s` instead of 2 seconds when it is larger, up to 30 seconds; the plan's `jitter` is not applied), under an exclusive lock held from the read of the last times through the wait and the request until its end time is written;
+    the wait is at most 30 seconds, each request at most 30, and the lock is waited for at most 150 seconds. A file that is new, emptied or
+    deleted is read as a request and a parse that ended just now; the new record is written over the old one before the file is cut to it, so a
+    failed write leaves the old record; each process also keeps its own last times as a floor; and a `capture` folder that is a link is refused.
+    A lock held too long puts the row off for a later try (the crawl's `stopped` outcome, charging no breaker), and for the next 10 minutes
+    that process tries the lock once without waiting. After the site answers 403, 406 or 429 nothing more is asked of it in that process.
+  - **Every refusal is a fixed reason** of the fetcher's, or the caller's own check of the address passed on; a refusal of an answer by the
+    client becomes "could not be read", so no text a server chose reaches a log or an agent.
+- **[builder]** `Fetcher.log_secrets()` gives the values a fetcher sends that the crawl names to its log as secrets before the request (none by default).
 - **[builder]** **Not built yet:**
   - the reading of a fetcher's `needs`;
   - a check of held hosts by IP address.

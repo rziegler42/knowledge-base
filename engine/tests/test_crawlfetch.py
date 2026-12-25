@@ -2653,7 +2653,7 @@ class HeldHosts(StepCase):
 
     def test_the_listed_reasons_gain_the_held_reason_only_once_a_host_is_held(self):
         from kb import fetchers
-        self.assertNotIn(fetchers.HELD, crawlfetch.REASONS)                  # no fetcher holds a host: the list, and the helper's copy of it, are as they were
+        self.assertIn(fetchers.HELD, crawlfetch.REASONS)                     # liquipedia-api holds liquipedia.net (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`), so the registry's own reasons are listed
         self.assertIn(fetchers.HELD, {r.reason for r in fetchers.listed_reasons(held_registry("held.test"))})
         self.assertLessEqual({r.reason for r in fetchers.listed_reasons()}, crawlfetch.REASONS)
 
@@ -2735,6 +2735,79 @@ class NamedOnlyFetchers(StepCase):
         from kb import crawlworks, fetchers
         self.assertEqual(crawlfetch.classify(webclient.Refused(fetchers.NOT_TURNED_ON)), crawlfetch.Outcome("rejected", fetchers.NOT_TURNED_ON, False))
         self.assertEqual(crawlworks._FETCH_REASONS[fetchers.NOT_TURNED_ON], "the address is blocked")
+
+
+LQ_ADDRESS = "https://liquipedia.net/starcraft2/Rush_Defense"
+LQ_NAME, LQ_MAIL = "Testa Ownerly", "testa.owner-91@example.test"          # a made-up contact: no test reads git
+
+
+class LiquipediaRows(StepCase):
+    """The crawl's fetch step with the real registry and `liquipedia-api` (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`,
+    Increment D). Its capture is replaced, so no request is made; what is shown is the choice, the gate of the plan key, its prepare and the log's secrets."""
+
+    def setUp(self):
+        super().setUp()
+        from kb.fetchers import liquipedia
+        self.lq = liquipedia
+        self.calls = []
+        contact = liquipedia.Contact(LQ_NAME, LQ_MAIL, f"{LQ_NAME} <{LQ_MAIL}>")
+        for patch in (mock.patch.object(liquipedia, "read_contact", lambda runner=None, cwd=None: contact),
+                      mock.patch.object(liquipedia, "capture", self.fake)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def fake(self, store, ident, address, claim_, **kw):
+        self.calls.append((address, claim_, kw.get("auto_filed"), kw.get("fetcher")))
+        raise webclient.Refused(self.lq.NO_PAGE)
+
+    def add_page(self):
+        self.dns["liquipedia.net"] = [ALL_PUBLIC]
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                          (LQ_ADDRESS, LQ_ADDRESS, "openalex", "openalex:W1", "verification", "liquipedia.net", 1, "queued", "2026-11-16T10:00:00Z", "2026-11-16T10:00:00Z"))
+        return self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (LQ_ADDRESS,)).fetchone()[0]
+
+    def test_a_row_is_not_taken_while_the_plan_does_not_name_the_fetcher(self):
+        from kb import fetchers
+        ident = self.add_page()
+        self.run_step()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", fetchers.NOT_TURNED_ON))
+        self.assertEqual((self.calls, self.srv.hits), ([], []))
+
+    def test_a_row_is_taken_by_the_fetcher_once_the_plan_names_it_and_the_contact_is_a_secret_of_the_log(self):
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        ident = self.add_page()
+        ctx = self.run_step()
+        self.assertEqual(self.calls, [(LQ_ADDRESS, ("starcraft2", "Rush Defense"), True, "liquipedia-api")])
+        self.assertEqual(self.row(ident)["reason"], crawlfetch.classify(webclient.Refused(self.lq.NO_PAGE)).reason)
+        kept = ctx.log._secrets
+        for value in (LQ_NAME, LQ_MAIL):
+            self.assertIn("".join(value.split()).casefold(), kept)
+        self.assertEqual(self.srv.hits, [])
+
+    def test_another_address_of_the_host_and_a_host_below_it_are_refused_as_held(self):
+        from kb import fetchers
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        self.dns["www.liquipedia.net"] = [ALL_PUBLIC]
+        self.dns["liquipedia.net"] = [ALL_PUBLIC]
+        rows = []
+        for n, address in enumerate(("https://liquipedia.net/starcraft2/index.php?title=Rush_Defense", "https://www.liquipedia.net/starcraft2/Rush_Defense")):
+            self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                              (address, address, "openalex", "openalex:W1", "verification", "liquipedia.net", 1, "queued", f"2026-11-16T10:00:0{n}Z", f"2026-11-16T10:00:0{n}Z"))
+            rows.append(self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (address,)).fetchone()[0])
+        self.run_step()
+        for ident in rows:
+            self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", fetchers.HELD))
+        self.assertEqual((self.calls, self.srv.hits), ([], []))
+
+    def test_with_no_contact_the_row_is_rejected_and_nothing_is_asked(self):
+        def missing(runner=None, cwd=None):
+            raise webclient.Refused(self.lq.NO_CONTACT)
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        ident = self.add_page()
+        with mock.patch.object(self.lq, "read_contact", missing):
+            self.run_step()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", self.lq.NO_CONTACT))
+        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

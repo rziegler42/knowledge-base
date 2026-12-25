@@ -84,6 +84,11 @@ they have their own specs.
   redirects, the retrieval date, the response headers kept, and the hash of the raw bytes. A title was present on every page. An
   author, a published date, a language and a canonical address were present on some, and are optional fields. The engine takes the
   title from the page's own `<title>` when the book has none, and never replaces one it has.
+- **[builder]** A page of Liquipedia's wikis (plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`) is a book of the kind `web page` whose original holds `page.html`,
+  primary (the article HTML of the API's parse, byte for byte, inside a fixed opening that names the title and a fixed closing), and `api.json`,
+  the parse answer as decoded. Its version is labelled `r<revision>`, and its source adds to a page's manifest the API addresses asked, the wiki,
+  the page id, the revision, the decoded size of the answer, and `licence` `CC-BY-SA 3.0` with `attribution`
+  `Liquipedia`. Its url key is the canonical page address of the title the API gives; the address asked, when it differs, is an alias.
 
 ### Identity
 

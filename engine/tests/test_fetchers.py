@@ -9,7 +9,7 @@ from unittest import mock
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 
 from kb import capture_arxiv, capture_repo, capture_url, fetchers, webclient
-from kb.fetchers import arxiv, github_repo, web
+from kb.fetchers import arxiv, github_repo, liquipedia, web
 
 Limits = namedtuple("Limits", "max_bytes timeout total_timeout pdf_bytes text_bytes repo_bytes page_bytes")
 ON = Limits(20_000_000, 10.0, 30.0, 40_000_000, 1_000_000, 50_000_000, capture_url.MAX_BYTES)
@@ -24,11 +24,16 @@ def site(name="site", hosts=("held.example",), claims=True, contacts=None, prepa
 
 class RegistryTest(unittest.TestCase):
     def test_order(self):
-        self.assertEqual([f.name for f in fetchers.registry()], ["arxiv", "github-repo", "web"])
-        self.assertEqual([f.general for f in fetchers.registry()], [False, False, True])
+        self.assertEqual([f.name for f in fetchers.registry()], ["arxiv", "github-repo", "liquipedia-api", "web"])
+        self.assertEqual([f.general for f in fetchers.registry()], [False, False, False, True])
 
     def test_declarations(self):
-        a, g, w = fetchers.registry()
+        a, g, lq, w = fetchers.registry()
+        self.assertEqual((lq.exclusive_hosts, lq.contacts, lq.kinds, lq.types), (("liquipedia.net",), ("liquipedia.net",), ("web page",), ("application/json",)))
+        self.assertEqual(lq.limits, fetchers.Limits(max_bytes=liquipedia.MAX_BYTES, gap=liquipedia.GAP_S))
+        self.assertTrue(lq.named_only)
+        self.assertIn("git", lq.needs)
+        self.assertTrue(lq.crawl_note)
         self.assertEqual((a.exclusive_hosts, g.exclusive_hosts, w.exclusive_hosts), ((), (), ()))
         self.assertEqual((a.contacts, g.contacts, w.contacts), (None, None, None))
         self.assertEqual((a.needs, g.needs, w.needs), (None, None, None))
@@ -38,7 +43,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual((a.kinds, g.kinds, w.kinds), (("preprint",), ("repository",), ("web page", "paper", "text")))
 
     def test_types_equal_those_the_captures_set(self):
-        a, g, w = fetchers.registry()
+        a, g, _lq, w = fetchers.registry()
         self.assertEqual(set(a.types), set(capture_arxiv.METADATA_TYPES) | {"application/pdf"})
         self.assertEqual(set(g.types), set(webclient.ARCHIVE_TYPES))
         self.assertEqual(set(w.types), set(capture_url.PAGE_TYPES) | set(capture_url.TEXT_TYPES) | {"application/pdf"})
@@ -267,7 +272,7 @@ class NamedOnlyTest(unittest.TestCase):
     """A fetcher taken only when the crawl plan names it (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
 
     def test_the_fetchers_of_today_are_not_named_only(self):
-        self.assertEqual([f.named_only for f in fetchers.registry()], [False, False, False])
+        self.assertEqual([f.named_only for f in fetchers.registry()], [False, False, True, False])        # liquipedia-api waits to be named
 
     def test_gated_refuses_a_named_only_fetcher_the_names_leave_out_and_asks_the_rest(self):
         named = fetchers.Fetcher(name="site", claim=lambda a: a, call=None, named_only=True, exclusive_hosts=("held.example",))
@@ -286,7 +291,8 @@ class NamedOnlyTest(unittest.TestCase):
         self.assertEqual(fetchers.choose("https://other.example/p", fetchers.gated(prepare, ()), (fetchers.Fetcher(name="site", claim=lambda a: None, call=None, named_only=True), web.FETCHER))[0], web.FETCHER)
 
     def test_the_reason_is_listed_only_once_a_fetcher_is_named_only(self):
-        self.assertNotIn(fetchers.NOT_TURNED_ON, {r.reason for r in fetchers.listed_reasons()})
+        self.assertNotIn(fetchers.NOT_TURNED_ON, {r.reason for r in fetchers.listed_reasons((arxiv.FETCHER, web.FETCHER))})
+        self.assertIn(fetchers.NOT_TURNED_ON, {r.reason for r in fetchers.listed_reasons()})
         reg = (fetchers.Fetcher(name="site", claim=lambda a: None, call=None, named_only=True), web.FETCHER)
         self.assertIn(fetchers.NOT_TURNED_ON, {r.reason for r in fetchers.listed_reasons(reg)})
         said = {r.text: r for r in fetchers.reasons()}[fetchers.NOT_TURNED_ON]
@@ -295,7 +301,7 @@ class NamedOnlyTest(unittest.TestCase):
     def test_named_only_names_the_fetchers_a_plan_may_name(self):
         reg = (fetchers.Fetcher(name="one", claim=lambda a: None, call=None, named_only=True), web.FETCHER)
         self.assertEqual(fetchers.named_only(reg), ("one",))
-        self.assertEqual(fetchers.named_only(), ())
+        self.assertEqual(fetchers.named_only(), ("liquipedia-api",))
 
 
 if __name__ == "__main__":

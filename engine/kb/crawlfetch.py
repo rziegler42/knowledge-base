@@ -446,6 +446,9 @@ class _Run:
                 self.finish(row, "rejected", ALREADY_HELD, owner)
                 self.say("rejected", row, ALREADY_HELD, owner)
                 return
+        secrets = fetcher.log_secrets()
+        if secrets:
+            self.ctx.log.add_secrets(list(secrets))       # a contact the fetcher sends is named to the log before its first request
         policy = self._policy(fetcher, by_address)
         kwargs = fetchers.apply_limits(fetcher, policy, dict(prepared))
         try:

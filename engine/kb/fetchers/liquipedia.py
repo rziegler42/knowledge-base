@@ -5,8 +5,10 @@
 This module holds the pieces its capture uses (Increment C):
 
 - **What it claims** (`claim`): `https://liquipedia.net/<wiki>/<title>`, a canonical address with a wiki of `[a-z0-9]+` other than `api`, a title that
-  decodes to UTF-8 and holds no character MediaWiki refuses in a title, and no query or fragment. The claim is the wiki and the title.
-- **The title-to-address rule** (`page_address`): a canonical title becomes its page address as MediaWiki writes it.
+  decodes to UTF-8 and holds no character MediaWiki refuses in a title and no `.` or `..` segment, and no query or fragment. The claim is the wiki and
+  the title.
+- **The title-to-address rule** (`page_address`): a canonical title becomes its page address as MediaWiki writes it, and only when that address claims
+  the same title back.
 - **The contact** (`read_contact`): the git `user.name` and `user.email` of the engine's checkout, chosen by the owner on 2026-12-25. It is a secret:
   no text of this module holds either value, and a refusal names neither.
 - **The policy** (`policy`): the caller's, copied, with the contact in the User-Agent and as the client's secret values for `liquipedia.net` only, gzip
@@ -15,9 +17,10 @@ This module holds the pieces its capture uses (Increment C):
   an exclusive lock held from the read of those times through the wait and the whole request, the client's own wait included, until the time it ended
   is written. A request starts 2 seconds or more after the last one ended, and a parse 30 seconds or more after the last parse ended (the terms: one
   request per 2 seconds, one parse per 30), so the sends are spaced at least that. The lock is waited for at most `LOCK_WAIT_S` seconds, which is more
-  than a holder's longest turn.
+  than a holder's longest turn, and after a lock held too long, for `BUSY_HOLD_S` it is tried once and not waited for. A new, emptied or deleted file is
+  read as a request just now, a failed write leaves the last record, and the process keeps its own last times as a floor.
 - **The two requests** (`query`, `parse`) and the checks of their answers, among them the contact looked for in every string of the answer in the forms
-  an escape could spell it.
+  an escape, or the library's own cleaning of the text, could spell it.
 
 Every refusal is a `webclient.Refused` with a fixed reason of `ALL_REASONS`, or the caller's own check of the address passed on, so a caller records
 nothing for it and no text a server chose reaches it. After the site refuses (HTTP 403, 406 or 429)
@@ -33,10 +36,11 @@ import re
 import stat
 import subprocess
 import time
+import unicodedata
 from collections import namedtuple
 from urllib.parse import quote, unquote, unquote_to_bytes, urlencode, urlsplit
 
-from .. import KbError, __version__, webaddr, webclient
+from .. import KbError, __version__, textutil, webaddr, webclient
 
 HOST = "liquipedia.net"
 MAX_BYTES = 5_000_000          # an answer of the API: a page's article HTML is far smaller
@@ -45,10 +49,12 @@ PARSE_GAP_S = 30.0             # and at most one `action=parse` per 30 seconds
 MAX_WAIT_S = 30.0              # no wait is longer
 FUTURE_S = 30.0                # a kept time further ahead than this is refused
 GIT_TIMEOUT_S = 5.0
+MAX_TITLE_BYTES = 255          # MediaWiki's longest title
 REQUEST_TIMEOUT_S = 10.0       # a request's limits, so that a turn is bounded: one network operation
 REQUEST_TOTAL_S = 30.0         # and the connection and the body (the address is resolved within the same)
 LOCK_WAIT_S = 150.0            # more than a holder's longest turn: its wait, the client's own wait, the resolve and the request
 LOCK_POLL_S = 0.1
+BUSY_HOLD_S = 600.0            # after a lock held too long, for this long a turn tries the lock once and does not wait for it
 PACING_FILE = os.path.join("capture", "liquipedia.json")
 TYPES = ("application/json",)
 TITLE_SAFE = "-_.~:/!$()*,;@"   # what MediaWiki's page addresses keep unescaped, besides letters and digits
@@ -114,20 +120,31 @@ def claim(address):
     if any(c in _REFUSED_IN_TITLES or ord(c) < 32 or 127 <= ord(c) < 160 for c in title):
         return None
     title = re.sub(" +", " ", title.replace("_", " ")).strip(" ")         # as MediaWiki reads a title: runs of spaces and underscores are one space
-    if not title:
+    if not title or len(title.encode("utf-8")) > MAX_TITLE_BYTES:         # MediaWiki's limit, so its page address always has a canonical form
+        return None
+    if _dot_segment(title):
         return None
     return Claim(wiki, title)
+
+
+def _dot_segment(title):
+    """Whether a title has a `.` or `..` segment between its slashes, which MediaWiki refuses in a title and which an address resolves into another
+    page's (`%2E%2E` decodes to one)."""
+    return any(segment in (".", "..") for segment in title.split("/"))
 
 
 def page_address(wiki, title):
     """The canonical page address of a canonical title, as MediaWiki writes it: spaces as underscores, and every character but letters, digits and
     `TITLE_SAFE` percent-encoded from UTF-8."""
-    if not isinstance(wiki, str) or not _WIKI.fullmatch(wiki) or wiki == "api" or not isinstance(title, str) or not title:
+    if not isinstance(wiki, str) or not _WIKI.fullmatch(wiki) or wiki == "api" or not isinstance(title, str) or not title or _dot_segment(title):
         raise webclient.Refused(BAD_ANSWER)
     try:
-        return webaddr.canon_address(f"https://{HOST}/{wiki}/" + quote(title.replace(" ", "_"), safe=TITLE_SAFE))
+        address = webaddr.canon_address(f"https://{HOST}/{wiki}/" + quote(title.replace(" ", "_"), safe=TITLE_SAFE))
     except (KbError, ValueError):            # a title the server gave that makes no address (a lone surrogate is a UnicodeEncodeError, a ValueError)
         raise webclient.Refused(BAD_ANSWER) from None
+    if claim(address) != (wiki, title):
+        raise webclient.Refused(BAD_ANSWER)  # not a canonical title, or one whose address names another page: no book is keyed by it
+    return address
 
 
 def api_address(wiki):
@@ -206,23 +223,41 @@ def policy(base, contact):
     return own
 
 
+_floor = {}                    # a pacing file's path: this process's own last times, a floor under what the file says
+_busy = {}                     # a pacing file's path: when (`time.monotonic`) its lock was last held too long
+
+
+def _reset_pacing():
+    """For tests: forget this process's last times and busy locks."""
+    _floor.clear()
+    _busy.clear()
+
+
 class Pacing:
     """The terms' pacing, kept across processes in `capture/liquipedia.json` of the index root. `turn(kind)` holds an exclusive lock on the file
     from the read of the last times, through the wait and the request, until the time the request ended is written. The lock is waited for at most
     `LOCK_WAIT_S`. The clock and the sleeper are injectable."""
 
-    def __init__(self, index_root, clock=time.time, sleep=time.sleep, lock_wait=LOCK_WAIT_S):
+    def __init__(self, index_root, clock=time.time, sleep=time.sleep, lock_wait=LOCK_WAIT_S, gap=GAP_S):
         self.path = os.path.join(index_root, PACING_FILE)
         self._clock, self._sleep, self._lock_wait = clock, sleep, lock_wait
+        self._gap = min(max(GAP_S, float(gap)), MAX_WAIT_S)       # a caller's larger gap is kept, up to the longest wait
 
     def _lock(self, fd):
-        deadline = time.monotonic() + self._lock_wait
+        """Take the lock, waiting at most `lock_wait`; within `BUSY_HOLD_S` of a lock held too long, try it once and do not wait, so that the rows
+        after it are put off at once."""
+        since = _busy.get(self.path)
+        hold = since is not None and time.monotonic() - since < BUSY_HOLD_S
+        deadline = time.monotonic() + (0.0 if hold else self._lock_wait)
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _busy.pop(self.path, None)
                 return
             except BlockingIOError:
                 if time.monotonic() >= deadline:
+                    if not hold:
+                        _busy[self.path] = time.monotonic()
                     raise webclient.Refused(PACING_BUSY) from None
                 time.sleep(LOCK_POLL_S)
 
@@ -237,7 +272,7 @@ class Pacing:
             if len(raw) > 4096:
                 raise webclient.Refused(PACING_BAD)
         if not raw:
-            return 0.0, 0.0
+            return now, now              # a file just made, emptied or deleted is read as a request and a parse that ended just now: no clean slate
         try:
             data = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
@@ -262,9 +297,14 @@ class Pacing:
         `PACING_BAD` and the request is not made; one that cannot be written after it is `PACING_BAD` too, and the answer is not taken."""
         if kind not in ("query", "parse"):
             raise ValueError(kind)
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
         try:
             os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+            folder = os.open(os.path.dirname(self.path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)    # not a link to a folder elsewhere
+            try:
+                fd = os.open(os.path.basename(self.path), os.O_RDWR | os.O_CREAT | nofollow | getattr(os, "O_NONBLOCK", 0), 0o600, dir_fd=folder)
+            finally:
+                os.close(folder)
         except OSError:
             raise webclient.Refused(PACING_BAD) from None
         try:
@@ -273,7 +313,9 @@ class Pacing:
                     raise webclient.Refused(PACING_BAD)
                 self._lock(fd)
                 last, last_parse = self._read(fd, self._clock())
-                ready = max(last + GAP_S, last_parse + PARSE_GAP_S if kind == "parse" else 0.0)
+                floor = _floor.get(self.path, (0.0, 0.0))
+                last, last_parse = max(last, floor[0]), max(last_parse, floor[1])     # a file another process rewrote is no clean slate for this one
+                ready = max(last + self._gap, last_parse + PARSE_GAP_S if kind == "parse" else 0.0)
                 wait = min(MAX_WAIT_S, ready - self._clock())
                 if wait > 0:
                     self._sleep(wait)
@@ -284,24 +326,41 @@ class Pacing:
             finally:
                 ended = self._clock()                               # whatever the request did, the time it ended is kept
                 record = {"last": ended, "last_parse": ended if kind == "parse" else last_parse}
+                _floor[self.path] = (record["last"], record["last_parse"])     # kept in this process even when the file cannot be written
+                data = json.dumps(record).encode("ascii")
                 try:
                     os.lseek(fd, 0, os.SEEK_SET)
-                    os.ftruncate(fd, 0)
-                    os.write(fd, json.dumps(record).encode("ascii"))
+                    if os.write(fd, data) != len(data):               # written over the last record first, and cut to its length after:
+                        raise OSError("short write")                  # a failed write never leaves an empty file
+                    os.ftruncate(fd, len(data))
                 except OSError:
                     raise webclient.Refused(PACING_BAD) from None
         finally:
             os.close(fd)        # the lock goes with the descriptor
 
 
+def _unhidden(text):
+    """`text` as `textutil.clean` leaves it, uncut: white space collapsed and the hidden characters removed (each distinct character judged once, so
+    a large answer is checked quickly)."""
+    gone = {ord(c): None for c in set(text) if not c.isspace() and textutil._hidden(c)}
+    return " ".join((text.translate(gone) if gone else text).split())
+
+
 def _forms(text):
-    """The forms an escape could spell a text in: as given, with character references resolved, with percent escapes decoded, and with tags
-    removed, each case-folded."""
+    """The forms an escape, or the library's own cleaning, could spell a text in. From the text as given, with character references resolved and
+    with percent escapes decoded, each with its tags removed and with its tags read as a space (as a converter reads `<br>` or a table cell); then
+    each of those as given, as `textutil.clean` leaves it (a soft hyphen, a zero-width or a control character dropped) and with its compatibility
+    forms folded first (fullwidth letters); any white space or `_` between words read as one space, and case-folded."""
     unescaped = html.unescape(text)
     decoded = unquote(unescaped, errors="replace")
-    forms = {text, unescaped, decoded, _TAG.sub("", unescaped), _TAG.sub("", decoded), html.unescape(_TAG.sub("", text))}
-    forms |= {_SPACES.sub(" ", f) for f in forms}          # any white space, a no-break space or `_` between the words of the name
-    return {f.casefold() for f in forms}
+    raw = {text, unescaped, decoded}
+    raw |= {_TAG.sub(r, f) for f in list(raw) for r in ("", " ")}
+    raw |= {html.unescape(_TAG.sub(r, text)) for r in ("", " ")}
+    forms = set()
+    for f in raw:
+        for g in (f, _unhidden(f), _unhidden(unicodedata.normalize("NFKC", f))):
+            forms.add(_SPACES.sub(" ", g).casefold())
+    return forms
 
 
 def _strings(data):
@@ -326,6 +385,19 @@ def _repeats(data, contact):
             if any(s in form for s in secrets):
                 return True
     return False
+
+
+def _no_repeat(pairs):
+    made = {}
+    for key, value in pairs:
+        if key in made:
+            raise ValueError("a key is repeated")        # a value shadowed by a later one would be filed in api.json unchecked
+        made[key] = value
+    return made
+
+
+def _no_constant(name):
+    raise ValueError(name)
 
 
 def _encodes(text):
@@ -371,7 +443,7 @@ def _ask(address, kind, *, policy, contact, pacing, get=None, max_bytes=MAX_BYTE
     if status != 200:
         raise webclient.Refused(API_REFUSED)
     try:
-        data = json.loads(result[2].decode("utf-8"))
+        data = json.loads(result[2].decode("utf-8"), object_pairs_hook=_no_repeat, parse_constant=_no_constant)   # what is checked is all of what is filed
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise webclient.Refused(BAD_ANSWER) from None
     if any(not _encodes(s) for s in _strings(data)):
@@ -419,3 +491,199 @@ def parse(wiki, revision, **kw):
     if not isinstance(name, str) or not name or not _count(page_id) or not isinstance(text, str):
         raise webclient.Refused(BAD_ANSWER)
     return name, page_id, text, answer
+
+
+# ---- the capture and the fetcher (Increment D) ----
+
+_policy_for = policy            # the capture's own argument is named `policy`, as every fetcher's is
+
+TOOL = f"liquipedia-api {__version__}"
+LICENCE, ATTRIBUTION = "CC-BY-SA 3.0", "Liquipedia"
+NO_POLICY = "the Liquipedia fetcher is asked only under a policy of the shared client"
+CRAWL_NOTE = ("its pages are taken only through Liquipedia's API (liquipedia.net), with your git user name and email from the engine's checkout in the "
+              "User-Agent of every request, at most one request per 2 seconds and one page per 30 seconds; none are taken while either is unset. An address an "
+              "agent asks for goes there with them, and may carry words the agent chose.")
+
+
+def page_html(title, text):
+    """The book's primary file: the article HTML of the parse, byte for byte, between a fixed opening and closing."""
+    return (f'<!DOCTYPE html>\n<html>\n<head>\n<meta charset="utf-8">\n<title>{html.escape(title)}</title>\n</head>\n<body>\n').encode("utf-8") \
+        + text.encode("utf-8") + b"\n</body>\n</html>\n"
+
+
+def _forms_of(address):
+    """The spellings of an address that may name a held book: its canonical form, and the form the owner's `capture-url` keeps."""
+    from .. import identity
+    out = []
+    for make in (webaddr.canon_address, identity.normalize_address):
+        try:
+            value = make(address)
+        except (KbError, ValueError):
+            continue
+        if value not in out:
+            out.append(value)
+    return out
+
+
+def _held(store, ident, addresses):
+    from .. import capture_url
+    for value in addresses:
+        book = capture_url._live(store, ident, "url", value)
+        if book:
+            return book
+    return None
+
+
+def _done(store, book):
+    from .. import stages
+    version = store.read_book(book)["current_version"]
+    return bool(version) and stages.read(store, book, version)["stages"]["fetched"]["status"] in ("done", "skipped")
+
+
+def _alias(store, ident, book, addresses, canonical, retrieved):
+    """A held page asked for by another address: the address joins the book as an alias, with a sighting, and nothing is fetched."""
+    keys = store.read_book(book)["identity_keys"]
+    aliases = [a for a in addresses if a != keys.get("url") and a not in keys.get("url_alias", [])]
+    store.append_event(book, "sighting", address_asked=addresses[0], address_final=canonical, retrieved=retrieved)
+    if aliases:
+        store.merge_identity_keys(book, add_keys={"url_alias": aliases})
+        for value in aliases:
+            ident.reassign("url", value, book)
+
+
+def capture(store, ident, address, claim_, *, policy=None, auto_filed=False, max_bytes=None, timeout=None, total_timeout=None, fetcher=None, types=None,
+            contact=None, pacing=None, runner=None, get=None, **_unused):
+    """File one Liquipedia page through the API. Returns `{"status", "book_id", "version_id"}`: `held` when the library holds it already (no request), or
+    holds its canonical address (the asked address becomes an alias, and no parse is asked: `duplicate`); `filed` otherwise, as a new book or into a book
+    whose earlier fetch of the asked or the canonical address failed. A capture with `auto_filed` (the crawl's) writes nothing into a book not marked so.
+    Every refusal is a `webclient.Refused` with a fixed reason, and records nothing."""
+    import hashlib
+    from .. import capture_url, ids, stages, textutil
+    from ..store import now as clock_now
+    if policy is None:
+        raise webclient.Refused(NO_POLICY)
+    claimed = claim_ if isinstance(claim_, Claim) else claim(address)
+    if claimed is None:
+        raise webclient.Refused(BAD_ANSWER)
+    asked_forms = _forms_of(address)
+    asked = asked_forms[0]
+    store._guard()
+    book = _held(store, ident, asked_forms)
+    version = None
+    if book and auto_filed and store.read_book(book).get("auto_filed") is not True:
+        return capture_url._result("held", book, store.read_book(book)["current_version"])
+    if book:
+        if _done(store, book):
+            return capture_url._result("held", book, store.read_book(book)["current_version"])
+        version = capture_url._current_version(store, book)
+        resumed = capture_url._resume(store, ident, book, version)
+        if resumed:
+            return resumed
+    who = contact or read_contact(runner)
+    own = _policy_for(policy, who)
+    pace = pacing or Pacing(os.path.dirname(ident.path), gap=getattr(policy, "gap", GAP_S) or GAP_S)   # the caller's gap, which `apply_limits` raised to the fetcher's, is the pacing file's
+    kw = dict(policy=own, contact=who, pacing=pace, get=get, max_bytes=max_bytes or MAX_BYTES, timeout=timeout, total_timeout=total_timeout)
+    page, query_answer = query(claimed.wiki, claimed.title, **kw)
+    canonical = page_address(claimed.wiki, page.title)
+    other = _held(store, ident, _forms_of(canonical))
+    if other and other != book:
+        if auto_filed and store.read_book(other).get("auto_filed") is not True:
+            return capture_url._result("held", other, store.read_book(other)["current_version"])
+        if _done(store, other):
+            _alias(store, ident, other, asked_forms, canonical, clock_now())
+            if book:
+                stages.mark(store, book, version, "fetched", "skipped", reason=f"duplicate of book {other}", tool=TOOL)
+                store.set_state(book, "duplicate")
+            return capture_url._result("duplicate", other, store.read_book(other)["current_version"])
+        if not book:
+            book = other                       # an earlier fetch of the canonical address failed: it is filed into
+            version = capture_url._current_version(store, book)
+            resumed = capture_url._resume(store, ident, book, version)     # a payload filed before a stop is adopted, and no parse is asked
+            if resumed:
+                extra = [a for a in asked_forms if a != canonical]
+                if resumed.get("status") == "held" and extra:              # the asked address joins the adopted book, as it joins a held one
+                    store.merge_identity_keys(book, add_keys={"url_alias": extra})
+                    for value in extra:
+                        ident.reassign("url", value, book)
+                return resumed
+    title, page_id, text, answer = parse(claimed.wiki, page.revision, **kw)
+    body = answer.body
+    digest = hashlib.sha256(body).hexdigest()
+    retrieved = clock_now()
+    source = {"address_asked": asked, "address_final": canonical, "api_address": parse_address(claimed.wiki, page.revision),
+              "api_query_address": query_address(claimed.wiki, claimed.title), "wiki": claimed.wiki, "page_id": page_id, "revision": page.revision,
+              "retrieved": retrieved, "headers": {k: textutil.clean(answer.result[1][k], 300) for k in capture_url.KEPT_HEADERS if k in answer.result[1]},
+              "decoded_bytes": len(body),
+              "sha256": digest, "bytes": len(body), "licence": LICENCE, "attribution": ATTRIBUTION}
+    if fetcher:
+        source["fetcher"] = fetcher
+    label = f"r{page.revision}"
+    if book:
+        store.set_version_source(book, version, source)
+        store.set_version_label(book, version, label)
+    else:
+        book = ids.new_book_id()
+        aliases = [a for a in asked_forms if a != canonical]
+        for value in [canonical] + aliases:
+            ident.reassign("url", value, book)          # recorded first, so a stop after the book is made still finds it
+        keys = {"url": canonical, **({"url_alias": aliases} if aliases else {})}
+        store.create_book(title="", kind="web page", identity_keys=keys, book_id=book, auto_filed=auto_filed)
+        version = store.add_version(book, label=label, source=source)
+    store.file_payload(book, version, "original", {"page.html": page_html(title, text), "api.json": body}, primary="page.html", tool=TOOL)
+    if not (store.read_book(book).get("title") or "").strip():
+        store.set_metadata(book, title=page.title)
+    capture_url._register_from_source(store, ident, book, version)
+    extra = [a for a in asked_forms[1:] if a != canonical]
+    if extra:
+        store.merge_identity_keys(book, add_keys={"url_alias": extra})
+        for value in extra:
+            ident.reassign("url", value, book)
+    store.append_event(book, "filed", address_asked=asked, address_final=canonical, sha256=digest, retrieved=retrieved)
+    stages.mark(store, book, version, "fetched", "done", tool=TOOL)
+    return capture_url._result("filed", book, version)
+
+
+def _prepare(limits, _row, pdf_only):
+    from . import PASS, Rejected
+    if pdf_only:
+        return PASS                  # a row that must arrive as a PDF: this fetcher gives none, so its host is refused as held
+    try:
+        read_contact()
+    except webclient.Refused:
+        return Rejected(NO_CONTACT)
+    return {"max_bytes": MAX_BYTES, "timeout": limits.timeout, "total_timeout": limits.total_timeout}
+
+
+def _secrets():
+    """The values the crawl names to its log as secrets before the fetcher's first request: none when there is no usable contact."""
+    try:
+        who = read_contact()
+    except webclient.Refused:
+        return ()
+    return (who.name, who.email, who.text)
+
+
+def _call(store, ident, address, claim_, fn=None, **kwargs):
+    return (fn or capture)(store, ident, address, claim_, **kwargs)       # looked up now (a test patches it)
+
+
+def _held_key(claim_):
+    return ("url", page_address(claim_.wiki, claim_.title))
+
+
+def _reasons():
+    from . import Reason
+    agent = {NO_PAGE: "no such work at the source", BAD_ANSWER: "the file could not be used", ECHOED: "the file could not be used",
+             SITE_REFUSED: "the site refused", STOPPED: "the site refused"}
+    # a busy lock is a moment's: the crawl puts the row off for a later try (`stopped`), as it does for the stop file, and charges no breaker
+    return tuple(Reason(text, "stopped" if text == PACING_BUSY else "rejected", text, agent.get(text, "the fetch failed")) for text in ALL_REASONS + (NO_POLICY,))
+
+
+def _fetcher():
+    from . import Fetcher, Limits
+    return Fetcher(name="liquipedia-api", claim=claim, call=_call, exclusive_hosts=(HOST,), contacts=(HOST,), limits=Limits(max_bytes=MAX_BYTES, gap=GAP_S),
+                   types=TYPES, kinds=("web page",), needs="the git user.name and user.email of the engine's checkout", held_key=_held_key, prepare=_prepare,
+                   reasons=_reasons(), named_only=True, crawl_note=CRAWL_NOTE, log_secrets=_secrets)
+
+
+FETCHER = _fetcher()

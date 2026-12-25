@@ -13,7 +13,8 @@ from unittest import mock
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 from engine.tests.test_webclient import Net, gz, reply
 
-from kb import webclient
+from engine.tests.test_store import StoreCase
+from kb import KbError, capture_any, capture_url, fetchers, identity, stages, webclient
 from kb.fetchers import liquipedia as lq
 
 NAME = "Testa Ownerly"
@@ -27,6 +28,7 @@ def runner(values=None):
 
 
 CONTACT = lq.read_contact(runner())
+REAL_PACING = lq.Pacing                  # the class itself, before a test wraps it
 
 
 class Claims(unittest.TestCase):
@@ -68,6 +70,27 @@ class Claims(unittest.TestCase):
                 address = lq.page_address(wiki, title)
                 self.assertEqual(address, expected)
                 self.assertEqual(lq.claim(address), (wiki, title))
+
+    def test_a_title_with_a_dot_segment_is_not_claimed_and_makes_no_address(self):
+        for address in ("https://liquipedia.net/starcraft2/%2E%2E/dota2/Heroes", "https://liquipedia.net/starcraft2/%2e%2e", "https://liquipedia.net/starcraft2/%2E",
+                        "https://liquipedia.net/starcraft2/Protoss/%2E%2E/Zerg", "https://liquipedia.net/starcraft2/Protoss/%2E", "https://liquipedia.net/starcraft2/.%2E/X",
+                        "https://liquipedia.net/starcraft2/%2E/Protoss"):
+            with self.subTest(address):
+                self.assertIsNone(lq.claim(address))
+        for title in ("..", ".", "../dota2/Heroes", "Protoss/../Zerg", "Protoss/.", "./Protoss", "Protoss/..", "A/./B"):
+            with self.subTest(title):
+                with self.assertRaises(webclient.Refused) as caught:
+                    lq.page_address("starcraft2", title)
+                self.assertEqual(str(caught.exception), lq.BAD_ANSWER)
+
+    def test_an_odd_title_makes_an_address_that_claims_it_back(self):
+        for title in ("A?B", "100%", "C++", "Q&A", "...", "A..B", ".hidden", "Protoss/.Build", "Mr. X", "A/B.", "Caf\u00e9 \u2013 Cup", "A=B", "~Tilde"):
+            with self.subTest(title):
+                self.assertEqual(lq.claim(lq.page_address("starcraft2", title)), ("starcraft2", title))
+        for title in ("A  B", " A", "A_B", "A|B", "A#B"):          # not a canonical title: a server that gives one gives no usable answer
+            with self.subTest(title):
+                with self.assertRaises(webclient.Refused):
+                    lq.page_address("starcraft2", title)
 
     def test_the_request_addresses(self):
         self.assertEqual(lq.query_address("starcraft2", "Rush Defense"), "https://liquipedia.net/starcraft2/api.php?action=query&prop=info%7Crevisions&rvprop=ids&redirects=1"
@@ -157,6 +180,14 @@ class Pacing(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
         self.now = 1000.0
         self.waits = []
+        lq._reset_pacing()
+        self.addCleanup(lq._reset_pacing)
+
+    def seed(self, last=0.0, last_parse=0.0):
+        path = os.path.join(self.root, lq.PACING_FILE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(json.dumps({"last": last, "last_parse": last_parse}))
 
     def pacing(self):
         def sleep(s):
@@ -165,6 +196,7 @@ class Pacing(unittest.TestCase):
         return lq.Pacing(self.root, clock=lambda: self.now, sleep=sleep)
 
     def test_a_request_waits_two_seconds_and_a_parse_thirty_after_the_last(self):
+        self.seed()
         p = self.pacing()
         with p.turn("query"):
             pass
@@ -185,6 +217,7 @@ class Pacing(unittest.TestCase):
         self.assertAlmostEqual(self.waits[-1], 25.0)               # a parse waits for 30 seconds since the last parse ended
 
     def test_the_lock_is_held_through_the_request_and_the_time_kept_is_when_it_ended(self):
+        self.seed()
         p = self.pacing()
         with p.turn("parse"):
             other = os.open(os.path.join(self.root, lq.PACING_FILE), os.O_RDWR)
@@ -227,6 +260,95 @@ class Pacing(unittest.TestCase):
         finally:
             os.close(holder)
 
+    def test_after_a_busy_lock_the_next_turns_do_not_wait_for_it(self):
+        import time as _time
+        self.seed()
+        p = lq.Pacing(self.root, clock=lambda: self.now, sleep=self.waits.append, lock_wait=0.3)
+        holder = os.open(os.path.join(self.root, lq.PACING_FILE), os.O_RDWR)
+        try:
+            lq.fcntl.flock(holder, lq.fcntl.LOCK_EX)
+            with self.assertRaises(webclient.Refused):
+                with p.turn("query"):
+                    self.fail("a request was made")
+            began = _time.monotonic()
+            for _ in range(3):
+                with self.assertRaises(webclient.Refused) as caught:
+                    with lq.Pacing(self.root, clock=lambda: self.now, sleep=self.waits.append, lock_wait=60).turn("query"):
+                        self.fail("a request was made")
+                self.assertEqual(str(caught.exception), lq.PACING_BUSY)
+            self.assertLess(_time.monotonic() - began, 5)          # a row after a busy lock is put off at once, not after another long wait
+        finally:
+            os.close(holder)
+        with lq.Pacing(self.root, clock=lambda: self.now, sleep=self.waits.append, lock_wait=60).turn("query"):
+            pass                                                   # once the lock is free, the next turn takes it
+        self.assertEqual(lq._busy, {})
+        path = os.path.join(self.root, lq.PACING_FILE)
+        holder = os.open(path, os.O_RDWR)
+        try:
+            lq.fcntl.flock(holder, lq.fcntl.LOCK_EX)
+            lq._busy[path] = _time.monotonic() - lq.BUSY_HOLD_S - 1    # a busy lock long ago: the lock is waited for again
+            began = _time.monotonic()
+            with self.assertRaises(webclient.Refused):
+                with lq.Pacing(self.root, clock=lambda: self.now, sleep=self.waits.append, lock_wait=0.3).turn("query"):
+                    self.fail("a request was made")
+            self.assertGreaterEqual(_time.monotonic() - began, 0.3)
+        finally:
+            os.close(holder)
+
+    def test_a_busy_lock_puts_the_row_off_for_a_later_try(self):
+        from kb import crawlfetch
+        got = crawlfetch.classify(webclient.Refused(lq.PACING_BUSY))
+        self.assertEqual((got.kind, got.reason), ("stopped", lq.PACING_BUSY))
+        self.assertEqual(crawlfetch.classify(webclient.Refused(lq.PACING_BAD)).kind, "rejected")
+
+    def test_a_new_an_empty_or_a_deleted_file_is_read_as_a_request_just_now(self):
+        with self.pacing().turn("parse"):
+            pass
+        self.assertEqual(self.waits, [lq.PARSE_GAP_S])             # no file yet: as if a parse had just ended
+        path = os.path.join(self.root, lq.PACING_FILE)
+        open(path, "w").close()
+        self.waits.clear()
+        with self.pacing().turn("query"):
+            pass
+        self.assertEqual(self.waits, [lq.GAP_S])                   # an emptied file is no clean slate
+        self.now += 0.5
+        os.remove(path)
+        self.waits.clear()
+        with self.pacing().turn("parse"):
+            pass
+        self.assertAlmostEqual(self.waits[-1], lq.PARSE_GAP_S)     # a deleted file is no clean slate either
+
+    def test_this_process_keeps_its_own_last_times_as_a_floor(self):
+        self.seed()
+        with self.pacing().turn("parse"):
+            pass
+        self.seed()                                                # the file says no request was ever made
+        self.waits.clear()
+        with self.pacing().turn("parse"):
+            pass
+        self.assertAlmostEqual(self.waits[-1], lq.PARSE_GAP_S)
+
+    def test_a_write_that_fails_leaves_the_last_record_and_not_an_empty_file(self):
+        self.seed(last=self.now - 100, last_parse=self.now - 100)
+        path = os.path.join(self.root, lq.PACING_FILE)
+        with mock.patch.object(lq.os, "write", side_effect=OSError("no space left")):
+            with self.assertRaises(webclient.Refused) as caught:
+                with self.pacing().turn("query"):
+                    pass
+        self.assertEqual(str(caught.exception), lq.PACING_BAD)
+        with open(path) as f:
+            self.assertEqual(json.load(f), {"last": self.now - 100, "last_parse": self.now - 100})
+
+    def test_a_linked_folder_is_refused(self):
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(elsewhere, ignore_errors=True))
+        os.symlink(elsewhere, os.path.join(self.root, "capture"))
+        with self.assertRaises(webclient.Refused) as caught:
+            with self.pacing().turn("query"):
+                self.fail("a request was made")
+        self.assertEqual(str(caught.exception), lq.PACING_BAD)
+        self.assertEqual(os.listdir(elsewhere), [])
+
     def test_a_file_that_cannot_be_made_or_is_not_a_file_is_refused(self):
         with open(os.path.join(self.root, "capture"), "w") as f:
             f.write("a file where the folder goes")
@@ -260,6 +382,7 @@ class Pacing(unittest.TestCase):
         self.assertEqual(self.waits, [lq.MAX_WAIT_S])
 
     def test_two_processes_share_the_pacing(self):
+        self.seed()
         script = ("import sys, time; sys.path.insert(0, sys.argv[1]); from kb.fetchers import liquipedia as lq\n"
                   "with lq.Pacing(sys.argv[2]).turn('parse'):\n    pass\n")
         subprocess.run([sys.executable, "-I", "-c", script, ENGINE_DIR, self.root], check=True, timeout=60)
@@ -404,6 +527,15 @@ class Requests(Net):
         lq.parse("starcraft2", 123, **self.kw())
         self.assertLess(_time.monotonic() - began, 10)
 
+    def test_a_large_page_with_references_tags_and_hidden_characters_is_checked_quickly(self):
+        import time as _time
+        chunk = "<p>Caf\u00e9 &amp; <b>build</b> order\u00ad\u200b %41 \uff21 text</p>\n"
+        text = chunk * (3_000_000 // len(json.dumps(chunk)))
+        self.route("parse", parse_json(text=text))
+        began = _time.monotonic()
+        lq.parse("starcraft2", 123, **self.kw())
+        self.assertLess(_time.monotonic() - began, 15)
+
     def test_a_lone_surrogate_is_not_a_usable_answer(self):
         self.route("query", b'{"query": {"pages": [{"pageid": 7, "title": "A\\ud800", "revisions": [{"revid": 1}]}]}}')
         with self.assertRaises(webclient.Refused) as caught:
@@ -455,6 +587,18 @@ class Requests(Net):
             "split by a tag": (parse_json(text=split(MAIL)), [], "parse"),
             "another case": (parse_json(text=MAIL.upper()), [], "parse"),
             "the name in another case": (parse_json(text=NAME.swapcase()), [], "parse"),
+            # what the library's own cleaning (`textutil.clean`, `textutil.title`) or a converter's reading of tags would join again
+            "the name split by a soft hyphen, in the title": (page_json(title=NAME[:3] + "\u00ad" + NAME[3:]), [], "query"),
+            "the email split by a zero-width space": (parse_json(text=MAIL[:5] + "\u200b" + MAIL[5:]), [], "parse"),
+            "the email split by a word joiner": (parse_json(text=MAIL[:5] + "\u2060" + MAIL[5:]), [], "parse"),
+            "the email split by a joining mark": (parse_json(text=MAIL[:5] + "\u034f" + MAIL[5:]), [], "parse"),
+            "the email split by a variation selector": (parse_json(text=MAIL[:5] + "\ufe0f" + MAIL[5:]), [], "parse"),
+            "the email split by a control character": (parse_json(text=MAIL[:5] + "\u0001" + MAIL[5:]), [], "parse"),
+            "the email split by a soft hyphen reference": (parse_json(text=MAIL[:5] + "&shy;" + MAIL[5:]), [], "parse"),
+            "the name split by a line break tag": (parse_json(text=NAME.replace(" ", "<br>")), [], "parse"),
+            "the name split across table cells": (parse_json(text="<table><tr><td>" + NAME.replace(" ", "</td><td>") + "</td></tr></table>"), [], "parse"),
+            "the email in fullwidth letters": (parse_json(text="".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in MAIL)), [], "parse"),
+            "a tag, a reference and a hidden character together": (parse_json(text=MAIL[:3] + "<i>&#8203;</i>" + MAIL[3:6] + "\u00ad" + MAIL[6:]), [], "parse"),
         }
         for what, (body, headers, kind) in echoes.items():
             with self.subTest(what):
@@ -476,6 +620,20 @@ class Requests(Net):
                             self.assertNotIn(value.casefold(), text.casefold())
                     stack += [e.__cause__, e.__context__]
 
+    def test_a_header_the_cleaning_would_join_again_keeps_neither_value(self):
+        from kb import textutil
+        for split in (NAME[:3] + "\u00ad" + NAME[3:], MAIL[:5] + "\u00ad" + MAIL[5:]):          # a header is latin-1
+            with self.subTest(split):
+                self.route("query", page_json(), headers=[("ETag", split)])
+                try:
+                    _page, answer = lq.query("starcraft2", "Rush Defense", **self.kw())
+                except webclient.Refused as e:
+                    self.assertEqual(str(e), lq.ECHOED)
+                    continue
+                kept = textutil.clean(json.dumps(answer.result[1], ensure_ascii=False), 10_000).casefold()
+                for value in (NAME, MAIL):
+                    self.assertNotIn(value.casefold(), kept)       # the shared client cleans a kept header and then scrubs the contact out of it
+
     def test_a_held_host_or_a_list_refusal_of_the_callers_check_keeps_its_reason(self):
         policy = lq.policy(self.policy(check=lambda a: "listed by a test list"), CONTACT)
         with self.assertRaises(webclient.Refused) as caught:
@@ -487,6 +645,289 @@ class Requests(Net):
         for reason in lq.ALL_REASONS:
             for value in (NAME, MAIL):
                 self.assertNotIn(value, reason)
+
+
+LQ = "https://liquipedia.net/starcraft2/Rush_Defense"
+OTHER = "https://liquipedia.net/starcraft2/Rush_defense"         # another spelling of its title, which the query makes canonical
+
+
+class Capture(Net, StoreCase):
+    """Increment D: the page filed through `kb capture` and the fetcher's own capture, with a fake API, a made-up contact and no wait."""
+
+    def setUp(self):
+        Net.setUp(self)
+        StoreCase.setUp(self)
+        self.ident = identity.Identity(self.index)
+        self.dns["liquipedia.net"] = ["93.184.216.40"]
+        self.dns["a.test"] = ["93.184.216.34"]
+        lq._reset_stop()
+        self.addCleanup(lq._reset_stop)
+        real = lq.Pacing
+        for patch in (mock.patch.object(webclient, "_tls_wrap", lambda sock, host: sock),
+                      mock.patch.object(lq, "read_contact", lambda runner=None, cwd=None: CONTACT),
+                      mock.patch.object(lq, "Pacing", lambda root, **kw: real(root, sleep=lambda s: None, **kw))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        os.makedirs(self.cfg, exist_ok=True)
+        for name in ("black.txt", "allow.txt"):
+            with open(os.path.join(self.cfg, name), "w") as f:
+                f.write("")
+            os.chmod(os.path.join(self.cfg, name), 0o600)
+        plan = os.path.join(self.cfg, "crawl-plan.txt")
+        with open(plan, "w") as f:
+            f.write(f"[pacing]\nmin_gap_s = 0\njitter = 0\n[files]\nblacklist = {self.cfg}/black.txt\nallow = {self.cfg}/allow.txt\n")
+        os.chmod(plan, 0o600)
+
+    def serve(self, asked="Rush Defense", title="Rush Defense", revid=123, text="<div><p>Hold the ramp.</p></div>"):
+        q = "/starcraft2/api.php?" + lq.query_address("starcraft2", asked).split("?", 1)[1]
+        r = "/starcraft2/api.php?" + lq.parse_address("starcraft2", revid).split("?", 1)[1]
+        self.srv.routes[q] = reply(200, [("Content-Encoding", "gzip"), ("ETag", '"e1"')], gz(page_json(title=title, revid=revid)), ctype="application/json")
+        self.srv.routes[r] = reply(200, [("Content-Encoding", "gzip"), ("ETag", '"e2"')], gz(parse_json(title=title, text=text)), ctype="application/json")
+        return q, r
+
+    def direct(self, address):
+        plan = capture_any.plan_of()
+        return capture_any.capture(self.store, self.ident, address, index_root=self.index, plan=plan, limits=capture_any.limits(), allow_private=False,
+                                   matcher=capture_any.load_matcher(plan, self.index))
+
+    def paths(self):
+        return [path for path, _headers in self.srv.hits]
+
+    def book(self, out):
+        return self.store.read_book(out["book_id"])
+
+    def test_the_fetcher_sits_before_web_and_takes_every_address_of_its_host(self):
+        self.assertEqual([f.name for f in fetchers.registry()], ["arxiv", "github-repo", "liquipedia-api", "web"])
+        lim = capture_any.limits()
+        chosen = fetchers.choose(LQ, lambda f, c: f.prepare(lim, {}, False))
+        self.assertEqual((chosen[0].name, chosen[1]), ("liquipedia-api", ("starcraft2", "Rush Defense")))
+        for address in ("https://liquipedia.net/starcraft2/index.php?title=Rush_Defense", "https://www.liquipedia.net/starcraft2/Rush_Defense",
+                        "https://liquipedia.net/", "http://liquipedia.net/starcraft2/Rush_Defense", "https://liquipedia.net/starcraft2/%2E%2E/dota2/Heroes"):
+            with self.subTest(address):
+                with self.assertRaises(KbError) as caught:
+                    self.direct(address)
+                self.assertIn(str(caught.exception), (fetchers.HELD, fetchers.OFF_CONTACTS))
+        self.assertEqual(self.srv.hits, [])
+        self.assertEqual(self.store.list_books(), [])
+
+    def test_a_redirect_from_another_site_to_the_host_is_refused_at_the_hop(self):
+        self.srv.routes["/p"] = reply(302, [("Location", LQ)], b"", ctype="text/html")
+        with self.assertRaises(KbError) as caught:
+            self.direct("https://a.test/p")
+        self.assertEqual(str(caught.exception), "refused: " + fetchers.HELD)
+        self.assertEqual((self.paths(), self.store.list_books()), (["/p"], []))
+
+    def test_with_no_git_values_nothing_is_asked(self):
+        def missing(runner=None, cwd=None):
+            raise webclient.Refused(lq.NO_CONTACT)
+        self.serve()
+        with mock.patch.object(lq, "read_contact", missing):
+            with self.assertRaises(KbError) as caught:
+                self.direct(LQ)
+        self.assertEqual(str(caught.exception), lq.NO_CONTACT)
+        self.assertEqual((self.srv.hits, self.store.list_books()), ([], []))
+
+    def test_a_page_is_filed_with_its_source_files_keys_events_and_stage(self):
+        q, r = self.serve()
+        out = self.direct(LQ)
+        self.assertEqual((out["status"], out["fetcher"]), ("filed", "liquipedia-api"))
+        self.assertEqual(self.paths(), [q, r])
+        for _path, headers in self.srv.hits:
+            self.assertIn(CONTACT.text, headers["user-agent"])
+        book = self.book(out)
+        self.assertEqual((book["kind"], book["title"], book["identity_keys"]["url"]), ("web page", "Rush Defense", LQ))
+        version = self.store.read_version(out["book_id"], out["version_id"])
+        self.assertEqual(version["label"], "r123")
+        source = version["source"]
+        self.assertEqual(set(source), {"address_asked", "address_final", "api_address", "api_query_address", "wiki", "page_id", "revision", "retrieved",
+                                       "headers", "decoded_bytes", "sha256", "bytes", "licence", "attribution", "fetcher"})
+        self.assertEqual((source["address_final"], source["wiki"], source["page_id"], source["revision"]), (LQ, "starcraft2", 7, 123))
+        self.assertEqual((source["licence"], source["attribution"], source["fetcher"]), ("CC-BY-SA 3.0", "Liquipedia", "liquipedia-api"))
+        self.assertEqual(source["api_address"], lq.parse_address("starcraft2", 123))
+        self.assertEqual(source["headers"]["etag"], '"e2"')
+        with open(self.store.payload_path(out["book_id"], out["version_id"], "original") + "/api.json", "rb") as f:
+            body = f.read()
+        self.assertEqual(body, parse_json())
+        self.assertEqual((source["bytes"], source["sha256"]), (len(body), __import__("hashlib").sha256(body).hexdigest()))
+        with open(self.store.payload_path(out["book_id"], out["version_id"], "original") + "/page.html", "rb") as f:
+            page = f.read()
+        self.assertIn(b"<div><p>Hold the ramp.</p></div>", page)
+        self.assertIn(b"<title>Rush Defense</title>", page)
+        self.assertEqual(version["primary"], "page.html")
+        self.assertEqual([e["event"] for e in self.store.read_events(out["book_id"])][-1], "filed")
+        self.assertEqual(stages.read(self.store, out["book_id"], out["version_id"])["stages"]["fetched"]["status"], "done")
+        self.assertEqual(self.ident.lookup("url", LQ), out["book_id"])
+
+    def test_a_held_page_sends_no_request(self):
+        self.serve()
+        first = self.direct(LQ)
+        hits = len(self.srv.hits)
+        again = self.direct(LQ)
+        self.assertEqual((again["status"], again["book_id"], len(self.srv.hits)), ("held", first["book_id"], hits))
+
+    def test_a_redirect_title_is_filed_under_its_canonical_address_with_the_asked_one_as_an_alias(self):
+        self.serve(asked="Rush defense")
+        out = self.direct(OTHER)
+        self.assertEqual(out["status"], "filed")
+        keys = self.book(out)["identity_keys"]
+        self.assertEqual(keys["url"], LQ)
+        self.assertIn(OTHER, keys["url_alias"])
+        self.assertEqual((self.ident.lookup("url", OTHER), self.ident.lookup("url", LQ)), (out["book_id"], out["book_id"]))
+
+    def test_a_second_address_of_a_held_page_becomes_an_alias_with_no_parse(self):
+        q, r = self.serve()
+        first = self.direct(LQ)
+        q2, _r2 = self.serve(asked="Rush defense")
+        out = self.direct(OTHER)
+        self.assertEqual((out["status"], out["book_id"]), ("duplicate", first["book_id"]))
+        self.assertEqual(self.paths(), [q, r, q2])
+        self.assertIn(OTHER, self.book(out)["identity_keys"]["url_alias"])
+        self.assertEqual(self.ident.lookup("url", OTHER), first["book_id"])
+        self.assertEqual(self.direct(OTHER)["status"], "held")
+
+    def test_a_book_whose_fetch_failed_in_capture_url_is_filed_into(self):
+        with mock.patch.object(capture_url, "fetch", side_effect=webclient.FetchError("timed out")):
+            failed = capture_url.capture(self.store, self.ident, LQ)
+        self.assertEqual(failed["status"], "failed")
+        self.serve()
+        out = self.direct(LQ)
+        self.assertEqual((out["status"], out["book_id"]), ("filed", failed["book_id"]))
+        self.assertEqual(stages.read(self.store, out["book_id"], out["version_id"])["stages"]["fetched"]["status"], "done")
+
+    def test_the_crawl_files_nothing_into_the_owner_s_book(self):
+        q, r = self.serve()
+        owner = self.direct(LQ)
+        q2, _ = self.serve(asked="Rush defense")
+        out = lq.FETCHER.capture(self.store, self.ident, OTHER, lq.claim(OTHER), policy=self.policy(), auto_filed=True)
+        self.assertEqual((out["status"], out["book_id"]), ("held", owner["book_id"]))
+        self.assertEqual(self.paths(), [q, r, q2])
+        self.assertNotIn(OTHER, self.book(owner).get("identity_keys", {}).get("url_alias", []))
+        self.assertEqual(lq.FETCHER.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy(), auto_filed=True)["status"], "held")
+
+    def test_the_contact_is_in_no_file_of_the_library_and_an_echo_files_nothing(self):
+        self.serve()
+        out = self.direct(LQ)
+        printed = json.dumps(out)
+        secrets = [v.lower().encode() for v in (NAME, MAIL)]
+        for folder in (self.bulk, self.index):
+            for base, _dirs, files in os.walk(folder):
+                for name in files:
+                    with open(os.path.join(base, name), "rb") as f:
+                        data = f.read().lower()
+                    for value in secrets:
+                        self.assertNotIn(value, data, os.path.join(base, name))
+        for value in (NAME, MAIL):
+            self.assertNotIn(value, printed)
+        self.serve(asked="Echo", title="Echo", revid=9, text=f"<p>{MAIL}</p>")
+        with self.assertRaises(KbError) as caught:
+            self.direct("https://liquipedia.net/starcraft2/Echo")
+        self.assertEqual(str(caught.exception), lq.ECHOED)
+        self.assertEqual(len(self.store.list_books()), 1)
+        for n, (title, text) in enumerate(((NAME[:3] + "\u00ad" + NAME[3:], "<p>x</p>"), ("Split", "<p>" + NAME.replace(" ", "<br>") + "</p>"))):
+            with self.subTest(title):
+                self.serve(asked=f"Split {n}", title=title, revid=20 + n, text=text)
+                with self.assertRaises(KbError) as caught:
+                    self.direct(f"https://liquipedia.net/starcraft2/Split_{n}")
+                self.assertEqual(str(caught.exception), lq.ECHOED)
+                self.assertEqual(len(self.store.list_books()), 1)       # neither the title the library cleans nor the text a converter reads is filed
+
+    def test_a_repeated_key_is_refused_and_files_nothing(self):
+        escaped = "".join(f"\\u{ord(c):04x}" for c in NAME)
+        self.serve()
+        r = "/starcraft2/api.php?" + lq.parse_address("starcraft2", 123).split("?", 1)[1]
+        body = ('{"parse": {"x": "' + escaped + '", "x": "ok", "title": "Rush Defense", "pageid": 7, "text": "<p>t</p>"}}').encode()
+        self.srv.routes[r] = reply(200, [("Content-Encoding", "gzip")], gz(body), ctype="application/json")
+        with self.assertRaises(KbError) as caught:
+            self.direct(LQ)
+        self.assertEqual(str(caught.exception), lq.BAD_ANSWER)
+        self.assertEqual(self.store.list_books(), [])
+        self.srv.routes[r] = reply(200, [("Content-Encoding", "gzip")], gz(b'{"parse": {"title": "Rush Defense", "pageid": 7, "text": "t", "n": NaN}}'), ctype="application/json")
+        with self.assertRaises(KbError) as caught:
+            self.direct(LQ)
+        self.assertEqual(str(caught.exception), lq.BAD_ANSWER)
+
+    def test_a_title_longer_than_mediawiki_s_is_not_claimed(self):
+        self.assertIsNone(lq.claim("https://liquipedia.net/starcraft2/" + "%27" * 256))
+        self.assertIsNotNone(lq.claim("https://liquipedia.net/starcraft2/" + "%27" * 255))
+        long = lq.claim("https://liquipedia.net/starcraft2/" + "%27" * 255)
+        self.assertTrue(lq.page_address(*long))
+        self.assertEqual(lq.FETCHER.held_key(long)[0], "url")
+
+    def test_a_larger_gap_of_the_crawl_plan_is_kept_by_the_pacing_file(self):
+        made = []
+        real = REAL_PACING
+        self.serve()
+        with mock.patch.object(lq, "Pacing", lambda root, **kw: made.append(kw) or real(root, sleep=lambda s: None, **kw)):
+            lq.FETCHER.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy(gap=7.0), auto_filed=True)
+        self.assertEqual(made, [{"gap": 7.0}])
+        self.assertEqual(real(self.index, gap=7.0)._gap, 7.0)
+        self.assertEqual(real(self.index, gap=0.5)._gap, lq.GAP_S)
+        self.assertEqual(real(self.index, gap=900)._gap, lq.MAX_WAIT_S)
+
+    def test_a_stopped_book_of_the_canonical_address_is_resumed_with_no_parse(self):
+        with mock.patch.object(capture_url, "fetch", side_effect=webclient.FetchError("timed out")):
+            failed = capture_url.capture(self.store, self.ident, LQ)                  # a book of the canonical address, unfinished
+        q2, _ = self.serve(asked="Rush defense")
+        adopted = {"status": "held", "book_id": failed["book_id"], "version_id": failed["version_id"]}
+        with mock.patch.object(capture_url, "_resume", return_value=adopted) as resume:   # as if its payload was filed before a stop
+            out = self.direct(OTHER)
+        self.assertEqual((out["status"], out["book_id"]), ("held", failed["book_id"]))
+        self.assertEqual(resume.call_args[0][2], failed["book_id"])
+        self.assertEqual(self.paths(), [q2])                                         # the query only: no parse is asked
+        self.assertIn(OTHER, self.store.read_book(failed["book_id"])["identity_keys"]["url_alias"])
+        self.assertEqual(self.ident.lookup("url", OTHER), failed["book_id"])
+
+    def test_with_no_policy_the_capture_refuses(self):
+        with self.assertRaises(webclient.Refused) as caught:
+            lq.capture(self.store, self.ident, LQ, lq.claim(LQ))
+        self.assertEqual(str(caught.exception), lq.NO_POLICY)
+
+
+from engine.tests.test_convert import ConvertCase  # noqa: E402  (here: its helpers only, no test of its own)
+from engine.tests.test_convert_run import approve  # noqa: E402
+
+
+@unittest.skipUnless(os.path.isdir(__import__("kb").convert_html.VENV), "engine/.venv is not built")
+class ConvertPage(ConvertCase):
+    """The page the capture builds is scanned and converted as any page: by the real scan tool and both real extractors."""
+
+    def test_the_built_page_is_scanned_and_converted_by_both_extractors(self):
+        from kb import approvals, convert, convert_html, scan
+        article = ("<div class='mw-parser-output'><h2>Overview</h2>"
+                   + "".join(f"<p>Paragraph {n} of the guide says how to hold the ramp against an early rush, with the units and the timings it needs.</p>" for n in range(8))
+                   + "<ul><li>Build a wall at the top of the ramp.</li><li>Keep a unit at the gap.</li></ul></div>")
+        approve([approvals.builtin_scan_entry(), convert_html.trafilatura_entry(), convert_html.std_entry()])
+        book, version = self.file_original(data=lq.page_html("Rush Defense", article), scanned=None)
+        self.assertEqual(scan.scan_version(self.store, book, version)["status"], "done")
+        self.assertEqual(convert.convert_version(self.store, book, version)["status"], "done")
+        v = self.store.read_version(book, version)
+        self.assertEqual(sorted(c["tool"] for c in v["conversions"]), ["kb-html-std", "trafilatura"])
+        _, conversion, _ = convert.load_in_use(self.store, book, version)
+        self.assertIn("Paragraph 7 of the guide", conversion.text)
+
+    def test_what_a_converter_would_join_again_is_refused_before_it_is_filed(self):
+        from kb import approvals, convert, convert_html, scan, textutil
+        approve([approvals.builtin_scan_entry(), convert_html.trafilatura_entry(), convert_html.std_entry()])
+        filler = "".join(f"<p>Paragraph {n} of the guide says how to hold the ramp against an early rush, with the units and the timings it needs.</p>" for n in range(8))
+        fullwidth = "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in MAIL)
+        splits = {"soft hyphen": MAIL[:5] + "\u00ad" + MAIL[5:], "zero-width space": MAIL[:5] + "\u200b" + MAIL[5:], "word joiner": NAME[:3] + "\u2060" + NAME[3:],
+                  "reference": MAIL[:5] + "&shy;" + MAIL[5:], "line break": NAME.replace(" ", "<br>"), "cells": "<table><tr><td>" + NAME.replace(" ", "</td><td>") + "</td></tr></table>",
+                  "span": MAIL[:4] + "<span>" + MAIL[4:9] + "</span>" + MAIL[9:], "fullwidth": fullwidth, "control": MAIL[:5] + "\u0001" + MAIL[5:]}
+        joined = []
+        for what, split in splits.items():
+            with self.subTest(what):
+                article = f"<div class='mw-parser-output'><h2>Overview</h2>{filler}<p>Ask {split} for the replays.</p></div>"
+                book, version = self.file_original(data=lq.page_html("Rush Defense", article), scanned=None)
+                if scan.scan_version(self.store, book, version)["status"] != "done" or convert.convert_version(self.store, book, version)["status"] != "done":
+                    continue
+                _, conversion, _ = convert.load_in_use(self.store, book, version)
+                folded = " ".join(conversion.text.split()).casefold()
+                if any(v.casefold() in folded for v in (NAME, MAIL)):
+                    joined.append(what)
+                    self.assertTrue(lq._repeats({"parse": {"text": article}}, CONTACT), what)   # what the converter joins again, the check of the answer refuses
+                self.assertTrue(lq._repeats({"parse": {"text": article}}, CONTACT), what)
+                self.assertTrue(lq._repeats({"parse": {"title": textutil.clean(split, 300)}}, CONTACT), what)
+        self.assertTrue(joined)                                    # the converter does join some of them: the check is of something real
 
 
 if __name__ == "__main__":

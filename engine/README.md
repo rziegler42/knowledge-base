@@ -96,6 +96,10 @@ recorded in the book, and a run again retries into it) and 2 on a refusal, befor
 - **Sizes**, in MiB and KiB as in the crawl plan: `--page-max-mb` (20), `--pdf-max-mb` (50), `--text-max-kb` (2048, at most the page limit) and `--repo-max-mb`
   (50). A request's cap is the larger of the page and PDF limits. A value of 0 turns that kind off: a PDF or a text is then refused, an arXiv address is refused,
   and a repository root is taken as a page. `--timeout` and `--total-timeout` are as for `capture-url`; `--allow-private` allows this machine and private networks.
+- **Liquipedia's wikis** (`https://liquipedia.net/<wiki>/<title>`) are taken only by the fetcher `liquipedia-api`, through the site's API,
+  with the git `user.name` and `user.email` of this checkout in the User-Agent its terms require (and sent to no other site); without both,
+  nothing is asked. It keeps to one request per 2 seconds and one parse per 30 across processes, and files the page as `page.html` with the
+  API's answer as `api.json` (licence CC-BY-SA 3.0, attribution Liquipedia). Every other address of `liquipedia.net` is refused.
 - **A fetcher that waits to be named** (`named_only`) is taken here whatever the crawl plan says. The crawl, and the add of an agent's request by address, take
   it only while the plan's `fetchers` key, in `[fetchers]`, names it, and otherwise end the row, or refuse the request, with "the crawl plan does not turn this
   fetcher on". The key is empty by default and may name only such fetchers; `crawl-approve` shows the names. No fetcher of today waits to be named.

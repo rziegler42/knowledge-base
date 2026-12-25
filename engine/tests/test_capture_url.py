@@ -1182,8 +1182,9 @@ class HeldHostTest(CaptureCase):
 
     def test_with_no_host_held_an_unusual_host_is_not_refused_by_the_check(self):
         from kb import fetchers
-        from kb.fetchers import web
-        self.assertIsNone(fetchers.hop_check(web.FETCHER)("http://my_host.example/page"))
+        from kb.fetchers import arxiv, github_repo, web
+        self.assertIsNone(fetchers.hop_check(web.FETCHER, registry=(arxiv.FETCHER, github_repo.FETCHER, web.FETCHER))("http://my_host.example/page"))
+        self.assertEqual(fetchers.hop_check(web.FETCHER)("http://my_host.example/page"), fetchers.UNREADABLE)   # liquipedia-api holds a host, so one that cannot be read is refused
 
     def test_with_no_check_a_capture_is_as_before(self):
         self.site.add("/page")

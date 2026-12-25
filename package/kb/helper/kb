@@ -116,11 +116,17 @@ FETCH_NAME_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?")      # a label s
 FETCH_NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")                # a host whose labels are all numbers is an address
 LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
 TOKEN_LABEL = 20                                                      # a label this long that holds a letter and a digit (not an `xn--` one) may be a token
-FETCH_REASONS = ("a redirect was refused", "blocked by a public list", "blocked by the owner's blacklist", "no commit in the final address", "no such paper at arXiv", "not a PDF", "not a repository archive",
-                 "not a web page", "not text", "over the size limit", "pdf not safe to convert", "the address check failed", "the address is not allowed", "the address is not usable",
-                 "the connection broke while the page was read", "the connection was refused or did not answer", "the fetch failed", "the host name could not be resolved",
-                 "the server sent a response that could not be used", "the server's certificate was not accepted", "the site it leads to is at its limit for the day",
-                 "the site it leads to is stopped for the day", "the stop file is present", "timed out")
+FETCH_REASONS = ('Liquipedia has no such page', 'Liquipedia refused an earlier request, so nothing more is asked of it now', 'Liquipedia refused the request', 'a redirect was refused',
+                 'another process held the Liquipedia pacing lock too long, so nothing is asked now', 'blocked by a public list', "blocked by the owner's blacklist", 'no commit in the final address',
+                 'no such paper at arXiv', 'not a PDF', 'not a repository archive', 'not a web page', 'not text', 'over the size limit', 'pdf not safe to convert',
+                 'the Liquipedia API answer could not be read', 'the Liquipedia API answer repeats the contact the request was sent with, so it is not taken',
+                 'the Liquipedia API gave an answer that is not usable', 'the Liquipedia API refused the request', 'the Liquipedia fetcher is asked only under a policy of the shared client',
+                 'the address check failed', 'the address is not allowed', 'the address is not usable', 'the connection broke while the page was read', 'the connection was refused or did not answer',
+                 'the crawl plan does not turn this fetcher on', 'the fetch failed', "the git user name and email of the engine's checkout are not set or not usable, so Liquipedia is not asked",
+                 'the host is not one that its fetcher may reach', 'the host name could not be resolved', 'the host of the address cannot be read',
+                 'the pacing file capture/liquipedia.json in the index root is not usable: delete it', 'the server sent a response that could not be used',
+                 "the server's certificate was not accepted", 'the site is taken only by its own fetcher', 'the site it leads to is at its limit for the day',
+                 'the site it leads to is stopped for the day', 'the stop file is present', 'timed out')
 FETCH_OTHER = "another reason"                                        # what the engine shows for a reason that is not a listed one
 FETCH_STALLED = "stalled for over 30 minutes"
 FETCH_STATUS_REASON = re.compile(r"HTTP [0-9]{3}|the site refused \(HTTP [0-9]{3}\)")

@@ -936,5 +936,39 @@ class NamedOnlyAtAdd(AddressCase):
         self.assertTrue(out)
 
 
+class LiquipediaAtAdd(AddressCase):
+    """An agent's request for a Liquipedia page by address, with the real registry (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`,
+    Increment D). The contact is made up, so no test reads git."""
+
+    def setUp(self):
+        super().setUp()
+        from kb.fetchers import liquipedia
+        self.lq = liquipedia
+        contact = liquipedia.Contact("Testa Ownerly", "testa.owner-91@example.test", "Testa Ownerly <testa.owner-91@example.test>")
+        patch = mock.patch.object(liquipedia, "read_contact", lambda runner=None, cwd=None: contact)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_page_is_refused_while_the_plan_does_not_name_the_fetcher(self):
+        from kb import fetchers
+        self.refused_address("https://liquipedia.net/starcraft2/Rush_Defense", fetchers.NOT_TURNED_ON)
+
+    def test_a_page_is_taken_once_the_plan_names_it(self):
+        self.assertTrue(self.by_address("https://liquipedia.net/starcraft2/Rush_Defense", plan=dict(self.plan, fetchers=["liquipedia-api"])))
+
+    def test_another_address_of_the_host_is_refused_and_never_reaches_web(self):
+        from kb import fetchers
+        named = dict(self.plan, fetchers=["liquipedia-api"])
+        for address in ("https://liquipedia.net/starcraft2/index.php?title=Rush_Defense", "https://www.liquipedia.net/starcraft2/Rush_Defense"):
+            with self.subTest(address):
+                self.refused_address(address, fetchers.HELD, plan=named)
+
+    def test_with_no_contact_a_page_is_refused(self):
+        def missing(runner=None, cwd=None):
+            raise self.lq.webclient.Refused(self.lq.NO_CONTACT)
+        with mock.patch.object(self.lq, "read_contact", missing):
+            self.refused_address("https://liquipedia.net/starcraft2/Rush_Defense", self.lq.NO_CONTACT, plan=dict(self.plan, fetchers=["liquipedia-api"]))
+
+
 if __name__ == "__main__":
     unittest.main()

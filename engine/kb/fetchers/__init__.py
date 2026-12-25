@@ -15,6 +15,7 @@ A **fetcher** takes the sources of one site, or one kind of site, and declares w
 - `prepare(limits, row, pdf_only)`: for the crawl, the keyword arguments of its capture, `Rejected(reason)`, or `PASS` (the address goes on to the next fetcher);
 - `reasons`: the fixed refusal texts it raises, each a `Reason` with the crawl's outcome and the text an agent is shown;
 - `general`: true for the one fetcher that takes any address no other takes;
+- `log_secrets()`: the values the crawl names to its log as secrets before the fetcher's first request (a contact it sends), or `()`;
 - `crawl_note`: for a fetcher that waits to be named, what the owner is told in the approval's summary when the plan names it (what it sends, and to whom);
 - `named_only`: true for a fetcher that the crawl, and the add of a request by address, take only once the crawl plan's `fetchers` key names it (`gated`); the owner's
   `kb capture` takes it whatever the plan says;
@@ -59,6 +60,10 @@ def _no_prepare(_limits, _row, _pdf_only):
     return PASS
 
 
+def _no_secrets():
+    return ()
+
+
 CallerLimits = namedtuple("CallerLimits", "max_bytes timeout total_timeout pdf_bytes text_bytes repo_bytes page_bytes")   # a caller's limits, as `prepare` reads them (`None` turns a kind off)
 
 
@@ -80,6 +85,7 @@ class Fetcher:
     general: bool = False
     named_only: bool = False
     crawl_note: str = ""
+    log_secrets: object = _no_secrets
 
     def capture(self, store, ident, address, claim, *, override=None, **kwargs):
         """Its capture, or `override` when the caller gives one (the crawl's tests give theirs). Its own capture is given the fetcher's name,
@@ -116,8 +122,8 @@ def _declared(hosts):
 
 def _registry(registry):
     if registry is None:
-        from . import arxiv, github_repo, web       # here: they import this module
-        return (arxiv.FETCHER, github_repo.FETCHER, web.FETCHER)
+        from . import arxiv, github_repo, liquipedia, web       # here: they import this module
+        return (arxiv.FETCHER, github_repo.FETCHER, liquipedia.FETCHER, web.FETCHER)
     return registry
 
 
