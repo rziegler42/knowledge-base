@@ -84,7 +84,7 @@ class Defaults(Files):
             "requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30,
             "decay_window": 10, "decay_threshold": 0.85, "decay_floor": 0.25,
             "shelf_group_min": 3, "shelf_wait_days": 30, "shelf_near": 0.45, "shelf_group_closeness": 0.6,
-            "threshold": None, "topic_keep_closeness": None, "topic_floor_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "repo_max_mb": 0, "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
+            "threshold": None, "topic_keep_closeness": None, "topic_floor_closeness": None, "min_chars": 400, "model_pick": True, "pdf_max_mb": 0, "text_max_kb": 2048, "repo_max_mb": 0, "fetchers": [], "tool_rss_mb": 2048, "themes_window_s": 600, "themes_window_full_s": 3600,
             "topics": home + "crawl-topics.txt", "blacklist": home + "crawl-blacklist.txt", "allow": home + "crawl-allow.txt",
         }
         for key, value in expected.items():
@@ -743,6 +743,38 @@ class DecayKeys(Files):
             with self.subTest(key=key, value=value):
                 with self.assertRaises(KbError):
                     self.read(f"[decay]\n{key} = {value}\n")
+
+
+
+class FetchersKey(unittest.TestCase):
+    """The key that turns a fetcher on (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
+
+    def registry(self):
+        from kb import fetchers
+        from kb.fetchers import web
+        return (fetchers.Fetcher(name="site-api", claim=lambda a: None, call=None, named_only=True),
+                fetchers.Fetcher(name="other-api", claim=lambda a: None, call=None, named_only=True), web.FETCHER)
+
+    def test_the_key_is_empty_by_default_and_may_be_empty(self):
+        self.assertEqual(crawlplan.defaults()["fetchers"], [])
+        self.assertEqual(crawlplan.parse_plan("[fetchers]\nfetchers =\n")["fetchers"], [])
+
+    def test_a_name_must_be_a_fetcher_taken_only_when_named(self):
+        from kb import fetchers
+        for raw in ("web", "arxiv", "nothing", "site-api,", "Site-Api"):
+            with self.subTest(raw):
+                with mock.patch.object(fetchers, "registry", self.registry):
+                    with self.assertRaises(KbError):
+                        crawlplan.parse_plan(f"[fetchers]\nfetchers = {raw}\n")
+        with self.assertRaises(KbError):                                       # today no fetcher is named only, so no name is taken
+            crawlplan.parse_plan("[fetchers]\nfetchers = site-api\n")
+
+    def test_names_are_kept_once_each_in_order(self):
+        from kb import fetchers
+        with mock.patch.object(fetchers, "registry", self.registry):
+            self.assertEqual(crawlplan.parse_plan("[fetchers]\nfetchers = other-api, site-api\n")["fetchers"], ["other-api", "site-api"])
+            with self.assertRaises(KbError):
+                crawlplan.parse_plan("[fetchers]\nfetchers = site-api, site-api\n")
 
 
 if __name__ == "__main__":

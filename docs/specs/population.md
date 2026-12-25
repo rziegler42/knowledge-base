@@ -147,6 +147,8 @@ tool_rss_mb = 2048          # the most resident memory a scan or a converter may
 text_max_kb = 2048          # the largest plain text or Markdown file the crawl takes, in kilobytes (at most 16384); 0 takes none
 [repository]
 repo_max_mb = 0             # the largest archive of a GitHub repository the crawl takes, in megabytes (at most 200); 0 takes none
+[fetchers]
+fetchers =                  # the fetchers that wait to be named (`fetchers.md`), apart by commas, that the crawl and agents' requests by address take; empty takes none
 [idle]
 themes_window_s = 600       # seconds a run may spend, after its fetch, on themes, theme vectors and the weave repair; 0 is off; at most 3600
 themes_window_full_s = 3600 # the same in a run whose day has used up its fetches (never past the end of the day); 0 is the same as themes_window_s; at most 3600

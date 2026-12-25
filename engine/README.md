@@ -96,6 +96,9 @@ recorded in the book, and a run again retries into it) and 2 on a refusal, befor
 - **Sizes**, in MiB and KiB as in the crawl plan: `--page-max-mb` (20), `--pdf-max-mb` (50), `--text-max-kb` (2048, at most the page limit) and `--repo-max-mb`
   (50). A request's cap is the larger of the page and PDF limits. A value of 0 turns that kind off: a PDF or a text is then refused, an arXiv address is refused,
   and a repository root is taken as a page. `--timeout` and `--total-timeout` are as for `capture-url`; `--allow-private` allows this machine and private networks.
+- **A fetcher that waits to be named** (`named_only`) is taken here whatever the crawl plan says. The crawl, and the add of an agent's request by address, take
+  it only while the plan's `fetchers` key, in `[fetchers]`, names it, and otherwise end the row, or refuse the request, with "the crawl plan does not turn this
+  fetcher on". The key is empty by default and may name only such fetchers; `crawl-approve` shows the names. No fetcher of today waits to be named.
 - **What it refuses that `capture-url` takes:** an address in a form with no canonical form, such as a host label with an underscore or a port other than the
   scheme's default; and a response of a type the policy does not take (`capture-url` records that as a failed book instead).
 - **What it takes that `capture-url` does not:** PDFs, plain text and Markdown, and repositories. They are filed even where the conversion sandbox cannot limit a

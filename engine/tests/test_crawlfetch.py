@@ -2685,5 +2685,57 @@ class HeldHostsOfRepositories(Repositories):
         self.assertEqual(self.store.read_book(row["book_id"])["kind"], "repository")
 
 
+
+def fetchers_reason():
+    from kb import fetchers
+    return fetchers.NOT_TURNED_ON
+
+
+def named_registry(calls):
+    """The registry with a test fetcher, after `github-repo`, that holds `named.test`, takes its addresses and waits for the plan to name it."""
+    from kb import fetchers
+    from kb.fetchers import arxiv, github_repo, web
+
+    def call(*a, **k):
+        calls.append(a[2])
+        raise webclient.Refused("the test fetcher refuses")
+
+    site = fetchers.Fetcher(name="named-site", claim=lambda a: a if "named.test" in a else None, call=call, named_only=True, exclusive_hosts=("named.test",),
+                            prepare=lambda limits, row, pdf_only: {})
+    return (arxiv.FETCHER, github_repo.FETCHER, site, web.FETCHER)
+
+
+class NamedOnlyFetchers(StepCase):
+    """A fetcher taken only when the crawl plan names it (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
+
+    def test_a_row_for_a_fetcher_the_plan_does_not_name_is_rejected_with_no_request(self):
+        from kb import fetchers
+        self.dns["named.test"] = [ALL_PUBLIC]
+        calls = []
+        ident = self.add("/p", host="named.test")
+        self.run_step(registry=named_registry(calls))
+        row = self.row(ident)
+        self.assertEqual((row["status"], row["reason"]), ("rejected", fetchers.NOT_TURNED_ON))
+        self.assertEqual((calls, self.srv.hits, self.dials), ([], [], []))
+        self.assertEqual(crawlguard.load_state(self.index)[0]["history"], [])
+
+    def test_a_row_for_a_fetcher_the_plan_names_is_taken_by_it(self):
+        self.dns["named.test"] = [ALL_PUBLIC]
+        self.plan = dict(self.plan, fetchers=["named-site"])
+        calls = []
+        ident = self.add("/p", host="named.test")
+        self.run_step(registry=named_registry(calls))
+        self.assertEqual(calls, ["http://named.test/p"])
+        out = crawlfetch.classify(webclient.Refused("the test fetcher refuses"))         # the row ends as the fetcher's own refusal says, not as a fetcher that is off
+        row = self.row(ident)
+        self.assertEqual(row["reason"], out.reason)
+        self.assertNotEqual(row["reason"], fetchers_reason())
+
+    def test_the_reason_is_told_apart(self):
+        from kb import crawlworks, fetchers
+        self.assertEqual(crawlfetch.classify(webclient.Refused(fetchers.NOT_TURNED_ON)), crawlfetch.Outcome("rejected", fetchers.NOT_TURNED_ON, False))
+        self.assertEqual(crawlworks._FETCH_REASONS[fetchers.NOT_TURNED_ON], "the address is blocked")
+
+
 if __name__ == "__main__":
     unittest.main()

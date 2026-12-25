@@ -137,9 +137,16 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
     of the public lists. It reads them with no request, and says so when no copy is stored.
 
   Its sizes map as the crawl's do. The result carries `fetcher`.
+- **[builder]** **The crawl plan key that turns a fetcher on**, from the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`
+  (Increment B). A fetcher that declares `named_only` is taken by the crawl, and admitted for an agent's request by address, only while the
+  plan's `fetchers` key, in `[fetchers]`, names it (`fetchers.gated`). Until then the crawl ends its row as `rejected` with the fixed reason
+  "the crawl plan does not turn this fetcher on", never retried, and the add of a request refuses the address with the same reason, shown to
+  the agent as "the address is blocked". A held host of a fetcher that is off stays refused to every other fetcher. The owner's
+  `kb capture` takes it whatever the plan says. The key holds only names of fetchers that declare `named_only`, each once; a plan that names
+  another is refused when it is read. The approval's summary says which fetchers the key names, and under the line gives each named fetcher's own `crawl_note`: what it sends, and to whom. The reason joins the listed reasons once
+  some fetcher declares `named_only`. No fetcher of today does, so nothing changes until one is added.
 - **[builder]** **Not built yet:**
   - the reading of a fetcher's `needs`;
-  - a crawl plan key that turns a fetcher on;
   - a check of held hosts by IP address.
 
 ### The callers

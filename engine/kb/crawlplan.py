@@ -69,6 +69,7 @@ PLAN.update({
     "min_chars": ("judge", "int", 400, 1, 100_000),
     "model_pick": ("moves", "switch", True, None, None),
     "pdf_max_mb": ("pdf", "int", 0, 0, 200),                # the largest PDF the crawl takes, in megabytes; 0 takes none (the client holds a response whole in memory, about twice its size at peak)
+    "fetchers": ("fetchers", "fetchers", [], None, None),     # the fetchers that wait to be named (`fetchers.named_only`) and that the crawl takes; empty takes none
     "repo_max_mb": ("repository", "int", 0, 0, 200),        # the largest archive of a GitHub repository the crawl takes, in megabytes; 0 takes none (the client holds a response whole in memory)
     "text_max_kb": ("text", "int", 2048, 0, 16_384),        # the largest plain text or Markdown file the crawl takes, in kilobytes; 0 takes none (at most 16 MiB, under the cap of a page's request)
     "tool_rss_mb": ("pdf", "int", 2048, 64, 100_000),       # the most resident memory a scan or a converter may use before the sandbox kills it
@@ -104,7 +105,7 @@ PLAN.update({
     "allow": ("files", "path", HOME + "crawl-allow.txt", None, None),
 })
 SECTIONS = frozenset(spec[0] for spec in PLAN.values())
-_EMPTY_OK = ("hold_kinds", "threshold", "topic_keep_closeness", "topic_floor_closeness")
+_EMPTY_OK = ("hold_kinds", "threshold", "topic_keep_closeness", "topic_floor_closeness", "fetchers")
 
 
 def _refuse(number, message):
@@ -186,6 +187,17 @@ def _value(key, raw, number):
                           "the value is 1 to 10 host names in lower case, apart by commas") from None
     if kind == "path":
         return os.path.expanduser(raw)
+    if kind == "fetchers":
+        if raw == "":
+            return []
+        from . import fetchers
+        names = [part.strip() for part in raw.split(",")]
+        allowed = fetchers.named_only(fetchers.registry())
+        if any(name not in allowed for name in names):
+            raise _refuse(number, "a name in the list is not a fetcher that waits for the plan to name it" + (f" ({', '.join(allowed)})" if allowed else ": there is none today"))
+        if len(set(names)) != len(names):
+            raise _refuse(number, "a fetcher is named twice")
+        return names
     if kind == "hosts":
         names = [part.strip() for part in raw.split(",")]
         try:

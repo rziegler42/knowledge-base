@@ -15,6 +15,9 @@ A **fetcher** takes the sources of one site, or one kind of site, and declares w
 - `prepare(limits, row, pdf_only)`: for the crawl, the keyword arguments of its capture, `Rejected(reason)`, or `PASS` (the address goes on to the next fetcher);
 - `reasons`: the fixed refusal texts it raises, each a `Reason` with the crawl's outcome and the text an agent is shown;
 - `general`: true for the one fetcher that takes any address no other takes;
+- `crawl_note`: for a fetcher that waits to be named, what the owner is told in the approval's summary when the plan names it (what it sends, and to whom);
+- `named_only`: true for a fetcher that the crawl, and the add of a request by address, take only once the crawl plan's `fetchers` key names it (`gated`); the owner's
+  `kb capture` takes it whatever the plan says;
 - `call(store, ident, address, claim, **kwargs)`: its capture.
 
 **The registry** (`REGISTRY`) is a tuple in code, the most specific first; nothing outside the engine adds to it. `choose` gives the first fetcher that claims an address and
@@ -34,6 +37,7 @@ HELD = "the site is taken only by its own fetcher"
 OFF_CONTACTS = "the host is not one that its fetcher may reach"
 UNREADABLE = "the host of the address cannot be read"
 PDF_OFF = "pdf not safe to convert"            # `crawlfetch.PDF_REASON`: a PDF that the run does not take
+NOT_TURNED_ON = "the crawl plan does not turn this fetcher on"
 
 Limits = namedtuple("Limits", "max_bytes timeout total_timeout gap", defaults=(None, None, None, None))
 Rejected = namedtuple("Rejected", "reason")
@@ -44,6 +48,7 @@ PASS = object()
 OWN_REASONS = (Reason(HELD, "rejected", HELD, "the address is blocked"),
                Reason(OFF_CONTACTS, "rejected", OFF_CONTACTS, "the address is blocked"),
                Reason(UNREADABLE, "rejected", UNREADABLE, "the address is blocked"))
+NAMED_REASON = Reason(NOT_TURNED_ON, "rejected", NOT_TURNED_ON, "the address is blocked")
 
 
 def _none(_claim):
@@ -73,6 +78,8 @@ class Fetcher:
     prepare: object = _no_prepare
     reasons: tuple = ()
     general: bool = False
+    named_only: bool = False
+    crawl_note: str = ""
 
     def capture(self, store, ident, address, claim, *, override=None, **kwargs):
         """Its capture, or `override` when the caller gives one (the crawl's tests give theirs). Its own capture is given the fetcher's name,
@@ -224,7 +231,25 @@ def apply_limits(fetcher, policy, kwargs):
 
 def reasons(registry=None):
     """Every fixed reason a fetcher of the registry, or the registry itself, gives: what a refusal is told apart by."""
-    return OWN_REASONS + tuple(r for f in _registry(registry) for r in f.reasons)
+    return OWN_REASONS + (NAMED_REASON,) + tuple(r for f in _registry(registry) for r in f.reasons)
+
+
+def named_only(registry=None):
+    """The names of the fetchers that wait for the crawl plan to name them: the only names its `fetchers` key may hold."""
+    return tuple(f.name for f in _registry(registry) if f.named_only)
+
+
+def gated(prepare, names):
+    """A `prepare` for `choose` under a crawl plan whose `fetchers` key holds `names`: a fetcher that waits to be named and is not is refused
+    (`NOT_TURNED_ON`) before it is asked, so a held host of its stays refused to every other fetcher; every other fetcher is asked as before."""
+    names = frozenset(names or ())
+
+    def ask(fetcher, claim):
+        if fetcher.named_only and fetcher.name not in names:
+            return Rejected(NOT_TURNED_ON)
+        return prepare(fetcher, claim)
+
+    return ask
 
 
 def listed_reasons(registry=None):
@@ -233,4 +258,5 @@ def listed_reasons(registry=None):
     then be changed with them."""
     regs = _registry(registry)
     own = OWN_REASONS if any(f.exclusive_hosts or f.contacts is not None for f in regs) else ()
-    return own + tuple(r for f in regs for r in f.reasons)
+    named = (NAMED_REASON,) if any(f.named_only for f in regs) else ()
+    return own + named + tuple(r for f in regs for r in f.reasons)

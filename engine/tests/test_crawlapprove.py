@@ -1353,5 +1353,30 @@ class DecaySummary(Case):
             self.assertIn(words, line)
 
 
+
+class FetchersLine(unittest.TestCase):
+    """The summary names the fetchers the plan turns on (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
+
+    def line(self, names):
+        text = crawlapprove.render_summary(dict(crawlplan.defaults(), fetchers=names), [], set(), "0" * 64, "2026-12-25")
+        return [l for l in text.splitlines() if l.startswith("Fetchers turned on by name:")]
+
+    def test_the_line_says_none_or_names_them(self):
+        self.assertEqual(len(self.line([])), 1)
+        self.assertIn("none", self.line([])[0])
+        self.assertIn("site-api", self.line(["site-api"])[0])
+        self.assertNotIn("none", self.line(["site-api"])[0].split(":")[1].split(".")[0])
+
+    def test_a_named_fetcher_s_note_is_shown_under_the_line(self):
+        from kb import fetchers
+        from kb.fetchers import web
+        reg = (fetchers.Fetcher(name="site-api", claim=lambda a: None, call=None, named_only=True, crawl_note="it sends your contact to site.example."), web.FETCHER)
+        with mock.patch.object(fetchers, "registry", lambda: reg):
+            text = crawlapprove.render_summary(dict(crawlplan.defaults(), fetchers=["site-api"]), [], set(), "0" * 64, "2026-12-25")
+            self.assertIn("  site-api: it sends your contact to site.example.", text.splitlines())
+            off = crawlapprove.render_summary(dict(crawlplan.defaults(), fetchers=[]), [], set(), "0" * 64, "2026-12-25")
+            self.assertNotIn("site.example", off)
+
+
 if __name__ == "__main__":
     unittest.main()

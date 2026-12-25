@@ -913,5 +913,28 @@ class AddressesShown(AddressCase):
         self.assertEqual(len(self.listed()), 1)
 
 
+
+class NamedOnlyAtAdd(AddressCase):
+    """The add of a request by address refuses a fetcher the crawl plan does not name (the plan
+    `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
+
+    def setUp(self):
+        super().setUp()
+        from kb import fetchers
+        from kb.fetchers import arxiv, github_repo, web
+        site = fetchers.Fetcher(name="named-site", claim=lambda a: a if "named.example" in a else None, call=None, named_only=True, exclusive_hosts=("named.example",),
+                                prepare=lambda limits, row, pdf_only: {})
+        self.registry = (arxiv.FETCHER, github_repo.FETCHER, site, web.FETCHER)
+
+    def test_an_address_for_a_fetcher_the_plan_does_not_name_is_refused(self):
+        from kb import fetchers
+        said = self.refused_address("https://named.example/page", fetchers.NOT_TURNED_ON)
+        self.assertNotIn("named.example", said)
+
+    def test_an_address_for_a_fetcher_the_plan_names_is_taken(self):
+        out = self.by_address("https://named.example/page", plan=dict(self.plan, fetchers=["named-site"]))
+        self.assertTrue(out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -427,7 +427,7 @@ class _Run:
             self.say("rejected", row, ALREADY_HELD, owner)
             return
         limits = CrawlLimits(self.fp.max_bytes, self.fp.timeout, self.fp.total_timeout, self.fp.pdf_bytes, self.fp.text_bytes, self.fp.repo_bytes, PAGE_MAX_BYTES)
-        fetcher, claim, prepared = fetchers.choose(address, lambda f, c: f.prepare(limits, row, self.pdf_only), self.registry)
+        fetcher, claim, prepared = fetchers.choose(address, fetchers.gated(lambda f, c: f.prepare(limits, row, self.pdf_only), self.ctx.plan.get("fetchers")), self.registry)
         self.fetcher_name = fetcher.name if fetcher is not None else None
         if fetcher is None:
             return self.outcome(row, Outcome("rejected", prepared.reason if prepared is not None else UNUSABLE, False))

@@ -267,5 +267,28 @@ class Limits(Case):
                 capture_any.limits(**bad)
 
 
+
+class NamedOnly(Case):
+    """The owner's command takes a fetcher that waits for the crawl plan to name it, whatever the plan says (the plan
+    `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
+
+    def test_a_named_only_fetcher_is_asked_by_the_owners_command(self):
+        calls = []
+
+        def call(*a, **k):
+            calls.append(a[2])
+            return {"status": "filed", "book_id": "B"}
+
+        site = fetchers.Fetcher(name="site", claim=lambda a: a if "held.test" in a else None, call=call, named_only=True, exclusive_hosts=("held.test",),
+                                prepare=lambda limits, row, pdf_only: {})
+        base = capture_any.plan_of()                       # the test's config folder, never the owner's files
+        for names in ([], ["site"]):                       # whatever the crawl plan names
+            with self.subTest(names=names):
+                with mock.patch.object(capture_any, "plan_of", lambda path=None, n=names: dict(base, fetchers=n)):
+                    out = self.direct("http://held.test/p", registry=(site, *fetchers.registry()))
+                self.assertEqual(out["fetcher"], "site")
+        self.assertEqual(calls, ["http://held.test/p", "http://held.test/p"])
+
+
 if __name__ == "__main__":
     unittest.main()

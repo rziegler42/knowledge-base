@@ -412,8 +412,9 @@ def admitter(plan, index_root, *, registry=None, now=None):
     kept URLhaus URLs (`capture_any.load_matcher`, the crawl's own matcher, with no request); a host given as an IP address that is not
     public, any IPv6 address (the queue takes a site only by a name or an IPv4 address), and a name that is never public (the name is not
     resolved here: the crawl's policy refuses a private answer at fetch time); and
-    a fetcher of the registry that takes it under the plan's limits (`capture_any.limits`, with none of the crawl's probes of memory), so a
-    held host, an arXiv address with PDFs off and a repository root with repositories off are refused. It makes no request, and a refusal
+    a fetcher of the registry that takes it under the plan's limits (`capture_any.limits`, with none of the crawl's probes of memory) and,
+    for one that waits to be named, is named in the plan's `fetchers` key, so a held host, an arXiv address with PDFs off and a repository
+    root with repositories off are refused. It makes no request, and a refusal
     never repeats the address."""
     import ipaddress
     from urllib.parse import urlsplit
@@ -437,7 +438,7 @@ def admitter(plan, index_root, *, registry=None, now=None):
             raise KbError(IPV6)
         if ip is None and ("." not in host or host == "localhost" or host.endswith(LOCAL_SUFFIXES)):
             raise KbError(PRIVATE)
-        fetcher, _claim, prepared = fetchers.choose(target, lambda f, c: f.prepare(limits, {}, False), registry)
+        fetcher, _claim, prepared = fetchers.choose(target, fetchers.gated(lambda f, c: f.prepare(limits, {}, False), plan.get("fetchers")), registry)
         if fetcher is None or isinstance(prepared, fetchers.Rejected):
             raise KbError("no fetcher takes this address under the approved crawl plan" + (f": {prepared.reason}" if prepared is not None else ""))
         if fetcher.general and github_repo.FETCHER.claim(target) is not None:

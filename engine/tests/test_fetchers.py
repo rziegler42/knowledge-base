@@ -262,5 +262,41 @@ class NameTest(unittest.TestCase):
             self.assertEqual(seen, [{"policy": "p"}], fetcher.name)
 
 
+
+class NamedOnlyTest(unittest.TestCase):
+    """A fetcher taken only when the crawl plan names it (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment B)."""
+
+    def test_the_fetchers_of_today_are_not_named_only(self):
+        self.assertEqual([f.named_only for f in fetchers.registry()], [False, False, False])
+
+    def test_gated_refuses_a_named_only_fetcher_the_names_leave_out_and_asks_the_rest(self):
+        named = fetchers.Fetcher(name="site", claim=lambda a: a, call=None, named_only=True, exclusive_hosts=("held.example",))
+        reg = (named, web.FETCHER)
+        asked = []
+
+        def prepare(f, c):
+            asked.append(f.name)
+            return {}
+
+        off = fetchers.choose("https://held.example/p", fetchers.gated(prepare, ()), reg)
+        self.assertEqual(off, (named, "https://held.example/p", fetchers.Rejected(fetchers.NOT_TURNED_ON)))
+        self.assertEqual(asked, [])
+        on = fetchers.choose("https://held.example/p", fetchers.gated(prepare, ("site",)), reg)
+        self.assertEqual((on[0], on[2]), (named, {}))
+        self.assertEqual(fetchers.choose("https://other.example/p", fetchers.gated(prepare, ()), (fetchers.Fetcher(name="site", claim=lambda a: None, call=None, named_only=True), web.FETCHER))[0], web.FETCHER)
+
+    def test_the_reason_is_listed_only_once_a_fetcher_is_named_only(self):
+        self.assertNotIn(fetchers.NOT_TURNED_ON, {r.reason for r in fetchers.listed_reasons()})
+        reg = (fetchers.Fetcher(name="site", claim=lambda a: None, call=None, named_only=True), web.FETCHER)
+        self.assertIn(fetchers.NOT_TURNED_ON, {r.reason for r in fetchers.listed_reasons(reg)})
+        said = {r.text: r for r in fetchers.reasons()}[fetchers.NOT_TURNED_ON]
+        self.assertEqual((said.kind, said.agent), ("rejected", "the address is blocked"))
+
+    def test_named_only_names_the_fetchers_a_plan_may_name(self):
+        reg = (fetchers.Fetcher(name="one", claim=lambda a: None, call=None, named_only=True), web.FETCHER)
+        self.assertEqual(fetchers.named_only(reg), ("one",))
+        self.assertEqual(fetchers.named_only(), ())
+
+
 if __name__ == "__main__":
     unittest.main()
