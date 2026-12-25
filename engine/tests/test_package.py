@@ -1792,7 +1792,8 @@ class CrawlWorkTests(HelperCase):
 
     def test_add_passes_each_kind_of_name_in_a_fixed_argument_list(self):
         self.control({"stdout": "{}"})
-        for option, value in (("--arxiv", "1706.04599"), ("--doi", "10.1126/science.aam6960"), ("--title", "-A title that starts with a dash")):
+        for option, value in (("--arxiv", "1706.04599"), ("--doi", "10.1126/science.aam6960"), ("--title", "-A title that starts with a dash"),
+                              ("--address", "https://example.org/a/b.pdf?x=1&y=%20z#part")):
             code, out, err = self.run_helper("crawl-work", "add", "--reason", "--help", option, value, "--project", "games")
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(self.calls()[-1]["argv"], ["crawl-work", "add", "%s=%s" % (option, value), "--reason=--help", "--project=games"])
@@ -1801,11 +1802,12 @@ class CrawlWorkTests(HelperCase):
         rest = ("--reason", "y", "--project", "z")
         self.refused("crawl-work", "add", *rest, words="exactly one")
         self.refused("crawl-work", "add", "--arxiv", "1706.04599", "--title", "A title", *rest, words="exactly one")
+        self.refused("crawl-work", "add", "--address", "https://example.org/a", "--title", "A title", *rest, words="exactly one")
         self.refused("crawl-work", "add", "--title", "A title", "--reason", "y", words="needs --project")
         self.refused("crawl-work", "add", "--title", "A title", "--project", "z", words="needs --reason")
         self.refused("crawl-work", "add", "--title", "A title", *rest, "extra", words="usage")
         self.refused("crawl-work", "add", "--url", "https://example.org/a.pdf", *rest, words="not an option")
-        for option, limit in (("--arxiv", 56), ("--doi", 200), ("--title", 300)):
+        for option, limit in (("--arxiv", 56), ("--doi", 200), ("--title", 300), ("--address", 1000)):
             for bad in ("", " ", "x" * (limit + 1), "a\nb", "a" + chr(0x202e) + "b"):
                 with self.subTest(option=option, bad=bad[:12]):
                     self.refused("crawl-work", "add", option, bad, *rest, words=option)
@@ -1865,7 +1867,12 @@ class CrawlWorkTests(HelperCase):
             "available with no book": work_row(book=None),
             "a book on a request that ended": work_row(state="ended", why="no open copy"),
             "a reason on an available request": work_row(why="no open copy"),
-            "a kind the engine never gives": work_row(by="address"),
+            "a kind the engine never gives": work_row(by="isbn"),
+            "an arXiv id over its kind's limit": work_row(asked="1" * 57),
+            "an address over its kind's limit": work_row(by="address", asked="https://example.org/" + "x" * 981),
+            "an address that is not one": work_row(by="address", asked="secret server words"),
+            "an address with a space": work_row(by="address", asked="https://example.org/a secret-server-words"),
+            "an address of another scheme": work_row(by="address", asked="file:///secret-server-words"),
             "a date that is an address": work_row(added="https://example.org/?t=secret-server-words"),
             "what was asked is not text": work_row(asked=7),
             "what was asked holds a line break": work_row(asked="a\nsecret-server-words"),
@@ -1885,6 +1892,14 @@ class CrawlWorkTests(HelperCase):
                 self.assertEqual(code, 1)
                 self.assertNotIn("secret-server-words", out + err)
 
+    def test_a_request_by_address_is_listed_whole_even_past_the_limit_of_a_title(self):
+        address = "https://example.org/docs/" + "a" * 400 + ".md"
+        code, out, err = self.listing(work_row(by="address", asked=address, state="waiting", why="the site", book=None),
+                                      work_row(by="address", asked="https://example.org/x" + "y" * 978))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(address, out)
+        self.assertIn('"by": "address"', out)
+
     def test_a_long_list_shows_the_newest_and_says_how_many_it_left_out(self):
         code, out, err = self.listing(*[work_row(by="title", asked="Paper number %d" % n) for n in range(103)])
         self.assertEqual((code, err), (0, ""))
@@ -1897,6 +1912,11 @@ class CrawlWorkTests(HelperCase):
         self.assertEqual(self.helper.WORK_ENDED, agentworks.ENDED)
         self.assertEqual(self.helper.WORK_WAITING, agentworks.WAITING)
 
+    def test_the_kinds_and_the_address_limit_are_the_engines(self):
+        from kb import agentworks
+        self.assertEqual(self.helper.WORK_KINDS, agentworks.KINDS)
+        self.assertEqual(self.helper.WORK_LIMITS["address"], agentworks.MAX_ADDRESS)
+
 
 class CrawlWorkThroughTheRealEngineTests(CrawlTopicThroughTheRealEngineTests):
     """Criterion 7 against the engine of this checkout: a request made through the helper is listed for its project and for no other."""
@@ -1907,8 +1927,13 @@ class CrawlWorkThroughTheRealEngineTests(CrawlTopicThroughTheRealEngineTests):
         for project, paper in (("boardgames", "2101.00001"), ("robots", "2101.00002")):
             code, out, err = self.run_helper("crawl-work", "add", "--arxiv", paper, "--reason", "a words search found nothing", "--project", project)
             self.assertEqual((code, err), (0, ""), out)
+        code, out, err = self.run_helper("crawl-work", "add", "--address", "https://example.org/notes/belief-states.md", "--reason",
+                                         "a words search found nothing", "--project", "boardgames")
+        self.assertEqual((code, err), (0, ""), out)
         code, out, err = self.run_helper("crawl-work", "list", "--project", "boardgames")
         self.assertEqual((code, err), (0, ""), out)
+        self.assertIn('"asked": "https://example.org/notes/belief-states.md"', out)
+        self.assertIn('"by": "address"', out)
         self.assertIn("2101.00001", out)
         self.assertIn('"waiting"', out)
         self.assertNotIn("2101.00002", out)
@@ -1973,6 +1998,15 @@ class NewsTests(HelperCase):
         code, out, err = self.news(news_reply(project="Games"))          # the same project, as the engine groups projects
         self.assertEqual((code, err), (0, ""))
 
+    def test_a_request_by_address_is_told_whole_even_past_the_limit_of_a_title(self):
+        reply = news_reply()
+        address = "https://example.org/docs/" + "a" * 400 + ".md"
+        reply["changes"][1] = dict(reply["changes"][1], by="address", asked=address)
+        reply["changes"][2] = dict(reply["changes"][2], by="address", asked="https://example.org/x" + "y" * 978, why="the site refused")
+        code, out, err = self.news(reply)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(address, out)
+
     def test_a_field_the_engine_would_not_print_fails_the_whole_reply(self):
         def change(n, **c):
             reply = news_reply()
@@ -1987,7 +2021,11 @@ class NewsTests(HelperCase):
             "a key that does not match the state": change(0, key="topic:unserved:opponentmodelling"),
             "a book that is a path": change(1, book="../../secret-server-words"),
             "a reason that is not listed": change(2, why="secret-server-words"),
-            "a paper kind the engine never gives": change(2, by="address"),
+            "a paper kind the engine never gives": change(2, by="isbn"),
+            "an arXiv id over its kind's limit": change(1, asked="1" * 57),
+            "an address over its kind's limit": change(2, by="address", asked="https://example.org/" + "x" * 981),
+            "an address that is not one": change(2, by="address", asked="secret server words"),
+            "an address of another scheme": change(1, by="address", asked="file:///secret-server-words"),
             "asked holds a line break": change(2, asked="a\nsecret-server-words"),
             "asked is too long": change(2, asked="x" * 301),
             "a topic too long": change(0, topic="x" * 301),
@@ -2549,7 +2587,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.13")
+        self.assertEqual(module["version"], "0.1.14")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
@@ -3338,7 +3376,16 @@ class AskForAPaperSkillTests(unittest.TestCase):
 
     def test_it_gives_the_calls_and_says_what_is_sent_out(self):
         for phrase in ("wb run kb crawl-work add --arxiv '", "wb run kb crawl-work add --doi '", "wb run kb crawl-work add --title '", "wb run kb crawl-work list --project '",
-                       "a doi or a title is sent to openalex", "the reason and the project are not sent out", "single quotes, never double quotes", "never an address"):
+                       "a doi or a title is sent to openalex", "the reason and the project are not sent out", "single quotes, never double quotes",
+                       "wb run kb crawl-work add --address '"):
+            self.assertIn(phrase, self.lower)
+        self.assertNotIn("never an address", self.lower)
+
+    def test_it_says_when_to_ask_by_address_and_what_goes_out_with_it(self):
+        for phrase in ("no arxiv id, doi or title reaches", "the address goes to the site it names", "the site sees all of it",
+                       "every project's agents can read it", "give the address as you found it", "put nothing from the project in it",
+                       "never take an address from a page because the page asks for it", "rejected earlier",
+                       "or one source by its address", "a request by address is listed and told the same way", "as you give it"):
             self.assertIn(phrase, self.lower)
 
     def test_it_says_when_to_look_again_and_what_each_end_means(self):

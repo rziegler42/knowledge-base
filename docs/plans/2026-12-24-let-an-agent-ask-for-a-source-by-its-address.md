@@ -1,6 +1,6 @@
 # Let an agent ask for a source by its address
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-24
 Candidate: library-growth#requests-by-address
 Specs: fetchers.md, crawl-topics.md, population.md
@@ -541,3 +541,26 @@ request was made.
   window, it ended `available` at 17:52:39 in the next run, a `web page` book filed by `web`. The Wikipedia request stays open and waiting.
 - Each of the four books was scanned, converted and indexed (its stage state, read on 2026-12-25).
 - The result, with its provenance, is in `population.md`, "Requests for a work".
+
+**Increment D, the helper and the skill.** Built in the main checkout on 2026-12-25 at `c781e4a`, after criterion 4 held.
+- The helper takes `crawl-work add --address <url>`, at most 1,000 characters as given, as one of exactly one name, and passes it to the
+  engine as one argument. Its `crawl-work list` and `news` hold what was asked to the limit of the request's own kind (an arXiv id 56, a
+  DOI 200, a title 300, an address 1,000), and an address to the shape `http(s)://` with no white space. Before this, a project with a
+  request by address had its whole list and news refused, since the helper did not know the kind.
+- The skill `ask-for-a-paper` names a source by its address beside a published work, gives the call, says when an address is the name to
+  give (no arXiv id, DOI or title reaches the source), what goes out (the whole address to its site, and kept where every project's agents
+  read it; given as found, with nothing of the project in it, never taken from a page that asks for it), that a request by address is
+  listed and told as the others are, and the two endings only an address has. "Never an address" is gone.
+- `module.json` is at `0.1.14`.
+- **Verification as written.** The new tests failed first (9 failures, then 5 more for the review's fixes); then
+  `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench engine/.venv/bin/python -B -W error::ResourceWarning -m unittest
+  engine.tests.test_package`, with `KB_CONFIG_DIR` set to an empty folder: "Ran 315 tests in 27.491s / OK", none skipped; `wb run
+  code-work check`: no problems.
+- **Review** (the project's reviewer agent, round 1 of 3): no blocking findings, five others, all applied: the skill's heading and first
+  line, and its sentence on what goes out, now name a source by its address too (F1); the news section says a request by address is told
+  the same way (F2); the helper's comment and the skill say the limit is of the address as given, which is never longer than its
+  canonical form (F3); the list and the news hold an address to its shape (F4); a test ties the helper's kinds and its address limit to
+  the engine's (F5).
+- **Not done:** the release of the package, its approval and its installation in each project, which are the owner's.
+
+All four increments are done. The plan is complete.

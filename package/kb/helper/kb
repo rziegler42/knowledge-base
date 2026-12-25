@@ -19,7 +19,7 @@ private copy of it through the kit runner with nothing beside it.
     kb crawl-topic fulfill --topic <text> --reason <text> --project <name>
     kb crawl-topic list
     kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>]
-    kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name>
+    kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text> | --address <url>) --reason <text> --project <name>
     kb crawl-work list --project <name>
     kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name>
     kb news --project <name> [--seen <cursor>]
@@ -35,8 +35,8 @@ book is its identifier, and the project is the caller's own claim, kept and show
 they are the owner's.
 
 ``crawl-work add`` **writes**: it asks the owner's crawl for one work, in the owner's store of requests (``crawl/agent-works.sqlite``), within the
-bound of the approved plan. **A DOI or a title is sent out**, to OpenAlex, and an arXiv id to arXiv; the reason and the project are kept and sent
-nowhere. ``crawl-work list`` changes nothing, takes the project it is for, and shows of each of that project's requests only what was asked for,
+bound of the approved plan. **A DOI or a title is sent out**, to OpenAlex, and an arXiv id to arXiv; **an address is sent to the site it
+names**, whole, and is kept in the store, where every project's requests are; the reason and the project are kept and sent nowhere. ``crawl-work list`` changes nothing, takes the project it is for, and shows of each of that project's requests only what was asked for,
 the date, the state, the waiting or ending reason and the book id; a reply that holds another project's request or any other value of those fields
 fails whole, and a removed request is shown without what it asked for. The project is the caller's own claim: this is not access control.
 ``crawl-work remove`` is refused: only the owner removes a request.
@@ -133,10 +133,13 @@ FETCH_STATUS_REASON = re.compile(r"HTTP [0-9]{3}|the site refused \(HTTP [0-9]{3
 FETCH_LIST_REASON = re.compile(r"list:[a-z0-9][a-z0-9_.-]{0,39}")
 FETCH_GAVE_UP = re.compile(r"stalled; gave up after [0-9]{1,3} tries")
 FETCH_FINAL_FAILURE = re.compile(r"failed [0-9]{1,3} times(?:: (.+))?", re.DOTALL)
-WORK_NAMES = (("--arxiv", 56), ("--doi", 200), ("--title", 300))     # the engine's limits (`agentworks.check`), one of the three per request
+WORK_NAMES = (("--arxiv", 56), ("--doi", 200), ("--title", 300), ("--address", 1000))   # the engine's limits (`agentworks.check`, `MAX_ADDRESS`), one per
+# request; the helper holds an address as given to the engine's limit of its canonical form, so it never passes one the engine would refuse
 USED_CHANGED = ("decision", "design", "test", "nothing")                         # the engine's lists (`usednotes.CHANGED`, `FOUND_BY`)
 USED_FOUND_BY = ("search", "problem-search", "theme-walk", "asked-for", "known")
-WORK_KINDS = ("arxiv", "doi", "title")
+WORK_KINDS = ("arxiv", "doi", "title", "address")
+WORK_LIMITS = {kind: limit for kind, (_, limit) in zip(WORK_KINDS, WORK_NAMES)}       # what was asked, by the request's own kind
+WORK_ADDRESS = re.compile(r"https?://[^\s]+")         # what an address the engine lists or tells looks like: its canonical form has no space
 # copies of the engine's `agentworks.ENDED` and `agentworks.WAITING`; a test compares them
 WORK_ENDED = ("no open copy", "no single work has this title", "no such work at the source", "the site refused", "the address is blocked",
               "the fetch failed", "PDF files are not taken", "the file is too large", "the file could not be used", "held for the owner",
@@ -185,7 +188,7 @@ USAGE = ("usage: wb run kb search [--limit <1-%d>] [--kind <kind>] [--shelf <she
          "[--drop <ref>]... [--] <question> ... (1 to %d) | wb run kb crawl-topic add --topic <text> --reason <text> --project <name> | "
          "wb run kb crawl-topic renew --topic <text> | wb run kb crawl-topic fulfill --topic <text> --reason <text> --project <name> | wb run kb crawl-topic list | "
          "wb run kb crawl-topic books --topic <text> [--since <YYYY-MM-DD>] [--limit <1-200>] | "
-         "wb run kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text>) --reason <text> --project <name> | wb run kb crawl-work list --project <name> | "
+         "wb run kb crawl-work add (--arxiv <id> | --doi <doi> | --title <text> | --address <url>) --reason <text> --project <name> | wb run kb crawl-work list --project <name> | "
          "wb run kb used add --book <book> --changed decision|design|test|nothing --found-by search|problem-search|theme-walk|asked-for|known --project <name> | "
          "wb run kb news --project <name> [--seen <cursor>]"
          % (CEILING_LIMIT, CEILING_PROBLEM_LIMIT, MAX_TIMEOUT, MAX_SUB_PROBLEMS, MAX_WALK_STEPS, CEILING_WALK_LIMIT, MAX_TIMEOUT, MAX_QUESTIONS))
@@ -915,6 +918,12 @@ def project_key(text):
     return "".join(c for c in text if c.isalnum() or c in "+#" or (unicodedata.category(c).startswith("M") and not 0x300 <= ord(c) <= 0x36F))
 
 
+def asked_ok(by, asked):
+    """True when `asked` is text the engine gives for a request of the kind `by`: plain, within that kind's limit, and an address shaped as one."""
+    return (by in WORK_KINDS and isinstance(asked, str) and 0 < len(asked) <= WORK_LIMITS[by] and plain(asked) == asked
+            and (by != "address" or bool(WORK_ADDRESS.fullmatch(asked))))
+
+
 def worklist(data, project):
     """Of the engine's ``crawl-work list --project``, each request's kind, what was asked for, date, state, reason and book id, as JSON;
     ``Failed`` on a request of another project and on any value the engine does not give, so that nothing else can pass."""
@@ -931,7 +940,7 @@ def worklist(data, project):
         if not isinstance(row, dict) or not isinstance(row.get("project"), str) or project_key(row["project"]) != project_key(project):
             raise wrong
         by, asked, added, state, why, book = (row.get(name) for name in ("by", "asked", "added", "state", "why", "book"))
-        if by not in WORK_KINDS or not isinstance(asked, str) or not 0 < len(asked) <= WORK_NAMES[2][1] or plain(asked) != asked:
+        if not asked_ok(by, asked):
             raise wrong
         if not (isinstance(added, str) and STAMP.fullmatch(added)) or not isinstance(state, str) or state not in WORK_STATES or why not in WORK_STATES[state]:
             raise wrong
@@ -968,7 +977,7 @@ def crawl_work(args, cwd):
         raise Refused("crawl-work add takes only its options; %s" % USAGE)
     named = [(name, limit) for name, limit in WORK_NAMES if name in values]
     if len(named) != 1:
-        raise Refused("crawl-work add takes exactly one of --arxiv, --doi and --title; %s" % USAGE)
+        raise Refused("crawl-work add takes exactly one of --arxiv, --doi, --title and --address; %s" % USAGE)
     tail = ["add"]
     for name, limit in named + list(TOPIC_TEXTS[1:]):
         if name not in values:
@@ -1111,7 +1120,7 @@ def newsreply(data, project):
             fields = NEWS_PAPER_FIELDS.get(c.get("state")) if isinstance(c.get("state"), str) else None
             if fields is None or sorted(c) != sorted(fields) or not NEWS_WORK_KEY.fullmatch(c["key"]) or c["by"] not in WORK_KINDS:
                 raise wrong
-            if not isinstance(c["asked"], str) or not 0 < len(c["asked"]) <= WORK_NAMES[2][1] or plain(c["asked"]) != c["asked"]:
+            if not asked_ok(c["by"], c["asked"]):
                 raise wrong
             if c["state"] == "available" and not (isinstance(c["book"], str) and BOOK.fullmatch(c["book"])):
                 raise wrong
