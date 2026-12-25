@@ -97,6 +97,9 @@ When it is done:
    in the run that tries them. A request whose host is on the owner's blacklist or a public list still ends as "the address is blocked".
 7. `agentworks.ENDED` is unchanged. No existing assertion changes except those that name the ending of a private answer or a failed
    resolution for a request by address.
+8. A variant spelled with percent escapes that `webaddr.canon_address` keeps (an escaped dot, an escaped character of a path, an escaped
+   `/`, or `//`) has the loose form of the address it spells, and `github_root` takes a root so spelled. What is stored, queued and
+   fetched is unchanged.
 
 ## Increments
 
@@ -164,11 +167,41 @@ repository root with `KB_CONFIG_DIR` set to an empty folder, using `engine/.venv
 endings, `test_package` with `KB_WORKBENCH_CHECKOUT=/Users/rziegler/projects/project-workbench`, run as in A.
 **Evidence:** the one local commit, with the trailer `Plan: 2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address#B`.
 
+### Increment C — Compare percent-escaped spellings as the addresses they spell
+
+**Outcome:** completion criterion 8 holds. It closes what the second look of the security-reviewer agent found still open in findings 1
+and 3, which this plan's Result records.
+**Dependencies:** B, in main.
+**Affected areas:** `engine/kb/agentworks.py` (`loose`, `github_root`), `engine/tests/test_agentworks.py`, `engine/tests/test_crawlworks.py`
+(class `AddressServing`), `docs/specs/crawl-topics.md` and `docs/specs/fetchers.md` (the lines on the loose form and on a GitHub root).
+**Steps:**
+1. Write the tests first and see them fail:
+   - after the owner removes `https://a.test/p`, each of `https://a.test/x/%2e%2e/p`, `https://a.test/%2E/p` and `https://a.test/%2Fp`
+     is refused at add, as `https://a.test/post%2Ehtml` is after `https://a.test/post.html` is removed and `https://a.test/p%21` after
+     `https://a.test/p!`;
+   - an open variant so spelled, added before the removal, is ended as "held for the owner" when served, and its row is held from the
+     fetch;
+   - `github_root` takes `https://github.com/o/r/%2E`, `https://github.com/%2E/o/r`, `https://github.com/o/%2E/r`,
+     `https://github.com//o/r` and `https://github.com/o/next%2Ejs`, each as the root it spells; with repositories off each is refused at
+     add, and a redirect to each is refused for a request by address;
+   - `/tree/HEAD` and `/blob/...` paths are still not roots.
+2. Add, in `agentworks`, a comparison form of a canonical path, used only by `loose` and `github_root`. It decodes `%2E` and every escape
+   of a character `webaddr` keeps safe in a path, decodes `%2F` to `/`, removes dot segments again (`webaddr._dot_segments`) and makes
+   each run of `/` one. It reads no file and makes no request.
+3. Use it in `loose` before the path is lower-cased, and in `github_root` before `capture_repo.root` is asked. `github_root` still gives
+   the root in the form the repository fetcher claims.
+4. Update the spec lines on the loose form and on a GitHub root.
+
+**Verification:** B's set, run as in A: `test_crawlworks`, `test_crawlfetch`, `test_crawlqueue`, `test_crawlbooks`, `test_crawljudge`,
+`test_crawlapprove`, `test_agentworks`, `test_requestnews`, `test_crawlrefill`, `test_crawlstatus` and `test_crawlreport`, with
+`test_capture_any` and `test_fetchers`. Then a second look by the security-reviewer agent at these spellings only, on a copy.
+**Evidence:** the one local commit, with the trailer `Plan: 2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address#C`.
+
 ## Verification for the plan as a whole
 
 After A and B are copied to main, B's set, which holds A's, is run once in main, since B changes `agentworks.py` after A. A second look
 by the security-reviewer agent at the four findings only, on a copy, with the same fakes, confirms that each is closed, since each fix is
-new surface.
+new surface. Increment C is verified on its own, as it says, after A and B are in main.
 
 ## Risks and sensitive actions
 
@@ -190,6 +223,9 @@ new surface.
   is tried again.
 - **The veto is on names:** see Non-goals; a redirector or another path to the same content is not stopped.
 - **Security-sensitive:** each change is to a check on agent-written text, so each gets the second look named above.
+- **Decoding refuses more:** with Increment C, a removal also refuses a path that differs only by an escape that the server may read as
+  another page (an escaped `/` most of all). Like the rest of the loose form, this falls on what the owner removed, and on other projects'
+  requests for such pages.
 
 ## Review record
 
