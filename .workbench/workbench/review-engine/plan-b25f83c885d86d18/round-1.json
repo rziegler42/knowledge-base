@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Candidate line; “Assumptions and constraints” — “The contact is the owner's git identity”",
+      "problem": "The named roadmap candidate requires a contact file written by the owner, while this plan replaces it with repository Git configuration. The roadmap has not been changed to authorize or describe that different owner-setting model.",
+      "severity": "major",
+      "suggestion": "Either retain the contact-file design, or have the owner update the roadmap candidate through the required direction-change process before relying on this plan."
+    },
+    {
+      "id": "R1-F2",
+      "location": "“Assumptions and constraints” — “One version per page”",
+      "problem": "The plan explicitly says its permanent one-version behavior does not meet the agreed “Versions” rule in docs/specs/book.md, which requires a new version when upstream text changes. Increment D does not amend that agreed rule or establish an approved exception.",
+      "severity": "blocker",
+      "suggestion": "Resolve the conflict before approval: implement a compliant refresh/version policy, or obtain and record an approved specification/decision change that explicitly permits this fetcher’s exception."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has unresolved drift from its roadmap candidate and an explicit conflict with the agreed book-version specification.",
+  "verdict": "changes_needed"
+}

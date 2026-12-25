@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Assumptions and constraints — “The contact is the owner's git identity, and a secret”; Increment C tests",
+      "problem": "The plan deliberately excludes the git user name from `secret_values` and from the echo checks. A server can therefore return that portion of the owner's contact in a header or API payload and have it written or returned. This drifts from the named `fetchers.md` owner-settings rule that a contact value is secret and is never logged, stored, or shown, and from `population.md`'s prohibition on sending the owner's name externally without protecting it.",
+      "severity": "major",
+      "suggestion": "Treat every component of the configured contact, including the user name, as protected output: prevent it from being retained or returned when echoed, and add header and decoded-payload tests for an echo of the name alone."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "One material secret-handling gap remains: the plan protects the email and composite contact but not the owner's git user name.",
+  "verdict": "changes_needed"
+}
