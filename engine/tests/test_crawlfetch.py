@@ -2799,6 +2799,41 @@ class LiquipediaRows(StepCase):
             self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", fetchers.HELD))
         self.assertEqual((self.calls, self.srv.hits), ([], []))
 
+    def test_a_busy_or_unusable_pacing_file_puts_the_row_off_and_keeps_its_try(self):
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        for reason, wait in ((self.lq.PACING_BUSY, "2026-11-16T12:10:00Z"), (self.lq.PACING_BAD, "2026-11-17T12:00:00Z")):
+            with self.subTest(reason):
+                self.conn.execute("DELETE FROM candidates")
+                ident = self.add_page()
+                self.calls.clear()
+                with mock.patch.object(self.lq, "capture", side_effect=webclient.Refused(reason)):
+                    self.run_step()
+                got = self.row(ident)
+                self.assertEqual((got["status"], got["tries"], got["reason"]), ("queued", 0, reason))
+                self.assertEqual(got["next_try"][:13], wait[:13])          # a busy lock waits out the hold, an unusable file a day
+                used = dict(self.conn.execute("SELECT key, n FROM counters").fetchall())
+                self.assertEqual((used.get("fetch", 0), used.get("fetch:liquipedia.net", 0)), (0, 0))     # and the day's units are given back
+
+    def test_a_put_off_after_the_query_was_sent_keeps_its_try_and_the_day_s_units(self):
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        sent = webclient.Refused(self.lq.PACING_BUSY)
+        sent.sent = True                                             # as the fetcher marks a put-off after a request went out
+        ident = self.add_page()
+        with mock.patch.object(self.lq, "capture", side_effect=sent):
+            self.run_step()
+        got = self.row(ident)
+        self.assertEqual((got["status"], got["tries"]), ("queued", 1))
+        used = dict(self.conn.execute("SELECT key, n FROM counters").fetchall())
+        self.assertEqual((used.get("fetch", 0), used.get("fetch:liquipedia.net", 0)), (1, 1))
+
+    def test_a_held_key_that_refuses_rejects_the_row_and_the_run_goes_on(self):
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        ident = self.add_page()
+        with mock.patch.object(self.lq, "page_address", side_effect=webclient.Refused(self.lq.BAD_ANSWER)):
+            self.run_step()
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", self.lq.BAD_ANSWER))
+        self.assertEqual(self.calls, [])
+
     def test_with_no_contact_the_row_is_rejected_and_nothing_is_asked(self):
         def missing(runner=None, cwd=None):
             raise webclient.Refused(self.lq.NO_CONTACT)

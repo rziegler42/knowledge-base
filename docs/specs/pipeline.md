@@ -181,6 +181,20 @@ spec), or how an agent reads the result (the reading spec).
   its file writes were refused and a network request failed to resolve a host (see the evidence notes in `knowledge-base.md`).
 - **[proposed]** Nothing the pipeline captures is executed, built or run, and a converter runs only if the owner has approved
   that exact tool and version (`book.md`).
+- **[builder]** **A value the fetcher sent is never kept in a conversion** (plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`,
+  Increment E). When the fetcher named in a version's source sends values (`Fetcher.log_secrets`, the Liquipedia fetcher's contact), the
+  convert stage reads the title and the blocks of every output, with hidden characters dropped, the compatibility forms that hold an ASCII
+  letter or sign folded, `_` and white space as one space and case folded, and also as words in order, split by the index's own FTS5
+  tokenizer (`unicode61 remove_diacritics 2`) in a table in memory, each value asked for as a phrase, over the text as made and with its
+  compatibility letters folded. Since the index holds the very block text this check reads, nothing it refuses can be found by a search; a
+  spelling made to hide a value from both (a combining mark inside a word, a sign SQLite reads as a letter, a look-alike letter) can still
+  be shown to a reader, as the fetcher's plan accepts (`fetchers.md`). An output that holds one fails the
+  stage with the fixed reason
+  "the converted text holds a value the fetcher sent, so it is not kept": no conversion is recorded or used, no title is taken, and nothing is
+  indexed. The outputs stay under `derived/`, read by no later stage. In the crawl that book is ended at once, as a book with no converter is,
+  with no failed try and no charge to the breaker. When such a fetcher cannot give its values now (git slow or missing, or the contact unset),
+  the stage fails closed with "the values the fetcher sends cannot be read now, so the conversion waits for a later run", and the next
+  `kb process` tries it again; the crawl leaves the book for a later run with no failed try, so it is never parked for it.
 - **[proposed]** Parsing documents, running a converter subprocess, fetching from the network and calling a model each touch the
   security policy, so the owner is asked about a security review when the plan for the pipeline is drafted.
 

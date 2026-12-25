@@ -39,7 +39,7 @@ from . import (KbError, agenttopics, agentworks, capture_arxiv, capture_repo, ca
                identity, srcopenalex, stages, webaddr, webclient)
 from . import store as library_store
 from . import fetchers
-from .fetchers import github_repo
+from .fetchers import github_repo, liquipedia
 from .fetchers.arxiv import MAX_ARXIV_ID, arxiv_id as _arxiv_id   # where they are kept now; the old names stay for their readers (`crawlrefetch`)
 
 # a common browser's string; the plan's `user_agent = browser` sends it. It names no project, tool or contact (the owner chose a browser's, as `shelf.md` agreed).
@@ -344,8 +344,12 @@ class _Run:
         if step == "fetch":
             self.counts[outcome] = self.counts.get(outcome, 0) + 1
 
-    def finish(self, row, status, reason, book=None, refusal=False, count=True):
-        crawlstate.finish(self.ctx.conn, self.ctx.plan, row["id"], status, reason, book, self.now(), refusal=refusal, run=self.ctx.run, count=count)
+    def finish(self, row, status, reason, book=None, refusal=False, count=True, count_try=True, **wait):
+        crawlstate.finish(self.ctx.conn, self.ctx.plan, row["id"], status, reason, book, self.now(), refusal=refusal, run=self.ctx.run, count=count, count_try=count_try, **wait)
+
+    def _put_off(self):
+        """The fetchers' reasons of kind `stopped`: a put-off that is no fault of the row, so its try is given back."""
+        return {r.reason for r in fetchers.reasons(self.registry) if r.kind == "stopped"}
 
     def note(self, ok):
         """Give one fetch that made a request to the breaker; a trip is the run's end. A requested row's fetch is not given: an agent names those works, and works that are not there must not stop the crawl."""
@@ -381,7 +385,7 @@ class _Run:
             self.library.append_event(book, "capture_failed", reason=reason, run=self.ctx.run)      # the event first, as `crawlbooks.weed` does: a death between the two leaves an active orphan that the next sweep finishes
             self.library.set_state(book, "weeded")
 
-    def outcome(self, row, out, book=None):
+    def outcome(self, row, out, book=None, sent=False):
         """The end of a try that failed, was refused or was rejected, from `classify`: the row and the log. (A stop leaves the next turn of the loop to end the batch: it looks at the stop file first.)"""
         if self.pdf_only and out.reason == NOT_A_PAGE:
             out = Outcome("rejected", NOT_A_PDF, False)      # what came back was not the PDF that was listed
@@ -394,7 +398,9 @@ class _Run:
             self.finish(row, "failed", out.reason, refusal=True, count=False)         # a hop put off for a site that is stopped or at its limit: its try is counted, it waits a day (the site's day will have ended) and no site is charged
             self.say("skipped", row, out.reason)
         elif out.kind == "stopped":
-            self.finish(row, "failed", out.reason)
+            put_off = out.reason in self._put_off() and not sent      # a put-off after a request went out counts its try and keeps the units
+            wait = {"put_off_minutes": liquipedia.PUT_OFF_MINUTES.get(out.reason, crawlstate.PUT_OFF_MINUTES), "give_back": row.get("units")} if put_off else {}
+            self.finish(row, "failed", out.reason, count_try=not put_off, **wait)      # a fetcher's put-off (its pacing busy or unusable) gives the try back and waits
             self.say("skipped", row, out.reason)
         elif out.kind == "refused":
             answered_by_another = self.hop is not None and self.hop["last"] != self.hop["first"]
@@ -439,7 +445,10 @@ class _Run:
             self.finish(row, "failed", REQUEST_REPOS_OFF)         # repositories are off for this run: an asked-for root is not taken as a page, it waits for a later try
             self.say("skipped", row, REQUEST_REPOS_OFF)
             return
-        key = fetcher.held_key(claim)
+        try:
+            key = fetcher.held_key(claim)
+        except webclient.Refused as e:
+            return self.outcome(row, classify(e))                 # a claim that makes no key (a title no address claims back): a refusal of the row, not of the run
         if key is not None:
             owner = self.ident.lookup(*key)
             if owner and not adoptable(self.library, owner, row["id"]):                  # a book that `adopt` would refuse (the owner's, one the crawl has counted, one weeded by someone else): no request is made for it, since the capture would write a newer version into it
@@ -454,7 +463,7 @@ class _Run:
         try:
             result = fetcher.capture(self.library, self.ident, address, claim, override=self.overrides.get(fetcher.name), policy=policy, auto_filed=True, **kwargs)
         except webclient.Refused as e:
-            return self.outcome(row, classify(e))
+            return self.outcome(row, classify(e), sent=getattr(e, "sent", False) is True)
         self._filed(row, result, requested=fetcher.duplicate_requested or result["status"] != "duplicate")      # a repository's duplicate is found before any request: nothing for the breaker
 
     def _filed(self, row, result, requested=True):

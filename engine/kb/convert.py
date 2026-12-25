@@ -16,6 +16,8 @@ one block). The extractor-size rule (`check_partial`) is separate: it marks a bo
 import json
 import os
 import re
+import sqlite3
+import unicodedata
 from collections import namedtuple
 
 from . import KbError, approvals, config, convert_html, convert_pdf, convert_repo, convert_run, convert_text, incoming, stages, textutil
@@ -38,6 +40,81 @@ THIN_CHARS = 200
 THIN_RAW_BYTES = 3000
 DIFFERS = "one extractor returned much less text than the other"   # the words that start the reason of a disagreement; the index holds them as written
 DIFFERS_FLOOR = 1000     # a disagreement lifts the mark only when the longer output has at least this many characters: under it the page may hold none of the work
+
+SENT_VALUE = "the converted text holds a value the fetcher sent, so it is not kept"
+SENT_UNREAD = "the values the fetcher sends cannot be read now, so the conversion waits for a later run"
+
+
+def _sent_values(version):
+    """`(sends, values)` for the fetcher named in the version's source, the registry's own entry of that name: whether it sends values at all
+    (it declares `log_secrets`), and the values it gives now (`()` when it cannot read them). `(False, ())` for a name the registry does not hold
+    or a version with no fetcher."""
+    from . import fetchers
+    name = (version.get("source") or {}).get("fetcher")
+    if not isinstance(name, str):
+        return False, ()
+    try:
+        fetcher = fetchers.by_name(name)
+    except KbError:
+        return False, ()
+    if fetcher.log_secrets is fetchers._no_secrets:
+        return False, ()
+    return True, tuple(v for v in (fetcher.log_secrets() or ()) if isinstance(v, str) and v.strip())
+
+
+def _folded(text):
+    """A text as the check of sent values reads it: each distinct character judged once, the compatibility forms that hold an ASCII character
+    folded (fullwidth letters; a form with none, such as U+FDFA's eighteen letters, is not made), hidden characters dropped as `textutil.clean`
+    drops them, `_` (also one a fold made) and every run of white space one space, and case folded."""
+    table = {}
+    for c in set(text):
+        if c == "_":
+            table[ord(c)] = " "
+        elif not c.isspace() and textutil._hidden(c):
+            table[ord(c)] = None
+        elif not c.isascii():
+            folded = unicodedata.normalize("NFKC", c)
+            if folded != c and any(x.isascii() and not x.isspace() for x in folded):
+                table[ord(c)] = "".join(x for x in folded if x.isspace() or not textutil._hidden(x)).replace("_", " ")
+    return " ".join((text.translate(table) if table else text).split()).casefold()
+
+
+INDEX_TOKENIZE = "unicode61 remove_diacritics 2"      # the index's `tokenize` setting (`index._SCHEMA`), which a test holds equal
+
+
+def holds_words(texts, values):
+    """Whether any of `texts` holds the words of any of `values`, in order and side by side, as the index's own tokenizer reads them: the texts
+    are put in an FTS5 table in memory with the index's `tokenize` setting, and each value is asked for as a phrase, which the same tokenizer
+    splits, so what the index would find as a phrase is found here, with no copy of its rules. The table is dropped with its connection. A value
+    with no word at all is left to the check of its spelling."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.execute(f"CREATE VIRTUAL TABLE w USING fts5(x, tokenize = '{INDEX_TOKENIZE}')")
+        conn.executemany("INSERT INTO w(x) VALUES (?)", ((t.replace("\x00", " "),) for t in texts))
+        for value in values:
+            phrase = '"' + value.replace('"', '""') + '"'          # a phrase: everything in it is a word or a break, never a query operator
+            try:
+                if conn.execute("SELECT 1 FROM w WHERE w MATCH ? LIMIT 1", (phrase,)).fetchone():
+                    return True
+            except sqlite3.OperationalError:
+                continue
+        return False
+    finally:
+        conn.close()
+
+
+def _holds_sent(made, values):
+    """Whether the title or the text of any output, its blocks joined by a space, holds one of the values: as a spelling (`_folded`), or as
+    words in order as the index's own tokenizer reads them (`holds_words`), so a space, a dot, a table cell, a mark, a sign or an accent
+    between or in them hides none."""
+    wanted = [_folded(v) for v in values]
+    joined = [" ".join([conversion.title or ""] + [b.text for b in conversion.blocks]) for _record, conversion in made]
+    for text in joined:
+        folded = _folded(text)
+        if any(w and w in folded for w in wanted):
+            return True
+    return holds_words(joined + [_folded(t) for t in joined], values)          # as made, and with compatibility letters folded
+
 
 Block = namedtuple("Block", "index kind level text page path paragraph start end on_page")  # on_page: its number among the blocks of its page, 0 if none
 Parsed = namedtuple("Parsed", "items truncated pages title", defaults=(None,))  # title: the page's own, cleaned, or None
@@ -343,6 +420,13 @@ def convert_version(store, book_id, version_id, rss_limit_mb=None):
         reason = textutil.clean("; ".join(f"{k}: {v}" for k, v in notes.items()), 480)
         stages.mark(store, book_id, version_id, "converted", "failed", reason=reason)
         return {"status": "failed", "reason": reason}
+    sends, sent = _sent_values(version)
+    if sends and not sent:                        # values it sends that cannot be read now (git slow or missing): fail closed, and a later run tries again
+        stages.mark(store, book_id, version_id, "converted", "failed", reason=SENT_UNREAD)
+        return {"status": "failed", "reason": SENT_UNREAD}
+    if sent and _holds_sent(made, sent):          # a value the fetcher sent, joined again by a converter: no output is recorded, so none is indexed or shown
+        stages.mark(store, book_id, version_id, "converted", "failed", reason=SENT_VALUE)
+        return {"status": "failed", "reason": SENT_VALUE}
     sizes = {f"{r['tool']} {r['version']}": r["chars"] for r, _ in made}
     cut = [f"{r['tool']} {r['version']}" for r, _ in made if r["truncated"]]
     check = check_partial(sizes, version["payloads"]["original"]["bytes"], cut, ratio)

@@ -1495,6 +1495,126 @@ class WebStageTest(ConvertCase):
         self.assertEqual(v["conversions"][0]["chars"], 0)
 
 
+SENT_NAME = "Testa Ownerly"
+SENT_MAIL = "testa.owner-91@example.test"
+
+
+class SentValueTest(ConvertCase):
+    """A conversion of a version whose fetcher sends values (the Liquipedia fetcher's contact) is not kept when an output holds one (the plan
+    `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment E). The contact is made up, and git is never run."""
+
+    def setUp(self):
+        super().setUp()
+        from kb.fetchers import liquipedia as lq
+        contact = lq.Contact(SENT_NAME, SENT_MAIL, f"{SENT_NAME} <{SENT_MAIL}>")
+        patch = mock.patch.object(lq, "read_contact", lambda runner=None, cwd=None: contact)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def titled(self, text):
+        return blocks_text(h("Heading"), p(PARAGRAPH_A), p(PARAGRAPH_B), title=text)
+
+    def sourced(self, fetcher="liquipedia-api"):
+        book, version = self.file_original(title="")
+        if fetcher is not None:
+            self.store.set_version_source(book, version, {"fetcher": fetcher})
+        return book, version
+
+    def test_an_output_that_holds_a_sent_value_fails_the_stage_and_nothing_is_kept(self):
+        outputs = {"the name": blocks_text(h("Heading"), p(PARAGRAPH_A), p(f"Ask {SENT_NAME} for the replays.")),
+                   "the email in another case": blocks_text(h("Heading"), p(PARAGRAPH_A), p(SENT_MAIL.upper())),
+                   "the name across two blocks": blocks_text(h("Heading"), p(PARAGRAPH_A + " Testa"), p("Ownerly " + PARAGRAPH_B)),
+                   "the name across a line": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Testa\nOwnerly")),
+                   "the name with a hidden character": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Tes\u00adta Ownerly")),
+                   "the email in fullwidth letters": blocks_text(h("Heading"), p(PARAGRAPH_A),
+                                                                 p("".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in SENT_MAIL))),
+                   "the title": self.titled(f"Replays of {SENT_NAME}"),
+                   "the email with a space before its @": blocks_text(h("Heading"), p(PARAGRAPH_A), p("testa.owner-91 @example.test")),
+                   "the email with a line break after its @": blocks_text(h("Heading"), p(PARAGRAPH_A), p("testa.owner-91@\nexample.test")),
+                   "the email across a table cell": blocks_text(h("Heading"), p(PARAGRAPH_A), p("testa.owner-91@ | example.test")),
+                   "the email across two blocks": blocks_text(h("Heading"), p(PARAGRAPH_A + " testa.owner-91@"), p("example.test " + PARAGRAPH_B)),
+                   "the name joined by a dot": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Testa.Ownerly")),
+                   "the name with a precomposed accent": blocks_text(h("Heading"), p(PARAGRAPH_A), p("T\u00e9sta Ownerly")),
+                   "the name with a combining accent": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Te\u0301sta Ownerly")),
+                   "the email with an accent": blocks_text(h("Heading"), p(PARAGRAPH_A), p("t\u00e9sta.owner-91@example.test")),
+                   "the name with an overline between": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Testa\u0305Ownerly")),
+                   "the name with a sign between": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Testa\u2122Ownerly")),
+                   "a fullwidth letter after a dot": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Ask Testa.\uff2fwnerly for the replays.")),
+                   "a mathematical letter before a dot": blocks_text(h("Heading"), p(PARAGRAPH_A), p("Ask \U0001d413esta.Ownerly for the replays.")),
+                   "the email with a mark after its @": blocks_text(h("Heading"), p(PARAGRAPH_A), p("testa.owner-91\u0305example.test"))}
+        for what, output in outputs.items():
+            with self.subTest(what):
+                approve([self.traf(), self.fake("kb-html-std", "0.0.1", "blocks.json", output)])
+                book, version = self.sourced()
+                result = convert.convert_version(self.store, book, version)
+                self.assertEqual(result, {"status": "failed", "reason": convert.SENT_VALUE})
+                self.assertEqual((self.stage(book, version)["status"], self.stage(book, version)["reason"]), ("failed", convert.SENT_VALUE))
+                v = self.store.read_version(book, version)
+                self.assertEqual((v["conversions"], v["conversion_in_use"]), ([], None))
+                self.assertEqual(self.store.read_book(book)["title"], "")             # no title is taken from it
+                again = convert.convert_version(self.store, book, version)           # a later run adopts the outputs and refuses them again
+                self.assertEqual(again["status"], "failed")
+
+    def test_an_output_with_no_sent_value_or_a_fetcher_that_sends_none_converts_as_before(self):
+        cases = {"liquipedia, clean": ("liquipedia-api", GOOD), "web, the name": ("web", blocks_text(h("Heading"), p(PARAGRAPH_A), p(SENT_NAME))),
+                 "no fetcher, the name": (None, blocks_text(h("Heading"), p(PARAGRAPH_A), p(SENT_NAME))),
+                 "an unknown fetcher, the name": ("no-such-fetcher", blocks_text(h("Heading"), p(PARAGRAPH_A), p(SENT_NAME))),
+                 "liquipedia, a longer word": ("liquipedia-api", blocks_text(h("Heading"), p(PARAGRAPH_A), p("testa.owner-911@example.test"))),
+                 "liquipedia, the words apart": ("liquipedia-api", blocks_text(h("Heading"), p(PARAGRAPH_A), p("Testa met an Ownerly")))}
+        for what, (fetcher, output) in cases.items():
+            with self.subTest(what):
+                approve([self.traf(), self.fake("kb-html-std", "0.0.1", "blocks.json", output)])
+                book, version = self.sourced(fetcher)
+                self.assertEqual(convert.convert_version(self.store, book, version)["status"], "done")
+
+    def test_when_the_values_cannot_be_read_now_the_conversion_waits_and_nothing_is_kept(self):
+        from kb import webclient
+        from kb.fetchers import liquipedia as lq
+
+        def missing(runner=None, cwd=None):
+            raise webclient.Refused(lq.NO_CONTACT)                 # git slow, missing, or the values unset now
+        approve([self.traf(), self.fake("kb-html-std", "0.0.1", "blocks.json", blocks_text(h("Heading"), p(PARAGRAPH_A), p(SENT_NAME)))])
+        book, version = self.sourced()
+        with mock.patch.object(lq, "read_contact", missing):
+            self.assertEqual(convert.convert_version(self.store, book, version), {"status": "failed", "reason": convert.SENT_UNREAD})
+        v = self.store.read_version(book, version)
+        self.assertEqual((v["conversions"], v["conversion_in_use"], self.store.read_book(book)["title"]), ([], None, ""))
+        self.assertEqual(convert.convert_version(self.store, book, version)["status"], "failed")     # read again later: the name is found
+        approve([self.traf(), self.std()])
+        clean_book, clean_version = self.sourced()
+        self.assertEqual(convert.convert_version(self.store, clean_book, clean_version)["status"], "done")   # and a page without it converts
+
+    def test_a_fullwidth_underscore_in_a_value_is_found(self):
+        from kb.fetchers import liquipedia as lq
+        mail = "testa_owner-91@example.test"
+        contact = lq.Contact(SENT_NAME, mail, f"{SENT_NAME} <{mail}>")
+        fullwidth = "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in mail)        # `_` becomes U+FF3F
+        approve([self.traf(), self.fake("kb-html-std", "0.0.1", "blocks.json", blocks_text(h("Heading"), p(PARAGRAPH_A), p(fullwidth)))])
+        book, version = self.sourced()
+        with mock.patch.object(lq, "read_contact", lambda runner=None, cwd=None: contact):
+            self.assertEqual(convert.convert_version(self.store, book, version)["reason"], convert.SENT_VALUE)
+            self.assertTrue(lq._repeats({"t": fullwidth}, contact))
+
+    def test_the_words_of_a_value_are_read_by_the_index_s_own_tokenizer(self):
+        from kb import index
+        self.assertIn(f"tokenize = '{convert.INDEX_TOKENIZE}'", " ".join(index._SCHEMA))      # the setting is the index's
+        self.assertTrue(convert.holds_words(["x T\u00e9sta.Owner-91 @ EXAMPLE.test y"], ["testa.owner-91@example.test"]))
+        self.assertFalse(convert.holds_words(["x testa owner 911 example test y"], ["testa.owner-91@example.test"]))
+        self.assertFalse(convert.holds_words(["anything"], ["...!!!..."]))               # a value with no word: its spelling check is the one
+        self.assertTrue(convert.holds_words(["a", 'Testa "Ownerly'], ['Testa "Ownerly']))   # a quote in a value is a word break, never a query
+        for mark in ("\u0305", "\u0903", "\u20dd", "\u2100", "\u2122", "\u19b0"):
+            with self.subTest(hex(ord(mark))):
+                self.assertTrue(convert.holds_words([f"Ask Testa{mark}Ownerly"], [SENT_NAME]))
+
+    def test_a_form_with_no_ascii_is_not_made_longer(self):
+        self.assertEqual(convert._folded("\ufdfa" * 10), "\ufdfa" * 10)
+        self.assertEqual(convert._folded("\uff34\uff45\uff53\uff54\uff41\uff3f"), "testa")
+
+    def test_the_reason_holds_no_value(self):
+        for value in (SENT_NAME, SENT_MAIL):
+            self.assertNotIn(value.casefold(), convert.SENT_VALUE.casefold())
+
+
 class StageRulesTest(ConvertCase):
     def test_a_system_error_while_a_tool_runs_is_recorded_as_a_failed_stage_and_not_raised(self):
         approve([self.traf(), self.std()])

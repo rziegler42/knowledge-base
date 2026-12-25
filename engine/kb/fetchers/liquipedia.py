@@ -18,7 +18,8 @@ This module holds the pieces its capture uses (Increment C):
   is written. A request starts 2 seconds or more after the last one ended, and a parse 30 seconds or more after the last parse ended (the terms: one
   request per 2 seconds, one parse per 30), so the sends are spaced at least that. The lock is waited for at most `LOCK_WAIT_S` seconds, which is more
   than a holder's longest turn, and after a lock held too long, for `BUSY_HOLD_S` it is tried once and not waited for. A new, emptied or deleted file is
-  read as a request just now, a failed write leaves the last record, and the process keeps its own last times as a floor.
+  read as a request just now, a failed write leaves the last record, a file replaced while a turn waits is opened again, and the process
+  keeps its own last times as a floor.
 - **The two requests** (`query`, `parse`) and the checks of their answers, among them the contact looked for in every string of the answer in the forms
   an escape, or the library's own cleaning of the text, could spell it.
 
@@ -29,6 +30,7 @@ import contextlib
 import copy
 import fcntl
 import html
+import itertools
 import json
 import math
 import os
@@ -54,8 +56,12 @@ REQUEST_TIMEOUT_S = 10.0       # a request's limits, so that a turn is bounded: 
 REQUEST_TOTAL_S = 30.0         # and the connection and the body (the address is resolved within the same)
 LOCK_WAIT_S = 150.0            # more than a holder's longest turn: its wait, the client's own wait, the resolve and the request
 LOCK_POLL_S = 0.1
+RECORD_BYTES = 128             # the pacing file's record, padded to this width, so a write never leaves a tail of an older one
+REOPENS = 3                    # how often a turn opens the pacing file again when the file at its name is not the one it locked
 BUSY_HOLD_S = 600.0            # after a lock held too long, for this long a turn tries the lock once and does not wait for it
 PACING_FILE = os.path.join("capture", "liquipedia.json")
+LOCK_FILE = os.path.join("capture", "liquipedia.lock")      # the lock of a turn, beside the times: never replaced, and no reason names it
+MAX_STRINGS = 100              # the most strings, keys included, an answer may hold: the two answers need a few dozen
 TYPES = ("application/json",)
 TITLE_SAFE = "-_.~:/!$()*,;@"   # what MediaWiki's page addresses keep unescaped, besides letters and digits
 _WIKI = re.compile(r"[a-z0-9]+")
@@ -75,6 +81,8 @@ ECHOED = "the Liquipedia API answer repeats the contact the request was sent wit
 UNREAD = "the Liquipedia API answer could not be read"
 PACING_BAD = "the pacing file capture/liquipedia.json in the index root is not usable: delete it"
 PACING_BUSY = "another process held the Liquipedia pacing lock too long, so nothing is asked now"
+PUT_OFF_MINUTES = {PACING_BUSY: BUSY_HOLD_S / 60, PACING_BAD: 24 * 60}   # the reasons the crawl puts a row off for, keeping its try, and how long:
+PUT_OFF = tuple(PUT_OFF_MINUTES)                                          # a busy lock for the hold, a file that is not usable for a day
 ALL_REASONS = (NO_CONTACT, NO_PAGE, API_REFUSED, SITE_REFUSED, STOPPED, BAD_ANSWER, ECHOED, UNREAD, PACING_BAD, PACING_BUSY)
 _PASSED_ON = ("the address check failed, so the request was not made", f"{HOST} resolves to an address that is not fetched",
               "a secret value is sent only over https to its own hosts, in a call that follows no redirect")
@@ -240,6 +248,7 @@ class Pacing:
 
     def __init__(self, index_root, clock=time.time, sleep=time.sleep, lock_wait=LOCK_WAIT_S, gap=GAP_S):
         self.path = os.path.join(index_root, PACING_FILE)
+        self.lock_path = os.path.join(index_root, LOCK_FILE)
         self._clock, self._sleep, self._lock_wait = clock, sleep, lock_wait
         self._gap = min(max(GAP_S, float(gap)), MAX_WAIT_S)       # a caller's larger gap is kept, up to the longest wait
 
@@ -281,7 +290,7 @@ class Pacing:
             raise webclient.Refused(PACING_BAD)
         out = []
         for key in ("last", "last_parse"):
-            value = data.get(key, 0.0)
+            value = data.get(key, now)            # a missing time is no clean slate: it reads as a request just now
             try:
                 usable = not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and 0 <= value <= now + FUTURE_S
             except OverflowError:                    # an integer too large for a float
@@ -291,76 +300,139 @@ class Pacing:
             out.append(float(value))
         return tuple(out)
 
-    @contextlib.contextmanager
-    def turn(self, kind):
-        """Wait for a turn of `kind` (`query` or `parse`), run the request, and keep the time it ended. A file that cannot be made or read is
-        `PACING_BAD` and the request is not made; one that cannot be written after it is `PACING_BAD` too, and the answer is not taken."""
-        if kind not in ("query", "parse"):
-            raise ValueError(kind)
-        nofollow = getattr(os, "O_NOFOLLOW", 0)
-        try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
-            folder = os.open(os.path.dirname(self.path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | nofollow)    # not a link to a folder elsewhere
+    def _open_locked(self, folder):
+        """`(fd, reopened)`: the lock file, opened in `folder` (a descriptor), checked to be a regular file and locked; opened again when the
+        file now at its name is not the one locked (it was replaced or deleted while this turn waited), at most `REOPENS` times, and then
+        `reopened` is the number of times. `PACING_BAD` otherwise."""
+        name = os.path.basename(self.lock_path)
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        for opened in range(REOPENS):
             try:
-                fd = os.open(os.path.basename(self.path), os.O_RDWR | os.O_CREAT | nofollow | getattr(os, "O_NONBLOCK", 0), 0o600, dir_fd=folder)
-            finally:
-                os.close(folder)
-        except OSError:
-            raise webclient.Refused(PACING_BAD) from None
-        try:
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):          # a FIFO or a device in the file's place
-                    raise webclient.Refused(PACING_BAD)
-                self._lock(fd)
-                last, last_parse = self._read(fd, self._clock())
-                floor = _floor.get(self.path, (0.0, 0.0))
-                last, last_parse = max(last, floor[0]), max(last_parse, floor[1])     # a file another process rewrote is no clean slate for this one
-                ready = max(last + self._gap, last_parse + PARSE_GAP_S if kind == "parse" else 0.0)
-                wait = min(MAX_WAIT_S, ready - self._clock())
-                if wait > 0:
-                    self._sleep(wait)
+                fd = os.open(name, flags, 0o600, dir_fd=folder)
             except OSError:
                 raise webclient.Refused(PACING_BAD) from None
             try:
-                yield
-            finally:
-                ended = self._clock()                               # whatever the request did, the time it ended is kept
-                record = {"last": ended, "last_parse": ended if kind == "parse" else last_parse}
-                _floor[self.path] = (record["last"], record["last_parse"])     # kept in this process even when the file cannot be written
-                data = json.dumps(record).encode("ascii")
+                held = os.fstat(fd)
+                if not stat.S_ISREG(held.st_mode):                  # a FIFO or a device in the file's place
+                    raise webclient.Refused(PACING_BAD)
+                self._lock(fd)
                 try:
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    if os.write(fd, data) != len(data):               # written over the last record first, and cut to its length after:
-                        raise OSError("short write")                  # a failed write never leaves an empty file
-                    os.ftruncate(fd, len(data))
+                    named = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:
+                    named = None
+                if named is not None and (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino):
+                    return fd, opened
+            except OSError:
+                os.close(fd)
+                raise webclient.Refused(PACING_BAD) from None
+            except BaseException:
+                os.close(fd)
+                raise
+            os.close(fd)                                            # the lock of a file no longer at the name spaces nothing: open again
+        raise webclient.Refused(PACING_BAD)
+
+    def _open_data(self, folder):
+        """The times file at its name now, opened in `folder` and checked to be a regular file (raises `OSError` otherwise)."""
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(os.path.basename(self.path), flags, 0o600, dir_fd=folder)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("the pacing file is not a regular file")
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    @contextlib.contextmanager
+    def turn(self, kind):
+        """Wait for a turn of `kind` (`query` or `parse`), run the request, and keep the time it ended. The lock is on `LOCK_FILE`; the times are
+        read from the file at `PACING_FILE`'s name once the lock is held, and the end time is written to the file at that name when the request
+        has ended, so a times file deleted or put in place while a turn holds the lock still gets that turn's end. A file that cannot be made or
+        read is `PACING_BAD` and the request is not made; one that cannot be written after it is `PACING_BAD` too, marked as sent, and the
+        answer is not taken."""
+        if kind not in ("query", "parse"):
+            raise ValueError(kind)
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            folder = os.open(os.path.dirname(self.path), os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))   # not a link to a folder elsewhere
+        except OSError:
+            raise webclient.Refused(PACING_BAD) from None
+        try:
+            lock, reopened = self._open_locked(folder)
+            try:
+                try:
+                    data = self._open_data(folder)
+                    try:
+                        last, last_parse = self._read(data, self._clock())
+                    finally:
+                        os.close(data)
+                    if reopened:                                    # a lock file put at the name while this turn waited: the record is not believed,
+                        last = last_parse = max(self._clock(), last, last_parse)    # and it reads as a request and a parse just now
+                    floor = _floor.get(self.path, (0.0, 0.0))
+                    last, last_parse = max(last, floor[0]), max(last_parse, floor[1])     # a file another process rewrote is no clean slate for this one
+                    ready = max(last + self._gap, last_parse + PARSE_GAP_S if kind == "parse" else 0.0)
+                    wait = min(MAX_WAIT_S, ready - self._clock())
+                    if wait > 0:
+                        self._sleep(wait)
                 except OSError:
                     raise webclient.Refused(PACING_BAD) from None
+                try:
+                    yield
+                finally:
+                    ended = self._clock()                           # whatever the request did, the time it ended is kept
+                    record = {"last": ended, "last_parse": ended if kind == "parse" else last_parse}
+                    _floor[self.path] = (record["last"], record["last_parse"])     # kept in this process even when the file cannot be written
+                    body = json.dumps(record).encode("ascii").ljust(RECORD_BYTES)    # padded: a write over an older record of ours leaves no tail of it
+                    try:
+                        if len(body) != RECORD_BYTES:
+                            raise OSError("the record is too long")
+                        data = self._open_data(folder)
+                        try:
+                            if os.write(data, body) != len(body):       # written over the last record first, and cut after: a failed write never
+                                raise OSError("short write")            # leaves an empty file, and a stop before the cut leaves a whole record
+                            os.ftruncate(data, RECORD_BYTES)
+                        finally:
+                            os.close(data)
+                    except OSError:
+                        raise _after_request(PACING_BAD) from None
+            finally:
+                os.close(lock)          # the lock goes with the descriptor
         finally:
-            os.close(fd)        # the lock goes with the descriptor
+            os.close(folder)
 
 
-def _unhidden(text):
-    """`text` as `textutil.clean` leaves it, uncut: white space collapsed and the hidden characters removed (each distinct character judged once, so
-    a large answer is checked quickly)."""
-    gone = {ord(c): None for c in set(text) if not c.isspace() and textutil._hidden(c)}
-    return " ".join((text.translate(gone) if gone else text).split())
+def _tables(text):
+    """Two tables for `str.translate` over `text`, from each distinct character judged once: `plain` reads it as `textutil.clean` leaves it (the
+    hidden characters dropped) with `_` as a space, and `compat` also folds each character whose compatibility form holds an ASCII character
+    (fullwidth letters), the only ones that can spell part of the contact, which is ASCII; a form with none (U+FDFA's eighteen letters) is not
+    made, so no answer is made many times longer. White space is left to the split that follows."""
+    plain, compat = {ord("_"): " "}, {ord("_"): " "}
+    for c in set(text):
+        if c.isspace() or c == "_":
+            continue
+        if textutil._hidden(c):
+            plain[ord(c)] = compat[ord(c)] = None
+        elif not c.isascii():
+            folded = unicodedata.normalize("NFKC", c)
+            if folded != c and any(x.isascii() and not x.isspace() for x in folded):
+                compat[ord(c)] = "".join(x for x in folded if x.isspace() or not textutil._hidden(x)).replace("_", " ")   # a fullwidth `_` too
+    return plain, compat
 
 
 def _forms(text):
-    """The forms an escape, or the library's own cleaning, could spell a text in. From the text as given, with character references resolved and
-    with percent escapes decoded, each with its tags removed and with its tags read as a space (as a converter reads `<br>` or a table cell); then
-    each of those as given, as `textutil.clean` leaves it (a soft hyphen, a zero-width or a control character dropped) and with its compatibility
-    forms folded first (fullwidth letters); any white space or `_` between words read as one space, and case-folded."""
-    unescaped = html.unescape(text)
-    decoded = unquote(unescaped, errors="replace")
-    raw = {text, unescaped, decoded}
-    raw |= {_TAG.sub(r, f) for f in list(raw) for r in ("", " ")}
-    raw |= {html.unescape(_TAG.sub(r, text)) for r in ("", " ")}
-    forms = set()
-    for f in raw:
-        for g in (f, _unhidden(f), _unhidden(unicodedata.normalize("NFKC", f))):
-            forms.add(_SPACES.sub(" ", g).casefold())
-    return forms
+    """The forms an escape, or the library's own cleaning, could spell a text in, made one at a time. From the text as given, with character
+    references resolved and with percent escapes decoded, each with its tags removed and with its tags read as a space (as a converter reads
+    `<br>` or a table cell); then each of those with `_` as a space, as `textutil.clean` leaves it (a soft hyphen, a zero-width or a control
+    character dropped) and with the compatibility forms that hold ASCII folded (fullwidth letters); any run of white space read as one space,
+    and case-folded. The check of what a converter makes of a page is the convert stage's (`convert.SENT_VALUE`): no list of tags here is
+    complete."""
+    underscore = {ord("_"): " "}
+    for f in _raw_forms(text):
+        yield " ".join(f.translate(underscore).split()).casefold()
+        plain, compat = _tables(f)
+        yield " ".join(f.translate(plain).split()).casefold()
+        if compat != plain:
+            yield " ".join(f.translate(compat).split()).casefold()
 
 
 def _strings(data):
@@ -378,13 +450,43 @@ def _strings(data):
             stack.extend(item)
 
 
+def _raw_forms(text):
+    unescaped = html.unescape(text)
+    decoded = unquote(unescaped, errors="replace")
+    raw = {text, unescaped, decoded}
+    raw |= {_TAG.sub(r, f) for f in list(raw) for r in ("", " ")}
+    raw |= {html.unescape(_TAG.sub(r, text)) for r in ("", " ")}
+    return raw
+
+
 def _repeats(data, contact):
-    secrets = [_SPACES.sub(" ", s).casefold() for s in (contact.name, contact.email, contact.text)]
+    """Whether any string of the answer (the canonical title included), in any of its forms, holds a value of the contact: as a spelling in
+    its cleaned and folded forms (`_forms`), or as words in order as the index's own tokenizer reads them (`convert.holds_words`) in its raw,
+    cleaned and folded forms. Each distinct form of a string is made once and checked once (forms that differ only in case or white space,
+    which the tokenizer reads alike, are one); the strings are taken one at a time."""
+    from .. import convert
+    values = (contact.name, contact.email, contact.text)
+    secrets = [_SPACES.sub(" ", s).casefold() for s in values]
     for text in _strings(data):
-        for form in _forms(text):
-            if any(s in form for s in secrets):
-                return True
+        cleaned = set(_forms(text))
+        if any(s in form for form in cleaned for s in secrets):
+            return True
+        words = cleaned | {" ".join(form.split()).casefold() for form in _raw_forms(text)}   # the tokenizer reads case and white space alike
+        if convert.holds_words(words, values):
+            return True
     return False
+
+
+def _too_many_strings(data):
+    """Whether the answer holds more strings, keys included, than the two API answers need (`MAX_STRINGS`), counted without making any."""
+    return sum(1 for _ in itertools.islice(_strings(data), MAX_STRINGS + 1)) > MAX_STRINGS
+
+
+def _after_request(reason):
+    """A refusal of `reason` that says a request was already sent (`sent`), so the crawl counts the try and keeps the day's units."""
+    refused = webclient.Refused(reason)
+    refused.sent = True
+    return refused
 
 
 def _no_repeat(pairs):
@@ -446,6 +548,8 @@ def _ask(address, kind, *, policy, contact, pacing, get=None, max_bytes=MAX_BYTE
         data = json.loads(result[2].decode("utf-8"), object_pairs_hook=_no_repeat, parse_constant=_no_constant)   # what is checked is all of what is filed
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise webclient.Refused(BAD_ANSWER) from None
+    if _too_many_strings(data):
+        raise webclient.Refused(BAD_ANSWER)         # an answer made to be costly to check: refused before any form of it is made
     if any(not _encodes(s) for s in _strings(data)):
         raise webclient.Refused(BAD_ANSWER)         # a lone surrogate: no address and no file can hold it
     headers = result[1] if isinstance(result[1], dict) else {}
@@ -584,6 +688,9 @@ def capture(store, ident, address, claim_, *, policy=None, auto_filed=False, max
     pace = pacing or Pacing(os.path.dirname(ident.path), gap=getattr(policy, "gap", GAP_S) or GAP_S)   # the caller's gap, which `apply_limits` raised to the fetcher's, is the pacing file's
     kw = dict(policy=own, contact=who, pacing=pace, get=get, max_bytes=max_bytes or MAX_BYTES, timeout=timeout, total_timeout=total_timeout)
     page, query_answer = query(claimed.wiki, claimed.title, **kw)
+    from ..store import TITLE_CHARS
+    if _repeats({"title": textutil.title(page.title, TITLE_CHARS)}, who):
+        raise webclient.Refused(ECHOED)          # the title as the store will keep it, its hidden characters dropped: checked before anything is filed
     canonical = page_address(claimed.wiki, page.title)
     other = _held(store, ident, _forms_of(canonical))
     if other and other != book:
@@ -606,7 +713,12 @@ def capture(store, ident, address, claim_, *, policy=None, auto_filed=False, max
                     for value in extra:
                         ident.reassign("url", value, book)
                 return resumed
-    title, page_id, text, answer = parse(claimed.wiki, page.revision, **kw)
+    try:
+        title, page_id, text, answer = parse(claimed.wiki, page.revision, **kw)
+    except webclient.Refused as refused:
+        if str(refused) in PUT_OFF:
+            refused.sent = True                       # the query went out before this put-off: the crawl counts the try and keeps the units
+        raise
     body = answer.body
     digest = hashlib.sha256(body).hexdigest()
     retrieved = clock_now()
@@ -675,8 +787,9 @@ def _reasons():
     from . import Reason
     agent = {NO_PAGE: "no such work at the source", BAD_ANSWER: "the file could not be used", ECHOED: "the file could not be used",
              SITE_REFUSED: "the site refused", STOPPED: "the site refused"}
-    # a busy lock is a moment's: the crawl puts the row off for a later try (`stopped`), as it does for the stop file, and charges no breaker
-    return tuple(Reason(text, "stopped" if text == PACING_BUSY else "rejected", text, agent.get(text, "the fetch failed")) for text in ALL_REASONS + (NO_POLICY,))
+    # a busy lock or an unusable pacing file is no fault of the row: the crawl puts it off for a later try (`stopped`), gives back its try and
+    # charges no breaker
+    return tuple(Reason(text, "stopped" if text in PUT_OFF else "rejected", text, agent.get(text, "the fetch failed")) for text in ALL_REASONS + (NO_POLICY,))
 
 
 def _fetcher():

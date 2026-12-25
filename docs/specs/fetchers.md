@@ -156,18 +156,36 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
     git's own variables removed, by the owner's decision of 2026-12-25, which replaces the config file of "Owner settings of a fetcher" for this
     fetcher. Both are secrets: in the client's secret values for that host only, scrubbed from errors, and looked for in every string and kept
     header of an answer with character references, percent escapes, tags (removed, and read as a space) and runs of white space undone, and also
-    as the library's own cleaning leaves the text (hidden and control characters dropped, with and without compatibility forms such as fullwidth
-    letters folded), so that no split the library or a converter joins again reaches a book; an answer that holds one is refused,
-    and so is one with a repeated key or a constant such as `NaN`, so that what is checked is all of what is filed.
+    as the library's own cleaning leaves the text (hidden and control characters dropped, with and without the compatibility forms that hold
+    ASCII folded, such as fullwidth letters), each form made and tested in turn, and as words in order, split by the index's own FTS5
+    tokenizer in a table in memory (each value asked for as a phrase) over each distinct form as given, cleaned and folded, so a space, a
+    dot or a table cell between the words, an accent, a hidden character, a fullwidth or mathematical letter, and the marks and signs the
+    tests name hide none; the canonical title, which becomes the book's title, is one of the strings checked, and so is that title as the store
+    will keep it, before anything is filed. **Not every spelling is caught** (accepted by the owner, plan
+    `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Risks): a page made by someone who knows the contact can still show it to a
+    reader, and as the book's title, with a combining mark inside a word, a sign SQLite reads as a letter between the words, a look-alike
+    letter of another alphabet, or a title or heading of a length a display cuts to end on it. A search of the index never finds it (the
+    convert check reads the very block text the index holds), and an echo of the User-Agent as sent is caught. An answer that holds
+    one is refused, and so is one with more strings than the two answers need (100, keys included), before any form of it is made, and one with a
+    repeated key or a constant such as `NaN`, so that what is checked is all of what is filed. That check cannot know what a converter drops
+    (the content of a `<style>` or a hidden element, say), so a split it misses can be joined again by a converter: the convert stage then
+    refuses the conversion ("Safety of captured content" in `pipeline.md`), and the page stays in the book's original and in the outputs
+    under `derived/` on the owner's disk only.
     Without both, `prepare` refuses every address with a fixed reason and no request is made. Its `log_secrets` names them to the crawl log
     before its first request, and its `crawl_note` tells the owner in the approval's summary what is sent.
   - **The pacing of the terms,** one request per 2 seconds and one parse per 30, is kept across processes in `capture/liquipedia.json` in the
-    index root (with the crawl plan's `min_gap_s` instead of 2 seconds when it is larger, up to 30 seconds; the plan's `jitter` is not applied), under an exclusive lock held from the read of the last times through the wait and the request until its end time is written;
+    index root (with the crawl plan's `min_gap_s` instead of 2 seconds when it is larger, up to 30 seconds; the plan's `jitter` is not applied), under an exclusive lock on `capture/liquipedia.lock` beside it, which nothing replaces and no reason names, held from the read of the last times through the wait and the request until its end time is written to the file then at the name;
     the wait is at most 30 seconds, each request at most 30, and the lock is waited for at most 150 seconds. A file that is new, emptied or
-    deleted is read as a request and a parse that ended just now; the new record is written over the old one before the file is cut to it, so a
-    failed write leaves the old record; each process also keeps its own last times as a floor; and a `capture` folder that is a link is refused.
-    A lock held too long puts the row off for a later try (the crawl's `stopped` outcome, charging no breaker), and for the next 10 minutes
-    that process tries the lock once without waiting. After the site answers 403, 406 or 429 nothing more is asked of it in that process.
+    deleted, or a record with a time missing, is read as a request and a parse that ended just now; the record is written padded to a fixed
+    width over the old one before the file is cut, so a failed write or a stop before the cut leaves a whole record; a file replaced or
+    deleted while a turn waits for its lock (the lock file) is opened again, and the record is then read as a request and a parse just now,
+    never believed; a times file deleted or put in place while a turn holds the lock still gets that turn's end time;
+    each process also keeps its own last times as a floor; and a `capture` folder
+    that is a link is refused. A record of zeros written by something else is still read as given: whatever can write the index root can
+    change the times. A lock held too long, or a file that is not usable, puts the row off for a later try (the crawl's `stopped` outcome,
+    charging no breaker and giving back the try and the units of the day's fetches it took, unless the query was already sent: then the
+    try counts and the units are kept), and for the next 10 minutes after a lock held too long that process tries the lock once
+    without waiting. After the site answers 403, 406 or 429 nothing more is asked of it in that process.
   - **Every refusal is a fixed reason** of the fetcher's, or the caller's own check of the address passed on; a refusal of an answer by the
     client becomes "could not be read", so no text a server chose reaches a log or an agent.
 - **[builder]** `Fetcher.log_secrets()` gives the values a fetcher sends that the crawl names to its log as secrets before the request (none by default).

@@ -559,6 +559,55 @@ class Finish(Case):
         self.finish(other, "rejected", "not about the topic")
         self.assertIsNone(self.row(other)["book_id"])
 
+    def test_a_put_off_try_is_given_back_and_waits_ten_minutes(self):
+        ident = self.add("put", domain="p.example", status="fetching", tries=3)
+        self.finish(ident, "failed", "busy", count_try=False)
+        got = self.row(ident)
+        self.assertEqual((got["status"], got["tries"], got["next_try"], got["reason"]), ("queued", 2, "2026-11-16T12:10:00Z", "busy"))
+        longer = self.add("long", domain="l.example", status="fetching", tries=1)
+        self.finish(longer, "failed", "unusable", count_try=False, put_off_minutes=24 * 60)
+        self.assertEqual((self.row(longer)["tries"], self.row(longer)["next_try"]), (0, "2026-11-17T12:00:00Z"))
+        for bad in (0, -1, 2 * 24 * 60, True, "10"):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.finish(self.add(f"m{bad}", domain="m.example", status="fetching", tries=1), "failed", "x", count_try=False, put_off_minutes=bad)
+        with self.assertRaises(KbError):
+            self.finish(self.add("bad", domain="b.example", status="fetching", tries=1), "rejected", "x", count_try=False)
+        with self.assertRaises(KbError):
+            self.finish(self.add("odd", domain="o.example", status="fetching", tries=1), "failed", "x", count_try="no")
+
+    def test_a_put_off_try_gives_back_the_units_of_the_days_fetches_that_its_reserve_took(self):
+        self.plan = plan(fetches_per_day=20, per_domain_per_day=5, requests_per_day=5)
+        ordinary = self.add("p", domain="p.example", topic="seed")
+        for n in range(5):
+            moment = NOW + datetime.timedelta(minutes=11 * n)
+            row, _why = self.reserve(now=moment)
+            self.assertEqual(row["id"], ordinary)
+            self.finish(ordinary, "failed", "busy", now=moment, count_try=False, give_back=row["units"])
+        self.assertEqual({k: n for k, n in self.counters().items() if n}, {})          # put off five times: the day's count is as it was
+        self.assertEqual(self.row(ordinary)["tries"], 0)
+        later = NOW + datetime.timedelta(hours=2)
+        asked = self.add("q", domain="q.example")
+        row, _why = self.reserve(now=later, requested={asked})
+        self.finish(asked, "failed", "busy", now=later, count_try=False, give_back=row["units"])
+        self.conn.execute("DELETE FROM candidates WHERE id IN (?, ?)", (ordinary, asked))      # so the seed side has no row, and the agent's is taken
+        agent = self.add("r", domain="r.example", topic="agent topic")
+        row, _why = self.reserve(now=later, outstanding={"agent topic"})
+        self.assertEqual(row["id"], agent)
+        self.finish(agent, "failed", "busy", now=later, count_try=False, give_back=row["units"])
+        self.assertEqual({k: n for k, n in self.counters().items() if n}, {})
+
+    def test_units_given_back_are_only_those_a_reserve_of_the_row_takes(self):
+        ident = self.add("p", domain="p.example")
+        row, _why = self.reserve()
+        day = row["units"][0]
+        for bad in ((day, ("fetch:other.example",)), (day, ("cards",)), (day, ("fetch", "fetch")), ("yesterday", ("fetch",)), (day, "fetch"), day, 3):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.finish(ident, "failed", "busy", count_try=False, give_back=bad)
+        with self.assertRaises(KbError):
+            self.finish(ident, "failed", "busy", give_back=row["units"])                # only a put-off gives units back
+        self.finish(ident, "failed", "busy", count_try=False, give_back=row["units"])
+        self.assertEqual({k: n for k, n in self.counters().items() if n}, {})
+
     def test_a_failed_try_waits_1_then_6_then_24_hours_and_the_last_try_is_final(self):
         for tries, wait in ((1, "2026-11-16T13:00:00Z"), (2, "2026-11-16T18:00:00Z")):
             ident = self.add(f"t{tries}", domain=f"s{tries}.example", status="fetching", tries=tries)

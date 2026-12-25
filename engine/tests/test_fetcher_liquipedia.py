@@ -220,7 +220,7 @@ class Pacing(unittest.TestCase):
         self.seed()
         p = self.pacing()
         with p.turn("parse"):
-            other = os.open(os.path.join(self.root, lq.PACING_FILE), os.O_RDWR)
+            other = os.open(os.path.join(self.root, lq.LOCK_FILE), os.O_RDWR | os.O_CREAT)
             try:
                 with self.assertRaises(BlockingIOError):
                     lq.fcntl.flock(other, lq.fcntl.LOCK_EX | lq.fcntl.LOCK_NB)   # no other turn while the request runs
@@ -250,7 +250,7 @@ class Pacing(unittest.TestCase):
         p = lq.Pacing(self.root, clock=lambda: self.now, sleep=self.waits.append, lock_wait=0.3)
         with p.turn("query"):
             pass
-        holder = os.open(os.path.join(self.root, lq.PACING_FILE), os.O_RDWR)
+        holder = os.open(os.path.join(self.root, lq.LOCK_FILE), os.O_RDWR | os.O_CREAT)
         try:
             lq.fcntl.flock(holder, lq.fcntl.LOCK_EX)
             with self.assertRaises(webclient.Refused) as caught:
@@ -264,7 +264,7 @@ class Pacing(unittest.TestCase):
         import time as _time
         self.seed()
         p = lq.Pacing(self.root, clock=lambda: self.now, sleep=self.waits.append, lock_wait=0.3)
-        holder = os.open(os.path.join(self.root, lq.PACING_FILE), os.O_RDWR)
+        holder = os.open(os.path.join(self.root, lq.LOCK_FILE), os.O_RDWR | os.O_CREAT)
         try:
             lq.fcntl.flock(holder, lq.fcntl.LOCK_EX)
             with self.assertRaises(webclient.Refused):
@@ -283,7 +283,7 @@ class Pacing(unittest.TestCase):
             pass                                                   # once the lock is free, the next turn takes it
         self.assertEqual(lq._busy, {})
         path = os.path.join(self.root, lq.PACING_FILE)
-        holder = os.open(path, os.O_RDWR)
+        holder = os.open(os.path.join(self.root, lq.LOCK_FILE), os.O_RDWR | os.O_CREAT)
         try:
             lq.fcntl.flock(holder, lq.fcntl.LOCK_EX)
             lq._busy[path] = _time.monotonic() - lq.BUSY_HOLD_S - 1    # a busy lock long ago: the lock is waited for again
@@ -295,11 +295,14 @@ class Pacing(unittest.TestCase):
         finally:
             os.close(holder)
 
+    def test_a_busy_lock_puts_the_row_off_for_as_long_as_the_hold_and_an_unusable_file_for_a_day(self):
+        self.assertEqual(lq.PUT_OFF_MINUTES, {lq.PACING_BUSY: lq.BUSY_HOLD_S / 60, lq.PACING_BAD: 24 * 60})
+
     def test_a_busy_lock_puts_the_row_off_for_a_later_try(self):
         from kb import crawlfetch
         got = crawlfetch.classify(webclient.Refused(lq.PACING_BUSY))
         self.assertEqual((got.kind, got.reason), ("stopped", lq.PACING_BUSY))
-        self.assertEqual(crawlfetch.classify(webclient.Refused(lq.PACING_BAD)).kind, "rejected")
+        self.assertEqual(crawlfetch.classify(webclient.Refused(lq.PACING_BAD)).kind, "stopped")         # an unusable file puts rows off too
 
     def test_a_new_an_empty_or_a_deleted_file_is_read_as_a_request_just_now(self):
         with self.pacing().turn("parse"):
@@ -338,6 +341,102 @@ class Pacing(unittest.TestCase):
         self.assertEqual(str(caught.exception), lq.PACING_BAD)
         with open(path) as f:
             self.assertEqual(json.load(f), {"last": self.now - 100, "last_parse": self.now - 100})
+
+    def test_a_file_replaced_while_a_turn_waits_for_the_lock_is_read_again(self):
+        self.seed()
+        path = os.path.join(self.root, lq.PACING_FILE)
+        real = lq.fcntl.flock
+        replaced = []
+
+        def flock(fd, op):
+            if not replaced:
+                replaced.append(True)
+                other = path + ".new"
+                with open(other, "w") as f:
+                    f.write(json.dumps({"last": self.now, "last_parse": self.now}))     # another process's file, made while this one waited
+                os.replace(other, path)
+            return real(fd, op)
+        with mock.patch.object(lq.fcntl, "flock", flock):
+            with self.pacing().turn("query"):
+                pass
+        self.assertEqual(self.waits, [lq.GAP_S])                   # the times of the file now at the name are kept to, not those of the old one
+        with open(path) as f:
+            self.assertEqual(json.load(f)["last"], self.now)
+
+    def test_a_data_file_deleted_or_put_in_place_while_a_turn_holds_the_lock_gives_no_other_turn_an_earlier_start(self):
+        path = os.path.join(self.root, lq.PACING_FILE)
+        for change in ("deleted", "an old record"):
+            with self.subTest(change):
+                lq._reset_pacing()
+                self.waits.clear()
+                with self.pacing().turn("parse"):
+                    if change == "deleted":
+                        os.remove(path)
+                    else:
+                        with open(path + ".new", "w") as f:
+                            f.write(json.dumps({"last": 0.0, "last_parse": 0.0}))
+                        os.replace(path + ".new", path)
+                lq._reset_pacing()                                 # the next turn as another process, with no floor of its own
+                self.waits.clear()
+                with self.pacing().turn("parse"):
+                    pass
+                self.assertEqual(self.waits, [lq.PARSE_GAP_S])     # the first turn's end is at the name: the full gap is waited
+
+    def test_a_lock_file_that_is_not_a_regular_file_is_refused(self):
+        os.makedirs(os.path.join(self.root, "capture"), exist_ok=True)
+        os.mkfifo(os.path.join(self.root, lq.LOCK_FILE))
+        with self.assertRaises(webclient.Refused) as caught:
+            with self.pacing().turn("query"):
+                self.fail("a request was made")
+        self.assertEqual(str(caught.exception), lq.PACING_BAD)
+
+    def test_a_lock_file_put_in_place_while_a_turn_waits_reads_the_record_as_now(self):
+        self.seed()
+        lq._reset_pacing()                                         # as another process, which has no floor of its own
+        path = os.path.join(self.root, lq.PACING_FILE)
+        lock = os.path.join(self.root, lq.LOCK_FILE)
+        real = lq.fcntl.flock
+        replaced = []
+
+        def flock(fd, op):
+            if not replaced:
+                replaced.append(True)
+                with open(path, "w") as f:
+                    f.write(json.dumps({"last": 0.0, "last_parse": 0.0}))     # a record of long ago
+                open(lock + ".new", "w").close()
+                os.replace(lock + ".new", lock)                               # and a lock file put at the name while this turn waited
+            return real(fd, op)
+        self.waits.clear()
+        with mock.patch.object(lq.fcntl, "flock", flock):
+            with self.pacing().turn("parse"):
+                pass
+        self.assertEqual(self.waits, [lq.PARSE_GAP_S])             # read as a parse just now: the full gap is waited
+
+    def test_a_record_with_a_missing_time_reads_it_as_now(self):
+        for record, kind, wait in (({}, "query", lq.GAP_S), ({"last": 0.0}, "parse", lq.PARSE_GAP_S), ({"last_parse": 0.0}, "query", lq.GAP_S)):
+            with self.subTest(record):
+                lq._reset_pacing()
+                path = os.path.join(self.root, lq.PACING_FILE)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    f.write(json.dumps(record))
+                self.waits.clear()
+                with self.pacing().turn(kind):
+                    pass
+                self.assertEqual(self.waits, [wait])
+
+    def test_a_write_cut_short_before_the_file_is_cut_leaves_a_usable_record(self):
+        path = os.path.join(self.root, lq.PACING_FILE)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write('{"last": 0.0000000000000000000000000000001, "last_parse": 0.0000000000000000000000000000001}')   # a longer record of before
+        with mock.patch.object(lq.os, "ftruncate", lambda fd, n: None):          # a stop between the write and the cut
+            with self.pacing().turn("query"):
+                pass
+        with self.pacing().turn("query"):
+            pass                                                   # not PACING_BAD: no tail of the older record is left
+        with open(path, "rb") as f:
+            self.assertEqual(len(f.read()), lq.RECORD_BYTES)
 
     def test_a_linked_folder_is_refused(self):
         elsewhere = tempfile.mkdtemp()
@@ -535,6 +634,38 @@ class Requests(Net):
         began = _time.monotonic()
         lq.parse("starcraft2", 123, **self.kw())
         self.assertLess(_time.monotonic() - began, 15)
+
+    def test_an_answer_built_to_be_costly_is_checked_within_a_bound(self):
+        import time as _time
+        import tracemalloc
+        text = "&amp;%41<b>" + "\ufdfa" * 1_500_000                  # each raw form distinct, and compatibility folding makes each 18 times longer
+        for data in ({"parse": {"title": "T", "pageid": 7, "text": text}}, {"parse": {"title": "T", "pageid": 7, "text": text + MAIL}}):
+            began = _time.monotonic()
+            found = lq._repeats(data, CONTACT)
+            self.assertLess(_time.monotonic() - began, 15)             # timed untraced: tracing makes every allocation slow
+            self.assertEqual(found, MAIL in data["parse"]["text"])
+        tracemalloc.start()
+        try:
+            lq._repeats({"parse": {"title": "T", "pageid": 7, "text": text[:500_000]}}, CONTACT)      # a third of it: the memory grows with the text
+            _now, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 200_000_000)
+
+    def test_an_answer_with_more_strings_than_the_api_needs_is_refused_before_its_check(self):
+        import time as _time
+        many = {"parse": {"title": "T", "pageid": 7, "text": "x", "more": ["&lt;%41<b>"] * (lq.MAX_STRINGS)}}
+        self.route("parse", json.dumps(many).encode())
+        called = []
+        with mock.patch.object(lq, "_repeats", side_effect=lambda *a: called.append(1) or False):
+            with self.assertRaises(webclient.Refused) as caught:
+                lq.parse("starcraft2", 123, **self.kw())
+        self.assertEqual((str(caught.exception), called), (lq.BAD_ANSWER, []))
+        self.assertGreaterEqual(lq.MAX_STRINGS, 40)                    # what the two answers need, keys included
+        short = [f"&lt;%41<b>{n}" for n in range(lq.MAX_STRINGS)]
+        began = _time.monotonic()
+        lq._repeats({"query": short}, CONTACT)
+        self.assertLess(_time.monotonic() - began, 3)
 
     def test_a_lone_surrogate_is_not_a_usable_answer(self):
         self.route("query", b'{"query": {"pages": [{"pageid": 7, "title": "A\\ud800", "revisions": [{"revid": 1}]}]}}')
@@ -877,6 +1008,34 @@ class Capture(Net, StoreCase):
         self.assertIn(OTHER, self.store.read_book(failed["book_id"])["identity_keys"]["url_alias"])
         self.assertEqual(self.ident.lookup("url", OTHER), failed["book_id"])
 
+    def test_a_put_off_after_the_query_is_marked_as_sent_and_one_before_it_is_not(self):
+        self.serve()
+        with mock.patch.object(lq, "parse", side_effect=webclient.Refused(lq.PACING_BUSY)):
+            with self.assertRaises(webclient.Refused) as caught:
+                lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+        self.assertEqual((str(caught.exception), getattr(caught.exception, "sent", False)), (lq.PACING_BUSY, True))
+        with mock.patch.object(lq, "query", side_effect=webclient.Refused(lq.PACING_BUSY)):
+            with self.assertRaises(webclient.Refused) as caught:
+                lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+        self.assertEqual((str(caught.exception), getattr(caught.exception, "sent", False)), (lq.PACING_BUSY, False))
+
+    def test_a_canonical_title_whose_stored_form_holds_the_name_s_words_is_refused_and_nothing_is_filed(self):
+        for title in ("Testa.Own\u00aderly", "Testa.Own\u200berly", "Testa\u00b7Own\u2060erly", "Testa.Own\ue000erly", "Testa.\uff2fwnerly", "\U0001d413esta.Ownerly"):
+            with self.subTest(ascii(title)):
+                lq._reset_pacing()
+                self.serve(title=title)
+                with self.assertRaises(webclient.Refused) as caught:
+                    lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+                self.assertEqual(str(caught.exception), lq.ECHOED)
+                self.assertIsNone(self.ident.lookup("url", LQ))
+
+    def test_a_canonical_title_that_holds_the_name_s_words_is_refused_and_nothing_is_filed(self):
+        self.serve(title="Testa\u0305Ownerly")
+        with self.assertRaises(webclient.Refused) as caught:
+            lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+        self.assertEqual(str(caught.exception), lq.ECHOED)
+        self.assertIsNone(self.ident.lookup("url", LQ))
+
     def test_with_no_policy_the_capture_refuses(self):
         with self.assertRaises(webclient.Refused) as caught:
             lq.capture(self.store, self.ident, LQ, lq.claim(LQ))
@@ -928,6 +1087,73 @@ class ConvertPage(ConvertCase):
                 self.assertTrue(lq._repeats({"parse": {"text": article}}, CONTACT), what)
                 self.assertTrue(lq._repeats({"parse": {"title": textutil.clean(split, 300)}}, CONTACT), what)
         self.assertTrue(joined)                                    # the converter does join some of them: the check is of something real
+
+    def test_a_conversion_that_joins_the_contact_again_is_not_kept(self):
+        from kb import approvals, convert, convert_html, index, scan
+        approve([approvals.builtin_scan_entry(), convert_html.trafilatura_entry(), convert_html.std_entry()])
+        patch = mock.patch.object(lq, "read_contact", lambda runner=None, cwd=None: CONTACT)
+        patch.start()
+        self.addCleanup(patch.stop)
+        filler = "".join(f"<p>Paragraph {n} of the guide says how to hold the ramp against an early rush, with the units and the timings it needs.</p>" for n in range(8))
+        splits = {"style": MAIL[:5] + "<style>x</style>" + MAIL[5:], "script": NAME[:3] + "<script>x</script>" + NAME[3:],
+                  "hidden": MAIL[:5] + '<span style="display:none">x</span>' + MAIL[5:], "aria-hidden": NAME[:3] + '<span aria-hidden="true">x</span>' + NAME[3:],
+                  "template": MAIL[:5] + "<template>x</template>" + MAIL[5:], "time": NAME[:3] + "<time>x</time>" + NAME[3:],
+                  "a comment holding >": MAIL[:5] + "<!-- > -->" + MAIL[5:], "an attribute holding >": NAME[:3] + '<i title=">"></i>' + NAME[3:],
+                  "a reference and a style": MAIL[:3] + "&shy;" + MAIL[3:6] + "<style>x</style>" + MAIL[6:], "noscript": MAIL[:5] + "<noscript>x</noscript>" + MAIL[5:],
+                  "a style and a line break after the @": "testa.owner-91@<style>q</style><br>example.test",
+                  "a style before a spaced @": "testa.owner-91<style>q</style> @example.test",
+                  "a hidden element before a dot": 'Testa<span aria-hidden="true">q</span>.Ownerly'}
+        for mark in ("\u0305", "\u0903", "\u20dd", "\u2100", "\u2122", "\u19b0"):
+            splits[f"a mark {ord(mark):04x} between the words"] = f"Testa{mark}Ownerly"
+        splits["a mark and an accent"] = "Te\u0301sta\u0305Ownerly"
+        splits["a mark in the email"] = "testa\u0305owner-91@example.test"
+        third = ("a style and a line break after the @", "a style before a spaced @", "a hidden element before a dot") + tuple(w for w in splits if w.startswith("a mark"))
+        refused = []
+        for what, split in splits.items():
+            with self.subTest(what):
+                article = f"<div class='mw-parser-output'><h2>Overview</h2>{filler}<p>Ask {split} for the replays.</p></div>"
+                book, version = self.file_original(data=lq.page_html("Rush Defense", article), scanned=None, title="")
+                self.store.set_version_source(book, version, {"fetcher": "liquipedia-api"})
+                self.assertEqual(scan.scan_version(self.store, book, version)["status"], "done")
+                result = convert.convert_version(self.store, book, version)
+                v = self.store.read_version(book, version)
+                if result["status"] == "failed":
+                    self.assertEqual(result["reason"], convert.SENT_VALUE)
+                    self.assertEqual((v["conversions"], v["conversion_in_use"], self.store.read_book(book)["title"]), ([], None, ""))
+                    with self.assertRaises(KbError):
+                        index.index_version(self.store, book, version)    # nothing of it reaches the index
+                    refused.append(what)
+                    continue
+                self.assertEqual(result["status"], "done")                 # what no converter joined is kept, and holds neither value
+                for record in v["conversions"]:
+                    conversion = convert.load_conversion(self.store, book, version, record)
+                    folded = " ".join(" ".join(b.text for b in conversion.blocks).split()).casefold()
+                    for value in (NAME, MAIL):
+                        self.assertNotIn(value.casefold(), folded, what)
+        self.assertIn("style", refused)                                    # the second look's splits are joined by the converters, and refused
+        self.assertIn("a comment holding >", refused)
+        for what in third:
+            self.assertIn(what, refused)                                   # the third look's: the words in order, as the index reads them
+
+    def test_the_words_of_a_value_in_an_answer_are_refused_at_the_fetch(self):
+        spellings = {"a space before the @": "testa.owner-91 @example.test", "a line break after the @": "testa.owner-91@\nexample.test",
+                     "a space inside": "testa.owner -91@example.test", "a table cell": "<td>testa.owner-91@</td><td>example.test</td>",
+                     "the name joined by a dot": "Testa.Ownerly", "a precomposed accent": "T\u00e9sta Ownerly",
+                     "a combining accent": "Te\u0301sta Ownerly", "an accent in the email": "t\u00e9sta.owner-91@example.test",
+                     "a reference for the dot": "Testa&#46;Ownerly"}
+        for what, text in spellings.items():
+            with self.subTest(what):
+                self.assertTrue(lq._repeats({"parse": {"text": f"<p>Ask {text} for the replays.</p>"}}, CONTACT))
+        for mark in ("\u0305", "\u0903", "\u20dd", "\u2100", "\u2122", "\u19b0"):
+            with self.subTest(hex(ord(mark))):
+                self.assertTrue(lq._repeats({"parse": {"text": f"<p>Ask Testa{mark}Ownerly for the replays.</p>"}}, CONTACT))
+                self.assertTrue(lq._repeats({"query": {"pages": [{"title": f"Testa{mark}Ownerly"}]}}, CONTACT))      # the title a capture stores
+        for text in ("Testa.\uff2fwnerly", "\U0001d413esta.Ownerly", "\uff34\uff45\uff53\uff54\uff41.Ownerly", "Testa.Own&shy;erly"):
+            with self.subTest(ascii(text)):
+                self.assertTrue(lq._repeats({"parse": {"text": f"<p>Ask {text} for the replays.</p>"}}, CONTACT))     # folded and cleaned forms, as words
+        for text in ("testa.owner-911@example.test", "Testa met an Ownerly"):
+            with self.subTest(text):
+                self.assertFalse(lq._repeats({"parse": {"text": f"<p>{text}</p>"}}, CONTACT))
 
 
 if __name__ == "__main__":

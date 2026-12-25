@@ -796,6 +796,32 @@ class ConverterFailures(ConvertCase):
                 self.run_convert(convert=FakeConvert(error=error))
                 self.assertEqual((self.names(book).count("crawl_step_failed"), self.parked(book)), (1, None))
 
+    def test_a_conversion_refused_for_a_sent_value_ends_the_book_at_once_with_no_failed_try_and_no_breaker_charge(self):
+        from kb import convert as convert_stage
+        self.plan.update(retries=1, consecutive_failures=2)
+        books = [self.scanned_book() for _ in range(3)]
+        ctx = self.ctx()
+        self.run_convert(ctx=ctx, convert=FakeConvert(status="failed", reason=convert_stage.SENT_VALUE))
+        self.assertEqual((ctx.tripped, self.tripped, ctx.convert_report["parked"]), (False, [], 0))
+        for book in books:
+            self.assertEqual((self.parked(book)["stage"], self.row(book)[0], self.names(book).count("crawl_step_failed")), ("convert", "rejected", 0))
+        self.assertEqual(self.index_fake.calls, [])
+
+    def test_values_that_cannot_be_read_now_leave_the_book_for_a_later_run_with_no_failed_try(self):
+        from kb import convert as convert_stage
+        self.plan.update(retries=1, consecutive_failures=2)
+        books = [self.scanned_book() for _ in range(3)]
+        unread = FakeConvert(status="failed", reason=convert_stage.SENT_UNREAD)
+        for _ in range(3):
+            ctx = self.ctx()
+            self.run_convert(ctx=ctx, convert=unread)
+            self.assertEqual((ctx.tripped, self.tripped), (False, []))
+        for book in books:
+            self.assertEqual((self.parked(book), self.names(book).count("crawl_step_failed")), (None, 0))
+        self.assertEqual(len(unread.calls), 9)
+        self.run_convert(convert=self.convert)                                    # once they can be read, the books go on
+        self.assertEqual([self.stage(book, "indexed") for book in books], ["done"] * 3)
+
     def test_a_converter_that_is_not_made_for_the_file_rejects_the_book_at_once(self):
         book = self.scanned_book()
         self.run_convert(convert=FakeConvert(status="skipped", reason="there is no converter for this kind of file"))

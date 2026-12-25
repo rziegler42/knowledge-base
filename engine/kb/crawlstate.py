@@ -288,7 +288,7 @@ def reserve(conn, plan, now, run, filed, outstanding=frozenset(), requested=froz
                 conn.execute("UPDATE candidates SET status = 'fetching', tries = tries + 1, run_id = ?, updated = ? WHERE id = ?", (run, stamp, ident))
                 _bump(conn, day, REQUEST_FETCHES)
                 _bump(conn, day, f"fetch:{found[0]}")
-                return _row(conn, ident), ""
+                return _with_units(_row(conn, ident), day, (REQUEST_FETCHES, f"fetch:{found[0]}")), ""
             if _count(conn, day, "fetch") >= plan["fetches_per_day"]:
                 return None, "fetches_per_day"
         fetched = {(topic, weight): n for topic, weight, n in conn.execute("SELECT topic, COALESCE(weight, 0), COUNT(*) FROM candidates WHERE tries > 0 GROUP BY topic, COALESCE(weight, 0)")}
@@ -322,10 +322,35 @@ def reserve(conn, plan, now, run, filed, outstanding=frozenset(), requested=froz
         _bump(conn, day, f"fetch:{domain}")
         if taken is agent:
             _bump(conn, day, AGENT_FETCHES)
-        return _row(conn, ident), ""
+        return _with_units(_row(conn, ident), day, ("fetch", f"fetch:{domain}") + ((AGENT_FETCHES,) if taken is agent else ())), ""
 
 
-def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=None, count=True):
+def _with_units(row, day, keys):
+    """The row a reserve took, with `units`: the plan's day and the counters the reserve took one of, which a put-off gives back (`finish`)."""
+    row["units"] = (day, keys)
+    return row
+
+
+def _give_back(conn, row, give_back):
+    """Take back one of each counter a reserve of `row` took (`_with_units`), of that day, never below 0. Only the counters a reserve takes,
+    each once, and the row's own site's, are given back."""
+    if not isinstance(give_back, (tuple, list)) or len(give_back) != 2 or not isinstance(give_back[0], str) or not isinstance(give_back[1], (tuple, list)):
+        raise KbError("the units given back are the day and the counters a reserve took")
+    day, keys = give_back
+    allowed = {"fetch", REQUEST_FETCHES, AGENT_FETCHES, f"fetch:{row['domain']}"}
+    if not keys or len(set(keys)) != len(keys) or not all(isinstance(k, str) and k in allowed for k in keys):
+        raise KbError("only the counters a reserve of the row took are given back")
+    for key in keys:
+        found = conn.execute("UPDATE counters SET n = n - 1 WHERE day = ? AND key = ? AND n > 0", (day, key))
+        if found.rowcount != 1:
+            raise KbError("a unit given back was not taken that day")
+
+
+PUT_OFF_MINUTES = 10           # how long a row put off with its try given back waits, when the caller names no time
+PUT_OFF_MAX_MINUTES = 24 * 60
+
+
+def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=None, count=True, count_try=True, put_off_minutes=PUT_OFF_MINUTES, give_back=None):
     """Close the try of a `fetching` row: `kept` (with the `book_id`), `rejected` (final; a `book_id` may name the book it duplicates), or `failed` (this try failed: back to `queued` at a later `next_try`, or `failed` and
     final when `tries` has reached `retries`). With `refusal`, a failed try is a refusal of the site (403, 429, an abuse signal): it waits a day and, unless `count` is false, counts for the row's own site's refusals (a caller that charges the refusal to a different site, the one that a redirect led to and that answered it, passes `count=False`: the row's site is then not charged for what another site did). With `run`, only the run that took the row can finish it (a late finish of a try that was
     given up and taken again by another run is refused)."""
@@ -337,6 +362,12 @@ def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=N
         raise KbError("whether a refusal counts for the row's site is true or false")
     if not isinstance(refusal, bool) or (refusal and status != "failed"):
         raise KbError("a refusal is a failed try")
+    if not isinstance(count_try, bool) or (not count_try and (status != "failed" or refusal)):
+        raise KbError("only a failed try that is no refusal is put off with its try given back")
+    if isinstance(put_off_minutes, bool) or not isinstance(put_off_minutes, (int, float)) or not 0 < put_off_minutes <= PUT_OFF_MAX_MINUTES:
+        raise KbError(f"a row is put off for more than 0 and at most {PUT_OFF_MAX_MINUTES} minutes")
+    if give_back is not None and count_try:
+        raise KbError("only a put-off gives back the units of the day's fetches")
     book = None
     if book_id is not None:
         book = textutil.clean(book_id, BOOK_MAX) if isinstance(book_id, str) else ""
@@ -352,6 +383,12 @@ def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=N
         if row is None or row["status"] != "fetching" or (run is not None and row["run_id"] != run):
             raise KbError("only a candidate that is being fetched, by this run, can be finished")
         new, next_try = status, None
+        if not count_try:
+            if give_back is not None:
+                _give_back(conn, row, give_back)                       # in the same transaction: no request was made for the row
+            conn.execute("UPDATE candidates SET status = 'queued', tries = MAX(tries - 1, 0), reason = ?, next_try = ?, updated = ? WHERE id = ? AND status = 'fetching'",
+                         (text, _later(now, put_off_minutes / 60), stamp, ident))
+            return
         if status == "failed":
             tries = row["tries"]
             if tries < plan["retries"]:

@@ -253,6 +253,11 @@ def convert_and_index(ctx, library, book_id, convert, index, statvfs, counts=Non
             result = {"status": "failed"}
         if result.get("status") == "skipped":
             return _reject(ctx, library, book_id, NO_CONVERTER, "convert"), None
+        if result.get("status") == "failed" and result.get("reason") == convert_stage.SENT_VALUE:
+            return _reject(ctx, library, book_id, convert_stage.SENT_VALUE, "convert"), None     # the same each run: final, no failed try, no breaker
+        if result.get("status") == "failed" and result.get("reason") == convert_stage.SENT_UNREAD:
+            ctx.log.write("convert", "skipped", book=book_id, reason=convert_stage.SENT_UNREAD, now=ctx.clock())
+            return "skipped", None                                         # left for a later run, with no failed try: never parked for it
         if result.get("status") != "done":
             return _failed_try(ctx, library, book_id, "convert", CONVERT_FAILED), None
         counts["converted"] = counts.get("converted", 0) + 1
