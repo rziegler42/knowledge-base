@@ -527,3 +527,17 @@ request was made.
 - **The requests**, made with `kb crawl-work add --address` at main `ac89c09`, each admitted at once: the repository `5d7242e019ca51d6`
   (22:28:47Z), the Markdown file `9e3be3f15e9b0f5d` (22:28:53Z), the PDF `310371210c85c223` (22:28:55Z) and the web page
   `10f032a69b576b84` (22:28:57Z). Their state after a day of crawl runs is still to be recorded.
+
+**Increment C, the trial result.** Completion criterion 4 holds.
+- **The repository, the Markdown file and the PDF** ended `available` at 22:47:43 UTC on 2026-12-24, about 19 minutes after they were
+  asked for: `BurnySc2/python-sc2` a `repository` book filed by `github-repo`, `protocol.md` a `text` book filed by `web`, and the paper a
+  `paper` book filed by `web`.
+- **The web page.** Wikipedia refused the fetch of `https://en.wikipedia.org/wiki/Platt_scaling` with HTTP 429 at 05:02 UTC on
+  2026-12-25 and the row was put off to 05:02 UTC on 2026-12-26, past the trial's day; the site had refused the crawl on each of the three
+  days before. On the owner's word of 2026-12-25 it was replaced, not worked around, by a page of another site that serves the same need of
+  `cribbage`: `https://scikit-learn.org/stable/modules/calibration.html`, the scikit-learn guide to probability calibration. Before the
+  request it was checked as the others were: no book and no queue row held it, its site has no robots file, and it answered HTTP 200 with
+  HTML. Asked for at 17:09:15 UTC (request `49872fa47908319c`, at main `cc67fd3`), while a run that had started at 17:00:32 was in its idle
+  window, it ended `available` at 17:52:39 in the next run, a `web page` book filed by `web`. The Wikipedia request stays open and waiting.
+- Each of the four books was scanned, converted and indexed (its stage state, read on 2026-12-25).
+- The result, with its provenance, is in `population.md`, "Requests for a work".
