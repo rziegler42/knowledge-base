@@ -8,10 +8,17 @@ follow none, and extra headers go only to the host they were first sent to. **A 
 `credential_host`, and asks for an `https` address on exactly that host; it is never copied anywhere and is never written into an error.** An error message is built from this module's own text and from nothing the
 caller passed in a header.
 
-The response is bounded in size and time, must carry a `Content-Type` in the policy's `types`, must not be encoded, and its first bytes must agree with its type (`_sniff`). `get` returns `(status, headers, body)`,
-as a tuple that also has `.final`, the canonical address the body came from. A status other than 200 that is not followed comes back with its headers and an empty body.
+The response is bounded in size and time, must carry a `Content-Type` in the policy's `types`, must not be encoded unless the policy takes gzip (`accept_gzip`), and its first bytes must agree with its type
+(`_sniff`). **A gzip answer** is taken only by a policy that asks for it, with exactly one encoding, `gzip`; it is decoded in bounded steps, the encoded and the decoded bytes are both held to the size cap, and
+an answer that is not valid gzip, ends early or has data after its end is refused. The checks of the body run on the decoded bytes. `get` returns `(status, headers, body)`, as a tuple that also has `.final`,
+the canonical address the body came from, and `.decoded`, whether the body was decoded from gzip (then `len(body)` is the decoded size, and the kept headers are the ones the server sent). A status other than
+200 that is not followed comes back with its headers and an empty body.
 
-Nothing here parses what it downloads."""
+**Secret values** (`Policy.secret_values`, such as a contact a site asks to be sent in the User-Agent) go with `secret_hosts`: a policy that has them names its exact hosts and follows no redirect, and a request
+that is not https to one of those hosts is refused before it is made. They are scrubbed, as a credential is, from every header and message returned, and an answer whose kept headers or (decoded) body hold one,
+in any letter case, is refused with a reason that holds none of it.
+
+Nothing here parses what it downloads, beyond undoing a gzip encoding."""
 import contextlib
 import http.client
 import ipaddress
@@ -21,6 +28,7 @@ import socket
 import ssl
 import threading
 import time
+import zlib
 from urllib.parse import urljoin, urlsplit
 
 from . import __version__, textutil, webaddr
@@ -58,11 +66,11 @@ class Refused(FetchError):
 
 
 class Result(tuple):
-    """`(status, headers, body)` that also says `.final`, the canonical address the body came from."""
+    """`(status, headers, body)` that also says `.final`, the canonical address the body came from, and `.decoded`, whether the body was decoded from gzip."""
 
-    def __new__(cls, status, headers, body, final):
+    def __new__(cls, status, headers, body, final, decoded=False):
         obj = tuple.__new__(cls, (status, headers, body))
-        obj.final = final
+        obj.final, obj.decoded = final, decoded
         return obj
 
 
@@ -71,12 +79,40 @@ class Policy:
     its own `(gap, jitter)` (a site that is not in it has `gap` and `jitter`), so that one site can be paced more slowly than the rest."""
 
     def __init__(self, *, user_agent=GENERIC_USER_AGENT, headers=None, gap=1.0, jitter=1.0, max_redirects=MAX_REDIRECTS, follow_redirects=True, types=PAGE_TYPES, check=None,
-                 allow_private=False, credential_headers=None, credential_host=None, suffixes=None, pacer=None, accept=ACCEPT, site_gaps=None):
+                 allow_private=False, credential_headers=None, credential_host=None, suffixes=None, pacer=None, accept=ACCEPT, site_gaps=None, accept_gzip=False, secret_values=(),
+                 secret_hosts=()):
         self.user_agent, self.headers, self.gap, self.jitter = user_agent, headers, gap, jitter
         self.site_gaps = dict(site_gaps) if site_gaps else {}
         self.max_redirects, self.follow_redirects, self.types, self.check = max_redirects, follow_redirects, tuple(types), check
         self.allow_private, self.credential_headers, self.credential_host = allow_private, credential_headers, credential_host
         self.suffixes, self.pacer, self.accept = suffixes, pacer, accept
+        self.accept_gzip, self.secret_values, self.secret_hosts = bool(accept_gzip), tuple(secret_values), tuple(secret_hosts)
+        _secret_hosts(self)        # a policy with secret values that breaks a rule cannot be made (and is checked again at each request, since a field can be changed)
+
+
+def _secret_hosts(policy):
+    """The canonical hosts a policy's secret values may be sent to, or `()` when it has none; `Refused` when a rule is broken: each value printable ASCII text of at most
+    `MAX_CREDENTIAL_VALUE` characters, with no space at either end and at least `MIN_CREDENTIAL_VALUE` once runs of spaces are made one; at least one host, each with
+    a canonical form; no redirect followed; and no hosts named without values."""
+    values = getattr(policy, "secret_values", ())
+    hosts = getattr(policy, "secret_hosts", ())
+    if not values:
+        if hosts:
+            raise Refused("a policy names hosts for secret values and has none")
+        return ()
+    for value in values:
+        if (not isinstance(value, str) or any(not (32 <= ord(c) < 127) for c in value) or value != value.strip()
+                or not MIN_CREDENTIAL_VALUE <= len(" ".join(value.split())) or len(value) > MAX_CREDENTIAL_VALUE):
+            raise Refused("a secret value of the policy is not printable ASCII text of a usable length")      # its collapsed form is scrubbed and looked for too, so it is held to the floor
+    if not hosts or policy.follow_redirects:
+        raise Refused("a policy with secret values names their hosts and follows no redirect")
+    out = []
+    for host in hosts:
+        try:
+            out.append(webaddr.canon_host(host))
+        except Exception:
+            raise Refused("a host of the policy's secret values has no canonical form") from None
+    return tuple(out)
 
 
 class Pacer:
@@ -272,7 +308,56 @@ def _timed_out(exc):
     return isinstance(exc, (socket.timeout, TimeoutError))
 
 
-def _read_response(response, policy, address, deadline, max_bytes, secrets=()):
+ECHOED = "the answer repeats a value the request was sent with, so it is not taken"
+
+
+def _repeats(data, echoes):
+    """Whether `data` (text or bytes) holds one of the secret values, in any letter case."""
+    if isinstance(data, (bytes, bytearray)):
+        low = bytes(data).lower()
+        return any(v.lower().encode("ascii") in low for v in echoes)
+    low = data.lower()
+    return any(v.lower() in low for v in echoes)
+
+
+def _encodings(response):
+    """The `Content-Encoding` values of an answer, each stripped and in lower case, with those that are exactly `identity` left out (as before, any other value,
+    an empty one or a list included, is an encoding)."""
+    return [v.strip().lower() for v in response.msg.get_all("Content-Encoding") or [] if v.strip().lower() != "identity"]
+
+
+class _Gunzip:
+    """A gzip stream decoded in bounded steps: no step gives more than the room left under the cap plus one byte, so a small answer that decodes to a great deal is refused early."""
+
+    def __init__(self, max_bytes):
+        self._d, self._max, self.total = zlib.decompressobj(16 + zlib.MAX_WBITS), max_bytes, 0
+
+    def feed(self, data, out):
+        if self._d.eof:
+            if data:
+                raise FetchError("the gzip answer has data after its end")
+            return
+        while data:
+            try:
+                piece = self._d.decompress(data, min(65536, self._max - self.total + 1))
+            except zlib.error:
+                raise FetchError("the gzip answer is not valid gzip") from None
+            self.total += len(piece)
+            if self.total > self._max:
+                raise FetchError(f"the response is larger than {self._max} bytes once decoded")
+            out.append(piece)
+            if self._d.eof:
+                if self._d.unused_data:
+                    raise FetchError("the gzip answer has data after its end")
+                return
+            data = self._d.unconsumed_tail
+
+    def close(self):
+        if not self._d.eof:
+            raise FetchError("the gzip answer ended early")
+
+
+def _read_response(response, policy, address, deadline, max_bytes, secrets=(), echoes=()):
     def shown(text, limit):   # server text for a message or a record: made clean first (a control character a server put inside the key would otherwise hide it from the scrub and be removed after it), then a credential it echoes is removed, then it is cut
         return textutil.clean(_scrub(textutil.clean(text, 10_000), secrets), limit)
 
@@ -281,6 +366,8 @@ def _read_response(response, policy, address, deadline, max_bytes, secrets=()):
     for key in _HEADER_KEYS:
         values = response.msg.get_all(key) or []
         if values:
+            if echoes and _repeats(", ".join(values), echoes):
+                raise Refused(ECHOED)
             headers[key] = shown(", ".join(values), 300)
     if status in REDIRECT_STATUSES:
         return "redirect", response.msg.get_all("Location") or []
@@ -292,9 +379,13 @@ def _read_response(response, policy, address, deadline, max_bytes, secrets=()):
         raise Refused("the response has no Content-Type")
     if ctype not in policy.types:
         raise Refused(f"not an expected type: its content type is {shown(ctype, 80)}")
-    for encoding in response.msg.get_all("Content-Encoding") or []:
-        if encoding.strip().lower() != "identity":
-            raise FetchError(f"the server sent the page encoded ({shown(encoding.strip(), 40)}) although none was asked for")
+    codings = _encodings(response)
+    headers_sent = len(response.msg.get_all("Content-Encoding") or [])
+    if codings and not policy.accept_gzip:
+        raise FetchError(f"the server sent the page encoded ({shown(', '.join(codings), 40)}) although none was asked for")
+    if codings and (codings != ["gzip"] or headers_sent > 1):          # gzip beside another header, even identity, is more than one coding
+        raise FetchError(f"the server sent an encoding that is not taken ({shown(', '.join(codings), 40)}): only gzip, once")
+    gunzip = _Gunzip(max_bytes) if codings else None
     lengths = response.msg.get_all("Content-Length") or []
     if len(lengths) > 1 and len({v.strip() for v in lengths}) > 1:
         raise FetchError("the server sent conflicting Content-Length headers")
@@ -321,15 +412,22 @@ def _read_response(response, policy, address, deadline, max_bytes, secrets=()):
         total += len(chunk)
         if total > max_bytes:
             raise FetchError(f"the response is larger than {max_bytes} bytes")
-        chunks.append(chunk)
+        if gunzip is None:
+            chunks.append(chunk)
+        else:
+            gunzip.feed(chunk, chunks)
     if declared is not None and total != declared:
         raise FetchError(f"the response ended early: {total} of {declared} bytes arrived")
+    if gunzip is not None:
+        gunzip.close()
     body = b"".join(chunks)
+    if echoes and _repeats(body, echoes):
+        raise Refused(ECHOED)
     _sniff(ctype, body)
-    return Result(status, headers, body, address)
+    return Result(status, headers, body, address, decoded=gunzip is not None)
 
 
-def _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout, max_bytes, address, secrets=(), method="GET", body=None):
+def _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout, max_bytes, address, secrets=(), method="GET", body=None, echoes=()):
     """One request (a GET, or a POST with a body) on one connection to a checked address, under a deadline that cuts the sockets when it passes."""
     live, cancelled = [], threading.Event()
     host, scheme = parts.hostname, parts.scheme
@@ -376,7 +474,7 @@ def _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout
                     raise
             if failure is not None:
                 raise FetchError(failure)   # outside the `except`: a status line that holds the server's text (and the key) is not this error's context
-            return _read_response(response, policy, address, started + total_timeout, max_bytes, secrets)
+            return _read_response(response, policy, address, started + total_timeout, max_bytes, secrets, echoes)
         finally:
             if response is not None:
                 response.close()   # a response that was refused before it was read still holds a file on the socket
@@ -444,10 +542,16 @@ def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_time
         # the host of a canonical address is canonical, so equality with it also means the credential host is written in canonical form
         if policy.follow_redirects or first.scheme != "https" or first.hostname != policy.credential_host:
             raise Refused("a credential is sent only over https to its own host, in a call that follows no redirect")
+    held = _secret_hosts(policy)
+    if held and (policy.follow_redirects or first.scheme != "https" or first.hostname not in held):
+        raise Refused("a secret value is sent only over https to its own hosts, in a call that follows no redirect")
     pacer = policy.pacer or PACER
     secrets = [v for v in credentials.values() if v]
     secrets += [" ".join(v.split()) for v in list(secrets) if " ".join(v.split()) != v]   # a server's text is made clean (spaces collapsed and cut off) before the scrub, so the value is also named the way it will read
     secrets += [token for token in (v.split(None, 1)[1].strip() for v in list(secrets) if len(v.split(None, 1)) == 2) if len(token) >= MIN_TOKEN_SCRUB]   # a bearer key is also named alone: the token after the scheme (a token too short to be a key would blank ordinary text, and is left to the whole value's scrub)
+    echoes = list(policy.secret_values)
+    echoes += [" ".join(v.split()) for v in echoes if " ".join(v.split()) != v]     # the form a server's text is read in is looked for too
+    secrets += echoes
     for hop in range(policy.max_redirects + 1):
         parts = urlsplit(address)
         host = parts.hostname
@@ -460,7 +564,7 @@ def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_time
         addresses = addresses[:MAX_ADDRESSES]
         if not policy.allow_private and not all(_acceptable(a) for a in addresses):
             raise Refused(f"{host} resolves to an address that is not fetched")
-        hop_headers = {"User-Agent": user_agent, "Accept": policy.accept, "Accept-Encoding": "identity"}
+        hop_headers = {"User-Agent": user_agent, "Accept": policy.accept, "Accept-Encoding": "gzip" if policy.accept_gzip else "identity"}
         if host == first.hostname and parts.scheme == first.scheme:   # not to another host, and not in the clear after a step down to http
             hop_headers.update(extras)
             if hop == 0:
@@ -475,7 +579,7 @@ def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_time
         with pacer.slot(keys, gap, jitter):
             rebuilt = None
             try:
-                outcome = _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout, max_bytes, address, secrets, method, body)
+                outcome = _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout, max_bytes, address, secrets, method, body, echoes)
             except FetchError as e:
                 safe = _scrub(str(e), secrets)
                 if safe == str(e):

@@ -1505,5 +1505,208 @@ class Policies(unittest.TestCase):
             self.assertNotIn(word, source, word)
 
 
+
+def gz(data):
+    import gzip as _gzip
+    return _gzip.compress(data, mtime=0)
+
+
+class Gzip(Net):
+    """A policy that asks for gzip takes a gzip answer, decoded within the size cap (the plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment A)."""
+
+    def gzpolicy(self, **kw):
+        kw.setdefault("types", ("application/json",))
+        return self.policy(accept_gzip=True, **kw)
+
+    def test_gzip_is_asked_for_only_by_a_policy_that_takes_it(self):
+        self.srv.routes["/p"] = self.ok()
+        self.get("http://a.test/p")
+        self.srv.routes["/j"] = reply(200, body=b"{}", ctype="application/json")
+        self.get("http://a.test/j", self.gzpolicy())
+        self.assertEqual([h["accept-encoding"] for _, h in self.srv.hits], ["identity", "gzip"])
+
+    def test_a_gzip_answer_is_decoded_and_one_with_no_encoding_is_taken_as_it_is(self):
+        body = b'{"a": "' + b"x" * 5000 + b'"}'
+        self.srv.routes["/g"] = reply(200, [("Content-Encoding", "gzip")], gz(body), ctype="application/json")
+        self.srv.routes["/n"] = reply(200, body=body, ctype="application/json")
+        got = self.get("http://a.test/g", self.gzpolicy())
+        self.assertEqual(got[2], body)
+        self.assertTrue(got.decoded)
+        plain = self.get("http://a.test/n", self.gzpolicy())
+        self.assertEqual(plain[2], body)
+        self.assertFalse(plain.decoded)
+
+    def test_the_cap_holds_on_the_decoded_bytes(self):
+        body = b"[" + b"0" * 998 + b"]"
+        self.srv.routes["/at"] = reply(200, [("Content-Encoding", "gzip")], gz(body), ctype="application/json")
+        self.srv.routes["/over"] = reply(200, [("Content-Encoding", "gzip")], gz(body + b" "), ctype="application/json")
+        self.assertEqual(len(self.get("http://a.test/at", self.gzpolicy(), max_bytes=1000)[2]), 1000)
+        with self.assertRaises(webclient.FetchError):
+            self.get("http://a.test/over", self.gzpolicy(), max_bytes=1000)
+
+    def test_a_small_answer_that_decodes_to_many_times_the_cap_is_refused_before_it_is_all_decoded(self):
+        bomb = gz(b"[" + b"0" * 50_000_000 + b"]")
+        self.assertLess(len(bomb), 100_000)
+        self.srv.routes["/bomb"] = reply(200, [("Content-Encoding", "gzip")], bomb, ctype="application/json")
+        seen, given = [], []
+        real = webclient.zlib.decompressobj
+
+        class Watched:
+            def __init__(self, *a, **k):
+                self._d = real(*a, **k)
+
+            def decompress(self, data, max_length=0):
+                seen.append(max_length)
+                out = self._d.decompress(data, max_length)
+                given.append(len(out))
+                return out
+
+            def __getattr__(self, name):
+                return getattr(self._d, name)
+
+        with mock.patch.object(webclient.zlib, "decompressobj", Watched):
+            with self.assertRaises(webclient.FetchError) as caught:
+                self.get("http://a.test/bomb", self.gzpolicy(), max_bytes=100_000)
+        self.assertIn("once decoded", str(caught.exception))
+        self.assertTrue(all(0 < n <= 100_001 for n in seen))
+        self.assertLessEqual(sum(given), 100_001)                   # what was decoded in all: the cap and one byte, never the 50 MB
+
+    def test_a_corrupt_a_truncated_and_a_trailing_data_stream_are_refused(self):
+        good = gz(b'{"a": 1}')
+        cases = {"/corrupt": (good[:10] + bytes(b ^ 0xFF for b in good[10:]), "not valid gzip"), "/truncated": (good[:-6], "ended early"),
+                 "/trailing": (good + b"more", "after its end"), "/two": (good + good, "after its end")}
+        for path, (data, words) in cases.items():
+            self.srv.routes[path] = reply(200, [("Content-Encoding", "gzip")], data, ctype="application/json")
+            with self.subTest(path):
+                with self.assertRaises(webclient.FetchError) as caught:
+                    self.get("http://a.test" + path, self.gzpolicy())
+                self.assertIn(words, str(caught.exception))
+
+    def test_another_encoding_or_more_than_one_is_refused(self):
+        good = gz(b'{"a": 1}')
+        cases = {"/two": [("Content-Encoding", "gzip, gzip")], "/x": [("Content-Encoding", "x-gzip")], "/deflate": [("Content-Encoding", "deflate")],
+                 "/br": [("Content-Encoding", "br")], "/mixed": [("Content-Encoding", "gzip, br")], "/with-identity": [("Content-Encoding", "gzip, identity")],
+                 "/identity-first": [("Content-Encoding", "identity, gzip")], "/two-headers": [("Content-Encoding", "gzip"), ("Content-Encoding", "identity")],
+                 "/empty": [("Content-Encoding", "")]}
+        for path, headers in cases.items():
+            self.srv.routes[path] = reply(200, headers, good, ctype="application/json")
+            with self.subTest(path):
+                with self.assertRaises(webclient.FetchError) as caught:
+                    self.get("http://a.test" + path, self.gzpolicy())
+                self.assertIn("encoding", str(caught.exception))
+
+    def test_a_declared_length_past_the_cap_is_refused(self):
+        self.srv.routes["/big"] = reply(200, [("Content-Encoding", "gzip"), ("Content-Length", "99999999")], gz(b"{}"), ctype="application/json", length=False)
+        with self.assertRaises(webclient.FetchError):
+            self.get("http://a.test/big", self.gzpolicy(), max_bytes=1000)
+
+    def test_the_type_check_runs_on_the_decoded_body(self):
+        self.srv.routes["/pdf"] = reply(200, [("Content-Encoding", "gzip")], gz(b"%PDF-1.4 x"), ctype="application/json")
+        with self.assertRaises(webclient.Refused):
+            self.get("http://a.test/pdf", self.gzpolicy())
+
+    def test_a_policy_without_the_option_still_refuses_an_encoded_answer(self):
+        self.srv.routes["/g"] = reply(200, [("Content-Encoding", "gzip")], gz(b"{}"), ctype="application/json")
+        with self.assertRaises(webclient.FetchError):
+            self.get("http://a.test/g", self.policy(types=("application/json",)))
+        self.srv.routes["/i"] = reply(200, [("Content-Encoding", "identity")], b"{}", ctype="application/json")
+        self.assertEqual(self.get("http://a.test/i", self.policy(types=("application/json",)))[2], b"{}")
+        for path, value in {"/empty": "", "/twice": "identity, identity"}.items():          # as before: anything but exactly identity is an encoding
+            self.srv.routes[path] = reply(200, [("Content-Encoding", value)], b"{}", ctype="application/json")
+            with self.subTest(path):
+                with self.assertRaises(webclient.FetchError):
+                    self.get("http://a.test" + path, self.policy(types=("application/json",)))
+
+
+SECRET = "Some Owner <owner-7f3a@example.test>"
+SECRET_MAIL = "owner-7f3a@example.test"
+
+
+class SecretValues(Net):
+    """A policy's secret values: sent only over https to its hosts with no redirect, scrubbed from what is returned, and an answer that repeats one is refused."""
+
+    def secret(self, **kw):
+        base = dict(user_agent=f"kb-test/1 ({SECRET})", secret_values=(SECRET, SECRET_MAIL), secret_hosts=("a.test",), follow_redirects=False, types=("application/json",))
+        base.update(kw)
+        return self.policy(**base)
+
+    def tls(self):
+        return mock.patch.object(webclient, "_tls_wrap", lambda sock, host: sock)
+
+    def assertClean(self, exc):
+        seen, stack = [], [exc]
+        while stack:
+            e = stack.pop()
+            if e is None or id(e) in seen:
+                continue
+            seen.append(id(e))
+            for text in (str(e), repr(e), repr(e.args)):
+                for value in (SECRET, SECRET_MAIL, SECRET_MAIL.upper()):
+                    self.assertNotIn(value.lower(), text.lower())
+            stack += [e.__cause__, e.__context__]
+
+    def test_a_policy_with_secret_values_cannot_be_made_without_hosts_with_a_short_value_or_with_redirects(self):
+        for what, kw in {"no hosts": dict(secret_hosts=()), "a short value": dict(secret_values=("abc",)), "redirects": dict(follow_redirects=True),
+                         "a host with no canonical form": dict(secret_hosts=("bad host",)), "not text": dict(secret_values=(b"x" * 20,)),
+                         "a control character": dict(secret_values=("long enough\x00value",)), "spaces at an end": dict(secret_values=(" long enough value",)),
+                         "short once its spaces are collapsed": dict(secret_values=("a      b",)), "only spaces": dict(secret_values=(" " * 12,)),
+                         "hosts with no values": dict(secret_values=())}.items():
+            with self.subTest(what):
+                with self.assertRaises(webclient.Refused):
+                    self.secret(**kw)
+
+    def test_a_secret_value_is_sent_only_over_https_to_its_hosts(self):
+        self.srv.routes["/p"] = reply(200, body=b"{}", ctype="application/json")
+        with self.tls():
+            for url in ("http://a.test/p", "https://b.test/p", "https://www.a.test/p"):
+                with self.subTest(url):
+                    with self.assertRaises(webclient.Refused) as caught:
+                        self.get(url, self.secret())
+                    self.assertClean(caught.exception)
+            policy = self.secret()
+            policy.follow_redirects = True              # a field changed after the policy was made is still checked
+            with self.assertRaises(webclient.Refused):
+                self.get("https://a.test/p", policy)
+            self.assertEqual((self.dials, self.srv.hits), ([], []))
+            self.assertEqual(self.get("https://a.test/p", self.secret())[0], 200)
+        self.assertIn(SECRET, self.srv.hits[0][1]["user-agent"])
+
+    def test_an_answer_that_repeats_a_secret_value_is_refused_or_scrubbed(self):
+        echoes = {
+            "/header": reply(200, [("ETag", SECRET_MAIL)], b"{}", ctype="application/json"),
+            "/header-case": reply(200, [("Cache-Control", SECRET_MAIL.upper())], b"{}", ctype="application/json"),
+            "/ctype": reply(200, body=b"{}", ctype=f"text/{SECRET_MAIL}"),
+            "/ctype-allowed": reply(200, body=b"{}", ctype=f"application/json; x={SECRET_MAIL}"),
+            "/status": reply(500, [("Retry-After", SECRET_MAIL)], b"error"),
+            "/body": reply(200, body=b'{"who": "' + SECRET_MAIL.encode() + b'"}', ctype="application/json"),
+            "/body-case": reply(200, body=b'{"who": "' + SECRET.upper().encode() + b'"}', ctype="application/json"),
+            "/gzip-body": reply(200, [("Content-Encoding", "gzip")], gz(b'{"who": "' + SECRET_MAIL.encode() + b'"}'), ctype="application/json"),
+        }
+        self.srv.routes.update(echoes)
+        with self.tls():
+            for path in echoes:
+                with self.subTest(path):
+                    try:
+                        got = self.get("https://a.test" + path, self.secret(accept_gzip=True))
+                    except webclient.FetchError as e:
+                        self.assertClean(e)
+                        continue
+                    self.fail(f"an answer that repeats a secret value was taken: {got[0]} {got[1]}")
+
+    def test_the_form_with_spaces_made_one_is_looked_for_in_the_body(self):
+        doubled = "Some  Owner <owner-7f3a@example.test>"
+        self.srv.routes["/one"] = reply(200, body=b'{"who": "Some Owner <owner-7f3a@example.test>"}', ctype="application/json")
+        with self.tls():
+            with self.assertRaises(webclient.Refused) as caught:
+                self.get("https://a.test/one", self.secret(user_agent="kb-test/1", secret_values=(doubled,)))
+        self.assertEqual(str(caught.exception), webclient.ECHOED)
+
+    def test_a_policy_without_secret_values_is_unchanged(self):
+        self.srv.routes["/p"] = reply(200, [("ETag", SECRET_MAIL)], b'{"who": "' + SECRET_MAIL.encode() + b'"}', ctype="application/json")
+        got = self.get("http://a.test/p", self.policy(types=("application/json",)))
+        self.assertIn(SECRET_MAIL.encode(), got[2])
+        self.assertEqual(got[1]["etag"], SECRET_MAIL)
+
+
 if __name__ == "__main__":
     unittest.main()
