@@ -1,6 +1,6 @@
 # Serve a request from a book whose fetch failed
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-25
 Candidate: none (a correction that follows from a defect seen in the first project trial of requests by address)
 Specs: docs/specs/fetchers.md, docs/specs/population.md
@@ -328,3 +328,37 @@ None yet.
     - a test was added for the repository duplicate.
   - Round 2 had no blocking finding. Applied: the `_sweep` docstring.
   - Left open, as a question for C: whether a real address is filed under a different form from the one the step looks it up by.
+
+### Increment C
+
+- **First address, picked by the owner on the agent's recommendation:** the NRCS PDF of the owner's empty book ending `NR9ST7`.
+  One request by address was added on 2026-12-26 at 00:46 UTC, under the project `knowledge-base`.
+- **What the run `20261226T005005Z-b05d6f` did:**
+  - the request step queued a row for it (source `request`), so the step looked past the empty book and found the address in
+    the form the book is filed under;
+  - the fetch step took the book over (`crawl_took_empty`). The site answered HTTP 403, and the step gave the book back one
+    second later (`crawl_gave_back`);
+  - the book is active, `auto_filed` false, and still has only `v1`. No book of the crawl's was made: the row names no book;
+  - the row is queued again for a retry after 24 hours, and the request waits on the site.
+- **Not shown by this address:** a fill. The site refuses the fetch, as it most likely did the owner's own capture, and the crawl
+  does not try to get around a refusal.
+- **Second address, on the owner's word:** the MIT OpenCourseWare lecture-notes page of the owner's empty book ending `XDNT21`.
+  One request by address was added on 2026-12-26 at 01:55 UTC, under the project `knowledge-base`.
+- **What the run `20261226T015944Z-8973d6` did:**
+  - the request step queued a row for it (candidate 7053, source `request`);
+  - the book's events, in order: `found` (the owner's, 2026-11-15), `crawl_took_empty` at 02:00:12, `filed` and `crawl_found` at
+    02:00:56, then `crawl_rejected` at 02:01:01;
+  - the page was filed into the owner's book, in its one version `v1`, with `fetched`, `scanned` and `converted` done. No second
+    book was made: the row names the owner's book;
+  - the crawl's judgement then rejected the page as "the page is a menu or a list of links", and weeded the book. The book is now
+    `auto_filed` true and `weeded`, as the plan's risks say a filled book may be;
+  - the request ended at 02:05:25 UTC as "the file could not be used".
+- **Not reached:** the outcome's card. The take-over, the fill into the same book and the crawl's ownership afterwards were seen
+  live. A card was not, because the page this address points at is an index of links that the judgement rejects.
+- **Closed on the owner's word** with the card not reached. C changed no code, so A's and B's recorded verification stands.
+
+### The plan as a whole
+
+A and B were copied to main as `0f34e4b` and `a326a8a`, and the owner ran `crawl-approve` after them. Every way a request can
+take an empty book of the owner's was seen in tests, and in two live runs: a refused fetch handed the book back, and a filled
+one passed to the crawl. Not seen live: a card from such a book, a Liquipedia or arXiv fill, and the sweep after a stop.
