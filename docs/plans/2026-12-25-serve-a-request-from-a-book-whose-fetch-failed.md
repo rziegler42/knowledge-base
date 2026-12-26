@@ -244,4 +244,33 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- **What was done:** in `engine/kb/crawlworks.py`:
+  - `holds_file` reads every version for an `original` payload folder or a `fetched` stage that is `done` or `skipped`. It takes a book
+    that cannot be read as holding one.
+  - `is_empty` is an active book that holds none. The rule is kept to active books, so the crawl's own weeded failed captures still say
+    what they said before.
+  - `_Lookup.book_of` and `book_at_arxiv_page` pass over an empty book, and `_titles` takes no book that holds no file. `_of_book`
+    answers "the fetch failed" for an active book that holds no file.
+  - `_Lookup.held` takes a `takes` test. For a request by address every row it finds may take the book over; for a request by arXiv id
+    only the `arxiv:` row may. A row on an empty book that may take it over and was rejected as `already held` is queued again by one
+    guarded update and linked. Any other row on an empty book is passed over, and `_Lookup.queue` skips a `duplicate` copy on such a row.
+- **Tests:** in `engine/tests/test_crawlworks.py`:
+  - `Case.book` gives an active book a version whose fetch is done. A weeded one, which stands for a failed capture, gets none.
+  - The new class `EmptyBooks` holds 18 tests. The first 13 were run against the old `crawlworks.py` before the change: 10 failed, and
+    the 3 that passed check behaviour that does not change.
+- **Verification as run:** `KB_CONFIG_DIR=<an empty config folder> engine/.venv/bin/python -B -W error::ResourceWarning -m unittest engine.tests.test_crawlworks engine.tests.test_agentworks`,
+  from the root of the worktree at `68ae513` plus this change: "Ran 268 tests in 2.702s / OK".
+- **Not done:** a test of a second open request linked to the same re-queued row. The add refuses a second open request for one work,
+  across projects and across the arXiv-id and arXiv-DOI forms, so the case does not arise. The code links each request on its own.
+- **Review:** the project's `reviewer` agent, one round out of 3, no blocking finding. Applied:
+  - `holds_file` now reads the root file first, so a book that cannot be read is not taken as empty (a test was added);
+  - the empty-book rule is kept to active books, so a rejected copy on a weeded failed capture still ends a request as "rejected earlier"
+    (a test was added);
+  - the fixture now leaves weeded books without a filed version;
+  - the row in another status now has its request's ending checked;
+  - tests were added for the re-queued `arxiv:` row, the arXiv DOI form, and a kept row on a book that holds no file.
+
+  Noted, no change: the re-queue does not apply the queue's limits or the block check. The fetch checks the blacklist and the lists on
+  every hop, and the plan bounds it by the request limits.

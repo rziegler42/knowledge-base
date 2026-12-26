@@ -11,7 +11,7 @@ from unittest import mock
 from urllib.parse import unquote, urlsplit
 
 from engine.tests import test_crawlfetch
-from kb import KbError, agentworks, card, crawlbooks, crawlfetch, crawlguard, crawlplan, crawlqueue, crawlrefill, crawlstate, crawlworks, srcopenalex, webaddr
+from kb import KbError, agentworks, card, crawlbooks, crawlfetch, crawlguard, crawlplan, crawlqueue, crawlrefill, crawlstate, crawlworks, srcopenalex, stages, webaddr
 
 BOUND = {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30}
 TITLE = "Using Lanchester attrition laws for combat prediction in StarCraft"
@@ -88,8 +88,11 @@ class Case(test_crawlfetch.StepCase):
                                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (key or address, address, source, source_id, "a query", "logic", site, 5, status, reason, book, stamp, stamp))
         return cur.lastrowid
 
-    def book(self, key=None, state="active", title="A held work", events=()):
+    def book(self, key=None, state="active", title="A held work", events=(), filed=None):
         book = self.store.create_book(title=title, kind="preprint", auto_filed=True)
+        if state == "active" if filed is None else filed:       # an active held book holds a filed file (`crawlworks.holds_file`); a weeded one stands for a failed capture, which holds none
+            version = self.store.add_version(book)
+            stages.mark(self.store, book, version, "fetched", "done")
         if key:
             self.ident.register(key[0], key[1], book)
         for name, data in events:
@@ -1279,6 +1282,184 @@ class AddressServing(Case):
         self.run_step(rss_reader=test_crawlfetch.unreadable)
         [row] = self.rows()
         self.assertEqual(self.store.read_book(row["book_id"])["kind"], "web page")
+
+
+class EmptyBooks(Case):
+    """A book that holds no filed file, as an owner's failed capture leaves one, answers no request (the plan
+    `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`, increment A)."""
+
+    address = AddressServing.address
+
+    def empty(self, key=None, versions=("failed",), title="", kind="web page"):
+        book = self.store.create_book(title=title, kind=kind, auto_filed=False)
+        if key:
+            self.ident.register(key[0], key[1], book)
+        for how in versions:
+            version = self.store.add_version(book)
+            if how == "failed":
+                stages.mark(self.store, book, version, "fetched", "failed", reason="HTTP 403")
+            elif how == "filed":
+                stages.mark(self.store, book, version, "fetched", "done")
+            elif how == "payload":                  # a stop between the filing and the mark
+                self.store.file_payload(book, version, "original", {"page.html": b"<p>x</p>"}, primary="page.html", tool="test")
+                stages.mark(self.store, book, version, "fetched", "failed", reason="stopped")
+        return book
+
+    def only_row(self):
+        [row] = self.rows()
+        return row
+
+    # -- the request step looks past the book
+    def test_a_request_by_address_is_queued_past_an_empty_book(self):
+        self.empty(("url", "http://a.test/p"))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        row = self.only_row()
+        self.assertEqual((row["source"], row["status"]), ("request", "queued"))
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row["id"], True)})
+
+    def test_a_book_with_no_version_is_looked_past_too(self):
+        self.empty(("url", "http://a.test/p"), versions=())
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(self.only_row()["status"], "queued")
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_a_request_by_arxiv_id_is_queued_past_an_empty_book(self):
+        self.empty(("arxiv", "2101.00001"), kind="preprint")
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.only_row()["identity_key"], "arxiv:2101.00001")
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_a_request_by_doi_is_looked_up_past_an_empty_book_at_its_address(self):
+        self.empty(("url", "https://doi.org/" + DOI))
+        ident = self.ask()
+        get = Get({DOI: work()})
+        self.serve(get)
+        self.assertTrue(get.urls)
+        self.assertEqual([r["address"] for r in self.rows()], [PDF])
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_a_request_by_title_is_looked_up_past_an_empty_book_of_the_title(self):
+        self.empty(title=TITLE)
+        ident = self.ask("title", TITLE)
+        get = Get(found=[work()])
+        self.serve(get)
+        self.assertTrue(get.urls)
+        self.assertEqual([r["address"] for r in self.rows()], [PDF])
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_an_older_filed_version_still_ends_the_request_with_the_book(self):
+        book = self.empty(("url", "http://a.test/p"), versions=("filed", "failed"))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+        self.assertEqual(self.rows(), [])
+
+    def test_a_filed_payload_under_a_failed_stage_is_a_filed_file(self):
+        book = self.empty(("url", "http://a.test/p"), versions=("payload",))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, book))
+
+    # -- a row already on the book
+    def test_a_row_rejected_as_already_held_on_the_book_is_queued_again_and_linked(self):
+        book = self.empty(("url", "http://a.test/p"))
+        row = self.queued("http://a.test/p", status="rejected", reason=crawlfetch.ALREADY_HELD, book=book, source="web-search")
+        self.conn.execute("UPDATE candidates SET tries = 2 WHERE id = ?", (row,))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        again = self.only_row()
+        self.assertEqual((again["id"], again["status"], again["reason"], again["tries"]), (row, "queued", None, 2))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_a_row_of_the_book_in_another_status_is_not_queued_again(self):
+        book = self.empty(("url", "http://a.test/p"))
+        row = self.queued("http://a.test/p", status="failed", reason="HTTP 503", book=book, source="web-search")
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual(self.only_row()["status"], "failed")
+        self.assertEqual(self.only_row()["id"], row)
+        self.assertEqual(self.ended(ident), ("ended", "the fetch failed", None))      # a failed row is final: it ends the request, and not with the book
+
+    def test_the_paper_row_of_an_arxiv_request_rejected_on_an_empty_book_is_queued_again(self):
+        book = self.empty(("arxiv", "2101.00001"), kind="preprint")
+        row = self.queued("https://arxiv.org/abs/2101.00001", status="rejected", reason=crawlfetch.ALREADY_HELD, book=book, source="arxiv", key="arxiv:2101.00001")
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual((self.only_row()["id"], self.only_row()["status"]), (row, "queued"))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+
+    def test_a_doi_of_an_arxiv_paper_takes_the_same_path(self):
+        book = self.empty(("arxiv", "2101.00001"), kind="preprint")
+        row = self.queued("https://arxiv.org/abs/2101.00001", status="rejected", reason=crawlfetch.ALREADY_HELD, book=book, source="arxiv", key="arxiv:2101.00001")
+        ident = self.ask("doi", "10.48550/arXiv.2101.00001")
+        self.serve()
+        self.assertEqual((self.only_row()["id"], self.only_row()["status"]), (row, "queued"))
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (row, False)})
+
+    def test_a_kept_row_whose_book_holds_no_file_ends_its_request_as_the_fetch_failed(self):
+        book = self.empty(("url", "http://a.test/p"))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.conn.execute("UPDATE candidates SET status = 'kept', book_id = ? WHERE id = ?", (book, self.only_row()["id"]))
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the fetch failed", None))
+
+    def test_an_index_entry_naming_a_book_that_cannot_be_read_is_not_looked_past(self):
+        self.ident.register("url", "http://a.test/p", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+        ident = self.address("http://a.test/p")
+        self.serve()
+        self.assertEqual((self.rows(), self.ended(ident)), ([], ("ended", "rejected earlier", None)))
+
+    def test_a_rejected_copy_on_a_weeded_failed_capture_still_ends_as_rejected_earlier(self):
+        weeded = self.book(state="weeded", events=[("capture_failed", {"reason": "not a PDF"})])
+        self.queued(PDF, status="rejected", reason="not a PDF", book=weeded)
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, PDF)])}))
+        self.assertEqual(self.ended(ident), ("ended", "rejected earlier", None))
+
+    def test_a_linked_row_rejected_on_an_empty_book_ends_the_request_as_the_fetch_failed(self):
+        book = self.empty(("url", "http://a.test/p"))
+        ident = self.address("http://a.test/p")
+        self.serve()
+        row = self.only_row()["id"]
+        self.conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, book_id = ? WHERE id = ?", (crawlfetch.ALREADY_HELD, book, row))
+        self.serve()
+        self.assertEqual(self.ended(ident), ("ended", "the fetch failed", None))
+
+    def test_the_page_row_of_an_arxiv_request_on_an_empty_book_is_passed_over(self):
+        book = self.empty(("url", "https://arxiv.org/abs/2101.00001"))
+        page = self.queued("https://arxiv.org/abs/2101.00001", status="rejected", reason=crawlfetch.ALREADY_HELD, book=book)
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        paper = [r for r in self.rows() if r["identity_key"] == "arxiv:2101.00001"]
+        self.assertEqual(len(paper), 1)
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (paper[0]["id"], True)})
+        self.assertEqual(_status(self, page), "rejected")
+
+    def test_an_openalex_copy_on_an_empty_book_is_skipped_and_no_other_copy_ends_as_no_open_copy(self):
+        book = self.empty(("url", PDF))
+        self.queued(PDF, status="rejected", reason=crawlfetch.ALREADY_HELD, book=book)
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, PDF)])}))
+        self.assertEqual(self.ended(ident), ("ended", "no open copy", None))
+
+    def test_an_openalex_copy_on_an_empty_book_is_skipped_for_the_next_copy(self):
+        book = self.empty(("url", PDF))
+        skipped = self.queued(PDF, status="rejected", reason=crawlfetch.ALREADY_HELD, book=book)
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(None, PDF), place(None, OTHER_PDF)])}))
+        [other] = [r for r in self.rows() if r["address"] == OTHER_PDF]
+        self.assertEqual(crawlstate.work_links(self.conn), {ident: (other["id"], True)})
+        self.assertEqual(_status(self, skipped), "rejected")
+
+
+def _status(case, row):
+    return case.conn.execute("SELECT status FROM candidates WHERE id = ?", (row,)).fetchone()[0]
 
 
 def test_crawlworks_get():

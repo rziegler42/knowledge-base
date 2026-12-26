@@ -23,7 +23,7 @@ The only requests it makes are those of `srcopenalex` through the `get` it is gi
 import datetime
 from urllib.parse import quote, urlsplit
 
-from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, fetchers, identity, srcopenalex, webaddr
+from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, fetchers, identity, srcopenalex, stages, webaddr
 
 ARXIV_DOI = "10.48550/arxiv."
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -124,16 +124,47 @@ def _version(store, book):
     return store.read_book(book).get("current_version")
 
 
+def holds_file(store, book):
+    """Whether a book holds a filed file: one of its versions has a `fetched` stage that is `done` or `skipped`, or an `original` payload
+    folder whatever its stage says (a stop between the filing and the mark leaves a filed payload under a `failed` stage). Every version is
+    read, not only the current one. A book with no version holds none. A book that cannot be read is taken as holding one, so that what
+    is said of it is what was said before (plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`): an owner's capture that
+    failed leaves an active book with nothing in it, which answers no request."""
+    try:
+        store.read_book(book)
+        for version in store.version_ids(book):
+            if store.payload_dir(book, version, "original") is not None:
+                return True
+            if stages.read(store, book, version)["stages"]["fetched"]["status"] in ("done", "skipped"):
+                return True
+    except (KbError, OSError, KeyError, TypeError, ValueError):
+        return True
+    return False
+
+
+def is_empty(store, book):
+    """Whether a book is active and holds no filed file (`holds_file`): what an owner's capture that failed leaves. A book in another
+    state, the crawl's own weeded failed captures included, and one that cannot be read, are not empty: what they say of a request is
+    what they said before."""
+    try:
+        if store.read_book(book).get("state") != "active":
+            return False
+    except KbError:
+        return False
+    return not holds_file(store, book)
+
+
 def _of_book(store, book, rejected):
-    """What a book says of a request for its work: `("book", id)` when it is active, a reason when it has ended, and `rejected` as the
-    reason of a book that ended in a way no other line names."""
+    """What a book says of a request for its work: `("book", id)` when it is active and holds a filed file, "the fetch failed" when it is
+    active and holds none (`holds_file`), a reason when it has ended, and `rejected` as the reason of a book that ended in a way no other
+    line names."""
     try:
         root = store.read_book(book)
         events = store.read_events(book)
     except KbError:
         return rejected
     if root.get("state") == "active":
-        return ("book", book)
+        return ("book", book) if holds_file(store, book) else "the fetch failed"
     for event in reversed(events):
         name = event.get("event") if isinstance(event, dict) else None
         if name == "crawl_held":
@@ -233,7 +264,7 @@ def _titles(conn, store):
         try:
             root = store.read_book(book)
             title = root.get("title")
-            if root.get("state") != "active" or not isinstance(title, str) or not _titled_as_a_work(conn, store.read_events(book)):
+            if root.get("state") != "active" or not isinstance(title, str) or not _titled_as_a_work(conn, store.read_events(book)) or not holds_file(store, book):
                 continue
         except KbError:
             continue
@@ -271,14 +302,16 @@ class _Lookup:
             return None
 
     def book_of(self, papers, addresses):
+        """The book held under a paper's arXiv id or one of the addresses, passing over an active book that holds no filed file
+        (`is_empty`): an owner's capture that failed leaves one, and it answers no request."""
         for paper in papers:
             book = self.ident.lookup("arxiv", paper)
-            if book:
+            if book and not is_empty(self.store, book):
                 return book
         for address in addresses:
             canonical = self.canonical(address)
             book = self.ident.lookup("url", canonical) if canonical else None
-            if book:
+            if book and not is_empty(self.store, book):
                 return book
         for paper in papers:
             book = self.book_at_arxiv_page(paper)
@@ -298,7 +331,7 @@ class _Lookup:
             if webaddr.arxiv_paper(value) != paper:
                 continue
             try:
-                if self.store.read_book(book).get("state") == "active":
+                if self.store.read_book(book).get("state") == "active" and holds_file(self.store, book):
                     return book
             except KbError:
                 continue
@@ -335,8 +368,27 @@ class _Lookup:
         keys = {key or self.canonical(address) for _kind, address, key in copies}
         return row["identity_key"] in keys or self.canonical(row["address"]) in keys
 
-    def held(self, request, papers, addresses, number=None, copies=None):
-        """True if the books or the queue hold the work: the request is then ended or linked."""
+    def requeue(self, request, row):
+        """Queue again a row that the fetch rejected as already held on a book that holds no filed file, and link it to the request, in one
+        guarded statement (the queue's connection commits each statement), so a row changed since it was read is left as it is. Its tries are
+        kept. True when the row was queued again."""
+        stamp = self.now.astimezone(datetime.timezone.utc).strftime(_STAMP)
+        moved = self.conn.execute("UPDATE candidates SET status = 'queued', reason = NULL, updated = ? WHERE id = ? AND status = 'rejected' AND reason = ?",
+                                  (stamp, row["id"], crawlfetch.ALREADY_HELD))
+        if moved.rowcount != 1:
+            return False
+        self.link(request, row["id"], made=False)
+        return True
+
+    def empty(self, row):
+        """Whether a row is on an active book that holds no filed file (`is_empty`)."""
+        return row is not None and bool(row["book_id"]) and is_empty(self.store, row["book_id"])
+
+    def held(self, request, papers, addresses, number=None, copies=None, takes=None):
+        """True if the books or the queue hold the work: the request is then ended or linked. A row on an active book that holds no filed
+        file (`is_empty`: an owner's capture that failed left it) is queued again for the request when `takes` says the row may take that book over and the
+        fetch rejected it as already held, and is otherwise passed over as if it were not there (plan
+        `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`)."""
         book = self.book_of(papers, addresses)
         said = None
         if book:
@@ -347,6 +399,11 @@ class _Lookup:
         if number in self.withdrawn_works or (row is not None and row["id"] in self.withdrawn):
             _end(self.index_root, request, "held for the owner", self.clock())
             return True
+        if self.empty(row):
+            if takes is None or not takes(row):
+                row = None                          # a copy the request did not name: it says nothing of the work
+            elif self.requeue(request, row):
+                return True
         if row is not None and copies is not None and row["status"] in ("queued", "fetching") and not self.serves(row, copies):
             row = None
             if not isinstance(said, tuple):
@@ -362,7 +419,7 @@ class _Lookup:
             return self.book_available(request, book) if isinstance(said, tuple) else _end(self.index_root, request, said, self.clock())
         return False
 
-    def queue(self, request, copies, source_id):
+    def queue(self, request, copies, source_id, takes=None):
         usable = [c for c in copies if self.pdfs or c[0] == "pmc"]
         if not usable:
             return _end(self.index_root, request, "PDF files are not taken" if copies else "no open copy", self.clock())
@@ -387,6 +444,8 @@ class _Lookup:
                 return False                       # no room now: the request waits until another day
             if said in ("queued", "duplicate"):
                 found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key or canonical,)).fetchone()
+                if found and said == "duplicate" and self.empty(_row(self.conn, found[0])) and not (takes and takes(_row(self.conn, found[0]))):
+                    continue                        # a row on a book that holds no filed file, which this request may not take over: the next copy is tried
                 if found:
                     self.link(request, found[0], made=said == "queued")
                     return True
@@ -398,7 +457,7 @@ class _Lookup:
         key is the stored one (`agentworks.check`): a GitHub repository root in lower case, as its book is filed."""
         key = agentworks.check("address", asked)[1]
         addresses = [asked] + ([key] if key != asked else [])
-        if self.held(request, [], addresses):
+        if self.held(request, [], addresses, takes=lambda row: True):      # every row found here is at the address asked
             return True
         if not crawlstate.reserve_lookup(self.conn, self.plan, self.now):
             return False
@@ -471,11 +530,12 @@ class _Lookup:
                 _end(self.index_root, ident, "no such work at the source", self.clock())
                 return True
             address = f"https://arxiv.org/abs/{paper}"
-            if self.held(ident, [paper], [address]):
+            takes = lambda row: row["identity_key"] == f"arxiv:{paper}"      # the paper's own row, not a row of its page
+            if self.held(ident, [paper], [address], takes=takes):
                 return True
             if not crawlstate.reserve_lookup(self.conn, self.plan, self.now):
                 return False
-            self.queue(ident, [("arxiv", address, f"arxiv:{paper}")], None)     # (a queue with no room holds this request for the day; the next is still looked up)
+            self.queue(ident, [("arxiv", address, f"arxiv:{paper}")], None, takes=takes)     # (a queue with no room holds this request for the day; the next is still looked up)
             return True
         doi_address = [f"https://doi.org/{quote(asked, safe='/')}"] if kind == "doi" else []
         if doi_address:
