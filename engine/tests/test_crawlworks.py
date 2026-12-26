@@ -1247,7 +1247,7 @@ class AddressServing(Case):
         self.serve()
         self.assertEqual(crawlworks.fetch_rows(self.conn, self.index)[2], frozenset({row}))
         crawlstate.move_work_links(self.conn, {row}, copy, made=True)              # as the search for other copies moves it
-        requested, _held, by_address = crawlworks.fetch_rows(self.conn, self.index)
+        requested, _held, by_address, _papers = crawlworks.fetch_rows(self.conn, self.index)
         self.assertEqual((requested, by_address), (frozenset({copy}), frozenset()))
 
     def test_a_finally_refused_row_ends_the_request_and_no_other_copy_is_waited_for(self):
@@ -1270,7 +1270,7 @@ class AddressServing(Case):
         self.address("http://a.test/p")
         self.serve()
         with mock.patch.object(agentworks, "open_requests", side_effect=KbError("cannot be read")):
-            self.assertEqual(crawlworks.fetch_rows(self.conn, self.index), (frozenset(), frozenset({self.rows()[0]["id"]}), frozenset()))
+            self.assertEqual(crawlworks.fetch_rows(self.conn, self.index), (frozenset(), frozenset({self.rows()[0]["id"]}), frozenset(), frozenset()))
 
     def test_with_repositories_off_for_the_run_a_topics_root_is_still_a_page(self):
         self.plan.update(repo_max_mb=5)

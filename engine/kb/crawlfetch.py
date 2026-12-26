@@ -23,7 +23,13 @@ with no request), the capture (`capture_url.capture` under the policy, `auto_fil
 by the next run from what is written: a book filed with no `crawl_found` (an orphan) is adopted when its address is captured again (it is `held` then, so nothing is fetched twice), and a book that has its event for
 this candidate finishes the row. A failed capture leaves no active book: capture makes a book before it knows the fetch worked, and the step sets it `weeded` with a `capture_failed` event, **not** a `crawl_rejected` one
 and not a `crawl_found` one, because a retry of the same address reuses that book (the identity index has no removal) and a terminal event would end the retry, and because dead addresses must not use the ceiling on books
-filed. A retry that succeeds makes the book `active` again and gives it its `crawl_found`. The step reads no link of a page (the spec leaves that out of the first version). It looks at the stop file before each row, the
+filed. A retry that succeeds makes the book `active` again and gives it its `crawl_found`. **A book of the owner's is never fetched
+into**, with one exception (plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`): a row that may take a book over (`takers`:
+a row of a request by address at its address, or the `arxiv:` row of a request for an arXiv paper) takes over an owner's book that
+holds no filed file and whose fetch failed (`takeable`), at the row's address or at the fetcher's held key, just before the capture:
+`crawl_took_empty`, then `Store.take_empty`. The capture then fills it as it resumes the crawl's own unfinished books. If the capture does
+not end with that book filed and adopted, it is given back (`crawl_gave_back`, then `Store.give_back`) and not weeded; the next `_sweep`
+gives back one that a death left taken, in any state, unless it is active and its file was filed (the retry adopts it), and never weeds it. The step reads no link of a page (the spec leaves that out of the first version). It looks at the stop file before each row, the
 disk floors, the ceilings and the batch; a ceiling or a floor ends the step, not the run. Each fetch that made a request is given to the breaker (`crawlguard.record_fetch`): a page filed or a duplicate is a success, a failed
 fetch is a failure, and a block, a stop, a rejection, a PDF refused without a request and a refusal of a site are none (a refusal counts for its site: `domain_refusals`). A trip is `ctx.trip`, then the run ends.
 
@@ -305,6 +311,40 @@ def adoptable(library, book, candidate):
     return root.get("state") == "active" or (root.get("state") == "weeded" and any(e.get("event") == "capture_failed" for e in events))
 
 
+def takeable(library, book):
+    """True if a book of the owner's may be taken over for a requested row (plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`):
+    it is active, not `auto_filed`, has no `crawl_found`, holds no filed file in any version (`Store.holds_filed_file`), and the `fetched`
+    stage of its current version is `failed`. A stage still `pending` may be an owner's capture that is running, and a book with no version
+    is what one looks like before its version is made: neither is taken. A book that cannot be read is not taken."""
+    try:
+        root = library.read_book(book)
+        version = root.get("current_version")
+        if root.get("state") != "active" or root.get("auto_filed") is True or not version:
+            return False
+        if _crawl_found(library.read_events(book)) is not None or library.holds_filed_file(book):
+            return False
+        return stages.read(library, book, version)["stages"]["fetched"]["status"] == "failed"
+    except KbError:
+        return False
+
+
+def _filled(library, book):
+    """Whether a capture filed the book's file: a version with an `original` payload folder, or a `fetched` stage that is `done`. A stage
+    `skipped` is a capture that found the page in another book (a duplicate), which no retry adopts."""
+    for version in library.version_ids(book):
+        if library.payload_dir(book, version, "original") is not None:
+            return True
+        if stages.read(library, book, version)["stages"]["fetched"]["status"] == "done":
+            return True
+    return False
+
+
+def _taken(events):
+    """Whether the last of a book's take-over events is `crawl_took_empty`: it is taken and not yet given back."""
+    last = next((e.get("event") for e in reversed(events) if isinstance(e, dict) and e.get("event") in ("crawl_took_empty", "crawl_gave_back")), None)
+    return last == "crawl_took_empty"
+
+
 def owners(library, book):
     """True if the address names a book that exists and is not the crawl's (a book of the owner's: nothing here fetches into it)."""
     try:
@@ -333,6 +373,8 @@ class _Run:
         self.asked_for = False     # set for each row: it is one of `requested`
         self.for_address = False      # whether the row taken serves a request by address
         self.by_address = frozenset()  # the rows linked to an open request by address (`crawlworks.fetch_rows`): taken as what they are, not as a PDF only
+        self.takers = frozenset()      # the rows that may take over an owner's book that holds no filed file: `by_address` and `crawlworks.paper_rows`
+        self.taken = None              # set for each row: the book of the owner's it took over, if any
 
     def now(self):
         return self.ctx.clock()
@@ -378,6 +420,20 @@ class _Run:
         crawlbooks.record_found(self.library, book, candidate=row["id"], source=row["source"], found_from=row["found_from"], topic=row["topic"], run=self.ctx.run, plan_digest=self.ctx.plan_digest)
         return "counted" if book in self.orphans else "new"
 
+    def take(self, row, book):
+        """Take over an owner's book for the row: the event first, then the mark, as `crawlbooks.weed` orders its two writes."""
+        self.library.append_event(book, "crawl_took_empty", candidate=row["id"], run=self.ctx.run)
+        self.library.take_empty(book)
+        self.taken = book
+
+    def give_back(self, row):
+        """Give the book this row took over back to the owner, if it has one that is still taken: the event first, then the mark. Its state,
+        stages, versions and identity entries stay as the capture left them."""
+        book, self.taken = self.taken, None
+        if book is not None and _taken(self.library.read_events(book)):
+            self.library.append_event(book, "crawl_gave_back", candidate=row["id"], run=self.ctx.run)
+            self.library.give_back(book)
+
     def drop(self, book, reason):
         """A capture that failed: the book it made (if it made one) is not active and not the crawl's."""
         root = self.library.read_book(book)
@@ -419,6 +475,8 @@ class _Run:
         which is taken as what it is; and a GitHub repository root asked for by its address is never taken as a page (with repositories off for the run it waits for a later try)."""
         self.asked_for = row["id"] in self.requested
         by_address = self.for_address = row["id"] in self.by_address
+        takes = row["id"] in self.takers
+        self.taken = None
         self.fetcher_name = None                                     # the fetch line names the fetcher once one is chosen
         self.pdf_only = ((self.asked_for or str(row["found_from"]).startswith("copy:")) and not by_address and not srcopenalex.is_pmc_article(row["address"]) and _arxiv_id(row["address"]) is None)
         if self.fp.pdf_bytes is None and (row["source"] == "arxiv" or self.pdf_only or _path_is_pdf(row["address"])):
@@ -428,7 +486,7 @@ class _Run:
         except KbError:
             return self.outcome(row, Outcome("rejected", "the address is not usable", False))
         owner = self.ident.lookup("url", address)
-        if owner and owners(self.library, owner):
+        if owner and owners(self.library, owner) and not (takes and takeable(self.library, owner)):     # an owner's empty book a requested row may take over is checked again before the capture
             self.finish(row, "rejected", ALREADY_HELD, owner)
             self.say("rejected", row, ALREADY_HELD, owner)
             return
@@ -449,26 +507,39 @@ class _Run:
             key = fetcher.held_key(claim)
         except webclient.Refused as e:
             return self.outcome(row, classify(e))                 # a claim that makes no key (a title no address claims back): a refusal of the row, not of the run
+        keyed = None
         if key is not None:
-            owner = self.ident.lookup(*key)
-            if owner and not adoptable(self.library, owner, row["id"]):                  # a book that `adopt` would refuse (the owner's, one the crawl has counted, one weeded by someone else): no request is made for it, since the capture would write a newer version into it
-                self.finish(row, "rejected", ALREADY_HELD, owner)
-                self.say("rejected", row, ALREADY_HELD, owner)
+            keyed = self.ident.lookup(*key)
+            if keyed and not adoptable(self.library, keyed, row["id"]) and not (takes and takeable(self.library, keyed)):      # a book that `adopt` would refuse (the owner's, one the crawl has counted, one weeded by someone else): no request is made for it, since the capture would write a newer version into it
+                self.finish(row, "rejected", ALREADY_HELD, keyed)
+                self.say("rejected", row, ALREADY_HELD, keyed)
                 return
         secrets = fetcher.log_secrets()
         if secrets:
             self.ctx.log.add_secrets(list(secrets))       # a contact the fetcher sends is named to the log before its first request
         policy = self._policy(fetcher, by_address)
         kwargs = fetchers.apply_limits(fetcher, policy, dict(prepared))
+        if takes:
+            books = {b for b in (owner, keyed) if b}
+            theirs = sorted(b for b in books if owners(self.library, b))
+            if theirs:
+                if len(books) != 1 or not takeable(self.library, theirs[0]):      # two books, or one no longer takeable: nothing is taken
+                    self.finish(row, "rejected", ALREADY_HELD, theirs[0])
+                    self.say("rejected", row, ALREADY_HELD, theirs[0])
+                    return
+                self.take(row, theirs[0])
         try:
             result = fetcher.capture(self.library, self.ident, address, claim, override=self.overrides.get(fetcher.name), policy=policy, auto_filed=True, **kwargs)
         except webclient.Refused as e:
+            self.give_back(row)
             return self.outcome(row, classify(e), sent=getattr(e, "sent", False) is True)
         self._filed(row, result, requested=fetcher.duplicate_requested or result["status"] != "duplicate")      # a repository's duplicate is found before any request: nothing for the breaker
 
     def _filed(self, row, result, requested=True):
         """The end of a capture that answered: a duplicate, a failure, or a book filed or held that the crawl adopts. `requested` says whether a duplicate made a request (a page's did; a repository's did not)."""
         status, book = result["status"], result["book_id"]
+        if self.taken is not None and (status in ("duplicate", "failed") or book != self.taken):
+            self.give_back(row)                     # the taken book was not filed for this row: it goes back to the owner, and is not weeded
         if status == "duplicate":
             self.finish(row, "rejected", ALREADY_HELD, book)
             self.say("rejected", row, ALREADY_HELD, book)
@@ -480,6 +551,8 @@ class _Run:
             self.outcome(row, out)
         else:
             adopted = self.adopt(row, book)
+            if adopted is None and self.taken is not None:
+                self.give_back(row)
             if adopted is None:
                 self.finish(row, "rejected", ALREADY_HELD, book)
                 self.say("rejected", row, ALREADY_HELD, book)
@@ -542,7 +615,8 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
         outstanding = _outstanding(ctx)
         run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper, capture_repository, registry)
         from . import crawlworks                  # here, as `crawlworks` reads this module's reasons
-        run.requested, run.held, run.by_address = crawlworks.fetch_rows(ctx.conn, ctx.index_root)
+        run.requested, run.held, run.by_address, papers = crawlworks.fetch_rows(ctx.conn, ctx.index_root)
+        run.takers = run.by_address | papers
         ended = "the step failed"
         try:
             ended = _loop(ctx, run, statvfs or os.statvfs, outstanding)
@@ -558,8 +632,18 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
 
 def _sweep(ctx, library):
     """Finish what a death left: an active `auto_filed` book with no `crawl_found` whose fetch never worked (it has no version, or its `fetched` stage is not done) is weeded as a failed capture, so that it is not
-    counted for ever and no later step meets a book with no payload. A retry of its address revives it. An orphan whose payload was filed is left for the capture to adopt."""
-    for book in crawlbooks.scan_crawl_books(library).orphans:
+    counted for ever and no later step meets a book with no payload. A retry of its address revives it. An orphan whose payload was filed is left for the capture to adopt. First, a book taken from the
+    owner for a request (`Scan.taken`), in any state, is given back unless it is active and filled (`_filled`), which the retry adopts; such a book is never weeded."""
+    scan = crawlbooks.scan_crawl_books(library)
+    for book in scan.taken:                          # a book taken from the owner for a request, still marked the crawl's: given back unless it is active and filled, which the retry adopts
+        if library.read_book(book).get("state") == "active" and _filled(library, book):
+            continue
+        if _taken(library.read_events(book)):        # a stop between the event and the mark of an earlier give-back has written the event already
+            library.append_event(book, "crawl_gave_back", reason="the capture did not finish", run=ctx.run)
+        library.give_back(book)
+    for book in scan.orphans:
+        if book in scan.taken:
+            continue                                 # an owner's book is never weeded
         version = library.read_book(book).get("current_version")
         if version and stages.read(library, book, version)["stages"]["fetched"]["status"] in ("done", "skipped"):
             continue

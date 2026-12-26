@@ -8,7 +8,9 @@ the writers return `False` when the book already has one.
 
 **A book is acted on only if its `crawl_found` carries the digest of an approved plan** (`approved_digests`: the stored approvals that read strictly). `crawl_books` lists the unfinished books of an approved digest, in the
 order found; `unapproved_books` lists those with a missing, malformed or unapproved digest, and `reconcile_unapproved` is the one place they are dealt with: it writes `crawl_unplaced` once and one log line, and calls no
-model, no move, no proposal and no capture. A book that is not `active` is not work. The owner's books (not `auto_filed`) are never read for these events, listed or touched.
+model, no move, no proposal and no capture. A book that is not `active` is not work. The owner's books (not `auto_filed`) are never read for these events, listed or touched. The one
+way an owner's book becomes a crawl book is the fetch step's take-over of one that holds no filed file, for a row an open request names (`crawlfetch.takeable`; the plan
+`2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`): it is marked `auto_filed` with a `crawl_took_empty` event before it is filled, and from its `crawl_found` on it is a crawl book like any other.
 
 `record_held_by_topic` writes `crawl_held_by_topic` (`reason`) for a book that the judge kept by its topic, or by a shelf the system made (the reason then names that shelf), and that `crawlholding.set_on_holding` has put on the `holding` shelf. The event is **not terminal**: the book is still
 unfinished work, so that it gets its card (a topic is loaded by card vectors). The move step then leaves the book on `holding` and ends it with `crawl_unplaced`; a later move to a shelf made for it appends `reshelved`, as `place-apply`
@@ -324,15 +326,17 @@ def fail_step(store, plan, book_id, step, reason, run):
 class Scan:
     """What one pass over the library found: `entries`, the crawl books (`auto_filed` and with a `crawl_found` event) as `{"id", "found", "events", "state"}` in the order found, and `unreadable`, the books
     whose event log could not be read (they are skipped, not an error), and `orphans`, the active `auto_filed` books with no `crawl_found` (a run died between filing a book and writing its event: the fetch step adopts
-    them, and they count toward the filed total in the meantime)."""
+    them, and they count toward the filed total in the meantime), and `taken`, the `auto_filed` books with no `crawl_found` that a
+    `crawl_took_empty` event shows were taken from the owner, in any state (the fetch step's sweep gives back those not filed;
+    `crawlfetch._sweep`)."""
 
-    def __init__(self, entries, unreadable, orphans=()):
-        self.entries, self.unreadable, self.orphans = entries, unreadable, list(orphans)
+    def __init__(self, entries, unreadable, orphans=(), taken=()):
+        self.entries, self.unreadable, self.orphans, self.taken = entries, unreadable, list(orphans), list(taken)
 
 
 def scan_crawl_books(store):
     """One pass over the library, reading the events of the books the runner could have filed (`auto_filed`); the owner's own books are not read for them."""
-    entries, unreadable, orphans = [], [], []
+    entries, unreadable, orphans, taken = [], [], [], []
     for book_id in store.list_books():
         try:
             root = store.read_book(book_id)
@@ -345,10 +349,13 @@ def scan_crawl_books(store):
         found = _found(events)
         if found is not None:
             entries.append({"id": book_id, "found": found, "events": events, "state": root.get("state")})
-        elif root.get("state") == "active":
-            orphans.append(book_id)
+        else:
+            if root.get("state") == "active":
+                orphans.append(book_id)
+            if any(isinstance(e, dict) and e.get("event") == "crawl_took_empty" for e in events):
+                taken.append(book_id)
     entries.sort(key=lambda e: (str(e["found"].get("at")), e["id"]))
-    return Scan(entries, unreadable, orphans)
+    return Scan(entries, unreadable, orphans, taken)
 
 
 def _approved(found, approved):

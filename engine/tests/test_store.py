@@ -467,5 +467,56 @@ with mock.patch.object(incoming, "promote", lambda *a, **k: os._exit(7)):
         self.assertEqual(self.store.list_books(), [book])
 
 
+class TakingAnEmptyBook(StoreCase):
+    """`take_empty` and `give_back` (the plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`, Increment B)."""
+
+    def owners(self, *marks):
+        from kb import stages
+        book = self.store.create_book(title="", kind="web page")
+        for mark in marks:
+            version = self.store.add_version(book)
+            if mark == "failed":
+                stages.mark(self.store, book, version, "fetched", "failed", reason="HTTP 404")
+            elif mark == "done":
+                stages.mark(self.store, book, version, "fetched", "done")
+            elif mark == "payload":
+                self.store.file_payload(book, version, "original", {"page.html": b"x"}, primary="page.html", tool="test")
+        return book
+
+    def test_a_book_with_no_filed_file_is_taken_and_given_back_with_only_the_mark_changed(self):
+        book = self.owners("failed")
+        before = self.store.read_book(book)
+        self.store.take_empty(book)
+        self.assertEqual(self.store.read_book(book), dict(before, auto_filed=True))
+        self.store.append_event(book, "crawl_took_empty", candidate=1, run="r")
+        self.store.give_back(book)
+        self.assertEqual(self.store.read_book(book), before)
+
+    def test_a_book_that_holds_a_file_in_any_version_is_refused(self):
+        for marks in (("done",), ("done", "failed"), ("payload",)):
+            with self.subTest(marks):
+                book = self.owners(*marks)
+                with self.assertRaises(KbError):
+                    self.store.take_empty(book)
+                self.assertFalse(self.store.read_book(book)["auto_filed"])
+
+    def test_the_crawls_own_book_is_refused(self):
+        book = self.store.create_book(title="", kind="web page", auto_filed=True)
+        with self.assertRaises(KbError):
+            self.store.take_empty(book)
+
+    def test_a_book_never_taken_is_not_given_back(self):
+        book = self.store.create_book(title="", kind="web page", auto_filed=True)
+        with self.assertRaises(KbError):
+            self.store.give_back(book)
+        self.assertTrue(self.store.read_book(book)["auto_filed"])
+
+    def test_holds_filed_file_reads_every_version_and_the_payload_folder(self):
+        self.assertFalse(self.store.holds_filed_file(self.owners()))
+        self.assertFalse(self.store.holds_filed_file(self.owners("failed", "failed")))
+        self.assertTrue(self.store.holds_filed_file(self.owners("done", "failed")))
+        self.assertTrue(self.store.holds_filed_file(self.owners("payload")))
+
+
 if __name__ == "__main__":
     unittest.main()

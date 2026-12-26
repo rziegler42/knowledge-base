@@ -59,14 +59,32 @@ def rows(conn, index_root):
     return requested, held
 
 
+def arxiv_paper(request):
+    """The arXiv id a request asks for: a request by arXiv id, or by a DOI of arXiv's (`10.48550/arxiv.`); None for any other, and for an
+    id that does not check."""
+    kind, asked = request.get("by"), request.get("asked")
+    if not isinstance(asked, str):
+        return None
+    paper = asked if kind == "arxiv" else asked[len(ARXIV_DOI):] if kind == "doi" and asked.startswith(ARXIV_DOI) else None
+    if paper is None:
+        return None
+    try:
+        return agentworks.check("arxiv", paper)[0]
+    except KbError:
+        return None
+
+
 def fetch_rows(conn, index_root):
-    """`(requested, held, by_address)` for the fetch step, from one read of the store of requests: `requested` and `held` as `rows` gives
+    """`(requested, held, by_address, papers)` for the fetch step, from one read of the store of requests: `requested` and `held` as `rows` gives
     them, and `by_address`, the requested rows linked to an open request by address (the plan
     `2026-12-24-let-an-agent-ask-for-a-source-by-its-address`). The address names the very source wanted, so the fetch takes such a row as
     what it is and not as a PDF only, whatever its source, but only while the row is at the address asked for: a link that the search for
     other copies moved to another row (`crawlcopies`) leaves that row a copy of a work, taken as a PDF only. An open request by address
     that is a variant of a removed one (`agentworks.loose`) counts as removed here, so a row made for it is held and not taken, even when
-    the request step has not ended it yet. When the store cannot be read, no row is requested and none is by address."""
+    the request step has not ended it yet. `papers` are the rows linked to an open request for an arXiv paper whose key is that paper's
+    (`arxiv:<id>`, `arxiv_paper`): with `by_address`, the rows that may take over a book of the owner's that holds no filed file (plan
+    `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`). When the store cannot be read, no row is requested and none is by
+    address or of a paper."""
     links = crawlstate.work_links(conn)
     try:
         opened = agentworks.open_requests(index_root)
@@ -84,13 +102,18 @@ def fetch_rows(conn, index_root):
                 continue
     requested = frozenset(row for request, (row, _made) in links.items() if request in open_ids)
     held = frozenset(row for request, (row, made) in links.items() if made and request not in open_ids) - requested
-    by_address = set()
+    paper_keys = {r["id"]: f"arxiv:{paper}" for r in opened or () for paper in [arxiv_paper(r)] if paper is not None}
+    by_address, papers = set(), set()
     for request, (row, _made) in links.items():
         if request in keys:
             found = conn.execute("SELECT identity_key, address FROM candidates WHERE id = ?", (row,)).fetchone()
             if found is not None and (found[0] in keys[request] or found[1] in keys[request]):
                 by_address.add(row)
-    return requested, held, frozenset(by_address)
+        if request in paper_keys:
+            found = conn.execute("SELECT identity_key FROM candidates WHERE id = ?", (row,)).fetchone()
+            if found is not None and found[0] == paper_keys[request]:
+                papers.add(row)
+    return requested, held, frozenset(by_address), frozenset(papers)
 
 
 def end_removed(conn, index_root, now):
@@ -131,15 +154,9 @@ def holds_file(store, book):
     is said of it is what was said before (plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`): an owner's capture that
     failed leaves an active book with nothing in it, which answers no request."""
     try:
-        store.read_book(book)
-        for version in store.version_ids(book):
-            if store.payload_dir(book, version, "original") is not None:
-                return True
-            if stages.read(store, book, version)["stages"]["fetched"]["status"] in ("done", "skipped"):
-                return True
+        return store.holds_filed_file(book)
     except (KbError, OSError, KeyError, TypeError, ValueError):
         return True
-    return False
 
 
 def is_empty(store, book):
@@ -524,9 +541,8 @@ class _Lookup:
                 return True
         paper = asked if kind == "arxiv" else asked[len(ARXIV_DOI):] if kind == "doi" and asked.startswith(ARXIV_DOI) else None
         if paper is not None:
-            try:
-                paper = agentworks.check("arxiv", paper)[0]
-            except KbError:
+            paper = arxiv_paper(request)
+            if paper is None:
                 _end(self.index_root, ident, "no such work at the source", self.clock())
                 return True
             address = f"https://arxiv.org/abs/{paper}"

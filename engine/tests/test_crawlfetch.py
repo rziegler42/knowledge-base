@@ -2845,5 +2845,313 @@ class LiquipediaRows(StepCase):
         self.assertEqual(self.calls, [])
 
 
+# ---- the plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`, Increment B: a requested row takes over an owner's empty book
+
+TAKE_BOUND = {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30}
+
+
+class TakesOver:
+    """What the take-over tests share: an owner's book left by a failed capture, a request linked to a row, and a fake capture that
+    fills the book it finds."""
+
+    def owners_empty(self, key, kind="web page", versions=("failed",)):
+        from kb import stages
+        book = self.store.create_book(title="", kind=kind, auto_filed=False)
+        self.ident.register(key[0], key[1], book)
+        self.store.append_event(book, "found")
+        for how in versions:
+            version = self.store.add_version(book)
+            if how == "failed":
+                stages.mark(self.store, book, version, "fetched", "failed", reason="HTTP 404")
+            elif how == "filed":
+                stages.mark(self.store, book, version, "fetched", "done")
+            elif how == "payload":
+                self.store.file_payload(book, version, "original", {"page.html": b"<p>x</p>"}, primary="page.html", tool="test")
+                stages.mark(self.store, book, version, "fetched", "failed", reason="stopped")
+        return book
+
+    def ask_for(self, row, kind="address", value="http://a.test/p"):
+        from kb import agentworks
+        ident = agentworks.add(self.index, kind=kind, value=value, reason="cited", project="sc2bot", bound=TAKE_BOUND, now=self.now,
+                               admit=lambda address: None)["id"]
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        return ident
+
+    def fill(self, store_, book):
+        """File a page into the book a capture found, as the capture resumes the crawl's own unfinished books."""
+        from kb import stages
+        version = store_.read_book(book)["current_version"]
+        store_.file_payload(book, version, "original", {"page.html": b"<html><body>words</body></html>"}, primary="page.html", tool="test")
+        stages.mark(store_, book, version, "fetched", "done")
+        return {"status": "filed", "book_id": book, "version_id": version}
+
+    def events(self, book):
+        return [e["event"] for e in self.store.read_events(book)]
+
+    def auto(self, book):
+        return self.store.read_book(book)["auto_filed"]
+
+
+class TakeOver(TakesOver, StepCase):
+    def setUp(self):
+        super().setUp()
+        self.dns["a.test"] = [ALL_PUBLIC]
+
+    def owners_failed_capture(self, path="/p"):
+        said = capture_url.capture(self.store, self.ident, f"http://a.test{path}", policy=self.build().policy)       # the owner's own capture, which fails (no page there yet)
+        self.assertEqual(said["status"], "failed")
+        return said["book_id"]
+
+    def test_a_row_of_a_request_by_address_fills_the_owners_empty_book(self):
+        book = self.owners_failed_capture()
+        self.doc("/p")
+        row = self.add("/p", source="request")
+        self.ask_for(row)
+        books = len(self.store.list_books())
+        self.run_step()
+        got = self.row(row)
+        self.assertEqual((got["status"], got["book_id"]), ("kept", book))
+        self.assertEqual(self.events(book), ["found", "crawl_took_empty", "filed", "crawl_found"])
+        self.assertEqual((self.auto(book), self.store.read_book(book)["state"]), (True, "active"))
+        self.assertEqual(len(self.store.list_books()), books)
+        took = next(e for e in self.store.read_events(book) if e["event"] == "crawl_took_empty")
+        self.assertEqual((took["candidate"], took["run"]), (row, "run-1"))
+
+    def test_a_row_no_request_names_is_still_refused_as_already_held(self):
+        book = self.owners_failed_capture()
+        self.doc("/p")
+        hits = len(self.srv.hits)
+        row = self.add("/p")
+        self.run_step()
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", "already held"))
+        self.assertEqual((self.events(book), self.auto(book), len(self.srv.hits)), (["found"], False, hits))
+
+    def test_a_capture_that_fails_gives_the_book_back_and_does_not_weed_it(self):
+        book = self.owners_failed_capture()
+        row = self.add("/p", source="request")                 # still no page there
+        self.ask_for(row)
+        self.run_step()
+        self.assertEqual(self.events(book), ["found", "crawl_took_empty", "crawl_gave_back"])
+        self.assertEqual((self.auto(book), self.store.read_book(book)["state"]), (False, "active"))
+
+    def test_a_capture_that_is_refused_gives_the_book_back(self):
+        book = self.owners_failed_capture()
+        row = self.add("/p", source="request")
+        self.ask_for(row)
+        with mock.patch.object(capture_url, "capture", side_effect=webclient.Refused("refused: the address is blocked")):
+            self.run_step()
+        self.assertEqual(self.events(book), ["found", "crawl_took_empty", "crawl_gave_back"])
+        self.assertEqual((self.auto(book), self.store.read_book(book)["state"]), (False, "active"))
+
+    def test_a_held_or_duplicate_answer_naming_another_book_gives_back_only_the_taken_one(self):
+        book = self.owners_failed_capture()
+        other = self.store.create_book(title="Another", kind="web page", auto_filed=True)
+        for status in ("duplicate", "held"):
+            with self.subTest(status):
+                self.conn.execute("DELETE FROM candidates")
+                row = self.add("/p", source="request")
+                self.ask_for(row, value="http://a.test/p" if status == "duplicate" else "http://a.test/p?held")
+                self.conn.execute("UPDATE candidates SET identity_key = ?, address = ? WHERE id = ?", ("http://a.test/p", "http://a.test/p", row))
+                before = self.events(other)
+                with mock.patch.object(capture_url, "capture", return_value={"status": status, "book_id": other, "version_id": None}):
+                    self.run_step()
+                self.assertEqual(self.events(book)[-2:], ["crawl_took_empty", "crawl_gave_back"])
+                self.assertFalse(self.auto(book))
+                self.assertEqual(self.auto(other), True)
+                self.assertNotIn("crawl_gave_back", self.events(other))
+                self.assertEqual(self.events(other)[:len(before)], before)
+
+    def test_a_death_after_the_take_over_with_no_file_is_given_back_by_the_next_sweep(self):
+        book = self.owners_failed_capture()
+        row = self.add("/p", source="request")
+        self.ask_for(row)
+        with mock.patch.object(capture_url, "capture", side_effect=Boom()):
+            with self.assertRaises(Boom):
+                self.run_step()
+        self.assertEqual((self.auto(book), self.events(book)[-1]), (True, "crawl_took_empty"))
+        self.run_step()
+        self.assertEqual((self.auto(book), self.events(book)[-1], self.store.read_book(book)["state"]), (False, "crawl_gave_back", "active"))
+
+    def test_a_death_after_the_file_is_filed_leaves_the_book_the_crawls_for_the_retry(self):
+        book = self.owners_failed_capture()
+        row = self.add("/p", source="request")
+        self.ask_for(row)
+
+        def filed_then_dies(store_, ident, address, **kw):
+            self.fill(store_, book)
+            raise Boom()
+        with mock.patch.object(capture_url, "capture", side_effect=filed_then_dies):
+            with self.assertRaises(Boom):
+                self.run_step()
+        self.run_step()
+        self.assertEqual((self.auto(book), self.store.read_book(book)["state"]), (True, "active"))
+        self.assertNotIn("crawl_gave_back", self.events(book))
+        self.assertNotIn("capture_failed", self.events(book))
+
+    def test_a_stop_between_the_two_writes_of_a_give_back_is_finished_by_the_sweep_and_the_book_is_not_weeded(self):
+        book = self.owners_failed_capture()
+        self.store.append_event(book, "crawl_took_empty", candidate=1, run="run-0")
+        self.store.take_empty(book)
+        self.store.append_event(book, "crawl_gave_back", candidate=1, run="run-0")      # the event was written, the mark not
+        self.run_step()
+        self.assertEqual((self.auto(book), self.store.read_book(book)["state"]), (False, "active"))
+        self.assertNotIn("capture_failed", self.events(book))
+        self.assertEqual(self.events(book).count("crawl_gave_back"), 1)
+
+    def test_a_taken_book_a_capture_made_a_duplicate_before_a_stop_is_given_back(self):
+        from kb import stages
+        for state in ("duplicate", "active"):
+            with self.subTest(state):
+                book = self.owners_empty(("url", f"http://a.test/{state}"))
+                self.store.append_event(book, "crawl_took_empty", candidate=1, run="run-0")
+                self.store.take_empty(book)
+                version = self.store.read_book(book)["current_version"]
+                with open(self.store.stages_file(book, version)) as f:
+                    state_file = json.load(f)
+                state_file["stages"]["fetched"].update(status="skipped", reason="the page is held by another book")    # as a sighting marks it
+                with open(self.store.stages_file(book, version), "w") as f:
+                    json.dump(state_file, f)
+                if state == "duplicate":
+                    self.store.set_state(book, "duplicate")
+                self.run_step()
+                self.assertFalse(self.auto(book))
+                self.assertEqual(self.store.read_book(book)["state"], state)
+                self.assertEqual(self.events(book)[-1], "crawl_gave_back")
+
+    def test_books_that_hold_a_file_or_may_be_in_use_are_not_taken(self):
+        for versions in (("payload",), ("filed", "failed"), ("pending",)):
+            with self.subTest(versions):
+                self.conn.execute("DELETE FROM candidates")
+                path = "/" + "-".join(versions)
+                book = self.owners_empty(("url", f"http://a.test{path}"), versions=versions)
+                self.doc(path)
+                row = self.add(path, source="request")
+                self.ask_for(row, value=f"http://a.test{path}")
+                self.run_step()
+                self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", "already held"))
+                self.assertEqual((self.events(book), self.auto(book)), (["found"], False))
+
+    def test_a_book_with_a_crawl_found_is_not_taken(self):
+        book = self.owners_empty(("url", "http://a.test/p"))
+        self.store.append_event(book, "crawl_found", candidate=999, source="openalex", found_from=None, topic=None, run="run-0", plan_digest=DIGEST)
+        self.doc("/p")
+        row = self.add("/p", source="request")
+        self.ask_for(row)
+        self.run_step()
+        self.assertEqual(self.row(row)["reason"], "already held")
+        self.assertFalse(self.auto(book))
+        self.assertNotIn("crawl_took_empty", self.events(book))
+
+    def test_an_openalex_copy_of_a_doi_request_does_not_take_the_book(self):
+        self.plan.update(pdf_max_mb=5)                  # a copy of a work is taken as a PDF only: with PDF files on, it reaches the gate of the owner's book
+        book = self.owners_failed_capture()
+        self.doc("/p")
+        row = self.add("/p")
+        self.ask_for(row, kind="doi", value="10.1609/aiide.v11i1.12780")
+        self.run_step(rss_reader=readable)
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", "already held"))
+        self.assertEqual((self.events(book), self.auto(book)), (["found"], False))
+
+
+class TakeOverBeforeTheCapture(TakesOver, LiquipediaRows):
+    """A row the step ends before any capture takes nothing over; a Liquipedia row fills the book by the held key."""
+
+    def owners_page(self):
+        return self.owners_empty(("url", LQ_ADDRESS))
+
+    def test_a_row_ended_before_the_capture_takes_nothing(self):
+        book = self.owners_page()
+        row = self.add_page()
+        self.ask_for(row, value=LQ_ADDRESS)
+        self.run_step()                                 # the plan does not name the fetcher: rejected before any capture
+        self.assertEqual(self.events(book), ["found"])
+        self.assertFalse(self.auto(book))
+        self.assertEqual(self.calls, [])
+
+    def test_a_liquipedia_row_fills_the_owners_empty_page(self):
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        book = self.owners_page()
+        row = self.add_page()
+        self.ask_for(row, value=LQ_ADDRESS)
+        seen = []
+
+        def capture(store_, ident, address, claim_, **kw):
+            seen.append(store_.read_book(book)["auto_filed"])
+            return self.fill(store_, book)
+        with mock.patch.object(self.lq, "capture", capture):
+            self.run_step()
+        self.assertEqual(seen, [True])
+        self.assertEqual((self.row(row)["status"], self.row(row)["book_id"]), ("kept", book))
+        self.assertEqual(self.events(book), ["found", "crawl_took_empty", "crawl_found"])
+
+    def test_a_held_key_naming_another_owners_book_takes_nothing(self):
+        self.plan = dict(self.plan, fetchers=["liquipedia-api"])
+        book = self.owners_page()
+        other = self.store.create_book(title="Owner's", kind="web page", auto_filed=False)
+        row = self.add_page()
+        self.ask_for(row, value=LQ_ADDRESS)
+        import dataclasses
+        from kb import fetchers
+        self.ident.register("url", "https://liquipedia.net/starcraft2/Other", other)
+        keyed = [dataclasses.replace(f, held_key=lambda claim: ("url", "https://liquipedia.net/starcraft2/Other")) if f.name == "liquipedia-api" else f
+                 for f in fetchers.registry()]
+        self.run_step(registry=keyed)
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", "already held"))
+        self.assertEqual((self.events(book), self.auto(book), self.auto(other)), (["found"], False, False))
+
+
+class TakeOverPapers(TakesOver, ArxivPapers):
+    def test_the_row_of_an_arxiv_request_fills_the_owners_empty_paper(self):
+        book = self.owners_empty(("arxiv", "2101.00001"), kind="preprint")
+        row = self.add("/abs/2101.00001", host="arxiv.org", source="arxiv")
+        self.conn.execute("UPDATE candidates SET identity_key = 'arxiv:2101.00001' WHERE id = ?", (row,))
+        self.ask_for(row, kind="arxiv", value="2101.00001")
+        seen = []
+
+        def capture(library_, ident, arxiv_id, **kw):
+            seen.append(library_.read_book(book)["auto_filed"])
+            return self.fill(library_, book)
+        self.run_step(capture_paper=capture, rss_reader=readable)
+        self.assertEqual(seen, [True])
+        self.assertEqual((self.row(row)["status"], self.row(row)["book_id"]), ("kept", book))
+        self.assertIn("crawl_took_empty", self.events(book))
+
+    def test_a_doi_of_an_arxiv_paper_is_a_request_by_arxiv_id(self):
+        book = self.owners_empty(("arxiv", "2101.00001"), kind="preprint")
+        row = self.add("/abs/2101.00001", host="arxiv.org", source="arxiv")
+        self.conn.execute("UPDATE candidates SET identity_key = 'arxiv:2101.00001' WHERE id = ?", (row,))
+        self.ask_for(row, kind="doi", value="10.48550/arXiv.2101.00001")
+        self.run_step(capture_paper=lambda library_, ident, arxiv_id, **kw: self.fill(library_, book), rss_reader=readable)
+        self.assertEqual((self.row(row)["status"], self.row(row)["book_id"]), ("kept", book))
+
+
+class TakeOverRepositories(TakesOver, Repositories):
+    def test_a_requested_repository_root_fills_the_owners_empty_repository_book(self):
+        book = self.owners_empty(("url", "https://github.com/owner/repo"), kind="repository")
+        self.serve()
+        row = self.add_repo()
+        self.ask_for(row, value="https://github.com/Owner/Repo")
+        self.go()
+        got = self.row(row)
+        self.assertEqual((got["status"], got["book_id"]), ("kept", book), got)
+        self.assertIn("crawl_took_empty", self.events(book))
+        self.assertTrue(self.auto(book))
+
+    def test_a_repository_fetch_on_an_owners_empty_web_page_book_answers_duplicate_and_gives_it_back(self):
+        book = self.owners_empty(("url", "https://github.com/owner/repo"), kind="web page")
+        self.serve()
+        row = self.add_repo()
+        self.ask_for(row, value="https://github.com/Owner/Repo")
+        self.go()
+        self.assertEqual((self.row(row)["status"], self.row(row)["reason"]), ("rejected", "already held"))
+        self.assertEqual(self.events(book), ["found", "crawl_took_empty", "crawl_gave_back"])
+        self.assertEqual((self.auto(book), self.store.read_book(book)["state"]), (False, "active"))
+
+
+for _taker, _base in ((TakeOverBeforeTheCapture, LiquipediaRows), (TakeOverPapers, ArxivPapers), (TakeOverRepositories, Repositories)):
+    for _name in [n for n in dir(_base) if n.startswith("test") and n not in vars(_taker)]:
+        setattr(_taker, _name, None)        # the base's own tests run once, in the base
+
+
 if __name__ == "__main__":
     unittest.main()

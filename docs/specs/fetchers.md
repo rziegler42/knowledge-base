@@ -226,6 +226,27 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   own work, counted in `fetch_request`, through the registry, with the per-site limits, the batch and `filed_total` of the plan. It is not
   limited to PDFs, as a request for a work is: an address names the very source wanted, so the page, the text or the repository is the
   source. The address is checked again on every hop, by the crawl's policy, and one that resolves to a private network is refused there.
+- **[owner]** On 2026-12-25 the owner decided that the crawl may fetch into a book of the owner's that holds no filed file, when a request
+  asks for it.
+- **[builder]** **A book with no file in it** (the plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`). An owner's capture
+  that fails leaves an active book that holds no filed file: none of its versions has a `fetched` stage `done` or `skipped`, or an
+  `original` payload folder. Such a book answers no request, whatever it asks by: the request step looks past it, as if no book were there.
+  A row linked to a request whose book holds no file ends the request as "the fetch failed", never with that book. A row the fetch
+  rejected as `already held` on such a book is queued again for a request by address at that address, or for a request for an arXiv
+  paper (by id, or by a DOI of arXiv's) when it is the paper's `arxiv:` row; any other row on it, such as an OpenAlex copy of a DOI or a
+  title request, is passed over. The crawl's own weeded failed captures are not such books, and say what they said before.
+- **[builder]** **The take-over.** The fetch of those two kinds of row, and of no other, takes over an owner's book at the row's address or
+  at the fetcher's held key when the book is active, holds no filed file, has no `crawl_found`, and its current fetch is `failed` (one
+  still `pending` may be the owner's capture running, and a book with no version is left alone). The other checks of the step run as
+  for any row; just before the capture the book is checked again, then `crawl_took_empty` is written and the book is marked
+  `auto_filed`, and the capture fills it as it fills the crawl's own unfinished books. When the address and the held key name two different
+  books and one of them is the owner's, nothing is taken and the row is refused as `already held`; when both are the crawl's, nothing is
+  taken and the row is captured as the crawl's own. If the capture does not end with that book filed for the row (it fails,
+  is refused, answers a duplicate, or names another book), only the mark is given back (`crawl_gave_back`, then `auto_filed` false), and the
+  book is not weeded; its state, stages and identity entries stay as the capture left them, so a duplicate answer can leave it a
+  `duplicate` whose address now names the crawl's book. A death that leaves a book taken, in any state, is given back by the next fetch
+  step's sweep and never weeded, even when the death fell between the two writes of a give-back; only one that is active and whose file
+  was filed before the death is left for the retry to adopt.
 - **[builder]** **The owner's removal holds when it is served** (the plan
   `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`): an open request by address whose loose form
   (`crawl-topics.md`) is that of a removed request's address is ended as "held for the owner", whether or not a row is linked to it yet,

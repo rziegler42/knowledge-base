@@ -274,3 +274,57 @@ None yet.
 
   Noted, no change: the re-queue does not apply the queue's limits or the block check. The fetch checks the blacklist and the lists on
   every hop, and the plan bounds it by the request limits.
+
+### Increment B
+
+- **What was done:**
+  - `engine/kb/store.py`: `holds_filed_file`, `take_empty` and `give_back`. Each of the last two changes only the root file's
+    `auto_filed`. `take_empty` refuses a book that holds a filed file in any version, and a book that is the crawl's already.
+    `give_back` refuses a book that no `crawl_took_empty` event marks as taken.
+  - `engine/kb/crawlworks.py`: `holds_file` reads through `Store.holds_filed_file`. `arxiv_paper` names the paper of a request by
+    arXiv id or by a DOI of arXiv's. `fetch_rows` returns a fourth set, `papers`, from the same single read of the store of requests.
+  - `engine/kb/crawlfetch.py`:
+    - `takeable` says which books may be taken over;
+    - `_Run.takers` holds `by_address` with `papers`;
+    - for a taker row, the url gate and the held-key gate let a takeable book through;
+    - just before the capture, the book is checked again and taken: the event, then the mark. When two books are named and one is the
+      owner's, the row is refused as `already held`;
+    - `give_back` returns the taken book, and only that book, on a refusal and on every end of `_filed` other than kept;
+    - `_sweep` gives back every book in the new `Scan.taken` (`engine/kb/crawlbooks.py`), in any state, unless it is active and filled
+      (`_filled`: an `original` payload or a `done` stage, not `skipped`). It never weeds one.
+  - The docstrings of `crawlbooks.py`, `crawlfetch.py` and `_sweep` were brought up to date.
+  - Spec lines were written in `docs/specs/fetchers.md` ("Requests by address": the owner's decision, the book with no file in it, and
+    the take-over) and in `docs/specs/population.md`.
+- **Tests:**
+  - `engine/tests/test_crawlfetch.py`: the classes `TakeOver`, `TakeOverBeforeTheCapture`, `TakeOverPapers` and
+    `TakeOverRepositories`. Their inherited base tests are set to `None`, so each runs once, in its base.
+  - `engine/tests/test_store.py`: `TakingAnEmptyBook`.
+  - `engine/tests/test_crawlworks.py`: the two unpackings of `fetch_rows` now take four values. This file is not in B's list of affected
+    areas.
+  - The first 21 new tests were run against A's code: 16 failed, and the 5 that passed check behaviour that does not change. The three
+    tests added after the review were run against B's code from before the review fix: the two sweep tests failed, and the repository
+    duplicate test passed, since that path already worked.
+- **Verification as run:** `KB_CONFIG_DIR=<an empty config folder> engine/.venv/bin/python -B -W error::ResourceWarning -m unittest engine.tests.test_crawlworks engine.tests.test_crawlfetch engine.tests.test_store engine.tests.test_agentworks engine.tests.test_capture_url engine.tests.test_fetchers`,
+  from the root of the worktree at `5d7f258` plus this change, after the last edit (the `_sweep` docstring): "Ran 726 tests in 18.580s / OK". `wb run code-work check`: "check found
+  no problems".
+- **Not run:** `engine.tests.test_crawlbooks`, although `crawlbooks.py` changed (`Scan.taken`). What could break there is a reader of
+  `scan_crawl_books`. The reviewer read every caller: each reads only `entries`, `orphans` or `unreadable`, and which books are orphans
+  is unchanged.
+- **Where the plan's text and the code differ:**
+  - Step 4 places the give-back in `drop`. It is in `_filed`, before `drop` is called, so `drop` no longer weeds the book. The effect is
+    the same.
+  - These tests that step 1 names were not written: an unusable address, Liquipedia's missing contact, repositories off, and a held key
+    that cannot be made. The take-over comes after every one of those ends, so they cannot take a book. The tests that were written
+    cover the end with no fetcher and a held key that names another book of the owner's.
+  - The Liquipedia and arXiv fills use fake captures. The real ones were read, not run; C's live run shows them.
+- **Checked live, counting only:** the crawl's canonical form and the owner's capture form are the same for all five of the owner's
+  empty books.
+- **Review:** the project's `reviewer` agent, two rounds out of 3.
+  - Round 1 had one blocking finding. A stop between the two writes of a give-back left the book weeded and marked as the crawl's.
+    Fixed with `Scan.taken` and the new `_sweep`.
+  - Also applied in round 1:
+    - a taken book that a capture made a `duplicate` is now given back;
+    - the spec's two-books rule now says what the code does;
+    - a test was added for the repository duplicate.
+  - Round 2 had no blocking finding. Applied: the `_sweep` docstring.
+  - Left open, as a question for C: whether a real address is filed under a different form from the one the step looks it up by.

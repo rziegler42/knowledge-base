@@ -241,6 +241,38 @@ class Store:
         self._guard()
         self._rewrite(self.book_file(book_id), lambda root: root.__setitem__("state", state))
 
+    def holds_filed_file(self, book_id):
+        """Whether one of the book's versions holds a filed file: an `original` payload folder, whatever its stage says (a stop between
+        the filing and the mark leaves one under a `failed` stage), or a `fetched` stage that is `done` or `skipped`. Every version is read.
+        A book with no version holds none. Refuses a book that cannot be read."""
+        self.read_book(book_id)
+        for version_id in self.version_ids(book_id):
+            if self.payload_dir(book_id, version_id, "original") is not None:
+                return True
+            if stages.read(self, book_id, version_id)["stages"]["fetched"]["status"] in ("done", "skipped"):
+                return True
+        return False
+
+    def take_empty(self, book_id):
+        """Mark a book of the owner's that holds no filed file the crawl's (`auto_filed` true), so that a crawl capture asked for by a request
+        may fill it (plan `2026-12-25-serve-a-request-from-a-book-whose-fetch-failed`). The root file's `auto_filed` is the only change.
+        Refuses a book that holds a filed file in any version, and one that is the crawl's already."""
+        if self.read_book(book_id).get("auto_filed") is True:
+            raise KbError("the book is the crawl's already")
+        if self.holds_filed_file(book_id):
+            raise KbError("the book holds a filed file")
+        self._guard()
+        self._rewrite(self.book_file(book_id), lambda root: root.__setitem__("auto_filed", True))
+
+    def give_back(self, book_id):
+        """Give a book `take_empty` marked back to the owner (`auto_filed` false). The root file's `auto_filed` is the only change. Refuses a
+        book that no `crawl_took_empty` event marks as taken."""
+        self.read_book(book_id)
+        if not any(e.get("event") == "crawl_took_empty" for e in self.read_events(book_id) if isinstance(e, dict)):
+            raise KbError("the book was not taken from the owner")
+        self._guard()
+        self._rewrite(self.book_file(book_id), lambda root: root.__setitem__("auto_filed", False))
+
     def merge_identity_keys(self, book_id, set_keys=None, add_keys=None):
         """Change a book's identity keys. `set_keys` replaces single values (the address); `add_keys` appends to lists
         (other addresses, raw hashes) without repeating one."""
