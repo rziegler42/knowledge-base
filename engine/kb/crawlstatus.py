@@ -1018,8 +1018,9 @@ def counters_report(conn, plan_day, utc_day, values):
 def _agent_store(index_root, now, bound):
     """What the status shows of the store of agent topics, read only (`mode=ro`, refused when it is a link or someone other than its
     owner can write it, as the crawl refuses it, and a store of the 2026-12-04 shape read as it is, never upgraded): `(topics, backlog)`.
-    `topics` is every topic ever added, as `agenttopics.listing` gives it; `backlog` is the outstanding topics, the rate, the backlog in
-    days and the bound, as the command counts them when it refuses an add (None with no `bound`). A missing store is no topic and makes
+    `topics` is every topic ever added, as `agenttopics.listing` gives it; `backlog` is as `agenttopics.report` gives it (None with no
+    `bound`): the outstanding topics over all projects and the wait they hold, the rate, the bound, and each project's count and backlog
+    in days, which is what the command counts when it refuses an add, under the project's name. A missing store is no topic and makes
     no file."""
     from . import agenttopics
     return agenttopics.report(index_root, now=now, bound=bound)
@@ -1122,13 +1123,11 @@ def topics_report(index_root, plan, now):
                                    for q, c in zip(t.get("questions", []), t.get("closeness", []))],
                      **weights(t["topic"], agent_weight, bool(used), unserved=t["state"] == "unserved")})
     if backlog is not None:
-        by_project, names = {}, {}          # grouped as the bound groups them (no case or spacing), under the name first added
+        names = {}                          # grouped as the bound groups them (no case or spacing), under the name first added
         for t in agents:
             if t["status"] == "live" and t["state"] == "outstanding":
-                k = agenttopics.key_of(t["project"])
-                names.setdefault(k, clean(t["project"], 100))
-                by_project[k] = by_project.get(k, 0) + 1
-        backlog = dict(backlog, by_project=dict(sorted((names[k], n) for k, n in by_project.items())))
+                names.setdefault(agenttopics.key_of(t["project"]), clean(t["project"], 100))
+        backlog = dict(backlog, by_project=dict(sorted((names.get(k, clean(k, 100)), v) for k, v in backlog.get("by_project", {}).items())))
     return {"day": utc_day, "list": rows, "backlog": backlog, "decay": decay, "notes": notes,
             "left_out": [{"id": d["id"], "reason": clean(d["reason"], 200)} for d in day["dropped"]],
             "unusable": store_fault or (None if day["unusable"] is None else clean(day["unusable"], 300))}

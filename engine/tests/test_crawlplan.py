@@ -68,7 +68,7 @@ class Defaults(Files):
         expected = {
             "fetches_per_day": 20, "filed_total": 200, "per_domain_per_day": 3, "batch": 8, "cards_per_day": 30, "queue_low": 10, "queries_per_topic": 3,
             "queue_high": 30, "max_pages": 5, "seed_share": 0.2,
-            "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 30, "max_per_project": 15, "max_live": 60,
+            "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 60, "max_per_project": 15, "max_live": 120,
             "test_questions": 5, "loaded_closeness": 0.7, "unserved_after": 3,
             "queued_total": 20000, "queued_per_domain": 50, "site_backlog": 40, "stalled_refill_gap_min": 60, "stalled_refills_per_day": 12, "retries": 3, "fetch_timeout_s": 60, "timezone": "local",
             "min_gap_s": 8, "min_gap_arxiv_s": 8, "jitter": 0.5, "user_agent": "browser",

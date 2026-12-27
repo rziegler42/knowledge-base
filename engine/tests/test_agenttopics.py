@@ -1026,6 +1026,67 @@ class ReviewRoundOneOfB(StoreCase):
                 self.assertTrue(agenttopics._over(most + 1, agenttopics._rate([], bound, 0), days))
 
 
+class PerProject(StoreCase):
+    """The backlog of 2026-12-27: an add is refused by its own project's backlog, not by every project's, under a ceiling over all
+    projects (decision `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project`, plan
+    `2026-12-27-count-the-backlog-of-agent-topics-per-project`, increment A). The bound puts `max_per_project` above `start_rate` times
+    `backlog_days`, so that the backlog refuses on its own: 3 topics a project at the start rate of 1 a day and a horizon of 3 days."""
+
+    SPLIT = dict(BOUND, max_outstanding=10, max_per_project=6, max_live=20)
+    refused = Backlog.refused
+
+    def fill(self, project, count, now=T0, bound=SPLIT):
+        for n in range(count):
+            self.add(f"Topic {n} of {project}", now=now, bound=bound, project=project)
+
+    def test_other_projects_past_the_old_shared_backlog_do_not_refuse_an_add(self):
+        self.fill("cribbage", 3)
+        self.fill("home", 3)                                                # 6 outstanding in all: 6 days at the old shared count
+        self.add("Opponent modelling in strategy games", now=at(60), bound=self.SPLIT, project="sc2bot")
+        self.assertIn("Opponent modelling in strategy games", self.live(at(60)))
+
+    def test_an_add_past_its_own_projects_backlog_is_refused_with_that_backlog(self):
+        self.fill("home", 3)
+        self.fill("sc2bot", 3)
+        message = self.refused("One too many", "4.0 days", "3 days", now=at(60), bound=self.SPLIT, project="sc2bot")
+        self.assertIn("this project", message)
+        self.assertNotIn("7.0 days", message)                               # not the wait over all projects
+
+    def test_a_project_name_in_another_case_or_spacing_is_the_same_project(self):
+        self.fill("sc2bot", 3)
+        self.refused("One too many", "4.0 days", now=at(60), bound=self.SPLIT, project="SC2BOT ")
+
+    def test_a_renewal_of_a_finished_topic_meets_its_own_projects_backlog(self):
+        self.fill("home", 3)
+        self.add("Finished topic", bound=self.SPLIT, project="sc2bot")
+        agenttopics.finish(self.root, topic="Finished topic", state="loaded", now=at(60))
+        self.fill("sc2bot", 2, now=at(90))
+        out = agenttopics.renew(self.root, topic="Finished topic", bound=self.SPLIT, now=at(120))   # 3 of its own: room
+        self.assertEqual(out["state"], "outstanding")
+        self.add("Finished second", now=at(130), bound=dict(self.SPLIT, start_rate=100), project="cribbage")
+        agenttopics.finish(self.root, topic="Finished second", state="loaded", now=at(140))
+        self.fill("cribbage", 3, now=at(150), bound=dict(self.SPLIT, start_rate=100))
+        with self.assertRaises(KbError) as caught:
+            agenttopics.renew(self.root, topic="Finished second", bound=self.SPLIT, now=at(180))
+        self.assertIn("4.0 days", str(caught.exception))
+
+    def test_the_ceiling_over_all_projects_refuses_with_the_wait_over_all_projects(self):
+        bound = dict(self.SPLIT, max_outstanding=5)
+        self.fill("cribbage", 3, bound=bound)
+        self.fill("home", 2, bound=bound)
+        message = self.refused("A topic of another project", "at most 5 outstanding", "6.0 days", "all projects", now=at(60), bound=bound,
+                               project="sc2bot")
+        self.assertNotIn("one project", message)
+
+    def test_the_report_gives_each_projects_count_and_backlog(self):
+        self.fill("home", 2)
+        self.fill("sc2bot", 3)
+        _rows, backlog = agenttopics.report(self.root, now=at(60), bound=self.SPLIT)
+        self.assertEqual((backlog["outstanding"], backlog["days"]), (5, 5.0))
+        self.assertEqual(backlog["by_project"], {agenttopics.key_of("home"): {"outstanding": 2, "days": 2.0},
+                                                 agenttopics.key_of("sc2bot"): {"outstanding": 3, "days": 3.0}})
+
+
 class OutstandingSince(StoreCase):
     """When a topic last became outstanding, for the cursor of increment C: an add, or a renewal of a finished topic; a renewal of an
     outstanding topic only moves its expiry, so its tries are kept (plan of 2026-12-05, increment C)."""

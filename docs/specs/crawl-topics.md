@@ -113,15 +113,23 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   can serve them all within a few days.
 - **[owner]** The horizon is 3 days (`backlog_days`). **[builder]** An add, or a renewal that makes a topic outstanding again, is
   refused when the backlog with it would pass the horizon. The refusal gives the backlog in days, so that the agent can try later.
-- **[builder]** The **backlog** is the number of outstanding agent topics divided by the rate at which agent topics finish (are loaded
+- **[owner]** (2026-12-27) **The backlog is counted per project**, as the decision
+  `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project` says: an add or such a renewal is refused when its own project's
+  outstanding topics, with it, would pass the horizon, and other projects' topics do not count against it. The ceiling over all projects
+  stays a key of the crawl plan (`max_outstanding`), with a default of 60. **[builder]** The rate stays the crawl's rate over all
+  projects, below. At the defaults the floor of the rate gives 15 topics a project, the same as `max_per_project`, which is checked
+  first, so a project meets `max_per_project`; the backlog refuses first only where `max_per_project` is set above it. The total wait
+  can pass the horizon when several projects are busy; the ceiling bounds it.
+- **[builder]** A project's **backlog** is the number of its outstanding agent topics divided by the rate at which agent topics finish (are loaded
   or unserved, below; a topic an agent marked fulfilled is not counted), in days. The rate is the topics finished per day over the last `rate_window_days` (14). Until topics have
   finished over at least a day, the rate is `start_rate` (5 a day), a guess: about 120 fetches a day are open to agent topics, and a
   topic is guessed to need about 10 fetches, rejections counted, which would be 12 a day. 5 is cautious. **[owner]** `start_rate` is
   also the rate's floor, as the owner chose on 2026-12-05: few topics finish in a quiet stretch because few were asked for, not because
   the crawl is slow, and a measured rate under it would refuse adds while the crawl is idle. So at least `start_rate` times
   `backlog_days` topics (15) may always be outstanding, within the backstop, and a measured rate only loosens the bound.
-- **[builder]** A hard backstop holds whatever the rate says: at most `max_outstanding` (30) outstanding agent topics in all, and
-  `max_per_project` (15) from one project, so that one project's burst cannot shut the others out.
+- **[builder]** A hard backstop holds whatever the rate says: at most `max_outstanding` (60) outstanding agent topics over all
+  projects, and `max_per_project` (15) from one project, so that one project's burst cannot shut the others out. A refusal at the
+  ceiling gives the wait over all projects in days; the others give the project's own.
 - **[builder]** An **outstanding** topic is live (added, not expired, not removed) and neither loaded, unserved nor fulfilled. A removed
   or expired topic stops being outstanding at once.
 - **[owner]** (2026-12-16) **The agent that asked for a topic may mark its request fulfilled**, so that the topic stops counting
@@ -153,7 +161,7 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   write the index root could write it, and the command's checks alone would not hold. So the read side bounds every live topic, not
   only the outstanding ones:
   - it keeps at most `max_outstanding` outstanding topics, and `max_per_project` from one project, the oldest added first;
-  - it keeps at most `max_live` (60) live agent topics in all: every outstanding topic it kept above first, then the finished
+  - it keeps at most `max_live` (120) live agent topics in all: every outstanding topic it kept above first, then the finished
     (loaded or unserved) topics, the most recently finished first, so that a new request is never dropped for an old finished one, and
     after them the fulfilled ones, so that agents closing topics do not push out what the crawl finished;
   - it drops the rest, with a note in the log. A dropped finished topic only loses its searches on the seed side; at the start rate
@@ -315,8 +323,8 @@ The keys and their defaults (all in the crawl plan, all under its approval):
 | `backlog_days` | `[agents]` | 3 | **[owner]** |
 | `start_rate` | `[agents]` | 5 | **[builder]** a guess |
 | `rate_window_days` | `[agents]` | 14 | **[builder]** |
-| `max_outstanding`, `max_per_project` | `[agents]` | 30, 15 | **[builder]** |
-| `max_live` | `[agents]` | 60 | **[builder]** the read side's bound on live agent topics |
+| `max_outstanding`, `max_per_project` | `[agents]` | 60, 15 | **[owner]** the ceiling a key of the plan, 60 (2026-12-27); **[builder]** 15 |
+| `max_live` | `[agents]` | 120 | **[builder]** the read side's bound on live agent topics, above the ceiling |
 | `test_questions` | `[agents]` | 5 | **[builder]** |
 | `loaded_closeness` | `[agents]` | 0.70 | **[owner]** a guess, measured later; **[builder]** the value |
 | `unserved_after` | `[agents]` | 3 | **[builder]** |
@@ -381,7 +389,8 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 
 - **[builder]** `crawl-status` lists the topics as one list, each marked `seed` or `agent`. It shows each topic's starting weight,
   current weight, novelty and books kept, and, for an agent topic, its project, reason, date added and expiry. **[builder]** It shows
-  the backlog in days, the rate and whether the start rate is in use, and the outstanding topics by project; and for each agent topic,
+  the backlog over all projects in days, the rate and whether the start rate is in use, and, for each project, its outstanding topics
+  and its own backlog in days, which is what refuses its adds; and for each agent topic,
   whether it is outstanding, loaded, unserved or fulfilled (with the agent's reason) and since when, its place in the line the refill serves, its searches (from the
   cursor file, read only), and each test question with its best closeness so far. An unserved topic's weight is shown at the floor,
   as the refill gives it.
@@ -562,8 +571,9 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 1. An agent adds a topic through the helper, and the first refill after the add searches it ahead of every seed topic, unless the
    day's cap of new-topic searches is reached, when it waits for the refill when the queue runs low. Its queue
    rows are fetched before seed rows. No approval is asked, and `crawl-run` does not refuse. The helper refuses `remove`.
-2. An add that would take the backlog past `backlog_days`, or the outstanding topics past `max_outstanding` or `max_per_project`, is
-   refused with the backlog in days. Nothing is stored.
+2. An add that would take its project's backlog past `backlog_days`, or the outstanding topics past `max_outstanding` over all
+   projects or `max_per_project` from one project, is refused with the backlog in days. Other projects' topics do not count against a
+   project's backlog. Nothing is stored.
 3. With agent topics outstanding, the seed side (the seed topics and the finished agent topics) still gets at least `seed_share` of each UTC day's topic searches (a refill for a
    new topic may search agent topics only) and of each day's fetches when they have rows to take. With none outstanding, the seed gets every search, as before.
 4. An agent topic whose test questions are each answered by an available book at `loaded_closeness` or more, or whose novelty has
@@ -590,6 +600,8 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
   `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` (accepted 2026-12-05) supersedes its bound and its fixed share.
   `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` (accepted 2026-12-06) overrides, for a book an agent topic brought in, the same judge for every book.
   `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` (accepted 2026-12-17) lets an agent ask for one specific work.
+  `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project` (accepted 2026-12-27) counts the backlog per project and raises the
+  defaults of the ceiling and of `max_live`.
 - Roadmap: `library-growth#agent-topics`.
 - Related specs: `population.md` (the crawl plan, the topics file, the approval), `shelf.md` (shelves and scouts; the holding shelf and the shelves the system makes),
   `knowledge-base.md` (the library's purpose).

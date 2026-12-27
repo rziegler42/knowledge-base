@@ -79,12 +79,12 @@ PLAN.update({
     "agent_topics_expiry_days": ("agents", "int", 30, 1, 365),  # an agent topic lasts this long from its add or its last renewal
     "agent_topics_weight": ("agents", "int", 5, 1, 999_999),    # the weight every agent topic starts at, among the seed side's topics once it has finished
     # serving a request (`docs/specs/crawl-topics.md`, "The bound: a backlog of a few days" and "Serving a request")
-    "backlog_days": ("agents", "int", 3, 1, 365),               # an add is refused when the backlog of outstanding agent topics would pass this
+    "backlog_days": ("agents", "int", 3, 1, 365),               # an add is refused when its project's backlog of outstanding agent topics would pass this
     "start_rate": ("agents", "int", 5, 1, 1000),                # agent topics finished a day, until there is a measured rate
     "rate_window_days": ("agents", "int", 14, 1, 365),          # the days the measured rate is taken over
-    "max_outstanding": ("agents", "int", 30, 1, 1000),          # the backstop: outstanding agent topics in all
+    "max_outstanding": ("agents", "int", 60, 1, 1000),          # the ceiling: outstanding agent topics over all projects
     "max_per_project": ("agents", "int", 15, 1, 1000),          # and from one project
-    "max_live": ("agents", "int", 60, 1, 10_000),               # live agent topics, outstanding or finished, that the crawl reads
+    "max_live": ("agents", "int", 120, 1, 10_000),               # live agent topics, outstanding or finished, that the crawl reads
     "test_questions": ("agents", "int", 5, 1, 10),              # test questions written for each agent topic
     "loaded_closeness": ("agents", "share_over_zero", 0.7, 0, 1),   # a test question is answered by a card at least this close (a guess, to be measured)
     "unserved_after": ("agents", "int", 3, 1, 100),             # searches in a row that queued nothing new before a topic is unserved

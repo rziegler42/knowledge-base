@@ -3649,7 +3649,7 @@ class TopicsTest(crawlapprove_tests.Case):
         rate = float(self.bound["start_rate"])        # 1 finished over 2 days is under the floor
         self.assertEqual(part["backlog"], {"outstanding": 3, "rate": rate, "days": round(3 / rate, 1), "backlog_days": self.bound["backlog_days"],
                                            "max_outstanding": self.bound["max_outstanding"], "max_per_project": self.bound["max_per_project"],
-                                           "at_start_rate": True, "by_project": {"cribbage": 3}})
+                                           "at_start_rate": True, "by_project": {"cribbage": {"outstanding": 3, "days": round(3 / rate, 1)}}})
         self.assertEqual(self.by_text(part)["Topic loaded since"]["state"], "loaded")
 
     def test_the_backlog_counts_the_outstanding_topics_of_each_project(self):
@@ -3660,7 +3660,9 @@ class TopicsTest(crawlapprove_tests.Case):
         self.add("Topic of chess loaded", self.NOW - 2 * self.DAY, project="chess")
         agenttopics.finish(self.index, topic="Topic of chess loaded", state="loaded", now=self.NOW - self.DAY)
         self.add("Topic of Chess in capitals", self.NOW - self.DAY, project="Chess")   # the bound counts it as the same project
-        self.assertEqual(self.topic_part()["backlog"]["by_project"], {"chess": 2, "cribbage": 2})
+        rate = float(self.bound["start_rate"])
+        self.assertEqual(self.topic_part()["backlog"]["by_project"], {"chess": {"outstanding": 2, "days": round(2 / rate, 1)},
+                                                                      "cribbage": {"outstanding": 2, "days": round(2 / rate, 1)}})
 
     def test_each_agent_topic_shows_its_place_in_line_its_searches_and_its_test_questions(self):
         from kb import discover, topiccursor

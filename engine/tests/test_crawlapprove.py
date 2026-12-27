@@ -1323,6 +1323,16 @@ class RequestSummary(Case):
                       "rate_window_days", "max_outstanding", "max_per_project", "max_live", "test_questions", "loaded_closeness", "unserved_after"):
             self.assertIn(words, line)
 
+    def test_the_summary_says_the_backlog_is_a_projects_own_under_a_ceiling(self):
+        # decision `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project`, plan
+        # `2026-12-27-count-the-backlog-of-agent-topics-per-project`, increment A
+        self.set_plan(PLAN_TEXT + "[agents]\nbacklog_days = 2\nmax_outstanding = 20\nmax_per_project = 9\nmax_live = 40\n")
+        line = [l for l in self.approve()[0].splitlines() if l.startswith("Requests:")][0]
+        for words in ("when a project's own outstanding topics would take more than 2 days to serve",
+                      "other projects' topics do not count against it", "past 20 outstanding over all projects",
+                      "or 9 from one project"):
+            self.assertIn(words, line)
+
 
 class WorkRequestSummary(Case):
     """The grant of requests for one specific work, in the summary the owner approves (plan `2026-12-17-let-an-agent-ask-for-one-specific-paper`, increment C)."""

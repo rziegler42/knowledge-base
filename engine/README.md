@@ -1654,10 +1654,13 @@ plan (the `[agents]` keys).
   `max_outstanding`, `max_per_project`, `max_live`) and `agent_topics_expiry_days` from the approved crawl plan (`crawlapprove.load_approved`). With no approved plan they are refused, and
   so they are whenever the crawl itself would not run: after any change to the engine's code or the model settings, until the owner
   approves again. `remove` and `list` need no approval.
-- *The bound: a backlog of a few days.* An add, or a renewal that makes a finished topic outstanding again, is refused when the
-  outstanding topics with it would take more than `backlog_days` (3) days to serve, at the rate topics finished (were loaded or
-  unserved) a day over the last `rate_window_days` (14), never under `start_rate` (5) nor over `max_outstanding` over `backlog_days`;
-  and past `max_outstanding` (30) outstanding in all or `max_per_project` (15) from one project. A refusal gives the backlog in days.
+- *The bound: a backlog of a few days, per project.* An add, or a renewal that makes a finished topic outstanding again, is refused when
+  its own project's outstanding topics with it would take more than `backlog_days` (3) days to serve, at the rate topics finished (were
+  loaded or unserved) a day over the last `rate_window_days` (14), over all projects, never under `start_rate` (5) nor over
+  `max_outstanding` over `backlog_days`; other projects' topics do not count against it (the decision
+  `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project`). It is also refused past `max_outstanding` (60) outstanding over all
+  projects or `max_per_project` (15) from one project, which at the defaults is the limit a project meets. A refusal at the ceiling
+  gives the wait over all projects in days, and the others the project's own.
   The check and the write are one transaction, so two adds at once cannot both take the last place. A topic expires
   `agent_topics_expiry_days` days (30) after its add or its last renewal.
 - *renew.* A live topic, at any time: its expiry becomes the time of the renewal plus the expiry. A loaded, unserved or fulfilled topic
@@ -1743,7 +1746,7 @@ plan (the `[agents]` keys).
   (`agenttopics.for_refill`), so it says whether the crawl uses the topic today even where `list` calls it `live`; its weight is shown only
   when the crawl uses it, and an unserved topic's is the floor. An outstanding topic shows its `place` in the line the refill serves, and
   each topic its `searches` (from the cursor file, read only; none when the file cannot be used) and its test questions with their best
-  closeness so far. The part says the backlog (the outstanding topics, by project, the rate and the backlog in days against its bound),
+  closeness so far. The part says the backlog (the outstanding topics and the wait over all projects, the rate, and for each project its outstanding topics and its own backlog in days, against its bound),
   which topics the crawl leaves out (by number and reason) and whether the store can be used. The store is opened read-only and, as the crawl does, not
   used when it is a link or someone other than its owner can write it; the record of the decay is checked as the crawl checks it, and
   one it would refuse shows the starting weights with the reason. Either fault is named and the seed list stands. Every text is shown cleaned, as literal text. With no

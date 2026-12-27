@@ -17,9 +17,10 @@ than its last add or renewal says it is loaded or unserved, or a fulfillment tha
 topic outstanding again. A fulfillment is an agent's word, so it does not count in the rate below and is not an end for the shelves. So the state is worked
 out from the events and the finishes, never stored apart from them, and a removed or expired topic stops being outstanding at once.
 
-**The bound.** An add, or a renewal of a finished topic, is refused when the outstanding topics with it would pass the backstop
-(`max_outstanding` in all, `max_per_project` from one project), or when the backlog with it would pass `backlog_days`. The backlog is the
-outstanding topics over the rate at which topics finish: the finishes of the last `rate_window_days`, per day of that window, never
+**The bound.** An add, or a renewal of a finished topic, is refused when the outstanding topics with it would pass the ceiling over all
+projects (`max_outstanding`) or the backstop of its project (`max_per_project`), or when its project's backlog with it would pass
+`backlog_days` (the decision of 2026-12-27: other projects' topics do not count against it). A project's backlog is its outstanding
+topics over the rate at which topics finish, over all projects: the finishes of the last `rate_window_days`, per day of that window, never
 under `start_rate` (the owner's floor of 2026-12-05, so the rate is `start_rate` until enough topics have finished) nor over
 `max_outstanding` over `backlog_days` (so that finish times written by other means loosen the bound only up to the backstop).
 
@@ -53,8 +54,8 @@ DAY = 86400
 FINISHED = ("loaded", "unserved")    # what the crawl finds
 FULFILLED = "fulfilled"              # what the agent that asked says
 # The spec's defaults; the crawl and the `crawl-topic` command read the bound from the approved crawl plan (`crawlplan.agent_bound`).
-DEFAULT_BOUND = {"expiry_days": 30, "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 30,
-                 "max_per_project": 15, "max_live": 60}
+DEFAULT_BOUND = {"expiry_days": 30, "backlog_days": 3, "start_rate": 5, "rate_window_days": 14, "max_outstanding": 60,
+                 "max_per_project": 15, "max_live": 120}
 
 _OLD_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS topics (id INTEGER PRIMARY KEY, topic TEXT NOT NULL, key TEXT NOT NULL UNIQUE, project TEXT NOT NULL, "
@@ -418,20 +419,22 @@ def _over(n, rate, days):
 
 
 def _check_room(conn, bound, t, project):
-    """Refuse if one more outstanding topic, from `project`, would pass the backstop or the backlog, with the backlog in days."""
+    """Refuse if one more outstanding topic, from `project`, would pass the ceiling over all projects, the backstop of one project or
+    that project's own backlog (the decision of 2026-12-27): the first refusal with the wait over all projects in days, the others with
+    the project's own."""
     rows, events, finishes, _questions = _read_store(conn, "ok")
     outstanding = _outstanding(rows, events, finishes, t)
     n = len(outstanding) + 1
     mine = sum(1 for _id, p in outstanding if p == key_of(project)) + 1
     rate = _rate(_served(finishes), bound, t)
-    said = f"the backlog of agent topics would be {n / rate:.1f} days"
     if n > bound["max_outstanding"]:
-        raise KbError(f"at most {bound['max_outstanding']} outstanding agent topics are allowed and {n - 1} are outstanding ({said}): "
-                      "try again when one is served")
+        raise KbError(f"at most {bound['max_outstanding']} outstanding agent topics are allowed over all projects and {n - 1} are "
+                      f"outstanding (the backlog of agent topics over all projects would be {n / rate:.1f} days): try again when one is served")
+    said = f"this project's backlog of agent topics would be {mine / rate:.1f} days"
     if mine > bound["max_per_project"]:
         raise KbError(f"at most {bound['max_per_project']} outstanding agent topics are allowed from one project and this project has "
                       f"{mine - 1} ({said}): try again when one is served")
-    if _over(n, rate, bound["backlog_days"]):
+    if _over(mine, rate, bound["backlog_days"]):
         raise KbError(f"{said}, over the {bound['backlog_days']} days the crawl plan allows, at {rate:.1f} topics served a day: "
                       "try again when topics are served")
 
@@ -692,19 +695,25 @@ def listing(index_root, *, now, upgrade=True):
 
 def report(index_root, *, now, bound=None):
     """What `crawl-status` shows of the store, read only and never upgraded: `(topics, backlog)`, `topics` as `listing` gives them and
-    `backlog` (None with no `bound`) as the command counts it when it refuses an add: the topics outstanding, the rate a day, the
-    backlog in days, and the horizon and the backstop of the bound."""
+    `backlog` (None with no `bound`): the topics outstanding over all projects and the wait they hold in days, the rate a day, the
+    horizon and the backstops of the bound, and `by_project`, each project's outstanding topics and backlog in days as the command
+    counts them when it refuses an add, keyed as the bound groups projects (`key_of`)."""
     t = _seconds(now)
     rows, data = _read_listing(index_root, t, False)
     if bound is None:
         return rows, None
     _check_bound(bound)
     topics, events, finishes, _questions = data if data is not None else ([], [], [], [])
-    n = len(_outstanding(topics, events, finishes, t))
+    outstanding = _outstanding(topics, events, finishes, t)
+    n = len(outstanding)
     rate = _rate(_served(finishes), bound, t)
+    counts = {}
+    for _id, project in outstanding:
+        counts[project] = counts.get(project, 0) + 1
     return rows, {"outstanding": n, "rate": round(rate, 2), "days": round(n / rate, 1), "backlog_days": bound["backlog_days"],
                   "max_outstanding": bound["max_outstanding"], "max_per_project": bound["max_per_project"],
-                  "at_start_rate": rate <= bound["start_rate"]}
+                  "at_start_rate": rate <= bound["start_rate"],
+                  "by_project": {k: {"outstanding": c, "days": round(c / rate, 1)} for k, c in sorted(counts.items())}}
 
 
 def for_refill(index_root, *, now, bound, seed, weight, upgrade=True):

@@ -186,4 +186,39 @@ it by the agent.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- **What was done:**
+  - `engine/kb/agenttopics.py`:
+    - `_check_room` checks the ceiling over all projects first, then `max_per_project`, then the adding project's own backlog: its
+      outstanding topics, with the new one, over the rate over all projects;
+    - the ceiling's refusal gives the wait over all projects in days, and the other two give the project's own;
+    - `report` adds `by_project`, each project's count and backlog in days, keyed by `key_of`;
+    - `DEFAULT_BOUND` and the module docstring's paragraph "The bound" were updated.
+  - `engine/kb/crawlplan.py`: the defaults of `max_outstanding` (60) and `max_live` (120), and the comments on `backlog_days` and
+    `max_outstanding`. The last comment was a finding of A's review.
+  - `engine/kb/crawlstatus.py`: `by_project` carries `report`'s figures under each project's name, as `{"outstanding", "days"}`;
+    `_agent_store`'s docstring says what refuses an add.
+  - `engine/kb/crawlapprove.py`: the Requests sentence says the backlog is a project's own, and names the ceiling over all projects.
+  - `engine/kb/requestnews.py`: the comment on `MAX_COUNTED`.
+  - `docs/specs/crawl-topics.md`, `docs/specs/population.md` and `engine/README.md`: every place the plan names, with the owner's
+    decision of 2026-12-27 marked.
+- **Tests:**
+  - `test_agenttopics`: a new class, `PerProject`, with 6 tests, on a bound with `max_per_project` above `start_rate` ×
+    `backlog_days`;
+  - `test_crawlapprove`: a test of the approval sentence;
+  - `test_crawlplan` and `test_crawlstatus`: the new defaults and the new shape of `by_project`.
+  - Before the code changed:
+    - 5 of the 6 `PerProject` tests failed, refused by the shared backlog;
+    - the sixth, a project name in another case or spacing, passed on the old code as well, because its store holds only that
+      project's topics. Under the new code it checks the grouping;
+    - the approval test, the defaults test and two `crawl-status` tests failed.
+- **Verification as run:** from the root of the worktree at `2e98aa3` plus this change:
+  `KB_CONFIG_DIR=<an empty config folder> engine/.venv/bin/python -B -W error::ResourceWarning -m unittest engine.tests.test_agenttopics engine.tests.test_crawlplan engine.tests.test_crawlstatus engine.tests.test_crawlapprove engine.tests.test_discover engine.tests.test_crawlrefill engine.tests.test_requestnews`
+  gave "Ran 1207 tests in 27.660s / OK". `wb run code-work check` found no problems. After the review's comment fix,
+  `test_crawlplan` was run again: OK.
+- **Not run:** `test_crawlfetch`, which reads `DEFAULT_BOUND` for a single add.
+- **Review:** the project's `reviewer` agent, one round of 3. No blocking finding.
+  - Applied: the stale comment on `backlog_days` in `crawlplan.py`.
+  - Noted, no change: the case-and-spacing test cannot tell the old rule from the new one. It still checks the grouping that the new
+    rule needs.
