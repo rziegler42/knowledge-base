@@ -2587,7 +2587,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.14")
+        self.assertEqual(module["version"], "0.1.15")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
@@ -3325,15 +3325,28 @@ class SuggestTopicsSkillTests(unittest.TestCase):
             self.assertIn(phrase, step3)
 
     def test_it_says_how_to_add_within_the_bound_and_what_to_do_on_a_refusal(self):
-        step4 = self.step(4)
+        step4 = " ".join(self.step(4).split())
         for phrase in ("wb run kb crawl-topic add --topic '<topic>' --reason '<reason>' --project '<project>'",
-                       "one topic for each gap", "the bound is one for the whole library, shared by every project of the owner",
+                       "one topic for each gap",
                        "at most 300 characters", "at most 500 characters", "at most 80 characters", "put each text in single quotes, never double quotes",
-                       "an add may be refused with a wait", "the refusal says how many days the topics already waiting would take",
+                       "an add may be refused with a wait",
                        "stop and tell the owner; do not try again",
                        "never reword a topic to get past a check", "no approved crawl plan"):
             self.assertIn(phrase, step4)
         self.assertNotIn("crawl-topic remove", self.lower)
+
+    def test_it_says_the_backlog_is_the_projects_own_under_a_ceiling_and_the_name_never_changes(self):
+        # decision `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project`, plan
+        # `2026-12-27-count-the-backlog-of-agent-topics-per-project`, increment B
+        step4 = " ".join(self.step(4).split())
+        for phrase in ("the bound is a backlog of a few days of your own project's topics",
+                       "other projects' topics do not count against it",
+                       "a ceiling over all the projects of the owner can refuse an add too",
+                       "add every topic under the one name of the project you work in, and never under another name",
+                       "the refusal says which limit was reached and how many days the topics waiting, with yours, would take"):
+            self.assertIn(phrase, step4)
+        self.assertNotIn("the bound is one for the whole library", step4)
+        self.assertIn("in the backlog of the project that last added the topic", " ".join(self.step(3).split()))
 
     def test_it_says_what_to_tell_the_owner(self):
         step5 = self.step(5)

@@ -86,7 +86,7 @@ within the next weeks, an unserved one only when you have a reason to think the 
     wb run kb crawl-topic renew --topic '<the text of the topic, as the list shows it>'
 
 A renewal of an outstanding topic only moves its expiry. A renewal of a loaded, unserved or fulfilled topic makes it a request again and counts against
-the bound like an add. A removed topic shows no text, only its
+the bound like an add, in the backlog of the project that last added the topic. A removed topic shows no text, only its
 status and dates: the owner took it out, and the engine refuses it if it is added again. Never add a subject again in other words after the
 engine refuses it as a repeat. An expired topic may be added again when the gap is still there. The owner's own topics are not in this
 list; the engine refuses a topic that repeats one of them, so a refusal for a repeat means the crawl already has the subject.
@@ -119,9 +119,10 @@ renew the topic.
 
     wb run kb crawl-topic add --topic '<topic>' --reason '<reason>' --project '<project>'
 
-Add one topic for each gap you found, and no more than the gaps need: the bound is one for the whole library, shared by every project of the
-owner, so an add you did not need takes the place of another project's. The bound is a backlog of a few days: an add may be refused with a
-wait, until the crawl has served some of the topics already waiting. The topic is one line of at most 300 characters, in the words step 2
+Add one topic for each gap you found, and no more than the gaps need. The bound is a backlog of a few days of your own project's topics:
+other projects' topics do not count against it, and an add may be refused with a wait, until the crawl has served some of the topics your
+project already has waiting. A ceiling over all the projects of the owner can refuse an add too, so an add you did not need may take the
+place of another project's. Add every topic under the one name of the project you work in, and never under another name. The topic is one line of at most 300 characters, in the words step 2
 allows. The reason is one line of at most 500 characters, in your own words: what you searched for and what came back. The project is the name
 of the project you work in, at most 80 characters. Put each text in single quotes, never double quotes, and write it in plain characters:
 letters, digits, spaces, hyphens, commas and full stops, with no apostrophe, quotation mark or other character that a shell reads, and no
@@ -129,8 +130,9 @@ invisible or control character.
 
 If the engine refuses the add, read why and act on it:
 
-- over the bound: the refusal says how many days the topics already waiting would take, or how many are waiting: stop and tell the owner; do
-  not try again, now or in other words;
+- over the bound: the refusal says which limit was reached and how many days the topics waiting, with yours, would take: those of your
+  project, or, at the ceiling, those of all projects: stop and tell the owner; do not try again, now or in other words, or under another
+  project name;
 - no approved crawl plan, or one the engine no longer matches: stop and tell the owner, who approves the crawl;
 - a text the checks refuse (an address, a path, a key, a line break, a repeat): never reword a topic to get past a check. Reword it only when
   the subject itself is a general one and your words were the fault, and say so to the owner.

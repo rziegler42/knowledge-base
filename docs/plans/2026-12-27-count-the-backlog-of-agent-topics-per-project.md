@@ -1,6 +1,6 @@
 # Count the backlog of agent topics per project
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-27
 Candidate: none (a change to the bound of an existing candidate's work, decided by the owner in the record `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project`)
 Specs: docs/specs/crawl-topics.md, docs/specs/population.md
@@ -222,3 +222,31 @@ it by the agent.
   - Applied: the stale comment on `backlog_days` in `crawlplan.py`.
   - Noted, no change: the case-and-spacing test cannot tell the old rule from the new one. It still checks the grouping that the new
     rule needs.
+
+### Increment B
+
+- **What was done:** `package/kb/harness/neutral/skills/suggest-topics/SKILL.md`:
+  - in step 4, the paragraph on the bound says:
+    - the backlog is the agent's own project's, and other projects' topics do not count against it;
+    - a ceiling over all the owner's projects can refuse an add too;
+    - the agent adds every topic under the one name of the project it works in, never another;
+    - it still adds one topic for each gap;
+  - step 4's bullet on a refusal says which limit the refusal names and whose wait it gives, and forbids a retry under another
+    project name;
+  - from the review, step 3 says that a renewal counts in the backlog of the project that last added the topic. That sentence lies
+    outside the paragraph B's step 2 names, and serves B's outcome.
+  - `package/kb/module.json`: version 0.1.15.
+- **Tests:** in `test_package`, the step-4 test was adjusted, there is a new test of the per-project wording (steps 3 and 4), and the
+  version test was updated. Before the skill and version changed, the new wording test and the version test failed.
+- **Verification as run:** from the root of the worktree at `b6529af` plus this change, after the review's edits:
+  `KB_CONFIG_DIR=<an empty config folder> KB_WORKBENCH_CHECKOUT=<the workbench checkout> engine/.venv/bin/python -B -W error::ResourceWarning -m unittest engine.tests.test_package`
+  gave "Ran 316 tests / OK". `wb run code-work check` found no problems.
+- **Review:** the project's `reviewer` agent, one round of 3. No blocking finding. Both of its findings were applied:
+  - the refusal bullet described the figures loosely;
+  - step 3 did not say whose backlog a renewal counts in.
+
+### The plan as a whole
+
+A's recorded verification stands, since B changed only the package and its test. The owner's next steps:
+- `crawl-approve` after the copy to main, having checked the crawl plan file's `max_outstanding` and `max_live`;
+- upgrading the package to 0.1.15 in their projects.
