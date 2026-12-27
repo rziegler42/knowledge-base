@@ -35,13 +35,14 @@ A status line that says who accepted a record names that person by their git ide
 | `2026-11-13-the-engine-may-use-numpy` | Accepted |
 | `2026-11-14-the-shelf-schema-is-our-own-list-from-openalex-and-lcc` | Accepted; the owner's approval of a custom shelf or an activation superseded, for the books of an agent topic, by `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` |
 | `2026-12-04-agents-add-crawl-topics-within-a-bound` | Accepted; its bound and fixed share superseded by `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days`; its "same judge" sentence superseded, for the books of an agent topic, by `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` |
-| `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` | Accepted; its "same judge" sentence superseded, for the books of an agent topic, by `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` |
+| `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` | Accepted; its "same judge" sentence superseded, for the books of an agent topic, by `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically`; its point 5 (one backlog over all projects) and the size of its backstop superseded by `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project` |
 | `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-for-them-automatically` | Accepted; its point 4 ("No duplicates") superseded by `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf`; the sentence of point 1 that lets a shelf alone pass a book superseded by `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic` |
 | `2026-12-07-a-held-book-goes-to-a-shelf-by-its-own-closeness-and-a-topic-keeps-one-shelf` | Accepted |
 | `2026-12-10-an-agent-topic-book-must-also-reach-a-floor-closeness-to-its-topic` | Accepted |
 | `2026-12-17-agents-ask-for-a-specific-work-within-a-bound` | Accepted; its "never gives an address" in point 1 superseded by `2026-12-24-agents-may-ask-for-a-source-by-its-address` |
 | `2026-12-21-the-problem-search-gives-no-gap-signal-for-now` | Accepted |
 | `2026-12-24-agents-may-ask-for-a-source-by-its-address` | Accepted |
+| `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project` | Accepted |
 
 ## Contents
 
