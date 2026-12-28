@@ -126,7 +126,10 @@ to be linked until a repair of the weave is due (enough of them wait, or the boo
 needed when the weave no longer fits the theme vectors as a whole (another model, or too many themes changed or gone). Only then is the
 warning given. What it means for you: after a due repair, the leads of the newest themes may be missing from the walk; after a needed
 full build, any of the links may be off, so weigh every lead with more care. The header's
-`weave` says how many themes wait (`waiting`) and how many are left out of the weave (`left_out`) even when there is no warning. The
+`weave` says how many themes wait (`waiting`) and how many are left out of the weave (`left_out`) even when there is no warning, and
+`left_out_note` says what that number means: those themes have no text, or no usable vector, for what this kind of weave links by, so
+no walk of it reaches them and no repair or build will; that is how the weave is, not a fault to report. Their books are still found by
+`search`, and another `--kind` may reach them. The
 warning names a command; it is for the owner, so do not run it. The lanes, the thresholds and the numbers below are as they are.
 
 A lead has its `ref` (`book_id/version_id/theme_id`: the identifier you pass back), its `lane`, its `theme_title` and `book_title`, its
@@ -138,7 +141,9 @@ lead itself), `novelty` and `reached_by`. The header's `weave` names the `kind` 
 
 **How to read a route of each kind.** For `same-problem`, each step after the first also has `method_closeness`, the closeness of the
 two methods: a low one is a different way to the same problem, which is what this kind is for; `why` gives the problems of the theme
-before the lead and of the lead, then the methods of both. For `fit-together`, every link of a fit-together route runs one way, from the
+before the lead and of the lead, then the methods of both. A step after the first whose `method_closeness` is `null` joins a theme that has no method,
+or no usable vector for it: nothing is known of how the two methods differ, and `why` has no method line for a theme with no method
+text. For `fit-together`, every link of a fit-together route runs one way, from the
 theme that provides to the theme that needs: the walk goes from a starting theme to the themes that provide what it needs, then to what
 provides theirs. Each step after the first names its `provider` (the theme of the step) and its `needer` (the theme before it), and says
 whether the link is `given`: a given link was added so that a theme that needs is not left without a provider, and may be weaker than

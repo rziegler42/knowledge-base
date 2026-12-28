@@ -1,6 +1,6 @@
 {
   "name": "kb",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "type": "module",
   "description": "Search the owner's library by keyword or meaning, walk the weave, read a card or passage, add a crawl topic or ask for a paper or a source, hear what came of them, and note what a book changed.",
   "provides": [

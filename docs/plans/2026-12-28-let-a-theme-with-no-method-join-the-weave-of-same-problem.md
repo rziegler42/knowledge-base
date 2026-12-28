@@ -288,6 +288,10 @@ method" did not cover (the walk spec and `ABOUT_PROBLEM` now say "no method or n
 `status` for every kind but in `show` and the walk for same problem only (the status test now also reads `show` for every kind; the
 walk takes the note from the same `standing`).
 
+**Increment C, the `reviewer` agent (read only), round 1 of 3, 2026-12-28.** Recommendation: no blocking findings. Applied: the first
+step of every same-problem route carries a `null` method closeness, which the new sentence could be read to cover (now "a step after
+the first"); "no repair will" now says "no repair or build will", as the engine's note does.
+
 ## Deferred work
 
 None yet.
@@ -334,4 +338,16 @@ method, a theme with no method still left out by `judge`, `why` showing the summ
 `standing`) each caught. From the worktree's root, `/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python -B -m unittest
 engine.tests.test_weave engine.tests.test_walk`: 529 tests, OK, after the review's fixes; `git diff --check` clean. Copied to the main
 tree at 15:00 UTC with no crawl run in progress: `engine/.venv/bin/python -B -m unittest engine.tests.test_weave engine.tests.test_walk`,
-529 tests, OK; `git diff --check` clean. The crawl approval is void until the owner approves the crawl again.
+529 tests, OK; `git diff --check` clean. The crawl approval is void until the owner approves the crawl again. The owner approved the crawl again on 2026-12-28 (digest
+851b52f0a755f7d6c604852c9347c717), and the next run, at 15:03 UTC, passed the check.
+
+**Increment C (2026-12-28).** The `walk-from-themes` skill says what `left_out_note` means (those themes are not reached by a walk of
+that kind and no repair or build will link them; not a fault to report; their books are still found by `search`, and another `--kind`
+may reach them) and what a `null` method closeness after the first step means (a theme with no method or no usable vector for it, and
+no method line in `why` for a theme with no method text). The package is version 0.1.16. A first wording named `problem-search` in the
+paragraph that also says not to run the warning's command, which the package test of owner-run commands refused; it now names only
+`search`. Tests: one new (`test_the_walk_says_what_the_note_on_left_out_themes_and_a_missing_method_closeness_mean`); the asserted
+version changed on purpose. Verification as run: the new test against the old skill text: 1 failure;
+`engine/.venv/bin/python -B -m unittest engine.tests.test_package`: 317 tests, OK (185 skipped, as on every run on this machine), after
+the review's fixes; `wb run code-work check`: no problems; `git diff --check` clean. The package reaches other projects once the owner
+approves version 0.1.16 and installs it in them.

@@ -2466,6 +2466,15 @@ class OwnerRunInDesignWorkTests(unittest.TestCase):
         self.assertIn("if the helper says it is refused because the weave or the theme vectors are missing, stop and tell the owner what "
                       "it said; do not try another way to reach the library or the model.", flat(skill_path("walk-from-themes")))
 
+    def test_the_walk_says_what_the_note_on_left_out_themes_and_a_missing_method_closeness_mean(self):
+        # plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem, Increment C
+        text = flat(skill_path("walk-from-themes"))
+        self.assertIn("`left_out_note` says what that number means", text)
+        self.assertIn("that is how the weave is, not a fault to report", text)
+        self.assertIn("their books are still found by `search`, and another `--kind` may reach them", text)
+        self.assertNotIn("theme-search", text)                 # a command the helper does not offer
+        self.assertIn("a step after the first whose `method_closeness` is `null` joins a theme that has no method", text)
+
     def test_the_two_skills_say_their_command_is_owner_run(self):
         for name, command in (("pose-a-problem", "problem-search"), ("walk-from-themes", "theme-walk")):
             with self.subTest(skill=name):
@@ -2587,7 +2596,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.15")
+        self.assertEqual(module["version"], "0.1.16")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
