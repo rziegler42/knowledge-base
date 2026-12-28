@@ -2305,11 +2305,11 @@ class SelectSameProblemTest(unittest.TestCase):
         for a, b, c, w, band, method in got["links"]:
             self.assertEqual(band, sum(1 for e in got["edges"] if w >= e))
 
-    def test_a_theme_missing_a_summary_a_problem_or_a_method_vector_is_left_out_and_counted(self):
+    def test_a_theme_missing_a_summary_or_a_problem_vector_is_left_out_and_counted(self):
         keys, books, S, P, M = self.themes(7, n=12)
         base = self.run_select(keys, books, S, P, M)
-        for which in range(3):
-            with self.subTest(missing=("summary", "problem", "method")[which]):
+        for which in range(2):
+            with self.subTest(missing=("summary", "problem")[which]):
                 vectors = [list(S), list(P), list(M)]
                 vectors[which][4] = None
                 got = self.run_select(keys, books, *vectors)
@@ -2317,7 +2317,31 @@ class SelectSameProblemTest(unittest.TestCase):
                 self.assertTrue(all(keys[4] not in link[:2] for link in got["links"]))
         none = self.run_select(keys, books, [None] * 12, [None] * 12, [None] * 12)
         self.assertEqual((none["links"], len(none["left_out"])), ([], 12))
-        self.assertEqual(base["left_out"], [])
+        self.assertEqual((base["left_out"], base["without_extra"]), ([], []))
+
+    def test_a_theme_with_no_method_vector_is_linked_by_its_problem_and_its_links_carry_no_method_closeness(self):
+        # plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem: the method decides nothing, so its absence decides nothing either
+        for seed in range(4):
+            with self.subTest(seed=seed):
+                keys, books, S, P, M = self.themes(seed, n=24)
+                base = self.run_select(keys, books, S, P, M)
+                gone = {keys[3], keys[11], keys[17]}
+                bad = [0.0] * len(M[0])                     # a vector with no length is not usable, as a missing one is not
+                thin = [None if k in (keys[3], keys[17]) else bad if k == keys[11] else m for k, m in zip(keys, M)]
+                got = self.run_select(keys, books, S, P, thin)
+                self.assertEqual(got["left_out"], [])
+                self.assertEqual(got["without_extra"], sorted(gone))
+                self.assertEqual([link[:5] for link in got["links"]], [link[:5] for link in base["links"]])
+                self.assertEqual((got["edges"], got["median"], got["pairs"]), (base["edges"], base["median"], base["pairs"]))
+                touching = 0
+                for link, before in zip(got["links"], base["links"]):
+                    if gone & set(link[:2]):
+                        touching += 1
+                        self.assertIsNone(link[5])
+                    else:
+                        self.assertEqual(link[5], before[5])
+                        self.assertIsNotNone(link[5])
+                self.assertGreater(touching, 0)
 
     def test_a_theme_missing_two_or_three_vectors_is_left_out_once_and_named_once(self):
         keys, books, S, P, M = self.themes(7, n=12)
@@ -2326,10 +2350,13 @@ class SelectSameProblemTest(unittest.TestCase):
                 vectors = [list(S), list(P), list(M)]
                 for which in gone:
                     vectors[which][4] = None
-                vectors[(gone[0] + 1) % 3][9] = None        # another theme, missing a different single vector
+                single = (gone[0] + 1) % 3
+                vectors[single][9] = None        # another theme, missing a different single vector
                 got = self.run_select(keys, books, *vectors)
-                self.assertEqual(got["left_out"], sorted([keys[4], keys[9]]))
-                self.assertTrue(all(keys[4] not in link[:2] and keys[9] not in link[:2] for link in got["links"]))
+                # a theme missing only its method is kept (plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem)
+                out = [keys[4]] + ([] if single == 2 else [keys[9]])
+                self.assertEqual(got["left_out"], sorted(out))
+                self.assertTrue(all(not set(out) & set(link[:2]) for link in got["links"]))
 
     def test_the_same_links_whatever_the_size_of_the_blocks_and_the_order_of_the_themes(self):
         keys, books, S, P, M = self.themes(8)
@@ -2471,11 +2498,19 @@ class SameProblemBuildTest(ProblemCase):
         self.assertNotIn(key, {t["key"] for t in self.read_other()["themes"]})
         self.assertEqual(self.build_weave()["left_out"], 0)       # the first weave does not need the problem vector
 
-    def test_a_theme_with_no_method_vector_is_left_out_of_the_new_weave_too(self):
+    def test_a_theme_with_no_method_vector_is_in_the_weave_with_its_method_recorded_empty(self):
+        # plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem
         key = self.keyed()["B1"]
         self.vectors_sql(f"DELETE FROM vectors WHERE field = 'method' AND book_id = '{key[0]}' AND theme_id = '{key[2]}'")
-        self.assertEqual(self.build_other()["left_out"], 1)
-        self.assertNotIn(key, {t["key"] for t in self.read_other()["themes"]})
+        counts = self.build_other()
+        self.assertEqual((counts["left_out"], counts["themes_processed"]), (0, 6))
+        themes = {t["key"]: t for t in self.read_other()["themes"]}
+        self.assertEqual(themes[key]["method_sha256"], "")
+        self.assertTrue(all(len(t["method_sha256"]) == 64 for k, t in themes.items() if k != key))
+        links = self.read_other()["links"]
+        self.assertTrue(any(key in link[:2] for link in links))
+        for link in links:
+            self.assertEqual(link[5] is None, key in link[:2])
 
     def test_a_file_of_the_first_kind_is_not_the_second_and_a_missing_file_names_the_command_of_its_kind(self):
         self.build_weave()
@@ -2507,6 +2542,130 @@ class SameProblemBuildTest(ProblemCase):
         with unittest.mock.patch.object(models, "embed", side_effect=AssertionError("a model was called")):
             self.build_other()
         self.assertEqual(file_sha256(themevectors.path_of(self.index_root())), before)
+
+
+class NoMethodCase(ProblemCase):
+    """As `ProblemCase`, with themes the model left with no method (plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem): a `None` method in SPEC is
+    a part left empty ("none"), so the theme has no method text; D1 also has no problem, so it is left out."""
+
+    SPEC = {"A": [(0, 0, None), (40, 10, 100)], "B": [(10, 30, 50), (80, 70, None)], "C": [(20, 5, 160), (60, 50, 90)],
+            "D": [(30, 20, None), (50, None, None)]}
+
+    def themes_of(self, name, n):
+        rows = super().themes_of(name, n)
+        for i, r in enumerate(rows):
+            _, problem, method = self.SPEC[name][i]
+            if method is None:
+                r["method"] = "none"
+            if problem is None:
+                r["problem"] = "none"
+        return rows
+
+    def vectorize(self):
+        self.build()
+        away, table = [0.0, 0.0, 1.0, 0.0], {}
+        for r in self.themes_read():
+            texts = themevectors.texts_of(r["theme"])
+            for text in texts.values():
+                table[text] = away
+            name = r["theme"]["title"].split()[-1]
+            for field, degrees in zip(("summary", "problem", "method"), self.SPEC[name[0]][int(name[1:])]):
+                if degrees is not None:
+                    table[texts[field]] = deg4(degrees)
+        self.plan(table=table)
+        self.build(again=True)
+
+    def inputs(self, names=None):
+        keyed = self.keyed()
+        spec = {f"{b}{i}": triple for b, themes in self.SPEC.items() for i, triple in enumerate(themes)}
+        keys = sorted(keyed[n] for n in (names if names is not None else keyed))
+        by_key = {k: n for n, k in keyed.items()}
+        pick = lambda j: [as_stored(deg4(spec[by_key[k]][j])) if spec[by_key[k]][j] is not None else None for k in keys]
+        return keys, [k[0] for k in keys], pick(0), pick(1), pick(2)
+
+    def no_method(self):
+        return {self.keyed()[n] for n in ("A0", "B1", "D0")}
+
+
+@needs_numpy
+class NoMethodBuildTest(NoMethodCase):
+    def test_the_parts_the_model_left_empty_have_no_text(self):
+        texts = {r["theme"]["title"].split()[-1]: themevectors.texts_of(r["theme"]) for r in self.themes_read()}
+        self.assertFalse({"method"} & (set(texts["A0"]) | set(texts["B1"]) | set(texts["D0"])))
+        self.assertFalse({"problem", "method"} & set(texts["D1"]))
+        self.assertTrue({"summary", "problem", "method"} <= set(texts["C0"]))
+
+    def test_a_build_links_a_theme_with_no_method_by_its_problem_and_records_its_method_empty(self):
+        counts = self.build_other()
+        want = self.expected_other()
+        got = self.read_other()
+        self.assertEqual(got["links"], want["links"])
+        self.assertEqual((counts["themes_in_vectors_file"], counts["themes_processed"], counts["left_out"], counts["left_out_reasons"]),
+                         (8, 7, 1, {"no_text": 1, "no_usable_vector": 0}))
+        absent = self.no_method()
+        self.assertEqual(set(want["without_extra"]), absent)
+        rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+        themes = {t["key"]: t for t in got["themes"]}
+        self.assertNotIn(self.keyed()["D1"], themes)
+        for key, t in themes.items():
+            self.assertEqual(t["method_sha256"], "" if key in absent else rows[key]["hashes"]["method"])
+            self.assertEqual((t["problem_sha256"], t["summary_sha256"]), (rows[key]["hashes"]["problem"], rows[key]["hashes"]["summary"]))
+        self.assertTrue(any(absent & set(link[:2]) for link in got["links"]))
+        self.assertTrue(any(not absent & set(link[:2]) for link in got["links"]))
+        for link in got["links"]:
+            self.assertEqual(link[5] is None, bool(absent & set(link[:2])))
+
+    def test_the_column_of_the_method_closeness_takes_a_null_in_a_file_of_same_problem_only(self):
+        self.build_other()
+        self.build_weave()
+        with closing_sqlite(self.other_path()) as conn:
+            notnull = {r[1]: r[3] for r in conn.execute("PRAGMA table_info(links)")}
+        self.assertEqual(notnull["method_closeness"], 0)
+        self.assertEqual(notnull["closeness"], 1)
+        with closing_sqlite(self.weave_path()) as conn:
+            self.assertTrue(all(r[3] == 1 for r in conn.execute("PRAGMA table_info(links)")))
+
+    def test_a_null_or_a_number_where_the_recorded_methods_do_not_allow_it_is_refused(self):
+        self.build_other()
+        absent = self.no_method()
+        links = self.read_other()["links"]
+        with_number = next(l for l in links if not absent & set(l[:2]))
+        with_null = next(l for l in links if absent & set(l[:2]))
+        where = "a_book = ? AND a_version = ? AND a_theme = ? AND b_book = ? AND b_version = ? AND b_theme = ?"
+        for link, value in ((with_number, None), (with_null, 0)):
+            with self.subTest(value=value):
+                self.build_other()
+                with closing_sqlite(self.other_path()) as conn:
+                    conn.execute(f"UPDATE links SET method_closeness = ? WHERE {where}", (value, *link[0], *link[1]))
+                with self.assertRaises(KbError):
+                    self.read_other()
+
+    def test_an_empty_hash_is_refused_for_the_problem_or_the_summary_and_for_the_method_of_another_kind(self):
+        for column in ("problem_sha256", "summary_sha256"):
+            with self.subTest(column=column):
+                self.build_other()
+                with closing_sqlite(self.other_path()) as conn:
+                    conn.execute(f"UPDATE themes SET {column} = '' WHERE rowid = (SELECT MIN(rowid) FROM themes)")
+                with self.assertRaises(KbError):
+                    self.read_other()
+        self.build_weave()
+        with closing_sqlite(self.weave_path()) as conn:
+            conn.execute("UPDATE themes SET method_sha256 = '' WHERE rowid = (SELECT MIN(rowid) FROM themes)")
+        with self.assertRaises(KbError):
+            weave.read(self.weave_path())
+
+    def test_a_theme_recorded_with_no_method_is_the_same_while_nothing_changes_and_changed_once_its_method_counts(self):
+        self.build_other()
+        rows = {(r["book_id"], r["version_id"], r["theme_id"]): r for r in self.themes_read()}
+        themes = {t["key"]: t for t in self.read_other()["themes"]}
+        for key in self.no_method():
+            self.assertTrue(weave._same_theme(rows[key], themes[key], self.OTHER))
+            self.assertTrue(weave._same_theme(rows[key], themes[key], self.OTHER, usable=lambda h: False))
+            gained = {**rows[key], "hashes": {**rows[key]["hashes"], "method": "0" * 64}}
+            self.assertFalse(weave._same_theme(gained, themes[key], self.OTHER, usable=lambda h: True))
+            self.assertTrue(weave._same_theme(gained, themes[key], self.OTHER, usable=lambda h: False))
+        for key in set(themes) - self.no_method():
+            self.assertTrue(weave._same_theme(rows[key], themes[key], self.OTHER))
 
 
 @needs_numpy
@@ -2874,13 +3033,18 @@ class SymmetricSelectionGoldenTest(unittest.TestCase):
     GOLDEN = "c54cd432b1f01f1fe19e8139b8c55e363b3bf8c9a4011cf6b9a4c23301b9b251"
 
     def test_the_symmetric_selections_are_as_they_were(self):
+        def as_before(result):
+            # the selection names the themes kept with no third vector (plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem): none here,
+            # and the rest of the result is as it was
+            self.assertEqual(result.pop("without_extra"), [])
+            return result
         out = []
         for seed in range(3):
             keys, books, S, M = random_themes(seed, n=40)
             X = method_vectors(seed, 40)
-            out.append(repr(weave.select(keys, books, S, M)))
-            out.append(repr(weave.select_same_problem(keys, books, S, M, X)))
-            out.append(repr(weave.select(keys, books, S, M, block=7, use_floor=False)))
+            out.append(repr(as_before(weave.select(keys, books, S, M))))
+            out.append(repr(as_before(weave.select_same_problem(keys, books, S, M, X))))
+            out.append(repr(as_before(weave.select(keys, books, S, M, block=7, use_floor=False))))
         self.assertEqual(hashlib.sha256("\n".join(out).encode()).hexdigest(), self.GOLDEN)
 
 

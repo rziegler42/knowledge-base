@@ -170,8 +170,9 @@ def _whole(value, name, least=1):
 
 def _prepare(np, keys, books, summaries, methods, extras=None):
     """The usable themes in the order of their keys, as unit vectors, and the keys of those left out (no vector, a vector that has no length or is not finite). With `extras`
-    (a third vector for each theme, which a link carries and which decides nothing) a theme is usable only if it has all three, and `rows_x` holds the third; without it
-    `rows_x` is empty."""
+    (a third vector for each theme, which a link carries and which decides nothing) `rows_x` holds the third of each usable theme, or `None` for a theme whose third is
+    missing or not usable: such a theme is not left out for it (plan `2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem`); without `extras` `rows_x`
+    is empty."""
     if not (len(keys) == len(books) == len(summaries) == len(methods)) or (extras is not None and len(extras) != len(keys)):
         raise KbError("the keys, the books and the vectors must be of the same number")
     try:
@@ -183,7 +184,7 @@ def _prepare(np, keys, books, summaries, methods, extras=None):
     kept, left_out, rows_s, rows_m, rows_x = [], [], [], [], []
     for i in order:
         pair = []
-        for vector in (summaries[i], methods[i]) + ((extras[i],) if extras is not None else ()):
+        for vector in (summaries[i], methods[i]):
             if vector is None:
                 pair = None
                 break
@@ -208,10 +209,24 @@ def _prepare(np, keys, books, summaries, methods, extras=None):
             rows_s.append(pair[0])
             rows_m.append(pair[1])
             if extras is not None:
-                rows_x.append(pair[2])
-    if len({len(r) for r in rows_s} | {len(r) for r in rows_m} | {len(r) for r in rows_x}) > 1:
+                rows_x.append(_unit(np, extras[i]))
+    if len({len(r) for r in rows_s} | {len(r) for r in rows_m} | {len(r) for r in rows_x if r is not None}) > 1:
         raise KbError("the vectors are not all of one length")
     return kept, order, left_out, rows_s, rows_m, rows_x
+
+
+NO_THIRD = 10 * SCALE    # what `_candidates` gives for the third closeness of a pair with an end that has no third vector: outside every closeness, and made `None` in a link
+
+
+def _thirds(np, rows_x, width):
+    """The third vectors as a matrix, a row of zeros for a theme that has none, and a mask of the themes that have one."""
+    has = np.array([r is not None for r in rows_x], dtype=bool)
+    return np.stack([r if r is not None else np.zeros(width) for r in rows_x]), has
+
+
+def _third_of(value):
+    """The third closeness of a link as a link carries it: `None` where an end has no third vector."""
+    return None if value == NO_THIRD else value
 
 
 def _unit(np, vector):
@@ -288,10 +303,11 @@ def _closeness_of_rows(np, A, rows):
     return np.clip(np.rint((A[rows] @ A.T) * SCALE), -SCALE, SCALE).astype(np.int64)
 
 
-def _candidates(np, S, M, book, sources, edges, floor, top, block, X=None):
+def _candidates(np, S, M, book, sources, edges, floor, top, block, X=None, HX=None):
     """The pairs that the themes `sources` (indexes, in order) put forward: each puts forward its `top` closest partners in each band, of other books and, if `floor` is
     not `None`, above it, the closest first and a tie to the lower index. Returns `(a, b, closeness, wording, band)` as arrays, a pair once, a before b. With `X` (the third
-    vectors) it returns a sixth array, the closeness of the third vectors of each pair, which decides nothing."""
+    vectors, and `HX` the mask of the themes that have one) it returns a sixth array, the closeness of the third vectors of each pair, which decides nothing, and `NO_THIRD`
+    for a pair with an end that has no third vector."""
     found = ([], [], [], [], [], [])
     with_x = X is not None
     n = len(book)
@@ -316,7 +332,10 @@ def _candidates(np, S, M, book, sources, edges, floor, top, block, X=None):
                 found[3].append(cs[r][idx])
                 found[4].append(np.full(len(idx), b, dtype=np.int64))
                 if with_x:
-                    found[5].append(np.clip(np.rint((X[idx] @ X[i]) * SCALE), -SCALE, SCALE).astype(np.int64))
+                    third = np.clip(np.rint((X[idx] @ X[i]) * SCALE), -SCALE, SCALE).astype(np.int64)
+                    if HX is not None:
+                        third = np.where(HX[idx] & HX[i], third, NO_THIRD)
+                    found[5].append(third)
     if not found[0]:
         empty = np.zeros(0, dtype=np.int64)
         return (empty,) * (6 if with_x else 5)
@@ -335,13 +354,15 @@ def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, u
     closeness of the summary vectors) in billionths, `edges` the three edges of the bands and `median` the floor (both `None` when no two themes of different books are left),
     `pairs` the number of pairs of themes of different books. With `use_floor` false the floor is not applied, for the comparison of what it removes.
     **`methods` is the vector that decides the closeness of a link, whatever the weave calls it** (`select_same_problem` gives the problem vectors there). With `extras` (a third
-    vector for each theme) a theme with no usable third vector is left out too, and each link is a row of six: the closeness of the third vectors of its two themes, in
-    billionths, comes last, and decides nothing (not the floor, not the order, not the slots). Without `extras` the rows are of five, as they always were."""
+    vector for each theme) each link is a row of six: the closeness of the third vectors of its two themes, in billionths, comes last, and decides nothing (not the floor,
+    not the order, not the slots); it is `None` when an end has no usable third vector, and such a theme is not left out for it but named in `without_extra`. Without
+    `extras` the rows are of five, as they always were."""
     slots, top, block = _whole(slots, "the number of slots"), _whole(top, "the number of candidates"), _whole(block, "the size of a block")
     np = _np()
     kept, order, left_out, rows_s, rows_m, rows_x = _prepare(np, keys, books, summaries, methods, extras)
     n = len(kept)
-    result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top}
+    result = {"links": [], "edges": None, "median": None, "pairs": 0, "left_out": left_out, "slots": slots, "top": top,
+              "without_extra": [keys[i] for i, x in zip(kept, rows_x) if x is None]}
     if n < 2:
         return result
     K = [keys[i] for i in kept]
@@ -372,12 +393,13 @@ def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, u
     median = exact_quantiles(pair_values(M), (0.5,))[0]
     result["edges"], result["median"] = edges, median
     floor = median if use_floor else None
-    found = _candidates(np, S, M, book, np.arange(n), edges, floor, top, block, X=np.stack(rows_x) if extras is not None else None)
+    X, HX = _thirds(np, rows_x, S.shape[1]) if extras is not None else (None, None)
+    found = _candidates(np, S, M, book, np.arange(n), edges, floor, top, block, X=X, HX=HX)
     a, b, m, s, bd = found[:5]
     if not len(a):
         return result
     strongest = np.lexsort((b, a, -m))
-    third = found[5][strongest].tolist() if extras is not None else [None] * len(strongest)
+    third = [_third_of(v) for v in found[5][strongest].tolist()] if extras is not None else [None] * len(strongest)
     count = [[0] * BANDS for _ in range(n)]
     taken = set()
     links = []
@@ -397,7 +419,8 @@ def select(keys, books, summaries, methods, slots=SLOTS, top=TOP, block=BLOCK, u
 def select_same_problem(keys, books, summaries, problems, methods, slots=SLOTS, top=TOP, block=BLOCK, use_floor=True):
     """The links of the weave of "same problem": the rule of `select` with the problem vectors of the themes as the vectors that decide the closeness (and the floor), the
     summary vectors for the bands as before, and the closeness of the method vectors of the two themes carried on each link as a number and nothing else. Rows of six:
-    `(key_a, key_b, problem closeness, wording, band, method closeness)`. A theme missing any of the three vectors is left out and named."""
+    `(key_a, key_b, problem closeness, wording, band, method closeness)`. A theme missing its summary or its problem vector is left out and named; a theme with no usable
+    method vector is kept, named in `without_extra`, and its links carry `None` for the method closeness."""
     return select(keys, books, summaries, problems, slots=slots, top=top, block=block, use_floor=use_floor, extras=methods)
 
 
@@ -853,10 +876,10 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
     n = len(K)
     if n >= 2:
         S, M = np.stack(rows_s), np.stack(rows_m)
-        X = np.stack(rows_x) if extras is not None else None
+        X, HX = _thirds(np, rows_x, S.shape[1]) if extras is not None else (None, None)
         news = sorted(index[k] for k in added if k in index)
         if news:
-            a, b, m, s_, bd, *xs = _candidates(np, S, M, book, news, edges, median, top, block, X=X)
+            a, b, m, s_, bd, *xs = _candidates(np, S, M, book, news, edges, median, top, block, X=X, HX=HX)
             strongest = np.lexsort((b, a, -m))                   # worked out once, and every column taken in that order
             for x, y, closer, wording, where, *more in zip(*(v[strongest].tolist() for v in (a, b, m, s_, bd, *xs))):
                 if (x, y) in links:
@@ -885,7 +908,7 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
                 put(x, y, closer, wording, where, *more)
         again = sorted(touched)
         if again:
-            a, b, m, s_, bd, *xs = _candidates(np, S, M, book, again, edges, median, top, block, X=X)
+            a, b, m, s_, bd, *xs = _candidates(np, S, M, book, again, edges, median, top, block, X=X, HX=HX)
             strongest = np.lexsort((b, a, -m))
             for x, y, closer, wording, where, *more in zip(*(v[strongest].tolist() for v in (a, b, m, s_, bd, *xs))):
                 if (x, y) in links:
@@ -894,9 +917,10 @@ def repair_links(keys, books, summaries, methods, old_links, edges, median, remo
                         or any(book[o] == book[y] for o in slot.get((x, where), {})) or any(book[o] == book[x] for o in slot.get((y, where), {}))):
                     continue
                 put(x, y, closer, wording, where, *more)
-    out = sorted(((K[a], K[b], m, w, band, *more) for (a, b), (m, w, band, *more) in links.items()), key=lambda link: (-link[2], link[0], link[1]))
+    out = sorted(((K[a], K[b], m, w, band, *(_third_of(x) for x in more)) for (a, b), (m, w, band, *more) in links.items()), key=lambda link: (-link[2], link[0], link[1]))
     now = {(a, b) for a, b, *_ in out}
-    return {"links": out, "dropped": len(old_pairs - now), "added": len(now - old_pairs), "touched": len(touched)}
+    return {"links": out, "dropped": len(old_pairs - now), "added": len(now - old_pairs), "touched": len(touched),
+            "without_extra": [K[i] for i, x in enumerate(rows_x) if x is None] if extras is not None else []}
 
 # --- the file of the weave
 
@@ -921,11 +945,17 @@ def _retarget(error, kind):
 # what differs between the kinds of weave, besides the vector that decides the closeness: the vectors a build collects for a theme, the texts whose hashes the themes table
 # records (so that a change of any of them is seen as a change of the theme), and whether a link carries the closeness of the method vectors as a number of its own
 _SPECS = {"same-mechanism": {"fields": ("summary", "method"), "hashes": ("method", "summary"), "carries_method": False},
-          "same-problem": {"fields": ("summary", "problem", "method"), "hashes": ("problem", "summary", "method"), "carries_method": True},
+          # a theme of "same problem" needs its summary and its problem; its method is optional and recorded empty when it was not used
+          "same-problem": {"fields": ("summary", "problem", "method"), "hashes": ("problem", "summary", "method"), "carries_method": True, "optional": ("method",)},
           # a link of "fit together" runs from a (provides) to b (needs) and carries the mark `given` (1 for a link the floor on incoming links gave, 0 for an earned one)
           "fit-together": {"fields": ("summary", "provides", "needs"), "hashes": ("provides", "needs", "summary"), "carries_method": False},
           # a link of "alike" is decided by the summary vectors, which also cut the bands: one vector set for both, so the floor at the median is the second edge
           "alike": {"fields": ("summary",), "hashes": ("summary",), "carries_method": False}}
+
+
+def _optional(kind):
+    """The parts of a theme that a file of `kind` may record empty: a half of "fit together", the method of "same problem", nothing for the other kinds."""
+    return ("provides", "needs") if kind == FIT else _SPECS[kind].get("optional", ())
 
 
 def _theme_columns(kind=KIND):
@@ -941,7 +971,7 @@ def _link_columns(kind=KIND):
 def _schema(kind=KIND):
     """The statements that make a file of the weave of `kind`, from its columns (the column names are fixed in this module and never come from outside)."""
     themes = ", ".join(f"{c} {'INTEGER' if c in ('theme_generation', 'links') else 'TEXT'} NOT NULL" for c in _theme_columns(kind))
-    links = ", ".join(f"{c} {'TEXT' if c.endswith(('_book', '_version', '_theme')) else 'INTEGER'} NOT NULL" for c in _link_columns(kind))
+    links = ", ".join(f"{c} {'TEXT' if c.endswith(('_book', '_version', '_theme')) else 'INTEGER'}{'' if c == 'method_closeness' else ' NOT NULL'}" for c in _link_columns(kind))
     return ("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             f"CREATE TABLE themes ({themes}, PRIMARY KEY (book_id, version_id, theme_id))",
             f"CREATE TABLE links ({links}, PRIMARY KEY (a_book, a_version, a_theme, b_book, b_version, b_theme))")
@@ -1136,7 +1166,8 @@ def _whole_number(value, least, most):
 
 def check_rows(meta, themes, links, kind=KIND):
     """Refuse rows that are not what a build writes: `themes` as `[{"key", "links", ...}]`, `links` as `[(key_a, key_b, closeness, wording, band)]` (for a kind whose links
-    carry the closeness of the method vectors, one more number: `[(key_a, key_b, closeness, wording, band, method_closeness)]`). Every link joins
+    carry the closeness of the method vectors, one more value: `[(key_a, key_b, closeness, wording, band, method_closeness)]`, a whole number, or `None` exactly when an
+    end records its `method_sha256` empty, a theme of "same problem" linked with no usable method vector). Every link joins
     two themes of the file, of different books, in the order of their keys, once; its closeness is above the median and its band is the one its wording and the edges
     give; no theme has more links in a band than the slots, or two to one book in a band; and the number of links of a theme is the number it has. (`meta` needs
     `slots`, `median`, `edges` and `bands`.) The slots are those the file records: a build is given the number of slots, 3 by default, and a file says which it used."""
@@ -1156,6 +1187,7 @@ def check_rows(meta, themes, links, kind=KIND):
     if links and (meta["median"] is None or meta["edges"] is None):
         raise _bad("holds links but no edges or median")
     carries = _SPECS[_kind(kind)]["carries_method"]
+    no_method = {t["key"] for t in themes if t.get("method_sha256") == ""}     # a theme of "same problem" that was linked with no method vector
     for a, b, closeness, wording, band, *rest in links:
         if a not in have or b not in have or not a < b or a[0] == b[0] or (a, b) in seen or len(rest) != (1 if carries else 0):
             raise _bad("holds a link that is not between two different themes of different books, in order, once")
@@ -1163,7 +1195,10 @@ def check_rows(meta, themes, links, kind=KIND):
         _whole_number(closeness, -SCALE, SCALE)
         _whole_number(wording, -SCALE, SCALE)
         for carried in rest:
-            _whole_number(carried, -SCALE, SCALE)
+            if (carried is None) != (a in no_method or b in no_method):
+                raise _bad("holds a link whose method closeness is missing where both themes have a method, or given where one has none")
+            if carried is not None:
+                _whole_number(carried, -SCALE, SCALE)
         if closeness <= meta["median"] or band != sum(1 for e in meta["edges"] if wording >= e) or type(band) is not int:
             raise _bad("holds a link that is not above the floor or is in the wrong band")
         for x, y in ((a, b), (b, a)):
@@ -1239,8 +1274,8 @@ def _check_rows_fit(meta, themes, links):
 def read(path, kind=KIND):
     """The file of the weave of `kind` at `path`, every row checked as the build writes it. Returns `{"meta", "themes", "links"}`: `themes` as `[{"key": (book, version, theme),
     "theme_generation", "<text>_sha256" for each text the kind records, "links"}]` by key (the first kind records the method and the summary, the second the problem, the
-    summary and the method), `links` as `[(key_a, key_b, closeness, wording, band)]`, strongest first (the second kind adds the closeness of the method vectors as a sixth
-    number). A file that is missing, is a link, is not what a build writes, or is a weave of another kind is a refusal that names the command to run, with its kind."""
+    summary and the method, the method empty for a theme linked with no usable method vector), `links` as `[(key_a, key_b, closeness, wording, band)]`, strongest first
+    (the second kind adds the closeness of the method vectors as a sixth value, `None` on a link to such a theme). A file that is missing, is a link, is not what a build writes, or is a weave of another kind is a refusal that names the command to run, with its kind."""
     _kind(kind)
     try:
         return _read(path, kind)
@@ -1259,9 +1294,10 @@ def _read(path, kind):
             raise KbError(f"the file of the weave cannot be read ({e}): {_AGAIN}") from None
     hexset = themevectors._HEX
     themes = []
-    halves = {h for h in hashes if kind == FIT and h in ("provides", "needs")}     # the columns that may be empty: a half of "fit together" the theme was not linked by
+    halves = {h for h in hashes if kind == FIT and h in ("provides", "needs")}     # the columns of "fit together" that may be empty: a half the theme was not linked by
+    may_be_empty = set(_optional(kind))      # and the method of "same problem", which a theme may have been linked without
     for book, version, theme_id, generation, *shas, n in theme_rows:
-        if not all(isinstance(sha, str) and ((len(sha) == 64 and not set(sha) - hexset) or (sha == "" and h in halves)) for h, sha in zip(hashes, shas)):
+        if not all(isinstance(sha, str) and ((len(sha) == 64 and not set(sha) - hexset) or (sha == "" and h in may_be_empty)) for h, sha in zip(hashes, shas)):
             raise _bad("holds a row that is not what this engine writes")
         if halves and all(sha == "" for h, sha in zip(hashes, shas) if h in halves):
             raise _bad("holds a theme with neither half")
@@ -1433,10 +1469,11 @@ def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
     if kind == FIT:
         return _build_fit(index_root, slots, top, block, np, vmeta, by_theme, keys, books, vectors_of)
     reasons = {"no_text": 0, "no_usable_vector": 0}
+    needed = [f for f in fields if f not in _optional(kind)]        # the method of "same problem" is not needed: a theme without it is linked by its problem
     for key in keys:
-        if any(f not in by_theme[key]["hashes"] for f in fields):
+        if any(f not in by_theme[key]["hashes"] for f in needed):
             reasons["no_text"] += 1
-        elif any((key, f) not in wanted for f in fields):
+        elif any((key, f) not in wanted for f in needed):
             reasons["no_usable_vector"] += 1
 
     def choose(**kw):
@@ -1460,7 +1497,8 @@ def build(index_root, cfg, slots=SLOTS, top=TOP, block=BLOCK, kind=KIND):
             "vectors_dimension": vmeta["dimension"], "vectors_built": vmeta["built"], "vectors_document_prefix_sha256": vmeta["document_prefix_sha256"],
             "edges": json.dumps(chosen["edges"]), "median": json.dumps(chosen["median"]), "pairs": str(chosen["pairs"]), "slots": str(slots), "top": str(top),
             "bands": str(BANDS), "built": datetime.now(timezone.utc).isoformat(timespec="seconds"), "numpy": np.__version__}
-    theme_rows = [(k[0], k[1], k[2], by_theme[k]["theme_generation"], *(by_theme[k]["hashes"][h] for h in spec["hashes"]), degree.get(k, 0)) for k in processed]
+    no_extra = set(chosen["without_extra"])
+    theme_rows = [_theme_row(k, by_theme[k], kind, no_extra, degree.get(k, 0)) for k in processed]
     link_rows = [(*a, *b, *rest) for a, b, *rest in chosen["links"]]
     generation, replaced = _publish(index_root, meta, theme_rows, link_rows, kind=kind)
     return {"themes_in_vectors_file": len(keys), "themes_processed": len(processed), "themes_with_links": len(degree),
@@ -1538,6 +1576,12 @@ REPAIR_SHARE = Fraction(1, 20)   # a repair is due when the themes waiting reach
 REPAIR_DAYS = 30                 # or when the oldest waiting book was added this many days ago
 
 
+def _theme_row(key, row, kind, without, links):
+    """The row of a theme in a file of a symmetric kind: the hashes of the texts the kind records, the method of "same problem" recorded empty for a theme in `without`
+    (linked with no usable method vector), so that the file records what was used and not only what the theme holds."""
+    return (key[0], key[1], key[2], row["theme_generation"], *("" if h in _optional(kind) and key in without else row["hashes"][h] for h in _SPECS[kind]["hashes"]), links)
+
+
 def _same_theme(row, recorded, kind=KIND, usable=None):
     """Whether the theme of the vectors file is the one the weave recorded: its generation and the hashes of the texts that the kind records. For "fit together" a half is
     compared by the value it would be recorded as now: the hash of its text if it has a text and a usable vector, and the empty string if not, so that a theme the weave
@@ -1545,10 +1589,11 @@ def _same_theme(row, recorded, kind=KIND, usable=None):
     vector now and is asked of each half with a text; without it, a half is taken to have a usable vector exactly when the weave recorded it by its hash, so only a change
     of text is seen."""
     hashes = _SPECS[kind]["hashes"]
+    optional = _optional(kind)       # the halves of "fit together", the method of "same problem"
 
     def now(h):
         value = row["hashes"].get(h)
-        if kind != FIT or h not in ("provides", "needs"):
+        if h not in optional:
             return value
         if value is None:
             return ""

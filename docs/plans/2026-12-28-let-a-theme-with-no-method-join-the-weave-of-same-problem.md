@@ -273,10 +273,39 @@ the owner's profiles name them. Converged in round 3 with no meaningful findings
 
 Left for the owner: the two readings of the spec, and the approval.
 
+**Increment A, the `reviewer` agent (read only), round 1 of 3, 2026-12-28.** Recommendation: no blocking findings. Applied: the set of
+themes with no method was rebuilt for every theme in `build` (hoisted); the docstrings of `check_rows` and `read` did not say the sixth
+value may be `None` or the method hash empty (updated). Left to Increment B, as the plan has it: `show` raises a bare `TypeError` on a
+`null` method closeness; `repair` keeps only themes with all three vectors, so before B a repair would drop the themes a build of A adds
+(safe: nothing crashes and no file `check_rows` refuses is written, and no build or repair runs before B); `repair_links`, changed in A
+because it shares `_prepare` and `_candidates`, has no test of a missing third yet. Noted: the changed existing tests are named in the
+Result.
+
 ## Deferred work
 
 None yet.
 
 ## Result
 
-Empty until work starts.
+**Increment A (2026-12-28).** `_prepare` keeps a theme whose third vector (the method, for same problem) is missing or not usable, and
+`select` names such themes in a new `without_extra`; `_candidates` gives `NO_THIRD` for a pair with an end that has none, which becomes
+`None` on the link (`_thirds`, `_third_of`). `select_same_problem`, `repair_links` (for the shared signatures), `_SPECS` (an
+`optional` part, read by `_optional`), `_schema` (`method_closeness` nullable), `_read` (an empty hash for the method of same problem
+only), `check_rows` (a `null` exactly where an end records no method), `_same_theme` (the method compared as an optional part) and
+`build` (the reasons over the needed parts; theme rows by `_theme_row`, the method empty for a theme linked with none) follow. The spec
+bullet on the weave of same problem and the README paragraph say it.
+
+Tests: 8 new (`test_a_theme_with_no_method_vector_is_linked_by_its_problem_and_its_links_carry_no_method_closeness`, the six of
+`NoMethodBuildTest`, and `test_a_theme_with_no_method_vector_is_in_the_weave_with_its_method_recorded_empty`, which replaces
+`test_a_theme_with_no_method_vector_is_left_out_of_the_new_weave_too`). Existing tests changed on purpose:
+`test_a_theme_missing_a_summary_a_problem_or_a_method_vector_is_left_out_and_counted` (now
+`test_a_theme_missing_a_summary_or_a_problem_vector_is_left_out_and_counted`, the method case moved to the new test);
+`test_a_theme_missing_two_or_three_vectors_is_left_out_once_and_named_once` (a theme missing only its method is kept);
+`SymmetricSelectionGoldenTest.test_the_symmetric_selections_are_as_they_were` (pops `without_extra`, asserted empty; with it popped the
+hash is the old golden value, checked).
+
+Verification as run: the new and changed tests against the old `weave.py`: 8 failures and 4 errors; six deliberate breaks (an empty
+hash in any column, the null check removed, the method not optional in `_same_theme`, the hash recorded for an unused method, a `null`
+where both ends have a method, a theme with no problem kept) each caught. From the worktree's root,
+`/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python -B -m unittest engine.tests.test_weave`: 308 tests, OK, after the
+review's fixes; `git diff --check` clean. Copied to the main tree at 14:58 UTC with no crawl run in progress: `engine/.venv/bin/python -B -m unittest engine.tests.test_weave`, 308 tests, OK; `git diff --check` clean.
