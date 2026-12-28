@@ -1187,7 +1187,7 @@ class KeyedLangSearch(Case):
                 self.setUp()
                 os.chmod(self.key_path, 0o644)
                 self.plan.update(change)
-                with mock.patch.object(crawlrefill.urlhaus, "read_key", side_effect=AssertionError("the key file was read")):
+                with mock.patch.object(crawlrefill.keyfile, "read_key", side_effect=AssertionError("the key file was read")):
                     self.run_step(bodies=())
                 self.assertEqual(self.post.calls, [])
                 self.assertEqual([l for l in self.lines() if l["outcome"] == "refused"], [])

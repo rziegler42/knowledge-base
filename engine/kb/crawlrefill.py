@@ -28,9 +28,9 @@ from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawljudge, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, crawlworks, discover, models,
+from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawljudge, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, crawlworks, discover, keyfile, models,
                srcopenalex,
-               topiccursor, topicdecay, topicloaded, textutil, urlhaus, webaddr, webclient)
+               topiccursor, topicdecay, topicloaded, textutil, webaddr, webclient)
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -433,7 +433,7 @@ def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, emb
 def _github_key(path):
     """`(key, None)` from the GitHub key file, `(None, None)` when its name does not exist (the search is then keyless, as without the
     file), or `(None, reason)` when it cannot be used: a link, a dangling link included, or a file that fails the key checks
-    (`urlhaus.read_key`). The reason holds none of the file's text."""
+    (`keyfile.read_key`). The reason holds none of the file's text."""
     try:
         os.lstat(path)
     except FileNotFoundError:
@@ -441,8 +441,8 @@ def _github_key(path):
     except (OSError, ValueError) as e:
         return None, f"the key file cannot be examined ({getattr(e, 'strerror', None) or 'bad path'})"
     try:
-        return urlhaus.read_key(path), None
-    except urlhaus.UrlhausError as e:
+        return keyfile.read_key(path), None
+    except keyfile.KeyFileError as e:
         return None, textutil.clean(str(e), 160)
 
 
@@ -496,8 +496,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         # OpenAlex alone has the owner's key, and a policy that follows no redirect (the key is in the address); a key file that cannot be used makes the source refuse for the day with a
         # fixed reason, and no request is made, with or without the key
         try:
-            key = urlhaus.read_key(openalex_key_path or os.path.join(config.config_dir(), OPENALEX_KEY_FILE))
-        except urlhaus.UrlhausError as e:
+            key = keyfile.read_key(openalex_key_path or os.path.join(config.config_dir(), OPENALEX_KEY_FILE))
+        except keyfile.KeyFileError as e:
             why = textutil.clean(str(e), 160)
 
             def refusing(url, headers=None, timeout=None):
@@ -514,8 +514,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         # nothing else: the adapter never has the key or the address. A key file that cannot be used makes the search refuse for the day with a fixed reason, and no request is made.
         gets = dict(gets or {})
         try:
-            ls_key = urlhaus.read_key(langsearch_key_path or os.path.join(config.config_dir(), LANGSEARCH_KEY_FILE))
-        except urlhaus.UrlhausError as e:
+            ls_key = keyfile.read_key(langsearch_key_path or os.path.join(config.config_dir(), LANGSEARCH_KEY_FILE))
+        except keyfile.KeyFileError as e:
             ls_why = textutil.clean(str(e), 160)
 
             def ls_refusing(body):

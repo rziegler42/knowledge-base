@@ -4,7 +4,7 @@ abuse.ch's URLhaus lists URLs that have been reported as distributing malware. I
 hour, keeps them for `urlhaus_keep_days`, and gives them to `weblists.Matcher` as a URL list: it blocks that exact canonical URL, and a whole host only when the entry's host is a bare IP address (an entry for
 `github.com/some/file` must not block `github.com`). The lookup mode, which tells abuse.ch which hosts are about to be fetched, is not built.
 
-**The key is a credential** and the owner's. It is read from a file only if that file is a regular file, not a link, mode 600 exactly, owned by the current user, and holds one printable line. It goes **only** in
+**The key is a credential** and the owner's. It is read from a file by `keyfile.read_key`, only if that file is a regular file, not a link, mode 600 exactly, owned by the current user, and holds one printable line. It goes **only** in
 the header `Auth-Key`, only over https, only to `urlhaus-api.abuse.ch`, in a call that follows no redirect (the shared client refuses anything else before a request, `webclient.Policy.credential_headers`). It is
 never written into a report, a state file, an error text, an address, an environment variable or a command; this module prints and logs nothing. Whatever a server says is scrubbed of it before it is kept.
 **Any refusal turns the source off for the rest of the (UTC) day and the key is not sent again that day**: a status other than 200, a redirect, a query status other than `ok`, or the rate-limit header
@@ -24,7 +24,8 @@ import stat
 import time
 from urllib.parse import quote, unquote
 
-from . import KbError, __version__, textutil, webclient
+from . import KbError, __version__, keyfile, textutil, webclient
+from .keyfile import _plain_key   # the rule of a key's text is keyfile's; recent() checks a key by it before a request
 from .weblists import ListError, _open_regular, check_plan, ensure_private_dir
 
 HOST = "urlhaus-api.abuse.ch"
@@ -34,12 +35,10 @@ MAX_REPLY_BYTES = 8 * 1024 * 1024
 MAX_REPLY_URLS = 1000 * 5
 MAX_KEPT = 200_000            # kept URLs: with MAX_URL_LENGTH this keeps the state file under MAX_STATE_BYTES
 MAX_URL_LENGTH = 1024
-MIN_KEY_LENGTH = 16
 STALE_TEMP_SECONDS = 3600
 LOCK_FILE = "urlhaus.lock"
 FUTURE_ALLOWED = datetime.timedelta(days=1)    # a clock that is a day out is allowed for; further than that a time or a date is not believed
 MAX_STATE_BYTES = 256 * 1024 * 1024
-MAX_KEY_BYTES = 200
 STATE_FILE = "urlhaus.json"
 USER_AGENT = f"knowledge-base/{__version__} (research library; URLhaus recent URLs)"
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -52,56 +51,6 @@ class UrlhausError(KbError):
 
 class NotOk(UrlhausError):
     """A reply whose `query_status` is not `ok` (or `no_results`): abuse.ch refused the request."""
-
-
-def read_key(path):
-    """The key in a key file, or `UrlhausError`: a regular file that is not a link, has one name only (no second hard link), mode 600 exactly, owned by the current
-    user, in a folder owned by the current user, one printable line with no space, at most 200 characters. The message
-    never holds any of the file's text."""
-    if not isinstance(path, (str, os.PathLike)):
-        raise UrlhausError("the key file path must be a path")
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except (OSError, ValueError) as e:
-        raise UrlhausError(f"the key file cannot be opened ({getattr(e, 'strerror', None) or 'bad path'})") from None
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise UrlhausError("the key file is not a regular file")
-        if info.st_uid != os.getuid():
-            raise UrlhausError("the key file is not owned by the current user")
-        if stat.S_IMODE(info.st_mode) != 0o600:
-            raise UrlhausError("the key file must have mode 600")
-        if info.st_nlink != 1:   # a second name elsewhere would let whoever can write there swap or read the key the crawl trusts
-            raise UrlhausError("the key file has more than one link")
-        if os.stat(os.path.dirname(os.path.abspath(os.fspath(path)))).st_uid != os.getuid():
-            raise UrlhausError("the key file's folder is not owned by the current user")
-        data = os.read(fd, MAX_KEY_BYTES + 4)
-    except OSError as e:
-        raise UrlhausError(f"the key file cannot be read ({e.strerror})") from None
-    finally:
-        os.close(fd)
-    try:
-        text = data.decode("ascii")
-    except UnicodeDecodeError:
-        raise UrlhausError("the key file is not plain ASCII text") from None
-    if text.endswith("\r\n"):
-        text = text[:-2]
-    elif text.endswith("\n"):
-        text = text[:-1]
-    if not text:
-        raise UrlhausError("the key file is empty")
-    if len(text) < MIN_KEY_LENGTH:
-        raise UrlhausError("the key file holds a line that is too short to be a key")
-    if len(text) > MAX_KEY_BYTES:
-        raise UrlhausError("the key file holds more than one short line")
-    if not _plain_key(text):
-        raise UrlhausError("the key file must hold one line of printable characters with no space")
-    return text
-
-
-def _plain_key(text):
-    return isinstance(text, str) and MIN_KEY_LENGTH <= len(text) <= MAX_KEY_BYTES and all(33 <= ord(c) < 127 for c in text)
 
 
 def _scrub(text, key):
@@ -421,8 +370,8 @@ class Source:
         if last is not None and -FUTURE_ALLOWED <= now - last < datetime.timedelta(hours=REFRESH_HOURS):
             return {"status": "not-due"}
         try:
-            key = read_key(self._key_path)
-        except UrlhausError as e:
+            key = keyfile.read_key(self._key_path)
+        except keyfile.KeyFileError as e:
             return {"status": "failed", "reason": f"the key file is not usable: {e}"}
         before = (self._last, self._off_day)
         self._last, self._off_day = now, today      # written down before the request, the day as off: only a clean answer clears it

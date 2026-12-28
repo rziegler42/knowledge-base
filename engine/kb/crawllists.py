@@ -17,7 +17,7 @@
 This module makes no request of its own (the client is passed in), reads no environment variable of its own and changes no candidate row."""
 import os
 
-from . import KbError, config, crawlguard, crawlplan, crawlrun, urlhaus, webclient, weblists
+from . import KbError, config, crawlguard, crawlplan, crawlrun, keyfile, urlhaus, webclient, weblists
 
 LISTS_FOLDER = "lists"
 KEY_FILE = "urlhaus.key"
@@ -67,7 +67,7 @@ def list_hook(index_root, matcher, exempt=frozenset()):
 
 def _remember_key(log, key_path):
     try:
-        log.add_secrets([urlhaus.read_key(key_path)])
+        log.add_secrets([keyfile.read_key(key_path)])
     except KbError:
         pass                                                      # no usable key: the source says so itself, and no request is made
 

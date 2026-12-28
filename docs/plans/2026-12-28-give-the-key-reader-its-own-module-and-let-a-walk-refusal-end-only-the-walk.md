@@ -1,6 +1,6 @@
 # Give the key reader its own module, and let a refusal of the citation walk end only the walk
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-28
 Candidate: none (two corrections left as deferred work by the plans `2026-11-18-add-langsearch-as-a-web-search-source` and `2026-11-18-fix-the-sort-of-the-openalex-citation-walk`)
 Specs: population
@@ -176,4 +176,32 @@ planned: the change reaches the crawl refill and the report's reading of its lin
 
 ## Result
 
-Empty until work starts.
+- **The security-review question** was put to the owner on 2026-12-28 before approval; the owner answered by saying to commit, approve and
+  implement both increments, and did not ask for a review. None was run.
+- Built in a worktree from `e9d3e24` and copied to `main` once no `crawl-run` was in progress (one had just ended).
+
+### Increment A — The key reader in a module of its own
+
+- **Changed:** `engine/kb/keyfile.py` (new: `read_key`, `KeyFileError(KbError)`, `_plain_key`, `MIN_KEY_LENGTH`, `MAX_KEY_BYTES`, moved from
+  `urlhaus.py`); `engine/kb/urlhaus.py` (the reader and the two constants removed; `_plain_key` imported from `keyfile` for `recent()`; the
+  source reads the key as `keyfile.read_key` and catches `keyfile.KeyFileError`; its docstring names the reader); `engine/kb/crawlrefill.py`
+  (imports `keyfile` and no longer `urlhaus`; three calls and the docstring of the GitHub key helper); `engine/kb/crawllists.py` (one call);
+  `engine/tests/test_keyfile.py` (new: the ten tests of the old `KeyFile` class, the read-bound test, the reader half of the short-key test,
+  and three more: the error is a `KbError`, the bounds are 16 and 200, the rule of `_plain_key`); `engine/tests/test_urlhaus.py` (those
+  tests removed; the `recent()` half of the short-key test kept); `engine/tests/test_crawlrefill.py` and `engine/tests/test_crawllists.py`
+  (their patches name `keyfile.read_key`); `docs/specs/population.md` (the one mention, in the GitHub paragraph).
+- **Seen failing first:** `test_keyfile` errored for the missing module.
+- **The move is exact:** the body of `read_key` and `_plain_key` in `keyfile.py` compared with the removed code, the error's name replaced:
+  identical.
+- **Verification run** (in the worktree and again in `main`, with the venv of the main checkout, Python 3.15):
+  `KB_CONFIG_DIR=<an empty folder> python -B -W error::ResourceWarning -m unittest engine.tests.test_keyfile engine.tests.test_urlhaus
+  engine.tests.test_crawlrefill engine.tests.test_crawllists`: 312 tests, OK. Eight deliberate breaks of `keyfile.py` (the mode check, the
+  link check by `O_NOFOLLOW`, the hard-link check, the owner check, the folder owner check, the read bound widened, `MIN_KEY_LENGTH` 15, a
+  space allowed) were each caught by `test_keyfile`, and the file was restored byte for byte. A search of `engine/` finds the five names
+  defined in `keyfile.py` only and no `urlhaus.read_key` or `urlhaus.UrlhausError` outside `urlhaus.py` and its tests. `wb run code-work
+  check` and `git diff --check` are clean.
+- **Against criterion 1:** `urlhaus.py` imports `_plain_key` only, since it no longer uses the two constants; nothing names
+  `urlhaus.MIN_KEY_LENGTH` or `urlhaus.MAX_KEY_BYTES`.
+- **Review:** the reviewer agent, one round of 3: no blocking finding; the import of `keyfile` in `crawlrefill.py` was put in alphabetical
+  order, as it noted, and the wording of criterion 1 is recorded above.
+- **Not run:** the full suite; a security review (above).

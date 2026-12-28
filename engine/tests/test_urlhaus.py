@@ -75,95 +75,6 @@ class Case(unittest.TestCase):
         return weblists.Matcher(os.path.join(self.dir, "black.txt"), os.path.join(self.dir, "allow.txt"), self.state, [])
 
 
-class KeyFile(Case):
-    def test_a_good_key_file_is_read_without_its_line_end(self):
-        self.assertEqual(urlhaus.read_key(self.key_path), CANARY)
-        self.write_key(CANARY)
-        self.assertEqual(urlhaus.read_key(self.key_path), CANARY)
-        self.write_key(CANARY + "\r\n")
-        self.assertEqual(urlhaus.read_key(self.key_path), CANARY)
-
-    def test_a_key_file_that_is_not_exactly_ours_alone_is_refused(self):
-        for mode in (0o644, 0o640, 0o660, 0o700, 0o400, 0o666, 0o604):
-            with self.subTest(oct(mode)):
-                self.write_key(mode=mode)
-                with self.assertRaises(urlhaus.UrlhausError):
-                    urlhaus.read_key(self.key_path)
-
-    def test_a_key_file_of_another_owner_is_refused(self):
-        real = os.fstat
-
-        def fstat(fd):
-            info = real(fd)
-            return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink, os.getuid() + 1, info.st_gid, info.st_size, info.st_atime, info.st_mtime, info.st_ctime))
-
-        with mock.patch.object(urlhaus.os, "fstat", fstat):
-            with self.assertRaises(urlhaus.UrlhausError):
-                urlhaus.read_key(self.key_path)
-
-    def test_a_key_file_with_a_second_hard_link_is_refused_and_the_message_holds_no_key(self):
-        other = os.path.join(self.dir, "elsewhere")
-        os.link(self.key_path, other)
-        with self.assertRaises(urlhaus.UrlhausError) as caught:
-            urlhaus.read_key(self.key_path)
-        self.assertIn("more than one link", str(caught.exception))
-        self.assertNotIn(CANARY, str(caught.exception))
-        os.unlink(other)
-        self.assertEqual(urlhaus.read_key(self.key_path), CANARY)   # with the second name gone it reads again
-
-    def test_a_key_file_in_a_folder_of_another_owner_is_refused(self):
-        # a test cannot make a folder of another user, so the folder's owner is a stand-in; the file's own checks are the real ones
-        real, folder = os.stat, os.path.dirname(self.key_path)
-
-        def stat_(path, *a, **kw):
-            info = real(path, *a, **kw)
-            if os.path.abspath(os.fspath(path)) != folder:
-                return info
-            return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink, os.getuid() + 1, info.st_gid, info.st_size, info.st_atime, info.st_mtime, info.st_ctime))
-
-        with mock.patch.object(urlhaus.os, "stat", stat_):
-            with self.assertRaises(urlhaus.UrlhausError) as caught:
-                urlhaus.read_key(self.key_path)
-        self.assertIn("folder", str(caught.exception))
-        self.assertNotIn(CANARY, str(caught.exception))
-
-    def test_a_key_file_that_is_a_link_a_folder_a_pipe_or_missing_is_refused(self):
-        target = os.path.join(self.dir, "real.key")
-        os.rename(self.key_path, target)
-        os.symlink(target, self.key_path)
-        with self.assertRaises(urlhaus.UrlhausError):
-            urlhaus.read_key(self.key_path)
-        os.remove(self.key_path)
-        os.mkdir(self.key_path)
-        with self.assertRaises(urlhaus.UrlhausError):
-            urlhaus.read_key(self.key_path)
-        os.rmdir(self.key_path)
-        os.mkfifo(self.key_path, 0o600)
-        with self.assertRaises(urlhaus.UrlhausError):
-            urlhaus.read_key(self.key_path)
-        os.remove(self.key_path)
-        with self.assertRaises(urlhaus.UrlhausError):
-            urlhaus.read_key(self.key_path)
-        for odd in (None, 5, b"x\x00y", "a\x00b"):
-            with self.assertRaises(urlhaus.UrlhausError):
-                urlhaus.read_key(odd)
-
-    def test_a_key_file_with_no_key_more_than_one_line_or_odd_text_is_refused_and_the_message_holds_no_key(self):
-        for text in ("", "\n", "   \n", CANARY + "\nsecond\n", CANARY + "\n\n", "\n" + CANARY, CANARY + " extra\n", "has space " + CANARY, "café-" + CANARY, CANARY + "\x00", CANARY + "\t",
-                     "k" * 201):
-            with self.subTest(repr(text)[:30]):
-                self.write_key(text)
-                with self.assertRaises(urlhaus.UrlhausError) as caught:
-                    urlhaus.read_key(self.key_path)
-                self.assertNotIn(CANARY, str(caught.exception))
-                self.assertNotIn(CANARY, repr(caught.exception))
-                self.assertNotIn(CANARY, repr(caught.exception.args))
-
-    def test_the_longest_allowed_key_is_taken(self):
-        self.write_key("k" * 200)
-        self.assertEqual(urlhaus.read_key(self.key_path), "k" * 200)
-
-
 class Parsing(Case):
     def test_the_documented_reply_gives_canonical_urls_with_the_dates_they_were_added(self):
         entries, ignored = urlhaus.parse_recent(SAMPLE, T0)
@@ -403,22 +314,6 @@ class Keeping(Case):
         m = self.matcher()
         self.assertEqual(source.load_into(m), 1)
         self.assertEqual(source.update(FakeGet(ok()), T0, plan())["status"], "ok")
-
-    def test_a_key_file_of_a_huge_size_is_refused_without_reading_it_all(self):
-        with open(self.key_path, "wb") as f:
-            f.write(b"k" * 100000)
-        os.chmod(self.key_path, 0o600)
-        sizes = []
-        real = os.read
-
-        def spy(fd, n):
-            sizes.append(n)
-            return real(fd, n)
-
-        with mock.patch.object(urlhaus.os, "read", spy):
-            with self.assertRaises(urlhaus.UrlhausError):
-                urlhaus.read_key(self.key_path)
-        self.assertTrue(sizes and max(sizes) <= urlhaus.MAX_KEY_BYTES + 4)
 
     def test_a_failure_is_tried_again_only_after_the_hour(self):
         for error in (webclient.FetchError("timed out"), RuntimeError("odd"), webclient.FetchError("the response is larger than 8388608 bytes")):
@@ -723,14 +618,10 @@ class FailClosed(Case):
         report = urlhaus.recent(FakeGet(ok(body)), key, T0, plan())
         self.assertEqual(list(report["entries"]), ["http://ok.example/fine"])
 
-    def test_a_key_that_is_too_short_is_refused(self):
-        self.write_key("short")
-        with self.assertRaises(urlhaus.UrlhausError):
-            urlhaus.read_key(self.key_path)
+    def test_a_key_that_is_too_short_is_refused_before_a_request(self):
+        # the reader's half of this test is in test_keyfile
         with self.assertRaises(urlhaus.UrlhausError):
             urlhaus.recent(FakeGet(), "x" * 15, T0, plan())
-        self.write_key("k" * 16)
-        self.assertEqual(urlhaus.read_key(self.key_path), "k" * 16)
 
     def test_a_state_file_that_is_not_ours_is_not_trusted(self):
         self.source().update(FakeGet(ok()), T0, plan())       # a state with no off day: only the owner check can stop the next request

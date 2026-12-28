@@ -18,7 +18,7 @@ from unittest import mock
 
 from engine.tests import ENGINE_DIR
 
-from kb import KbError, crawlguard, crawllists, crawllog, crawlplan, crawlrun, urlhaus, webclient, weblists
+from kb import KbError, crawlguard, crawllists, crawllog, crawlplan, crawlrun, keyfile, urlhaus, webclient, weblists
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -518,7 +518,7 @@ class UrlHaus(Case):
 
     def test_it_is_off_by_default_and_makes_no_request_and_reads_no_key(self):
         self.key()
-        with mock.patch.object(urlhaus, "read_key", side_effect=AssertionError("the key must not be read")):
+        with mock.patch.object(keyfile, "read_key", side_effect=AssertionError("the key must not be read")):
             self.step()
         self.assertNotIn(self.URL, self.fetch.urls())
 
@@ -629,7 +629,7 @@ class UrlHaus(Case):
             return first if len(reads) == 1 else second              # the file changed after the step read it, before the source did
 
         self.fetch.replies[self.URL] = webclient.FetchError(f"it failed, and echoed {second}")
-        with mock.patch.object(urlhaus, "read_key", read_key):
+        with mock.patch.object(keyfile, "read_key", read_key):
             ctx = self.step()
         self.assertGreaterEqual(len(reads), 2)
         for secret in (first, second):
