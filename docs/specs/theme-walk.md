@@ -152,9 +152,9 @@ blended into one ranking:
   `neutral.needs` and `neutral.provides`; the `limits` stay with the theme and are read when the agent opens it), each cleaned and carrying its mark, `stated` or `inferred` (one of two fixed words taken from the file, never from text), and its one-line summary; the theme's `citation`, as a search result carries it;
   the `lane`.
 - `route`: the chain from the starting theme, each step with the theme's ref and title, the closeness to two decimals, and the band's name (so the agent sees how far in wording each step went). For same
-  problem each step also has `method_closeness`, the closeness of the two methods, so the agent sees how far the method differs; for fit together, `given`, and `provider` and `needer`, the refs of the
+  problem each step also has `method_closeness`, the closeness of the two methods, so the agent sees how far the method differs, or `null` when one of the two themes has no method or no usable vector for it (nothing is then known of how the methods differ; plan `2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem`); for fit together, `given`, and `provider` and `needer`, the refs of the
   theme of the step (which provides) and of the theme before it (which needs). The first step, the starting theme, has these as null.
-- `why`: the matched texts of the **last** link, both sides, cleaned: for same mechanism the methods; for same problem the problems, then the methods of both; for fit together what the theme before
+- `why`: the matched texts of the **last** link, both sides, cleaned: for same mechanism the methods; for same problem the problems, then the method of each theme that has one (a theme with no method has no line for it); for fit together what the theme before
   it needs and what this theme provides; for alike the summaries of both. And `explain`, the exact `theme-links show` arguments for the last link, with `--kind` for a kind other than same mechanism, so that the agent can open the
   whole route's matched texts when it chooses to (one step at a time, not in every item).
 - `novelty`: `ordinary_set` (the rank at which an ordinary search returned it, or "not in the first 30"), and `book_in_ordinary_results` (whether any theme of its book is among the ordinary set), so that the agent can
@@ -165,7 +165,7 @@ blended into one ranking:
 ### The header, and what it says when little is found (**[my call]**)
 
 The questions; the level, steps and limit used; the embedding model and whether a query prefix is used, and when the vectors were built (as the search reports them); the starting themes and the results passed over, by why (in the weave with no link; waiting to be linked, the best five named, with the command that links them; left out of the weave for having no usable vectors); how many themes were reached in all, by level, so that the agent knows what widening would add; how many
-are in the ordinary set; the leads in each lane and how many were held back and why (the book limit, the starting-theme limit, `--limit`, `--seen`, `--drop`); the weave's generation, how many themes wait to be linked and how many are left out, and whether a repair is due or a full build needed;
+are in the ordinary set; the leads in each lane and how many were held back and why (the book limit, the starting-theme limit, `--limit`, `--seen`, `--drop`); the weave's generation, how many themes wait to be linked and how many are left out, with the weave's fixed note on what the left-out number means (`left_out_note`: no repair or build of the weave can link those themes, which may be in the other weaves; plan `2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem`), and whether a repair is due or a full build needed;
 and that the leads are leads and not findings. When a start has no links, or everything reached is in the ordinary set or `--seen`, it says so and says what would widen it (a higher level, other questions,
 `--drop` removed), and never returns an empty answer without a reason.
 
@@ -338,7 +338,7 @@ the numbers in them (the levels, 0.66, the lane shares, 5 and 30, the caps) stay
 12. **The kinds** (plan `2026-12-03-let-an-agent-walk-the-weaves-of-same-problem-and-fit-together`): without `--kind` the walk is of same mechanism and gives what it gave
     before, `defaults_used` listing `kind`; `--kind same-problem` and `--kind fit-together` read their own weave, with its rule, warning and hint, and a missing weave of a kind is
     refused with that kind's build command; any other word is refused before anything is sent. A link of each kind is read whole: a step of same problem shows the closeness of the
-    methods, and a walk of fit together travels only from the theme that needs to the theme that provides to it (against the stored direction of the link), shows `given`, `provider` and `needer` on each step and `given`
+    methods, or `null` where one of the two themes has no method or no usable vector for it, and a walk of fit together travels only from the theme that needs to the theme that provides to it (against the stored direction of the link), shows `given`, `provider` and `needer` on each step and `given`
     in `weak_link`, puts a route through a given link in the lane its closeness gives, and gives in the header what each starting theme matched on. `why` shows the texts the
     kind's link matched, and `explain` names a kind other than same mechanism. `--kind alike` (plan `2026-12-03-let-an-agent-walk-the-alike-weave-on-request`) reads its own weave,
    takes one step, shows no number of another kind on a step, and its `why` shows the two summaries; with no `--level` it walks at `narrow` (plan `2026-12-03-walk-the-alike-weave-at-narrow-by-default`), and every other kind at `wide`.

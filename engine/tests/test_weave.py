@@ -2852,6 +2852,143 @@ class SameProblemRepairTest(ProblemCase):
 
 
 @needs_numpy
+class NoMethodRepairTest(NoMethodCase):
+    """The repair, the status and `show` of themes with no method (plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem)."""
+
+    SPEC = problem_grid(5, 4)           # twenty themes in five books, every one with a method; the tests take methods away
+
+    def setUp(self):
+        super().setUp()
+        self.build_other()
+
+    def status(self, **kw):
+        return weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=self.OTHER, **kw)
+
+    def repair(self, **kw):
+        return weave.repair(self.index_root(), self.mcfg, OnlyReads(self.store), kind=self.OTHER, **kw)
+
+    def drop_method_vector(self, name):
+        key = self.keyed()[name]
+        self.vectors_sql(f"DELETE FROM vectors WHERE field = 'method' AND book_id = '{key[0]}' AND theme_id = '{key[2]}'")
+        return key
+
+    def assert_links_carry_methods(self, absent):
+        got = self.read_other()
+        themes = {t["key"]: t for t in got["themes"]}
+        for key in absent:
+            self.assertEqual(themes[key]["method_sha256"], "")
+        self.assertTrue(all(len(t["method_sha256"]) == 64 for k, t in themes.items() if k not in absent))
+        for link in got["links"]:
+            self.assertEqual(link[5] is None, bool(set(absent) & set(link[:2])))
+        return got
+
+    def test_a_new_theme_with_no_method_waits_and_a_repair_links_it_by_its_problem(self):
+        old = self.read_other()
+        old_names = set(self.keyed())
+        self.add_books({"F": [(20, 30, None), (100, 110, 120)]})
+        state = self.status()
+        self.assertEqual((state["waiting"]["new"], state["left_out"], state["repair_due"]), (2, 0, True))
+        counts = self.repair()
+        self.assertEqual((counts["themes_added"], counts["themes_left_out_now"]), (2, 0))
+        keyed = self.keyed()
+        got = self.assert_links_carry_methods({keyed["F0"]})
+        self.assertTrue(any(keyed["F0"] in link[:2] for link in got["links"]))
+        keys, books, S, P, M = self.inputs()
+        want = weave.repair_links(keys, books, S, P, old["links"], old["meta"]["edges"], old["meta"]["median"], set(), {keyed[n] for n in set(keyed) - old_names},
+                                  slots=old["meta"]["slots"], top=old["meta"]["top"], extras=M)
+        self.assertEqual(got["links"], want["links"])
+        self.assertEqual(want["without_extra"], [keyed["F0"]])
+        after = self.status()
+        self.assertEqual((after["waiting"]["total"], after["left_out"], after["repair_due"]), (0, 0, False))
+
+    def test_a_theme_recorded_with_no_method_is_unchanged_until_its_method_counts_and_then_is_linked_again_with_it(self):
+        key = self.drop_method_vector("A0")
+        self.build_other()
+        self.assert_links_carry_methods({key})
+        self.assertEqual(self.status()["waiting"]["total"], 0)
+        self.vectorize()                         # the file of vectors made again, with the method vector of A0 back
+        state = self.status()
+        self.assertEqual((state["waiting"]["changed"], state["waiting"]["new"]), (1, 0))
+        self.repair(force=True)
+        got = self.assert_links_carry_methods(set())
+        self.assertTrue(any(key in link[:2] for link in got["links"]))
+        self.assertEqual(self.status()["waiting"]["total"], 0)
+
+    def test_a_theme_whose_method_vector_no_longer_counts_is_found_by_the_repair_and_linked_with_no_method_closeness(self):
+        self.add_books({"F": [(20, 30, 40)]})          # first, since it makes the file of vectors again
+        key = self.drop_method_vector("B2")
+        state = self.status()
+        self.assertEqual((state["waiting"]["total"], state["waiting"]["changed"], state["left_out"]), (1, 0, 0))   # the text is the same, so the status does not see it
+        counts = self.repair()
+        self.assertEqual(counts["themes_lost_vectors"], 1)
+        got = self.assert_links_carry_methods({key})
+        self.assertIn(key, {t["key"] for t in got["themes"]})
+        self.assertEqual(self.status()["waiting"]["total"], 0)
+
+    def test_a_theme_that_lost_its_method_vector_counts_toward_the_share_of_a_full_build(self):
+        self.add_books({"F": [(20, 30, 40)]})          # first, since it makes the file of vectors again
+        for name in ("A0", "B1"):
+            self.drop_method_vector(name)
+        with self.assertRaises(KbError) as cm:
+            self.repair()
+        self.assertIn("lost the vector of its method", str(cm.exception))
+        self.assertIn("theme-links build --kind same-problem", str(cm.exception))
+
+    def test_the_note_on_the_left_out_themes_is_given_by_the_status_of_every_kind(self):
+        for kind in weave.KINDS:
+            with self.subTest(kind=kind):
+                weave.build(self.index_root(), self.mcfg, kind=kind)
+                state = weave.status(self.index_root(), self.mcfg, OnlyReads(self.store), kind=kind)
+                self.assertEqual(state["left_out_note"], weave.LEFT_OUT_NOTES[kind])
+                self.assertIn("left_out", state["left_out_note"])
+                linked = weave.read(weave.path_of(self.index_root(), kind), kind=kind)["themes"][0]["key"]
+                shown = weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), linked[0], linked[2], kind=kind)
+                self.assertEqual(shown["weave"]["left_out_note"], weave.LEFT_OUT_NOTES[kind])
+        self.assertEqual(len(set(weave.LEFT_OUT_NOTES.values())), len(weave.KINDS))
+
+
+@needs_numpy
+class NoMethodShowTest(NoMethodCase):
+    def setUp(self):
+        super().setUp()
+        self.build_other()
+
+    def show(self, name):
+        book, version, theme_id = self.keyed()[name]
+        return weave.show(self.index_root(), self.mcfg, OnlyReads(self.store), book, theme_id, kind=self.OTHER)
+
+    def test_a_theme_with_no_method_is_shown_with_no_method_and_its_links_with_no_method_closeness(self):
+        got = self.show("A0")
+        self.assertIsNone(got["theme"]["method"])
+        links = [l for band in got["bands"] for l in band["links"]]
+        self.assertTrue(links)
+        for link in links:
+            self.assertIsNone(link["method_closeness"])
+            self.assertIsNone(link["method"]["this"])
+        self.assertIn("null", got["weave"]["about"])
+        self.assertEqual((got["weave"]["left_out"], got["weave"]["left_out_note"]), (1, weave.LEFT_OUT_NOTES[self.OTHER]))
+        self.assertIsNone(got["weave"]["note"])          # the warning keeps its name, and there is none
+
+    def test_a_link_to_a_theme_with_no_method_is_shown_from_the_other_end_with_no_method_closeness(self):
+        absent = self.no_method()
+        name = next(n for n in ("C0", "C1", "A1", "B0") if any(absent & set(l[:2]) and self.keyed()[n] in l[:2] for l in self.read_other()["links"]))
+        links = [l for band in self.show(name)["bands"] for l in band["links"]]
+        to_absent = [l for l in links if (l["theme"]["book_id"], l["theme"]["version_id"], l["theme"]["theme_id"]) in absent]
+        self.assertTrue(to_absent)
+        for link in links:
+            self.assertEqual(link["method_closeness"] is None, link in to_absent)
+            if link in to_absent:
+                self.assertIsNone(link["method"]["other"])
+                self.assertIsNotNone(link["method"]["this"])
+
+    def test_a_left_out_theme_is_refused_with_the_parts_this_weave_needs(self):
+        with self.assertRaises(KbError) as cm:
+            self.show("D1")
+        self.assertIn("summary vector or problem vector", str(cm.exception))
+        self.assertNotIn("method vector", str(cm.exception))
+
+
+@needs_numpy
 class SameProblemRepairLinksTest(unittest.TestCase):
     def themes(self, seed, n=24):
         keys, books, S, P = random_themes(seed, n=n)

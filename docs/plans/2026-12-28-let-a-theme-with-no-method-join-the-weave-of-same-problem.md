@@ -281,6 +281,13 @@ value may be `None` or the method hash empty (updated). Left to Increment B, as 
 because it shares `_prepare` and `_candidates`, has no test of a missing third yet. Noted: the changed existing tests are named in the
 Result.
 
+**Increment B, the `reviewer` agent (read only), round 1 of 3, 2026-12-28.** Recommendation: no blocking findings. Applied: the
+docstrings of `status`, `_inspect`, `show`, the probe of `judge` and `standing` still described the rule before B (updated); a theme
+with a method text and no usable method vector gets a `null` closeness while its text is still shown, which the spec's "has no
+method" did not cover (the walk spec and `ABOUT_PROBLEM` now say "no method or no usable vector for it"); the note was tested in
+`status` for every kind but in `show` and the walk for same problem only (the status test now also reads `show` for every kind; the
+walk takes the note from the same `standing`).
+
 ## Deferred work
 
 None yet.
@@ -309,3 +316,22 @@ hash in any column, the null check removed, the method not optional in `_same_th
 where both ends have a method, a theme with no problem kept) each caught. From the worktree's root,
 `/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python -B -m unittest engine.tests.test_weave`: 308 tests, OK, after the
 review's fixes; `git diff --check` clean. Copied to the main tree at 14:58 UTC with no crawl run in progress: `engine/.venv/bin/python -B -m unittest engine.tests.test_weave`, 308 tests, OK; `git diff --check` clean.
+
+**Increment B (2026-12-28).** `judge` and `show` decide a theme's place by the parts the kind needs (`_needed`: for same problem the
+summary and the problem); the probe of optional parts serves the method of same problem as it served the halves of fit together, so
+a theme recorded with no method whose method gains a usable vector reads as changed. `repair` keeps the themes with the needed parts,
+finds a method vector lost under an unchanged text apart (the `lost_half` block, now for every kind with optional parts), drops its
+links, links it again with no method closeness and counts it toward the share of a full build; its theme rows come from `_theme_row`.
+`show` shows a `null` method closeness and names the needed parts when it refuses a left-out theme; `ABOUT_PROBLEM` says what `null`
+means. The walk's `why` gives a method line only for a theme that has a method text. `LEFT_OUT_NOTES`, one fixed sentence for each
+kind, is `left_out_note` in `judge`'s status and in `standing`, so in `status`, `show` and the walk's header. The weave spec (the
+repair bullet and the status text) and the theme-walk spec (the header, "One lead" and the acceptance criterion) say it.
+
+Tests: 10 new (`NoMethodRepairTest`, 5; `NoMethodShowTest`, 3; `NoMethodWalkTest`, 2 in `test_walk.py`); no existing test changed.
+Verification as run: B's 10 tests against A's code: 5 failures and 9 errors, all 10 failing; seven deliberate breaks (the lost method
+left unfound, its links kept with their old closeness, a gained method read as unchanged, the repair's rows recording an unused
+method, a theme with no method still left out by `judge`, `why` showing the summary for a missing method, the note missing from
+`standing`) each caught. From the worktree's root, `/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python -B -m unittest
+engine.tests.test_weave engine.tests.test_walk`: 529 tests, OK, after the review's fixes; `git diff --check` clean. Copied to the main
+tree at 15:00 UTC with no crawl run in progress: `engine/.venv/bin/python -B -m unittest engine.tests.test_weave engine.tests.test_walk`,
+529 tests, OK; `git diff --check` clean. The crawl approval is void until the owner approves the crawl again.

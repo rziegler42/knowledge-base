@@ -421,11 +421,13 @@ BEFORE, THIS = "the theme before it on the route", "this theme"
 
 def _why(kind, row, previous):
     """The lines of `why`: the texts of the last link of the route that the weave of `kind` matched. Same mechanism: the method of the theme before and of this theme. Same problem: the
-    problems of both, then the methods of both, the part that may differ. Fit together: what the theme before needs and what this theme provides, since a step goes from a theme to one
+    problems of both, then the method of each theme that has one, the part that may differ (a theme with no method has no line for it, never its summary in its place; plan
+    2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem). Fit together: what the theme before needs and what this theme provides, since a step goes from a theme to one
     that provides to it. Alike: the summaries of both."""
     if kind == "same-problem":
-        pairs = [(f"the problem of {BEFORE}", previous, "problem"), (f"the problem of {THIS}", row, "problem"),
-                 (f"the method of {BEFORE}", previous, "method"), (f"the method of {THIS}", row, "method")]
+        pairs = [(f"the problem of {BEFORE}", previous, "problem"), (f"the problem of {THIS}", row, "problem")]
+        pairs += [(f"the method of {who}", r, "method") for who, r in ((BEFORE, previous), (THIS, row))
+                  if r is not None and themevectors.texts_of(r["theme"]).get("method")]
     elif kind == weave.FIT:
         pairs = [(f"what {BEFORE} needs", previous, "needs"), (f"what {THIS} provides", row, "provides")]
     elif kind == weave.ALIKE:

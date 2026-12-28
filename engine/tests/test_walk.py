@@ -21,7 +21,7 @@ from fractions import Fraction
 
 from engine.tests.test_store import StoreCase
 from engine.tests.test_themevectors import HOSTILE_HEADING, PerBookCase, strings_of, with_embedding
-from engine.tests.test_weave import FitCase, FitHalvesCase, OnlyReads, ProblemCase, WeaveCase, deg4, grid, needs_numpy
+from engine.tests.test_weave import FitCase, FitHalvesCase, NoMethodCase, OnlyReads, ProblemCase, WeaveCase, deg4, grid, needs_numpy
 from kb import KbError, card, models, textutil, theme, themevectors, walk, weave
 from kb import __main__ as kbmain
 from kb import config as kbconfig
@@ -2218,6 +2218,61 @@ class ProblemWalkTest(ProblemWalkCase):
     def test_the_weave_of_same_mechanism_is_not_read(self):
         self.assertFalse(os.path.exists(self.weave_path()))
         self.assertTrue(self.walk(kind=PROBLEM)["header"]["starts"])
+
+
+@needs_numpy
+class NoMethodWalkTest(NoMethodCase):
+    """A walk of same problem over themes with no method (plan 2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem)."""
+
+    QUESTION = WalkCase.QUESTION
+
+    def vectorize(self):
+        self.build()
+        away, table = [0.0, 0.0, 1.0, 0.0], {self.QUESTION: deg4(0)}
+        for r in self.themes_read():
+            texts = themevectors.texts_of(r["theme"])
+            for text in texts.values():
+                table[text] = away
+            name = r["theme"]["title"].split()[-1]
+            for field, degrees in zip(("summary", "problem", "method"), self.SPEC[name[0]][int(name[1:])]):
+                if degrees is not None:
+                    table[texts[field]] = deg4(degrees)
+        self.plan(table=table)
+        self.build(again=True)
+
+    def setUp(self):
+        super().setUp()
+        self.build_other()
+
+    def walk(self, **kw):
+        return walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=lambda q, limit: self.search(q, limit=limit), **kw)
+
+    def test_a_route_through_a_theme_with_no_method_has_no_method_closeness_there_and_why_names_no_method_for_it(self):
+        out = self.walk(kind=PROBLEM, limit=20)
+        absent = self.no_method()
+        links = {(a, b): m for a, b, c, w, band, m in self.read_other()["links"]}
+        rows = {walk.ref_of((r["book_id"], r["version_id"], r["theme_id"])): r for r in self.themes_read()}
+        leads = out["follow_through"] + out["exploration"]
+        seen_null = seen_number = lines_checked = 0
+        for lead in leads:
+            for before, step in zip(lead["route"], lead["route"][1:]):
+                m = links[tuple(sorted((walk.key_of(before["ref"]), walk.key_of(step["ref"]))))]
+                self.assertEqual(step["method_closeness"], None if m is None else round(m / SCALE, 2))
+                seen_null += m is None
+                seen_number += m is not None
+            labels = [line.split(":")[0] for line in lead["why"].split("\n")[1:-1]]
+            self.assertEqual(labels[:2], ["the problem of the theme before it on the route", "the problem of this theme"])
+            want = [f"the method of {who}" for who, ref in (("the theme before it on the route", lead["route"][-2]["ref"]), ("this theme", lead["ref"]))
+                    if walk.key_of(ref) not in absent]
+            self.assertEqual(labels[2:], want)
+            lines_checked += len(want) < 2
+        self.assertGreater(seen_null, 0)
+        self.assertGreater(seen_number, 0)
+        self.assertGreater(lines_checked, 0)
+
+    def test_the_header_says_what_the_themes_left_out_are(self):
+        header = self.walk(kind=PROBLEM)["header"]
+        self.assertEqual((header["weave"]["left_out"], header["weave"]["left_out_note"]), (1, weave.LEFT_OUT_NOTES[PROBLEM]))
 
 
 @needs_numpy
