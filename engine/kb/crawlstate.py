@@ -19,7 +19,8 @@ The transitions it makes, by the spec's statuses (`queued`, `fetching`, `kept`, 
   one `refusal:<site>` counted in the same transaction.
 - `reopen_rejected`: `rejected` to `failed` with the reason `BOT_CHECK_ROW`, counting no refusal (the owner's `crawlrewall`: a row rejected on the page of a bot check is made the refusal that `fail_kept` makes).
 - `requeue_kept`: `kept` to `queued`, untried, when the owner has the paper fetched in place of an abstract page (`crawlrefetch`).
-- `record_titles` changes no status: it writes the `title` of a `kept` row that has none, the title OpenAlex gives the row's work, and the counter `title:<work>` (`crawltitles`).
+- `record_titles` changes no status: it writes the `title` of a `kept` row that has none, the title OpenAlex gives the row's work, and the counter `title:<work>` (`crawltitles`); the fetch step
+  reads them with `titles_due` and writes `titled:<work>` (`settle_title`) and `title_tries:<work>` (`title_try`).
 - Counters: `fetch`, `fetch:<site>`, `card`, `refusal:<site>`, each by the plan's `timezone` day (`crawlplan.day_of`). `reserve_card` and `note_refusal` write the last two, `charge_hop` counts a redirect's hop to another site in `hop:<site>`, apart from the units of `fetch:<site>` that candidates take; `ceilings` reads.
 
 `filed_total` is not a counter: `filed_total(events_by_book)` counts the books with a `crawl_found` event in the events it is given (this module reads no store). This module makes no request and reads no environment variable."""
@@ -533,6 +534,37 @@ def record_titles(conn, found):
                 for ident in rows:
                     conn.execute("UPDATE candidates SET title = ? WHERE id = ? AND status = 'kept' AND (title IS NULL OR title = '')", (title, ident))
             _bump(conn, "permanent", f"title:{work}")
+
+
+def _work(work):
+    if not isinstance(work, str) or not _WORK.fullmatch(work):
+        raise KbError("a work is W followed by digits")
+    return work
+
+
+def titles_due(conn, limit):
+    """The works whose title was looked for (`title:<work>`) and that the fetch step has not settled (`titled:<work>`), the oldest mark first, at most `limit` (Increment B)."""
+    if type(limit) is not int or limit < 1:
+        raise KbError("the number of works is a whole number above zero")
+    found = conn.execute("SELECT substr(key, 7) FROM counters WHERE day = 'permanent' AND key LIKE 'title:W%' "
+                         "AND NOT EXISTS (SELECT 1 FROM counters AS done WHERE done.day = 'permanent' AND done.key = 'titled:' || substr(counters.key, 7)) "
+                         "ORDER BY rowid LIMIT ?", (limit,)).fetchall()
+    return [work for (work,) in found if _WORK.fullmatch(work)]
+
+
+def settle_title(conn, work):
+    """Record for good that the fetch step is done with the title of `work`."""
+    key = f"titled:{_work(work)}"
+    with _transaction(conn):
+        _bump(conn, "permanent", key)
+
+
+def title_try(conn, work):
+    """Count one failed try of the fetch step to give the book of `work` its title, for good, and give the count."""
+    key = f"title_tries:{_work(work)}"
+    with _transaction(conn):
+        _bump(conn, "permanent", key)
+        return _count(conn, "permanent", key)
 
 
 def source_off(conn, day, key):

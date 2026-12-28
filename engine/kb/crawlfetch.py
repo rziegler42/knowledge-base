@@ -41,7 +41,7 @@ import re
 from collections import namedtuple
 from urllib.parse import urlsplit
 
-from . import (KbError, agenttopics, agentworks, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltopics,
+from . import (KbError, agenttopics, agentworks, capture_arxiv, capture_repo, capture_url, convert_run, crawlbooks, crawlguard, crawllists, crawlplan, crawlrun, crawlstate, crawltitles, crawltopics,
                identity, srcopenalex, stages, webaddr, webclient)
 from . import store as library_store
 from . import fetchers
@@ -612,6 +612,7 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
             raise crawlrun.StepRefused(str(e)) from None
         library = (open_store or library_store.Store.open)()
         _sweep(ctx, library)
+        _titles(ctx, library)
         outstanding = _outstanding(ctx)
         run = _Run(ctx, fp, library, identity.Identity(ctx.index_root), capture or capture_url.capture, crawlbooks.scan_crawl_books(library), capture_paper, capture_repository, registry)
         from . import crawlworks                  # here, as `crawlworks` reads this module's reasons
@@ -649,6 +650,29 @@ def _sweep(ctx, library):
             continue
         library.append_event(book, "capture_failed", reason="the capture did not finish", run=ctx.run)
         library.set_state(book, "weeded")
+
+
+TITLE_WORKS = 100      # the works whose title a step gives to their books at most (`_titles`)
+TITLE_TRIES = 3        # the steps that may fail to give a work's book its title before the work is settled with the book left as it is
+
+
+def _titles(ctx, library):
+    """Give a paper the crawl filed with no title the title that the refill found for its OpenAlex work (`crawltitles`; plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`,
+    Increment B). For at most `TITLE_WORKS` works that the refill marked and this step has not settled, the oldest first: each kept row of the work with a title and a book gives that title
+    to a book that is active, filed by the crawl, of the kind `paper` and has none (`capture_url._set_title`, which writes only an empty title); nothing else of the book changes and no event is
+    written, as the capture writes none for the title it sets. The work is then settled. A book that cannot be read or written counts a try of the work and leaves it for the next step, and a
+    work at `TITLE_TRIES` tries is settled with its book left; neither fails the step."""
+    for work in crawlstate.titles_due(ctx.conn, TITLE_WORKS):
+        rows = ctx.conn.execute("SELECT book_id, title FROM candidates WHERE source = 'openalex' AND status = 'kept' AND source_id = ? AND book_id IS NOT NULL AND book_id != '' "
+                                "AND title IS NOT NULL AND title != '' ORDER BY id", (f"openalex:{work}",)).fetchall()
+        try:
+            for book, title in rows:
+                if isinstance(book, str) and isinstance(title, str) and crawltitles.wants_title(library.read_book(book)):
+                    capture_url._set_title(library, book, title)
+        except (KbError, OSError, ValueError):
+            if crawlstate.title_try(ctx.conn, work) < TITLE_TRIES:
+                continue
+        crawlstate.settle_title(ctx.conn, work)
 
 
 def _outstanding(ctx):

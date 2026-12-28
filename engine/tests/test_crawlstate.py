@@ -1330,6 +1330,27 @@ class Titles(Case):
                     crawlstate.record_titles(Failing(self.conn, fail_at), {"W1": ("A", [a]), "W2": ("B", [b])})
                 self.assertEqual(self.table(), before)
 
+    def test_the_works_due_are_the_marked_ones_not_settled_oldest_mark_first_and_bounded(self):
+        crawlstate.record_titles(self.conn, {"W3": (None, [])})
+        crawlstate.record_titles(self.conn, {"W1": (None, [])})
+        crawlstate.record_titles(self.conn, {"W2": (None, [])})
+        crawlstate.note_source_off(self.conn, "2026-11-16", "title:W9")      # a key of another day is no mark
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), ["W3", "W1", "W2"])
+        self.assertEqual(crawlstate.titles_due(self.conn, 2), ["W3", "W1"])
+        crawlstate.settle_title(self.conn, "W1")
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), ["W3", "W2"])
+
+    def test_a_try_is_counted_for_good_and_the_count_given(self):
+        self.assertEqual(crawlstate.title_try(self.conn, "W1"), 1)
+        self.assertEqual(crawlstate.title_try(self.conn, "W1"), 2)
+        self.assertEqual(self.counters()[("permanent", "title_tries:W1")], 2)
+
+    def test_a_bad_work_or_bound_is_refused(self):
+        for call in (lambda: crawlstate.settle_title(self.conn, "X1"), lambda: crawlstate.title_try(self.conn, "W1;"),
+                     lambda: crawlstate.titles_due(self.conn, 0), lambda: crawlstate.titles_due(self.conn, True)):
+            with self.assertRaises(KbError):
+                call()
+
     def test_a_bad_argument_is_refused_and_changes_nothing(self):
         a = self.kept("a")
         before = self.table()

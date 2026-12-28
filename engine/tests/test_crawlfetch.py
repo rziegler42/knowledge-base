@@ -3153,5 +3153,92 @@ for _taker, _base in ((TakeOverBeforeTheCapture, LiquipediaRows), (TakeOverPaper
         setattr(_taker, _name, None)        # the base's own tests run once, in the base
 
 
+class Titles(StepCase):
+    """The fetch step gives a paper the crawl filed with no title the title a refill pass found for its work (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment B)."""
+
+    class Unwritable:
+        """The library, except that the title of the books named cannot be written."""
+
+        def __init__(self, real, broken):
+            self.real, self.broken = real, broken
+
+        def set_metadata(self, book_id, /, **fields):
+            if book_id in self.broken:
+                raise KbError("the book cannot be written")
+            return self.real.set_metadata(book_id, **fields)
+
+        def __getattr__(self, name):
+            return getattr(self.real, name)
+
+    def paper(self, title="", kind="paper", auto_filed=True, state="active"):
+        book = self.store.create_book(title=title, kind=kind, auto_filed=auto_filed)
+        self.store.append_event(book, "crawl_found", candidate=1, source="openalex", run="run-0")
+        if state != "active":
+            self.store.set_state(book, state)
+        return book
+
+    def kept(self, number, book, title=None):
+        self.rows_added += 1
+        address = f"https://repo.example.org/{self.rows_added}.pdf"
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, domain, status, book_id, added, updated) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (address, address, "openalex", f"openalex:{number}", "example.org", "kept", book, "2026-11-10T10:00:00Z", "2026-11-10T10:00:00Z"))
+        ident = self.conn.execute("SELECT max(id) FROM candidates").fetchone()[0]
+        crawlstate.record_titles(self.conn, {number: (title, [ident])})
+        return ident
+
+    def title(self, book):
+        return self.store.read_book(book)["title"]
+
+    def test_the_title_of_its_row_is_given_to_the_book_and_the_work_is_settled(self):
+        book = self.paper()
+        self.kept("W1", book, "The found title")
+        before = {k: v for k, v in self.store.read_book(book).items() if k != "title"}
+        self.run_step()
+        self.assertEqual(self.title(book), "The found title")
+        self.assertEqual({k: v for k, v in self.store.read_book(book).items() if k != "title"}, before)
+        self.assertEqual(self.names(book), ["crawl_found"])
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), [])
+
+    def test_a_book_that_has_a_title_or_is_not_such_a_paper_keeps_what_it_has_and_the_work_is_settled(self):
+        books = {"titled": self.paper(title="Its own"), "page": self.paper(kind="web page"), "owner": self.paper(auto_filed=False),
+                 "weeded": self.paper(state="weeded")}
+        for n, book in enumerate(books.values(), 1):
+            self.kept(f"W{n}", book, "New")
+        self.run_step()
+        self.assertEqual(self.title(books["titled"]), "Its own")
+        for name in ("page", "owner", "weeded"):
+            with self.subTest(name):
+                self.assertEqual(self.title(books[name]), "")
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), [])
+
+    def test_a_work_with_no_title_found_is_settled_and_its_book_left(self):
+        book = self.paper()
+        self.kept("W1", book, None)
+        self.run_step()
+        self.assertEqual(self.title(book), "")
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), [])
+
+    def test_a_book_that_cannot_be_written_is_tried_three_times_then_settled_and_a_later_work_is_reached(self):
+        stuck, later = self.paper(), self.paper()
+        self.kept("W1", stuck, "Stuck")
+        self.kept("W2", later, "Later")
+        wrapped = lambda: self.Unwritable(store.Store.open(), {stuck})
+        self.run_step(open_store=wrapped)
+        self.assertEqual(self.title(later), "Later")
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), ["W1"])
+        self.run_step(open_store=wrapped)
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), ["W1"])
+        self.run_step(open_store=wrapped)
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), [])
+        self.assertEqual(self.title(stuck), "")
+        self.assertEqual(self.counters()[("permanent", "title_tries:W1")], 3)
+
+    def test_at_most_a_hundred_works_a_step(self):
+        for n in range(1, 103):
+            self.kept(f"W{n}", self.paper(), f"T{n}")
+        self.run_step()
+        self.assertEqual(crawlstate.titles_due(self.conn, 10), ["W101", "W102"])
+
+
 if __name__ == "__main__":
     unittest.main()
