@@ -1,0 +1,76 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-28T16:54:52Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Policy requires asking the owner once about a security review for the key file surface; the plan now asks before approval and records the answer before A is committed"
+    }
+  ],
+  "format": 1,
+  "generation": 4,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-28-give-the-key-reader-its-own-module-and-let-a-walk-refusal-end-only-the-walk.md",
+  "rounds": [
+    {
+      "at": "2026-12-28T16:54:44Z",
+      "bridge": "ask-codex",
+      "document_sha256": "14537951efdc7b60bb4dca9e3e60abcb2bd1ff76895ddb1f0e728157660ca5cd",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "9579b02789f13821bbb7c8a69a76be3e578f910548d064097ec46d76cc53ab59",
+      "usage": {
+        "input_tokens": 702568,
+        "output_tokens": 3847,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-28T16:56:41Z",
+      "bridge": "ask-codex",
+      "document_sha256": "bb415c11307ae54a96afa8291ab9e6cafe1c81cdf827a052f68ebde297cc56d9",
+      "file": "round-2.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "53be55e6d8dcda9c6d046476cb8ee21d7dd186330a799641741ecf5ed2f442d5",
+      "usage": {
+        "input_tokens": 617357,
+        "output_tokens": 3475,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "c35f1f755aa6e514ac69c52d364b8c6eb30c3250c56afe386e34291464adb0b3",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

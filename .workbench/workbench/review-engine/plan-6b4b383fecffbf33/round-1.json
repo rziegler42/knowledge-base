@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Risks and sensitive actions",
+      "problem": "The plan identifies changes to the credential-file reader and OpenAlex refusal handling, but says a security review is merely the owner's call and plans none. The project policy requires asking the owner whether to run the installed security review when a change exposes a named sensitive surface; this plan could be implemented without that required checkpoint.",
+      "severity": "major",
+      "suggestion": "Add an implementation checkpoint, once for the key-reader/OpenAlex boundary, that asks the owner whether to run the security review and records the answer before the affected increment is committed."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The implementation and verification plan otherwise aligns with the cited deferred corrections and population spec, but it omits the required security-review question.",
+  "verdict": "changes_needed"
+}
