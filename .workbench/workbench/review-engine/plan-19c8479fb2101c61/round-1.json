@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan is consistent with its two named specs; its proposed changes explicitly cover the affected request-end and news semantics.",
+  "verdict": "no_meaningful_changes"
+}

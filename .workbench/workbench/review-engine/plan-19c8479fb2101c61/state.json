@@ -1,0 +1,39 @@
+{
+  "closed": null,
+  "decisions": [],
+  "format": 1,
+  "generation": 2,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request.md",
+  "rounds": [
+    {
+      "at": "2026-12-28T15:52:07Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c411e0ab79e4f3b0b00d03579f0e80eaae5efc456419ec5edad5e5eb8f2a21de",
+      "file": "round-1.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-5.6-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-5.6-terra",
+        "options": {}
+      },
+      "sha256": "3852c23008a109969597e749492a26d7fbeead91c8631a6e3fb91684c9454798",
+      "usage": {
+        "input_tokens": 349384,
+        "output_tokens": 2223,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "9c43f474a7e038af23b3a0fff855fed85d7382b0cbfdd106e58116da0344a9ca",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
