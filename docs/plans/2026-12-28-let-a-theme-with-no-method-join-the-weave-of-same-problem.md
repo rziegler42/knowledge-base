@@ -1,6 +1,6 @@
 # Let a theme with no method join the weave of same problem
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-28
 Candidate: none (a correction that follows from a finding: 757 themes with a usable problem are left out of the weave of same problem only because they have no method, whose closeness decides no link)
 Specs: docs/specs/weave.md, docs/specs/theme-walk.md
@@ -351,3 +351,14 @@ version changed on purpose. Verification as run: the new test against the old sk
 `engine/.venv/bin/python -B -m unittest engine.tests.test_package`: 317 tests, OK (185 skipped, as on every run on this machine), after
 the review's fixes; `wb run code-work check`: no problems; `git diff --check` clean. The package reaches other projects once the owner
 approves version 0.1.16 and installs it in them.
+
+**Increment D (2026-12-28).** The crawl's idle windows after B skipped the weave for too little time, so, on the owner's word, the
+crawl was stopped by its stop file at 15:32 UTC with no run in progress and `engine/.venv/bin/python -m kb theme-links repair --kind
+same-problem` ran under `/usr/bin/time -l` at `724b9bf`: a repair was due (the oldest waiting book 51.6 days old), so `--now` was not
+needed. 151.7 seconds, peak footprint 11.13 GB; generation 20 to 21, 757 themes added (the 757 with no method), 42,879 to 43,636 in
+the weave, 213,190 to 217,497 links, 8,278 links with no method closeness, every one of the 757 with a link; `left_out` 2,446, as
+before for want of a problem or a summary. The stop file was removed after it. Ten links read by the agent (not the owner): five the
+same problem, three loosely, two not. The spec records it as a measured entry. Verification as run: `theme-links status --kind
+same-problem`: generation 21, nothing waiting, no repair due, no full build needed; `wb run code-work check` and `git diff --check`
+below. The plan as a whole: each increment's recorded verification stands, since D changes no code. Not done: the owner's own reading
+of the links.

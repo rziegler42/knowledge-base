@@ -787,6 +787,32 @@ tested. It does not cover how themes are made or how the agent searches, which h
     - *The owner's reading.* The owner adopted that model's line, on the agent's recommendation, after reading the five themes in full
       and the model's reading: "The wording-nearest links usually locate a broad subject neighbourhood, but some follow shared vocabulary rather than a shared mechanism. The third-band links in this sample are mostly unhelpful; an occasional low-scoring link still offers a concrete connection worth investigating."
 
+- **[measured]** The weave of *same problem* with themes that have no method, over the real library, on 2026-12-28 (plan
+  `2026-12-28-let-a-theme-with-no-method-join-the-weave-of-same-problem`, Increment D; Python 3.15.0, numpy 2.5.4, macOS 26.7.1, a
+  16 GB machine, the engine of `724b9bf`, the crawl stopped by its stop file with no run in progress; the library is the owner's and is
+  not in this repository; no call to any model).
+  - *What was run.* `python -m kb theme-links repair --kind same-problem` from the engine folder, under `/usr/bin/time -l`. The crawl's
+    idle windows after the new engine skipped the repair for too little time, and a repair was due, so no `--now` was needed.
+  - *Before* (`status`, generation 20): 46,082 themes in the file of vectors, 42,879 in the weave, 757 waiting (all new: the themes
+    with a usable problem and no method, which the old rule left out), 2,446 left out, a repair due because the oldest waiting book was
+    added 51.6 days ago.
+  - *The repair.* It took 151.7 seconds with a peak footprint of 11.13 GB (4.97 GB resident) and wrote generation 21: 757 themes
+    added, none changed, gone or found with a lost vector; 213,190 links before and 217,497 after (10,649 added, 6,342 dropped, 10,463
+    themes lost a link to a nearer one). Every one of the 757 themes recorded with no method has a link; 8,278 links carry no method
+    closeness.
+  - *After* (`status`): generation 21, 43,636 themes in the weave, nothing waiting, no repair due and no full build needed, 2,446 left
+    out (each with no usable problem or summary), 27 themes with no link.
+  - *The reading of ten links* with no method closeness, drawn from the weave file with the seed 28, read only, by their problem
+    texts. The reading is **the agent's, not the owner's**: five read as the same problem (building complex logic from simple parts and
+    handling complex logic in generated hardware code; weak signals hidden by interference and the effect of unwanted signals on a
+    link; automated tools and robots taking over human work; a system failing from a broken or an unknown dependency; inequality
+    reproduced by data and by biased policing), three only loosely (economic harm from failures and a lack of isolation; correct
+    concurrent programs and allocation that never fails; memory and coordination cost and the cost of a large group), and two not
+    (multi-hop reasoning and the history of brittle AI; costly judgments and rates of decoding). Closeness 0.58 to 0.76; the two that
+    do not read as the same problem are in bands 0 and 3. This is no worse than the links of themes with a method read before.
+  - *Conclusion.* The 757 themes the method alone kept out are in the weave and linked by their problem; what stays left out is what
+    has no usable problem or summary, as the note says.
+
 ## Acceptance criteria
 
 All of these are provisional until the spec is approved and the experiment has reported.
