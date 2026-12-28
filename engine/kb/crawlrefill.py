@@ -28,7 +28,7 @@ from collections.abc import MutableMapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import store as library_store
-from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawljudge, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltopics, crawlworks, discover, keyfile, models,
+from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawljudge, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltitles, crawltopics, crawlworks, discover, keyfile, models,
                srcopenalex,
                topiccursor, topicdecay, topicloaded, textutil, webaddr, webclient)
 
@@ -624,15 +624,28 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
 
     def copies():
         """Another open copy of the papers that a site refused, before the refill and the measure of the topics (`crawlcopies`); it is asked through OpenAlex's own `get`, and the gap of its
-        requests is kept after it."""
+        requests is kept after it. True when OpenAlex refused it, which ends OpenAlex for the rest of this refill at least."""
         said = crawlcopies.run(ctx.conn, plan, (gets or {}).get("openalex") or get, now, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
                                is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), wall_site=wall_site)
+        if said is None:
+            return False
+        if said["refused"]:
+            log.write("discover", "refused", reason=log.safe(f"openalex: {said['refused']}"), now=now)
+        else:
+            log.write("discover", "ok", reason=log.safe(f"open copies: {said['asked']} works looked up, {said['queued']} queued"), n=said["queued"], now=now)
+        time.sleep(plan["gap_openalex_s"])
+        return bool(said["refused"])
+
+    def titles():
+        """The titles of the papers the crawl filed with none (`crawltitles`), after the lookup of other copies; asked through OpenAlex's own `get`, with the library read only, and the gap of its
+        requests is kept after a request."""
+        said = crawltitles.run(ctx.conn, (gets or {}).get("openalex") or get, now, open_store or (lambda: library_store.Store(ctx.cfg, write=False)))
         if said is None:
             return
         if said["refused"]:
             log.write("discover", "refused", reason=log.safe(f"openalex: {said['refused']}"), now=now)
         else:
-            log.write("discover", "ok", reason=log.safe(f"open copies: {said['asked']} works looked up, {said['queued']} queued"), n=said["queued"], now=now)
+            log.write("discover", "ok", reason=f"titles: {said['asked']} works looked up, {said['found']} titles found", n=said["found"], now=now)
         time.sleep(plan["gap_openalex_s"])
 
     def works():
@@ -655,10 +668,16 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         except Exception as e:                  # a request is never a reason to lose the refill
             log.write("discover", "failed", reason=log.safe(f"the requests for works could not be served ({type(e).__name__})"), now=now)
         if plan["openalex"]:
+            copies_refused = False
             try:
-                copies()
+                copies_refused = copies()
             except KbError:
                 log.write("discover", "failed", reason="the lookup of open copies failed", now=now)
+            if not copies_refused:      # a refusal, even one for this refill only, ends OpenAlex's lookups of this refill (`srcopenalex.SourceRefused`)
+                try:
+                    titles()
+                except KbError:
+                    log.write("discover", "failed", reason="the lookup of titles failed", now=now)
         try:
             result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                    cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),

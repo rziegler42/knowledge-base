@@ -375,6 +375,24 @@ def copies(numbers, get):
     return found
 
 
+TITLES_BATCH = 20  # the works of one request for titles (`crawltitles`)
+
+
+def titles(numbers, get):
+    """The titles of the works `numbers` (`W123`, 1 to `TITLES_BATCH`), as `{number: text or None}`, from one request that sends the numbers and nothing else of ours and asks for each work's
+    id and `display_name` only; the title is cleaned as the search cleans it (`title_of`). A work that the answer does not hold (merged or gone) is not a key. For a paper the crawl filed with no title
+    (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`). A refusal of the source is a `SourceRefused`."""
+    if not isinstance(numbers, list) or not 1 <= len(numbers) <= TITLES_BATCH or not all(work_number(f"openalex:{n}") for n in numbers):
+        raise _refuse(f"titles takes 1 to {TITLES_BATCH} work numbers")
+    url = _url("/works", [("filter", "openalex:" + "|".join(numbers), ":,|"), ("per_page", str(len(numbers)), ""), ("select", "id,display_name", ",")])
+    found = {}
+    for work in _results(_fetch(_get(get), url), len(numbers)):
+        source_id = _source_id(work)
+        if source_id is not None and source_id[len("openalex:"):] in numbers:
+            found[source_id[len("openalex:"):]] = title_of(work.get("display_name"))
+    return found
+
+
 # One named work, for a request of an agent (`crawlworks`). What the agent wrote goes into the address fully encoded, in the path or in the value of `search`, and never into a `filter`, where `,`, `|` and `:` have a meaning.
 WORK_SELECT = "id,doi,display_name,locations"
 TITLE_RESULTS = 25

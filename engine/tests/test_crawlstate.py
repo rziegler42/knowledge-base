@@ -1286,5 +1286,59 @@ class ReopenRejected(Case):
             crawlstate.reopen_rejected(self.conn, ident, crawlstate.BOT_CHECK_ROW, NOW)
 
 
+class Titles(Case):
+    """The titles a refill pass found for papers filed with none (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment A)."""
+
+    def kept(self, name, title=None):
+        ident = self.add(name, status="kept")
+        if title is not None:
+            self.conn.execute("UPDATE candidates SET title = ? WHERE id = ?", (title, ident))
+        return ident
+
+    def test_a_work_not_asked_about_is_not_looked_up(self):
+        self.assertFalse(crawlstate.title_looked_up(self.conn, "W1"))
+
+    def test_record_titles_writes_each_title_and_marks_each_work_for_good(self):
+        a, b, c = self.kept("a"), self.kept("b"), self.kept("c")
+        crawlstate.record_titles(self.conn, {"W1": ("A title", [a, b]), "W2": (None, [c])})
+        self.assertEqual((self.row(a)["title"], self.row(b)["title"], self.row(c)["title"]), ("A title", "A title", None))
+        self.assertEqual(self.counters(), {("permanent", "title:W1"): 1, ("permanent", "title:W2"): 1})
+        self.assertTrue(crawlstate.title_looked_up(self.conn, "W1"))
+        self.assertTrue(crawlstate.title_looked_up(self.conn, "W2"))
+
+    def test_a_row_that_has_a_title_or_is_not_kept_keeps_what_it_has(self):
+        titled = self.kept("t", title="Its own")
+        queued = self.add("q")
+        crawlstate.record_titles(self.conn, {"W1": ("New", [titled, queued])})
+        self.assertEqual(self.row(titled)["title"], "Its own")
+        self.assertIsNone(self.row(queued)["title"])
+        self.assertTrue(crawlstate.title_looked_up(self.conn, "W1"))
+
+    def test_only_the_title_of_a_row_changes(self):
+        a = self.kept("a")
+        before = self.row(a)
+        crawlstate.record_titles(self.conn, {"W1": ("A title", [a])})
+        after = self.row(a)
+        self.assertEqual({k: v for k, v in after.items() if k != "title"}, {k: v for k, v in before.items() if k != "title"})
+
+    def test_a_failure_part_way_leaves_no_title_and_no_mark(self):
+        a, b = self.kept("a"), self.kept("b")
+        before = self.table()
+        for fail_at in range(2, 7):
+            with self.subTest(fail_at=fail_at):
+                with self.assertRaises(sqlite3.OperationalError):
+                    crawlstate.record_titles(Failing(self.conn, fail_at), {"W1": ("A", [a]), "W2": ("B", [b])})
+                self.assertEqual(self.table(), before)
+
+    def test_a_bad_argument_is_refused_and_changes_nothing(self):
+        a = self.kept("a")
+        before = self.table()
+        for bad in ({"X1": ("A", [a])}, {"W1": (3, [a])}, {"W1": ("A", ["1"])}, {"W1": ("A", a)}, [("W1", ("A", [a]))]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    crawlstate.record_titles(self.conn, bad)
+                self.assertEqual(self.table(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

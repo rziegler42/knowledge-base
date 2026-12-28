@@ -307,6 +307,68 @@ class WallCopies(Case):
         self.assertEqual(len(self.rows("WHERE found_from = 'copy:openalex:W1' AND status = 'queued'")), 1)
 
 
+class Titles(Case):
+    """The refill asks for the titles of papers the crawl filed with none (`crawltitles`, tested there), after the lookup of other copies (plan
+    `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment A)."""
+
+    URL = "https://api.openalex.org/works?filter=openalex:W7&per_page=1&select=id,display_name"
+
+    class Library:
+        def read_book(self, book):
+            return {"state": "active", "auto_filed": True, "kind": "paper", "title": ""}
+
+    def setUp(self):
+        super().setUp()
+        self.fill_queue(5)  # no refill is due
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, domain, status, book_id, added, updated) VALUES "
+                          "('t', 'https://repo.example.org/7.pdf', 'openalex', 'openalex:W7', 'example.org', 'kept', 'BOOK', '2026-12-01T10:00:00Z', '2026-12-01T10:00:00Z')")
+        answer = {"results": [{"id": "https://openalex.org/W7", "display_name": "The found title"}]}
+        self.fetch.replies[self.URL] = (200, {"content-type": "application/json"}, json.dumps(answer).encode())
+
+    def step_with_library(self):
+        ctx = self.ctx()
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=lambda: self.Library(), github_key_path=self.github_key_path())(ctx)
+        return ctx
+
+    def title(self):
+        return self.conn.execute("SELECT title FROM candidates WHERE identity_key = 't'").fetchone()[0]
+
+    def test_the_title_is_written_to_the_row_and_the_log_says_how_many_were_found(self):
+        self.step_with_library()
+        self.assertEqual(self.fetch.urls(), [self.URL])
+        self.assertEqual(self.title(), "The found title")
+        self.assertIn(("ok", "titles: 1 works looked up, 1 titles found"), [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"])
+
+    def test_with_openalex_off_nothing_is_asked(self):
+        self.plan.update(openalex=False)
+        self.step_with_library()
+        self.assertEqual(self.fetch.calls, [])
+        self.assertIsNone(self.title())
+
+    def test_a_refusal_of_openalex_is_said_as_its_refusal_and_does_not_end_the_step(self):
+        self.fetch.replies[self.URL] = (403, {}, b"")
+        ctx = self.step_with_library()
+        self.assertIsNotNone(ctx.refill_report)
+        self.assertIsNone(self.title())
+        self.assertIn(("refused", "openalex: status 403"), [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"])
+
+    def test_after_a_refusal_of_the_copies_lookup_for_the_day_no_title_is_asked(self):
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, domain, status, reason, added, updated) VALUES "
+                          "('k', 'https://doi.org/10.1/x', 'openalex', 'openalex:W1', 'doi.org', 'failed', 'the site refused (HTTP 403)', '2026-11-10T10:00:00Z', '2026-11-10T10:00:00Z')")
+        self.fetch.replies[Copies.URL] = (403, {}, b"")
+        self.step_with_library()
+        self.assertEqual(self.fetch.urls(), [Copies.URL])
+        self.assertIsNone(self.title())
+
+    def test_after_a_refusal_of_the_copies_lookup_for_this_refill_only_no_title_is_asked(self):
+        self.conn.execute("INSERT INTO candidates(identity_key, address, source, source_id, domain, status, reason, added, updated) VALUES "
+                          "('k', 'https://doi.org/10.1/x', 'openalex', 'openalex:W1', 'doi.org', 'failed', 'the site refused (HTTP 403)', '2026-11-10T10:00:00Z', '2026-11-10T10:00:00Z')")
+        self.fetch.replies[Copies.URL] = (429, {"x-ratelimit-remaining": "50"}, b"")
+        self.step_with_library()
+        self.assertEqual(self.fetch.urls(), [Copies.URL])
+        self.assertIsNone(self.title())
+
+
 class Client(Case):
     def probe(self, **replies):
         """A source that asks the shared client for each address it is given, so that the policy and the hook are seen."""

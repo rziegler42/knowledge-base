@@ -129,6 +129,44 @@ class CopiesTitleTest(unittest.TestCase):
         self.assertEqual(found["W1"]["copies"], [])
 
 
+class TitlesTest(unittest.TestCase):
+    """The titles of named works, for papers filed with none (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment A)."""
+
+    def lookup(self, numbers, works, status=200):
+        asked = []
+
+        def get(url, headers=None, timeout=None):
+            asked.append(url)
+            return status, {}, json.dumps({"results": works}).encode()
+        return srcopenalex.titles(numbers, get), asked
+
+    def test_it_sends_the_numbers_and_asks_for_the_id_and_the_name_only(self):
+        _found, asked = self.lookup(["W1", "W2"], [])
+        self.assertEqual(len(asked), 1)
+        base, params = query(asked[0])
+        self.assertEqual(base, "https://api.openalex.org/works")
+        self.assertEqual(params, {"filter": "openalex:W1|W2", "per_page": "2", "select": "id,display_name"})
+
+    def test_each_work_the_answer_holds_gives_its_cleaned_title_or_none(self):
+        found, _ = self.lookup(["W1", "W2", "W3", "W4"], [{"id": "https://openalex.org/W1", "display_name": "  A  title\n"},
+                                                          {"id": "https://openalex.org/W2", "display_name": None},
+                                                          {"id": "https://openalex.org/W3", "display_name": "   "},
+                                                          {"id": "https://openalex.org/W9", "display_name": "not asked"}])
+        self.assertEqual(found, {"W1": srcopenalex.title_of("  A  title\n"), "W2": None, "W3": None})
+
+    def test_a_bad_argument_is_refused_before_any_request(self):
+        for bad in ([], ["W1"] * 21, ["X1"], "W1", [1]):
+            with self.subTest(bad=bad):
+                asked = []
+                with self.assertRaises(KbError):
+                    srcopenalex.titles(bad, lambda url, headers=None, timeout=None: asked.append(url))
+                self.assertEqual(asked, [])
+
+    def test_a_refusal_of_the_source_is_a_source_refused(self):
+        with self.assertRaises(srcopenalex.SourceRefused):
+            self.lookup(["W1"], [], status=503)
+
+
 class SearchRequestTest(unittest.TestCase):
     def test_one_request_to_the_works_endpoint_with_the_query_the_filter_the_page_size_and_the_fields(self):
         fake = Fake(ok(fixture("openalex_search.json")))

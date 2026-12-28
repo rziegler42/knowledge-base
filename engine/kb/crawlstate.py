@@ -19,6 +19,7 @@ The transitions it makes, by the spec's statuses (`queued`, `fetching`, `kept`, 
   one `refusal:<site>` counted in the same transaction.
 - `reopen_rejected`: `rejected` to `failed` with the reason `BOT_CHECK_ROW`, counting no refusal (the owner's `crawlrewall`: a row rejected on the page of a bot check is made the refusal that `fail_kept` makes).
 - `requeue_kept`: `kept` to `queued`, untried, when the owner has the paper fetched in place of an abstract page (`crawlrefetch`).
+- `record_titles` changes no status: it writes the `title` of a `kept` row that has none, the title OpenAlex gives the row's work, and the counter `title:<work>` (`crawltitles`).
 - Counters: `fetch`, `fetch:<site>`, `card`, `refusal:<site>`, each by the plan's `timezone` day (`crawlplan.day_of`). `reserve_card` and `note_refusal` write the last two, `charge_hop` counts a redirect's hop to another site in `hop:<site>`, apart from the units of `fetch:<site>` that candidates take; `ceilings` reads.
 
 `filed_total` is not a counter: `filed_total(events_by_book)` counts the books with a `crawl_found` event in the events it is given (this module reads no store). This module makes no request and reads no environment variable."""
@@ -38,6 +39,8 @@ BOOK_MAX = 120
 FINISH_STATUSES = ("kept", "rejected", "failed")
 _RUN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _SITE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?")
+_WORK = re.compile(r"W[0-9]{1,12}")      # an OpenAlex work number, as `srcopenalex.work_number` gives it
+TITLE_MAX = 500                          # a row's title is never longer than a book's (`store.TITLE_CHARS`)
 
 
 def _stamp(now):
@@ -501,6 +504,35 @@ def mark_copy(conn, work, day=None):
     """Record that another copy of `work` was looked for: for good, or for `day` only."""
     with _transaction(conn):
         _bump(conn, day or "permanent", f"copy:{work}")
+
+
+def title_looked_up(conn, work):
+    """Whether the title of `work` (`W123`) was asked for, or found not to be needed, for good (`crawltitles`)."""
+    return bool(_count(conn, "permanent", f"title:{work}"))
+
+
+def record_titles(conn, found):
+    """In one transaction, for each work of `found` (`{work: (title or None, [row ids])}`): write `title` to each named row that is `kept` and has none, and record that the work's title was
+    looked for (`title:<work>` under `permanent`). Nothing else of a row changes. Every argument is checked before the transaction, so a bad one changes nothing; a failure inside it leaves no
+    title and no mark (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment A)."""
+    if not isinstance(found, dict):
+        raise KbError("the titles found are a mapping of works")
+    for work, value in found.items():
+        if not isinstance(work, str) or not _WORK.fullmatch(work) or not isinstance(value, tuple) or len(value) != 2:
+            raise KbError("each work is W followed by digits and gives a title and its rows")
+        title, rows = value
+        if title is not None and (not isinstance(title, str) or not title.strip() or len(title) > TITLE_MAX):
+            raise KbError("a title is a text that is not empty")
+        if not isinstance(rows, list):
+            raise KbError("the rows of a work are a list of numbers")
+        for ident in rows:
+            _id(ident)
+    with _transaction(conn):
+        for work, (title, rows) in found.items():
+            if title is not None:
+                for ident in rows:
+                    conn.execute("UPDATE candidates SET title = ? WHERE id = ? AND status = 'kept' AND (title IS NULL OR title = '')", (title, ident))
+            _bump(conn, "permanent", f"title:{work}")
 
 
 def source_off(conn, day, key):
