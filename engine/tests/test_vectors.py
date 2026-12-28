@@ -1595,5 +1595,22 @@ class LiftedPartialSearchTest(SearchCase):
                 self.assertIs(got["partial"], shown)
 
 
+class UntitledResultTest(SearchCase):
+    """A card made while its book had no title is found by meaning with the book's title now (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment C)."""
+
+    def two(self):
+        one = self.carded(title="", model=self.model_with("one"))
+        self.store.set_metadata(one[0], title="Found later")
+        two = self.carded(title="Two", model=self.model_with("two"))
+        return one, two
+
+    def test_the_result_by_meaning_shows_the_books_title_in_its_citation_and_text(self):
+        (first, _) = self.find("Q-A")["results"]
+        self.assertEqual(first["book_id"], self.one)
+        self.assertTrue(first["citation"].startswith('"Found later".'))
+        self.assertIn("Found later", first["text"])
+        self.assertEqual(card.read(self.store, self.one, self.one_v)[1]["title"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

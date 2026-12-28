@@ -177,6 +177,18 @@ def mechanical(store, book_id, version_id):
             "conversion": conversion, "partial": bool(why), "partial_reasons": why}
 
 
+def with_book_title(store, made, root):
+    """The card `made` as a reader shows it: a card's title is its book's when it was made and a card is never edited, so a card made while its
+    book had no title is shown with the book's title now (`root`, the book's root file), cleaned as `mechanical` cleans it, in a copy; the card
+    file is not changed. A card that has a title, a root that is not a mapping and a book with no title give `made` itself (plan
+    `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment C)."""
+    if (made.get("title") or "").strip() or not isinstance(root, dict) or not isinstance(root.get("title"), str):
+        return made
+    title = textutil.title(textutil.scrub_roots(store, root["title"]), 500)
+    title = textutil.title(textutil.scrub_roots(store, title), 500)  # cleaning can join a folder name that a hidden character split
+    return dict(made, title=title) if title.strip() else made
+
+
 def _record(r, grounded=False):
     present = [p for p in _COUNT_PAIRS if isinstance(r, dict) and any(k in r for k in p)]
     extra = set(present[0]) if len(present) == 1 and grounded else set()

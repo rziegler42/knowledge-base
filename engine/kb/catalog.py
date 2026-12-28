@@ -196,7 +196,7 @@ def rebuild(store):
                         except KbError:
                             counts["failed"] += 1  # a card that fails its checks is left out and counted; the rest are built
                             continue
-                        _insert(conn, book, version_id, number, made)
+                        _insert(conn, book, version_id, number, card.with_book_title(store, made, book))  # the copy a reader shows: a card made with no title has its book's now
                         counts["versions"] += 1
                         counts["cards"] += 1
                 conn.commit()

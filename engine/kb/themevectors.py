@@ -330,6 +330,7 @@ def _library(store):
         except KbError:
             counts["no_card"] += 1
             continue
+        made_card = card.with_book_title(store, made_card, book)   # a card made with no title gives its book's title now, as the catalog stores it
         try:
             if not theme.generations(store, book_id, version_id):
                 counts["no_themes"] += 1

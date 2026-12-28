@@ -176,6 +176,29 @@ class RebuildTest(CatalogCase):
         self.assertEqual(row[5], catalog.citation_of(card.read(self.store, book, version)[1]))
         self.assertTrue(row[5].startswith('"A paper on stopping".'))
 
+    def test_a_card_with_no_title_is_stored_and_found_with_the_books_title_now_and_its_file_is_not_changed(self):
+        book, version = self.carded(title="")
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
+        self.store.set_metadata(book, title="Zymurgy found later")
+        self.rebuild()
+        (row,) = self.rows()
+        stored = json.loads(row[6])
+        self.assertEqual(stored["title"], "Zymurgy found later")
+        self.assertTrue(row[5].startswith('"Zymurgy found later".'))
+        self.assertEqual(self.match('title : "zymurgy"'), [1])
+        (found,) = catalog.search(self.store.cfg["index_root"], "zymurgy")
+        self.assertEqual(found["citation"], row[5])
+        self.assertIn("Zymurgy found later", found["text"])
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
+
+    def test_a_card_with_a_title_is_stored_with_its_own_though_the_book_has_another(self):
+        book, version = self.carded()
+        self.store.set_metadata(book, title="Renamed since")
+        self.rebuild()
+        (row,) = self.rows()
+        self.assertEqual(json.loads(row[6])["title"], "A paper on stopping")
+        self.assertTrue(row[5].startswith('"A paper on stopping".'))
+
     def test_a_card_with_no_model_part_is_in_the_catalog_and_found_by_its_title(self):
         book, version = self.book()
         self.store._rewrite(self.store.book_file(book), lambda root: root.__setitem__("title", "Zymurgy of barley"))
@@ -989,6 +1012,20 @@ class CommandTest(SearchCase):
         shown = json.loads(self.kb("card-show", self.alpha).stdout)["text"]
         (result,) = json.loads(self.kb("card-search", "Alpha").stdout)
         self.assertEqual(result["text"], shown)
+
+    def test_card_show_and_card_search_show_the_books_title_for_a_card_made_with_none(self):
+        book, version = self.carded(title="", model=model(summary="Notes on zymurgy.", neutral_problem="brewing", neutral_approach="malting"))
+        self.store.set_metadata(book, title="Zymurgy found later")
+        self.rebuild()
+        for args in (("card-show", book), ("card-show", book, "--agent")):
+            with self.subTest(args=args):
+                r = self.kb(*args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("Zymurgy found later", json.loads(r.stdout)["text"])
+        shown = json.loads(self.kb("card-show", book).stdout)["text"]
+        (result,) = json.loads(self.kb("card-search", "zymurgy").stdout)
+        self.assertEqual(result["text"], shown)
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
 
     def test_card_search_refuses_what_it_cannot_do(self):
         self.assertEqual(self.kb("card-search").returncode, 2)  # no query

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, steps 3–4; Increment B, step 2",
+      "problem": "Writing a row title and marking its work are separate transactions. If the run stops after the title is written but before the mark is recorded, the refill will skip that row on later runs because it now has a title, while the fetch sweep will skip the work because it has no mark. The book can therefore remain untitled permanently.",
+      "severity": "major",
+      "suggestion": "Make the row updates and the work mark atomic, or add a recovery path that finds titled rows whose books still need their titles. Verify recovery from an interruption between those operations."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan leaves an interruption window that can permanently strand a title in the queue.",
+  "verdict": "changes_needed"
+}

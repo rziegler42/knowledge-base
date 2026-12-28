@@ -83,6 +83,12 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   2026-12-03, read only: of 2,065 active books, 1,921 are on 400 named shelves and 144 on `default`, and all 2,047 cards that could be
   read say `default`, the cards of the 1,921 moved books among them. The book's own root file holds its shelf now. Anything that decides by shelf (a guest's view of a card, a search by shelf) must read the root file or make
   the cards again; nothing decides by a card's shelf today (`card-show` prints it, so it shows the old shelf for those books).
+- **[proposed]** A card's `title` is likewise the book's title when the card was made, and a card made while its book had no title keeps none
+  (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`). Where a card's title is empty, three readers show the book's title now,
+  from its root file and cleaned as the card's is, in a copy of the card: the catalog stores that copy (so the title column, the citation line
+  and the text of a result of either search show it), the theme vectors take it for `book_title` and the citation of each theme, and
+  `card-show` renders it. The card file is not changed and no card is made again. A card that has a title is shown with its own. Placement (`place-propose`, `place-review`,
+  `place-apply`) and the card samples still show the card's own title.
 - **[proposed]** Model-written fields: a short summary, "useful for" (the situations and questions where the book would help),
   topics, adjacent topics, key ideas likely to surprise (up to seven are asked for, and a card may hold fewer), and caveats. Topics
   carry other names for an idea, so that "fitness function" also finds "evaluation function". A generation record names the model,

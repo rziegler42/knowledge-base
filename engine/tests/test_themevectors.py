@@ -2147,5 +2147,33 @@ class CommandTest(SearchCase):
         self.assertEqual(opened, [((), {})])
 
 
+class UntitledCardTest(VectorsCase):
+    """A card made while its book had no title gives its themes the book's title now (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment C)."""
+
+    def untitled_themed(self):
+        made = self.store.create_book
+        with unittest.mock.patch.object(self.store, "create_book", lambda title, kind, **kw: made("", kind, **kw)):
+            book, version = self.themed(rows_of(1))
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
+        return book, version
+
+    def test_the_theme_rows_carry_the_books_title_now_in_their_title_and_citation(self):
+        book, version = self.untitled_themed()
+        self.store.set_metadata(book, title="Found later")
+        self.build()
+        (row,) = self.themes_read()
+        self.assertEqual(row["book_title"], "Found later")
+        self.assertTrue(row["citation"].startswith('"Found later".'))
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
+
+    def test_a_card_with_a_title_gives_its_own_though_the_book_has_another(self):
+        book, _version = self.themed(rows_of(1))
+        own = card.read(self.store, book, _version)[1]["title"]
+        self.store.set_metadata(book, title="Renamed since")
+        self.build()
+        (row,) = self.themes_read()
+        self.assertEqual(row["book_title"], own)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -753,6 +753,7 @@ def main(argv=None):
             if not version_id:
                 raise KbError("the book has no version")
             number, shown = card.read(store, args.book_id, version_id, generation=args.generation)
+            shown = card.with_book_title(store, shown, root)   # a card made with no title is shown with its book's title now, as a search shows it
             recorded = store.read_version(args.book_id, version_id).get("source") if args.agent else None
             if args.agent and isinstance(recorded, dict) and isinstance(recorded.get("address_final"), str):
                 # decided from the version's record, as a citation decides, so a final address the card did not keep still hides the one asked

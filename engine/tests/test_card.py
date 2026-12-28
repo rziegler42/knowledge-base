@@ -1106,5 +1106,49 @@ class LiftedPartialTest(CardCase):
         self.assertFalse(card.shown_partial({"partial": False, "partial_reasons": []}))
 
 
+class ShownTitleTest(CardCase):
+    """A card made while its book had no title shows the book's current title (plan `2026-12-28-fill-in-the-titles-of-crawled-papers-from-openalex`, Increment C)."""
+
+    def untitled(self):
+        book, version = self.full_book()
+        self.store.set_metadata(book, title="")
+        made = card.make(self.store, book, version)
+        card.file(self.store, made)
+        return book, version, card.read(self.store, book, version)[1]
+
+    def test_a_card_with_no_title_shows_the_books_title_now_and_the_card_is_not_changed(self):
+        book, version, made = self.untitled()
+        self.assertEqual(made["title"], "")
+        self.store.set_metadata(book, title="Found later")
+        root = self.store.read_book(book)
+        shown = card.with_book_title(self.store, made, root)
+        self.assertEqual(shown["title"], "Found later")
+        self.assertEqual({k: v for k, v in shown.items() if k != "title"}, {k: v for k, v in made.items() if k != "title"})
+        self.assertEqual(made["title"], "")
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
+        card.validate(shown)
+
+    def test_a_card_with_a_title_keeps_it(self):
+        book, version = self.full_book()
+        card.file(self.store, card.make(self.store, book, version))
+        made = card.read(self.store, book, version)[1]
+        self.store.set_metadata(book, title="Another title")
+        self.assertIs(card.with_book_title(self.store, made, self.store.read_book(book)), made)
+
+    def test_with_no_title_on_either_or_no_root_the_card_is_given_back(self):
+        book, version, made = self.untitled()
+        self.assertIs(card.with_book_title(self.store, made, self.store.read_book(book)), made)
+        self.assertIs(card.with_book_title(self.store, made, None), made)
+        self.assertIs(card.with_book_title(self.store, made, {"title": 7}), made)
+
+    def test_the_books_title_is_cleaned_as_the_card_cleans_it(self):
+        book, version, made = self.untitled()
+        root = dict(self.store.read_book(book), title="  A\ntitle  with " + self.store.bulk + "/x  " + "y" * 600)
+        shown = card.with_book_title(self.store, made, root)
+        self.assertNotIn(self.store.bulk, shown["title"])
+        self.assertLessEqual(len(shown["title"]), 500)
+        card.validate(shown)
+
+
 if __name__ == "__main__":
     unittest.main()
