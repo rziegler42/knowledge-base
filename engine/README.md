@@ -1785,6 +1785,9 @@ under "Requests for a work").
 
 - *The command.* `python3 -m kb crawl-work add` with exactly one of `--arxiv ID`, `--doi DOI` or `--title TEXT`, and `--reason TEXT` and
   `--project NAME`; `crawl-work list [--project NAME]`; and `crawl-work remove`, which is the owner's. An add needs an approved crawl plan.
+- *The owner's link.* `crawl-work link --id ID --book BOOK` ends a request, open or ended with a reason, as `available` with a book the
+  owner filed by hand; it is refused for a request removed or available already, one the crawl is serving, and a book that is not active
+  with a filed file and a card (plan `2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request`).
 - *What `list` says of each request.* One state: `waiting` with what for (its turn, the day's lookups, the day's request fetches, the
   site, room in the queue or in the library, a source that is off today, its card), `fetching`, `being read in`, `available` with the
   book's id, `ended` with one reason of `agentworks.ENDED`, or `removed`. The words are fixed: nothing a server said is shown.

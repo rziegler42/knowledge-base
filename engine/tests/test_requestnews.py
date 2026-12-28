@@ -180,6 +180,22 @@ class WhatIsListed(Case):
                          [("paper", "arxiv", "2101.00001", "available", "01M8DYG0C1NWWRWG5VZNPX8Z4E", None),
                           ("paper", "arxiv", "2101.00002", "ended", None, "no open copy")])
 
+    def test_a_request_the_owner_linked_after_it_ended_is_news_again(self):
+        # plan 2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request, Increment A
+        from engine.tests.test_agentworks import Library
+        lost = self.paper("2101.00002", 0)
+        self.end(lost, 200, reason="the file could not be used")
+        reply = self.news(1000)
+        self.assertEqual([(c["state"], c.get("why")) for c in reply["changes"]], [("ended", "the file could not be used")])
+        self.seen(reply["cursor"], 1000)
+        library = Library(os.path.join(self.root, "library"))
+        book = library.put("01MAWK9JN5PGKGWCCZC9WPKNKN")
+        agentworks.link(self.root, request=lost, book=book, now=at(2000), store=library)
+        self.assertEqual(self.news(2000 + 299)["changes"], [])            # within the five minutes before the clock: not yet
+        changes = self.news(2000 + 300)["changes"]
+        self.assertEqual([(c["kind"], c["asked"], c["state"], c.get("book"), c.get("why")) for c in changes],
+                         [("paper", "2101.00002", "available", book, None)])
+
     def test_what_the_owner_removed_is_not_listed_and_its_text_never_shown(self):
         ident = self.paper("2101.00003", 0)
         self.end(ident, 100, reason="no open copy")

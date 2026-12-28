@@ -1,6 +1,6 @@
 # Let the owner link a paper filed by hand to its request
 
-Status: Proposed
+Status: In progress
 Created: 2026-12-28
 Candidate: none (a correction that follows from a finding: papers the owner filed by hand for a project's requests are not linked back to them, so the project's agent cannot tell from its requests that they arrived)
 Specs: docs/specs/crawl-topics.md, docs/specs/population.md
@@ -178,6 +178,14 @@ the crawl's end, are accepted in Assumptions; C does not need the crawl approved
 **The plan, peer review through the review engine, 2026-12-28.** Round 1 of 3, model gpt-5.6-terra, after the reviewer's findings were
 applied: no meaningful findings; converged. Left for the owner: the approval.
 
+**Increment A, the `reviewer` agent (read only), round 1 of 3, 2026-12-28.** Recommendation: no blocking findings. Applied: the queue is
+read before the store's write and outside it, so a crawl run that takes a row for an open request in between is not seen and a second
+copy could be filed; the plan's Assumptions name only the book's race, and an approved plan's Assumptions are not edited, so the race is
+named in `link`'s docstring, the command's help and `crawl-topics.md`, which say to link an open request while no crawl run is in
+progress (an ended request is not served and has no race; both of Increment C's requests are ended); the store's description in the
+module docstring still said only the crawl ends a request (now names the link); the spec's bullet "A request is open until the crawl
+ends it or the owner removes it" now names the link.
+
 ## Deferred work
 
 - A book filed by hand is titled by its file name (for example `13998-61953-2-PB`), so searches and cards show that name; giving it the
@@ -186,4 +194,21 @@ applied: no meaningful findings; converged. Left for the owner: the approval.
 
 ## Result
 
-Empty until work starts.
+**Increment A (2026-12-28).** `agentworks.link` ends a request, open or ended with a reason, as available with a book, at the time of the
+link, and returns the request, what it asked, the book, its title and the time. Every refusal of Goal point 2 is one of
+`agentworks.LINK_REFUSALS` and changes nothing: the book is checked first (`_linkable_book`: its id's form, then `read_book`, active,
+`store.holds_filed_file` called directly, and a card as `crawlworks._carded` reads it, any error a refusal), then, for an open request,
+the crawl's queue read only (`_served`: a missing queue holds no row, a bad or busy one is a refusal, a linked row `queued`, `fetching` or
+`kept` is refused), then the request again inside the store's write. `crawl-work link --id --book` is the command, the library opened read
+only; the help and the description say it is the owner's. The specs (`crawl-topics.md`, two bullets in "Requests for a work" and the
+news bullet; `population.md`, "Keeping it") and `engine/README.md` say it.
+
+Tests: 10 new (`OwnersLink`, 8, with a `Library` fake; one in `Command`; one in `test_requestnews.WhatIsListed`); no existing test
+changed. Verification as run: the new and touched test classes against the old `agentworks.py` and `__main__.py`: 1 failure and 14
+errors of 19 tests; seven deliberate breaks (rows the crawl serves not refused, an unreadable queue taken as having no row, an unreadable
+book taken as filed, no card check, a removed request linked, the link time not moved, the book not passed by the CLI) each caught. From
+the worktree's root, `/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python -B -m unittest engine.tests.test_agentworks
+engine.tests.test_requestnews engine.tests.test_crawlworks`: 330 tests, OK, after the review's fixes; `git diff --check` clean. Copied to
+the main tree at 16:04 UTC with no crawl run in progress: `engine/.venv/bin/python -B -m unittest engine.tests.test_agentworks
+engine.tests.test_requestnews engine.tests.test_crawlworks`, 330 tests, OK; `git diff --check` clean. The crawl approval is void until
+the owner approves the crawl again.

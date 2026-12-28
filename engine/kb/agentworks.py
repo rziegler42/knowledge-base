@@ -10,11 +10,14 @@ approval's digest covers, so that asking does not stop the crawl:
     crawl/agent-works.sqlite
       requests   one row per request ever made: its id (random, so that no id is used twice, also not after the file is moved aside),
                  what it names a work by and the value as it is stored, its key (what two requests are compared by), the project and the
-                 reason, when it was added, when the owner removed it (or null), and, once the crawl has ended it, when, with the book
-                 that holds the work or one reason of `ENDED`
+                 reason, when it was added, when the owner removed it (or null), and, once the crawl has ended it (or the owner
+                 has linked a book to it, `link`), when, with the book that holds the work or one reason of `ENDED`
 
-**States.** A request is open from its add until the crawl ends it or the owner removes it. It ends once: with the id of an available
-book, or with a reason from a fixed list, so that no text a server chose is kept here or shown to an agent.
+**States.** A request is open from its add until the crawl ends it or the owner removes it. The crawl ends it once: with the id of an
+available book, or with a reason from a fixed list, so that no text a server chose is kept here or shown to an agent. The owner may link a
+book to a request that is open or that ended with a reason (`link`; the plan
+`2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request`): it is then available with that book from the time of the link, and
+the earlier reason and its time are not kept.
 
 **The bound.** An add is refused when `requests_open` requests are open, when the same work is already asked for under the same kind of
 name, and when the owner removed that request.
@@ -487,6 +490,98 @@ def finish(index_root, *, request, now, reason=None, book=None):
     _write(index_root, act)
 
 
+LINK_REFUSALS = {
+    "none": "there is no request of that id",
+    "removed": "the owner removed this request",
+    "available": "the request is available already",
+    "serving": "the crawl is serving this request: wait for it to end",
+    "queue": "the crawl's queue cannot be read, so whether the crawl is serving this request is not known: try again",
+    "form": "a book is named by its id",
+    "unread": "there is no such book in the library, or it cannot be read",
+    "inactive": "the book is not active",
+    "empty": "the book holds no filed file",
+    "card": "the book has no card yet: wait for its card",
+}
+SERVING = ("queued", "fetching", "kept")      # the states of a row the crawl is still serving (`_whereabouts`)
+
+
+def _linkable_book(store, book):
+    """The title of a book the owner may link to a request: one the crawl itself would end a request with, active, holding a filed file and
+    with a card. Every error reading it is a refusal, and a book that cannot be read is never taken as holding a file."""
+    from . import crawlworks
+    if not isinstance(book, str) or not _BOOK.fullmatch(book):
+        raise KbError(LINK_REFUSALS["form"])
+    try:
+        root = store.read_book(book)
+        active = root.get("state") == "active"
+        filed = active and store.holds_filed_file(book)
+        carded = filed and crawlworks._carded(store, book)
+    except (KbError, OSError, KeyError, TypeError, ValueError, AttributeError):
+        raise KbError(LINK_REFUSALS["unread"]) from None
+    if not active:
+        raise KbError(LINK_REFUSALS["inactive"])
+    if not filed:
+        raise KbError(LINK_REFUSALS["empty"])
+    if not carded:
+        raise KbError(LINK_REFUSALS["card"])
+    return root.get("title")
+
+
+def _served(index_root, request):
+    """Whether the crawl's queue holds a row linked to `request` that it is still serving. A missing queue holds none; a queue that cannot be
+    read is a refusal."""
+    from . import crawlstate, crawlstatus
+    opened = crawlstatus.open_queue(index_root)
+    if opened.status == "missing":
+        return False
+    if opened.status != "ok":
+        raise KbError(LINK_REFUSALS["queue"])
+    with closing(opened.conn) as conn:
+        try:
+            link = crawlstate.work_links(conn).get(request)
+            if link is None:
+                return False
+            found = conn.execute("SELECT status FROM candidates WHERE id = ?", (link[0],)).fetchone()
+        except (sqlite3.Error, KbError):
+            raise KbError(LINK_REFUSALS["queue"]) from None
+    return found is not None and found[0] in SERVING
+
+
+def link(index_root, *, request, book, now, store):
+    """The owner's: end `request` as available with `book`, a book of the library `store` (read only) that the owner filed by hand. The
+    request may be open, when the crawl is not serving it, or ended with a reason; one the owner removed, or one available already, is
+    refused. Every refusal is one of `LINK_REFUSALS` and changes nothing. Returns the request, what it asked, the book, its title and the
+    time of the link. The queue is read before the store's write and outside it, so a crawl run that takes a row for an open request in
+    between is not seen: the owner links an open request while no crawl run is in progress (an ended one is not served, and has no race)."""
+    if not isinstance(request, str) or not _ID.fullmatch(request):
+        raise KbError(LINK_REFUSALS["none"])
+
+    def state_of(rows):
+        row = next((r for r in rows if r[1] == request), None)
+        if row is None:
+            raise KbError(LINK_REFUSALS["none"])
+        if row[8] is not None:
+            raise KbError(LINK_REFUSALS["removed"])
+        if row[11] is not None:
+            raise KbError(LINK_REFUSALS["available"])
+        return row
+
+    row = state_of(_read(index_root))
+    title = _linkable_book(store, book)
+    if _is_open(row) and _served(index_root, request):
+        raise KbError(LINK_REFUSALS["serving"])
+    t = _seconds(now)
+
+    def act(conn, rows):
+        found = state_of(rows)
+        if _is_open(found) != _is_open(row):
+            raise KbError(LINK_REFUSALS["serving"])         # the crawl ended it meanwhile: look again
+        conn.execute("UPDATE requests SET ended_at = ?, ended = NULL, book = ? WHERE seq = ?", (t, book, found[0]))
+        return {"id": found[1], "by": found[2], "asked": found[3], "book": book, "title": title, "available": _stamp(t)}
+
+    return _write(index_root, act)
+
+
 def open_requests(index_root):
     """The crawl's: the open requests, oldest first, each as `{"id", "by", "asked"}`. The project and the reason are left out, as
     nothing of them goes out."""
@@ -628,9 +723,9 @@ def listing(index_root, *, project=None, plan=None, now=None, store=None):
     return out
 
 
-def command(index_root, cfg, action, *, kind=None, value=None, reason=None, project=None, request=None, now, kb_root=None):
+def command(index_root, cfg, action, *, kind=None, value=None, reason=None, project=None, request=None, book=None, now, kb_root=None):
     """The `crawl-work` command. `add` takes its bound from the approved crawl plan, and with no approved plan (or one the engine's code
-    or model settings no longer match) it is refused. `remove` and `list` need no approval."""
+    or model settings no longer match) it is refused. `remove`, `link` (the owner's) and `list` need no approval."""
     if action == "add":
         from . import crawlapprove, crawlplan
         try:
@@ -641,6 +736,13 @@ def command(index_root, cfg, action, *, kind=None, value=None, reason=None, proj
                    admit=admitter(approved["plan"], index_root, now=now) if kind == "address" else None)
     if action == "remove":
         return remove(index_root, request=request, now=now)
+    if action == "link":
+        from . import store as library_store
+        try:
+            library = library_store.Store(cfg, write=False)
+        except (KbError, OSError, KeyError):
+            raise KbError(LINK_REFUSALS["unread"]) from None
+        return link(index_root, request=request, book=book, now=now, store=library)
     if action == "list":
         from . import crawlapprove
         from . import store as library_store
@@ -653,4 +755,4 @@ def command(index_root, cfg, action, *, kind=None, value=None, reason=None, proj
         except (KbError, OSError, KeyError):
             library = None
         return {"requests": listing(index_root, project=project, plan=plan, now=now, store=library)}
-    raise KbError("the action is add, list or remove")
+    raise KbError("the action is add, list, remove or link")

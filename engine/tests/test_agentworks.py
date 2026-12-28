@@ -243,6 +243,141 @@ class Removal(StoreCase):
             agentworks.remove(self.root, request=made["id"], now=at(20))
 
 
+class Library:
+    """A library as the owner's link reads it: `read_book`, `holds_filed_file` and the folder of a version, where a card is a folder
+    `derived/card/1`. A book not in it cannot be read."""
+
+    def __init__(self, folder):
+        self.folder, self.books, self.filed = folder, {}, set()
+
+    def put(self, book, state="active", filed=True, carded=True, title="13998-61953-2-PB"):
+        self.books[book] = {"book_id": book, "state": state, "title": title, "current_version": "v1"}
+        if filed:
+            self.filed.add(book)
+        if carded:
+            os.makedirs(os.path.join(self.version_dir(book, "v1"), "derived", "card", "1"), exist_ok=True)
+        return book
+
+    def read_book(self, book):
+        if book not in self.books:
+            raise KbError("no such book")
+        return dict(self.books[book])
+
+    def holds_filed_file(self, book):
+        self.read_book(book)
+        return book in self.filed
+
+    def version_dir(self, book, version):
+        return os.path.join(self.folder, book, version)
+
+
+class OwnersLink(StoreCase):
+    """The owner's link of a book filed by hand to a request (plan `2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request`)."""
+    BOOK = "01MAWK9JN5PGKGWCCZC9WPKNKN"
+
+    def setUp(self):
+        super().setUp()
+        self.library = Library(os.path.join(self.root, "library"))
+        self.library.put(self.BOOK)
+
+    def link(self, request, book=BOOK, t=100):
+        return agentworks.link(self.root, request=request, book=book, now=at(t), store=self.library)
+
+    def rows(self):
+        with sqlite3.connect(agentworks.path_of(self.root)) as conn:
+            return conn.execute("SELECT id, ended_at, ended, book, removed FROM requests ORDER BY seq").fetchall()
+
+    def refused(self, request, words, book=BOOK):
+        before = self.rows()
+        with self.assertRaises(KbError) as caught:
+            self.link(request, book)
+        self.assertEqual(str(caught.exception), words)
+        self.assertEqual(self.rows(), before)
+
+    def queue_row(self, request, status):
+        conn = crawlqueue.connect(self.root)
+        self.addCleanup(conn.close)
+        stamp = "2026-12-17T10:00:00Z"
+        row = conn.execute("INSERT INTO candidates (identity_key, address, source, status, domain, added, updated) VALUES (?,?,'arxiv',?,'arxiv.org',?,?)",
+                           (f"arxiv:{request}", f"https://arxiv.org/abs/{request}", status, stamp, stamp)).lastrowid
+        crawlstate.link_work(conn, request, row, made=True)
+        conn.commit()
+
+    def test_an_ended_request_of_each_kind_is_made_available_with_the_book_at_the_time_of_the_link(self):
+        for n, (kind, value) in enumerate((("arxiv", "2101.00001"), ("doi", "10.1609/aiide.v11i1.12780"), ("title", TITLE),
+                                           ("address", "https://example.org/a.pdf"))):
+            with self.subTest(kind=kind):
+                if kind == "address":
+                    made = agentworks.add(self.root, kind=kind, value=value, reason="r", project="sc2bot", bound=dict(BOUND, requests_open=9),
+                                          now=T0, admit=lambda address: None)
+                else:
+                    made = agentworks.add(self.root, kind=kind, value=value, reason="r", project="sc2bot", bound=dict(BOUND, requests_open=9), now=T0)
+                agentworks.finish(self.root, request=made["id"], reason="the file could not be used", now=at(10))
+                out = self.link(made["id"], t=100 + n)
+                self.assertEqual(out, {"id": made["id"], "by": kind, "asked": made["asked"], "book": self.BOOK, "title": "13998-61953-2-PB",
+                                       "available": f"2026-12-17T12:01:4{n}Z"})
+                row = next(r for r in self.listed() if r["id"] == made["id"])
+                self.assertEqual((row["state"], row["why"], row["book"], row["ended_at"]), ("available", None, self.BOOK, out["available"]))
+
+    def test_an_open_request_with_no_row_in_the_queue_is_made_available(self):
+        made = self.add()
+        self.link(made["id"])
+        self.assertEqual(self.rows(), [(made["id"], int(at(100).timestamp()), None, self.BOOK, None)])
+        self.assertEqual(agentworks.open_requests(self.root), [])
+
+    def test_an_open_request_whose_row_has_ended_is_made_available(self):
+        made = self.add()
+        self.queue_row(made["id"], "failed")
+        self.link(made["id"])
+        self.assertEqual(self.listed()[0]["state"], "available")
+
+    def test_an_open_request_the_crawl_is_serving_is_refused(self):
+        for status in ("queued", "fetching", "kept"):
+            with self.subTest(status=status):
+                made = self.add(value=f"2101.0000{('queued', 'fetching', 'kept').index(status) + 1}")
+                self.queue_row(made["id"], status)
+                self.refused(made["id"], "the crawl is serving this request: wait for it to end")
+
+    def test_an_open_request_is_refused_when_the_queue_cannot_be_read(self):
+        made = self.add()
+        path = os.path.join(self.root, crawlqueue.FILE)
+        with open(path, "w") as f:
+            f.write("not a queue")
+        os.chmod(path, 0o644)
+        self.refused(made["id"], "the crawl's queue cannot be read, so whether the crawl is serving this request is not known: try again")
+
+    def test_the_refusals_of_the_request(self):
+        removed = self.add()
+        self.refused("0" * 16, "there is no request of that id")
+        self.refused("not an id", "there is no request of that id")
+        agentworks.remove(self.root, request=removed["id"], now=at(10))
+        self.refused(removed["id"], "the owner removed this request")
+        got = self.add(value="2101.00002")
+        agentworks.finish(self.root, request=got["id"], book="bk_01", now=at(10))
+        self.refused(got["id"], "the request is available already")
+
+    def test_the_refusals_of_the_book(self):
+        made = self.add()
+        agentworks.finish(self.root, request=made["id"], reason="no open copy", now=at(10))
+        for book in ("../etc", "a book", "", "x" * 200):
+            self.refused(made["id"], "a book is named by its id", book=book)
+        self.refused(made["id"], "there is no such book in the library, or it cannot be read", book="01MAWK9JNPCC8PJ06S29J48GXP")
+        self.refused(made["id"], "the book is not active", book=self.library.put("01MAWK9JWEEDED00000000000000", state="weeded"))
+        self.refused(made["id"], "the book holds no filed file", book=self.library.put("01MAWK9JEMPTY000000000000000", filed=False))
+        self.refused(made["id"], "the book has no card yet: wait for its card", book=self.library.put("01MAWK9JNOCARD00000000000000", carded=False))
+
+    def test_a_book_that_cannot_be_read_is_refused_and_never_taken_as_holding_a_file(self):
+        made = self.add()
+        agentworks.finish(self.root, request=made["id"], reason="no open copy", now=at(10))
+        broken = self.library.put("01MAWK9JBROKEN00000000000000")
+
+        def fails(book):
+            raise OSError("the disk is gone")
+
+        self.library.holds_filed_file = fails
+        self.refused(made["id"], "there is no such book in the library, or it cannot be read", book=broken)
+
+
 class Listing(StoreCase):
     def test_a_project_sees_its_own_requests_only(self):
         self.add(project="sc2bot")
@@ -565,6 +700,22 @@ class Command(StoreCase):
         self.assertEqual(code, 0, err)
         code, out, _ = self.run_cli("list", approved=False)
         self.assertEqual(json.loads(out)["requests"][0]["state"], "removed")
+
+    def test_the_owner_links_a_book_to_an_ended_request(self):
+        code, out, err = self.run_cli("add", "--arxiv", "2101.00001", "--reason", "cited", "--project", "sc2bot")
+        ident = json.loads(out)["id"]
+        agentworks.finish(self.root, request=ident, reason="no open copy", now=at(10))
+        library = Library(os.path.join(self.root, "library"))
+        library.put("01MAWK9JN5PGKGWCCZC9WPKNKN")
+        from kb import store as library_store
+        with mock.patch.object(library_store, "Store", return_value=library):
+            code, out, err = self.run_cli("link", "--id", ident, "--book", "01MAWK9JN5PGKGWCCZC9WPKNKN", approved=False)
+        self.assertEqual(code, 0, err)
+        self.assertEqual({k: v for k, v in json.loads(out).items() if k != "available"},
+                         {"id": ident, "by": "arxiv", "asked": "2101.00001", "book": "01MAWK9JN5PGKGWCCZC9WPKNKN", "title": "13998-61953-2-PB"})
+        self.assertEqual(self.listed()[0]["state"], "available")
+        for argv in (["link", "--id", ident], ["link", "--book", "01MAWK9JN5PGKGWCCZC9WPKNKN"]):
+            self.assertNotEqual(self.run_cli(*argv)[0], 0)
 
     def test_the_bound_is_the_approved_plans(self):
         self.assertEqual(self.run_cli("add", "--arxiv", "2101.00001", "--reason", "r", "--project", "p")[0], 0)

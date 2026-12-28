@@ -312,7 +312,7 @@ def main(argv=None):
             "read only: it writes nothing and makes no request")
     sub.add_parser("crawl-walled", help=said, description=said)
     said = ("the requests of agents for one specific work, within a bound (docs/specs/crawl-topics.md): add or list them, or, the owner's alone, "
-            "remove one; the store is crawl/agent-works.sqlite in the index root; prints one JSON object")
+            "remove one or link a book filed by hand to one; the store is crawl/agent-works.sqlite in the index root; prints one JSON object")
     cwp = sub.add_parser("crawl-work", help=said, description=said)
     cwsub = cwp.add_subparsers(dest="action", required=True)
     cwa = cwsub.add_parser("add", help="ask the crawl for one work, named by its arXiv id, its DOI or its title, or for one source by its address: an id goes "
@@ -326,6 +326,11 @@ def main(argv=None):
                                                      "once canonical; it is checked against the owner's blacklist and the public lists, and sent to that site")
     cwa.add_argument("--reason", required=True, help=f"why it is wanted, at most {agenttopics.MAX_REASON} characters")
     cwa.add_argument("--project", required=True, help=f"the project that wants it, at most {agenttopics.MAX_PROJECT} characters")
+    cwk = cwsub.add_parser("link", help="the owner's: end a request, open or ended with a reason, as available with a book filed by hand; refused for a "
+                                        "request removed or available already, one the crawl is serving, and a book that is not active with a filed file and a card; "
+                                        "link an open request while no crawl run is in progress")
+    cwk.add_argument("--id", required=True, help="the request's id, as crawl-work list prints it")
+    cwk.add_argument("--book", required=True, help="the book's id")
     cwl = cwsub.add_parser("list", help="every request ever made, with what became of it")
     cwl.add_argument("--project", default=None, help="only the requests of this project")
     cwr = cwsub.add_parser("remove", help="the owner's: the crawl does nothing more for the request; its record stays")
@@ -637,7 +642,7 @@ def main(argv=None):
             kind = next((k for k in agentworks.KINDS if getattr(args, k, None) is not None), None)
             out = agentworks.command(cfg["index_root"], cfg, args.action, kind=kind, value=getattr(args, kind) if kind else None,
                                      reason=getattr(args, "reason", None), project=getattr(args, "project", None), request=getattr(args, "id", None),
-                                     now=datetime.datetime.now(datetime.timezone.utc))
+                                     book=getattr(args, "book", None), now=datetime.datetime.now(datetime.timezone.utc))
             print(json.dumps(out, indent=1))
             return 0
         if args.command == "used":

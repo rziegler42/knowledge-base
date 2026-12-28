@@ -433,8 +433,19 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
   an arXiv id and the DOI arXiv gives that paper are one name. A work with a request open is not asked for again, and a work whose request
   the owner removed is not asked for again by the same name; by another name, the crawl ends the new request where it finds the removed
   one's row.
-- **[builder]** A request is open until the crawl ends it or the owner removes it. It ends with the id of an available book or with one
+- **[builder]** A request is open until the crawl ends it, the owner links a book to it (below) or the owner removes it. It ends with the id of an available book or with one
   reason from a fixed list in `agentworks.py`, so that nothing a server said is shown to an agent.
+- **[owner]** A paper the owner filed by hand for a request is linked to it by the owner (the plan `2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request`):
+  `crawl-work link --id <request> --book <book>` ends the request `available` with that book at the time of the link, whether it was open
+  or had ended with a reason; the earlier reason and its time are not kept, and nothing in the store tells the owner's link from the
+  crawl's end with a book. It prints the request, what it asked, the book, its title and the time.
+- **[builder]** The link is refused, with one reason of `agentworks.LINK_REFUSALS` and changing nothing, for no request of that id, a
+  request the owner removed, one available already, an open request whose row in the crawl's queue is `queued`, `fetching` or `kept` (the
+  crawl is serving it), an open request when the queue cannot be read, a book id that is not well formed, and a book that is not in the
+  library or cannot be read, is not active, holds no filed file or has no card: a book must be what the crawl itself would end a request
+  with. The queue is read before the link's write and outside it, so the owner links an open request while no crawl run is in progress; a
+  request that ended is not served and has no such race. A wrong link is withdrawn only by removing the request, and then the work can never be asked for again by the same name. The
+  package's helper refuses the link to agents.
 - **[builder]** The bounds are plan keys in `[agents]`: `requests_open` (30) requests open at once, `request_lookups_per_day` (30) to be
   looked up in a day, and `requests_per_day` (10) requested works to be fetched in a day. How the crawl serves a request is in
   `population.md`, "Requests for a work".
@@ -453,7 +464,8 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** What counts as a change:
   - for each of the project's own topics that is not removed, a finish (`loaded` or `unserved`) or an expiry in the window;
   - for each of its own paper requests that the owner has not removed, an end in the window: `available` with its book, or `ended`
-    with its reason.
+    with its reason. A request the owner linked to a book is an end at the time of the link, so a project that saw it end with a reason
+    sees it again, `available`, in a later reply (plan `2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request`).
 
   A fulfilled topic is the agent's own act and is not news, and neither is its expiry. Open requests and outstanding topics are counted
   and not listed. A project's own requests are found by its key, as `crawl-work list --project` finds them. The last page of a reply
