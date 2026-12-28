@@ -1,6 +1,6 @@
 # Let the owner link a paper filed by hand to its request
 
-Status: In progress
+Status: In Progress
 Created: 2026-12-28
 Candidate: none (a correction that follows from a finding: papers the owner filed by hand for a project's requests are not linked back to them, so the project's agent cannot tell from its requests that they arrived)
 Specs: docs/specs/crawl-topics.md, docs/specs/population.md
@@ -186,6 +186,12 @@ progress (an ended request is not served and has no race; both of Increment C's 
 module docstring still said only the crawl ends a request (now names the link); the spec's bullet "A request is open until the crawl
 ends it or the owner removes it" now names the link.
 
+**Increment C, the `reviewer` agent (read only), round 1 of 3, 2026-12-28.** Recommendation: no blocking findings. Applied: the spec's
+entry gave the two end dates in the opposite order to the titles and named no request (each date is now paired with its request); it
+stated the books' state as observed at the link (now said to rest on the earlier read and on the link's own refusal); the Result named
+the checks as "below" with no outcome (now given); the list was read without the five-minute wait step 2 names (said: only the news has
+the delay). Its two questions were answered from the runs: Python 3.15.0 is the engine's interpreter, and the list showed no reason.
+
 ## Deferred work
 
 - A book filed by hand is titled by its file name (for example `13998-61953-2-PB`), so searches and cards show that name; giving it the
@@ -211,4 +217,16 @@ the worktree's root, `/Users/rziegler/projects/knowledge-base/engine/.venv/bin/p
 engine.tests.test_requestnews engine.tests.test_crawlworks`: 330 tests, OK, after the review's fixes; `git diff --check` clean. Copied to
 the main tree at 16:04 UTC with no crawl run in progress: `engine/.venv/bin/python -B -m unittest engine.tests.test_agentworks
 engine.tests.test_requestnews engine.tests.test_crawlworks`, 330 tests, OK; `git diff --check` clean. The crawl approval is void until
-the owner approves the crawl again.
+the owner approves the crawl again. The owner approved the crawl again on 2026-12-28 (digest
+4ae1305c322633e39b25b9ddd3d725e5); the run that started at 16:05:55 UTC passed the check.
+
+**Increment C (2026-12-28).** The owner ran the two links at 16:05:45 and 16:05:50 UTC, before B and before the agent's check of step 1
+on the current state; the agent had checked both books (active, a filed file and a card) and both requests (ended "the file could not be
+used") earlier the same day, and the command itself refuses a book that is not so, and a request removed or available. Both printed the
+request, what it asked, the book and its title (the file names `13998-61953-2-PB` and `4051-17635-1-PB`). Verification as run: `crawl-work
+list --project sc2bot` at 16:06:09 showed both `available` with their books; `request-news --project sc2bot`, without `--seen`, at 16:06:09
+listed neither (read to 16:01:09) and at 16:11:13 listed both, `available` with their books (read to 16:06:13). Step 2 asks for both
+reads five minutes after the links; only the news has that delay (`requestnews.DELAY`), so the list was read at once and the news again
+after the wait. The spec records it as an evidence entry with each request's earlier reason and the date it ended. `wb run code-work
+check`: no problems, after the plan's status line was corrected from "In progress", which A's commit carried and the check refuses, to
+"In Progress"; `git diff --check` clean.

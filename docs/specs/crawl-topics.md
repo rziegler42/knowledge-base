@@ -449,6 +449,18 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** The bounds are plan keys in `[agents]`: `requests_open` (30) requests open at once, `request_lookups_per_day` (30) to be
   looked up in a day, and `requests_per_day` (10) requested works to be fetched in a day. How the crawl serves a request is in
   `population.md`, "Requests for a work".
+- **[evidence]** **The first links by the owner** (plan `2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request`, Increment C).
+  On 2026-12-28, at commit `71f355b` with Python 3.15.0, the owner ran `kb crawl-work link` for two requests of the project `sc2bot`, both
+  asked for by title and ended "the file could not be used", with two PDFs the owner had filed by hand with `kb capture-file` on
+  2026-12-27, whose books are titled by their file name: request `4cf6d875595b90b0` ("Rock, Paper, StarCraft: Strategy Selection in
+  Real-Time Strategy Games", ended 2026-12-24) with book `01MAWK9JN5PGKGWCCZC9WPKNKN` at 16:05:45 UTC, and request `db8d0c6491b6fe8d`
+  ("A particle model for state estimation in real-time strategy games", ended 2026-12-18) with book `01MAWK9JNPCC8PJ06S29J48GXP` at
+  16:05:50 UTC. Both books had been read earlier that day as active, holding a filed file and with a card, and the link refuses a book
+  that is not. `kb crawl-work list --project sc2bot` read at 16:06:09 showed both `available` with their books and no reason (the list
+  has no delay);
+  `kb request-news --project sc2bot`, without `--seen`, read at 16:06:09 (to 16:01:09) listed neither, and read at 16:11:13 (to
+  16:06:13) listed both, `available` with their books. Conclusion: a link is seen at once in the list and in the news of the first reply
+  that reads past it.
 
 ### What a project learns of its requests
 
