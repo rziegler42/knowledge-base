@@ -1,6 +1,6 @@
 # Close the small gaps found before the agent of the unattended crawl is installed
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (corrections that follow from findings: the last security review of the assembled crawl, `2026-11-16-run-the-steps-of-the-unattended-crawl`, and the first supervised run)
 Specs: docs/specs/population.md

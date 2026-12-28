@@ -1,6 +1,6 @@
 # Use the time between runs of the crawl, within a window, to make themes and to keep the weave up to date
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-18
 Candidate: none (not work too small to need direction: no roadmap covers the crawler, since `theme-weave.md` excludes it in its purpose and `cards.md` and `cross-field-discovery.md` do not name it; the direction is `docs/specs/population.md`, whose non-goal the owner changed on 2026-11-18 for this work; whether a roadmap or a candidate should hold it is the owner's to say)
 Specs: docs/specs/population.md ("The idle window", the non-goals, "The crawl plan", "Safeguards", "Scheduling", acceptance criterion 20)

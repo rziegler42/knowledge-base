@@ -1,6 +1,6 @@
 # Show the headings of a locator in a search and a read as every other text is shown
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-12
 Candidate: none (a correction that follows from a finding of the security review of the theme search, 2026-11-12)
 Specs: reading

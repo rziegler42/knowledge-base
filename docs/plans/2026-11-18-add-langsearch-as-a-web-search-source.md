@@ -1,6 +1,6 @@
 # Add LangSearch as a web search source of the unattended crawl
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-18
 Candidate: none (the spec already names a keyed web search engine as another adapter that the owner may add with a key; this is that adapter, and no roadmap holds a candidate for it)
 Specs: docs/specs/population.md

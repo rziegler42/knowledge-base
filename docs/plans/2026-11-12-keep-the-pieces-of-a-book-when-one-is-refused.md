@@ -1,6 +1,6 @@
 # Keep the pieces of a book when one is refused
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-12
 Candidate: theme-weave#theme-unit
 Specs: theme

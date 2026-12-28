@@ -1,6 +1,6 @@
 # Limit the memory of every PDF scan and conversion by default
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from a finding: the security review of the PDF path of `2026-11-17-let-the-unattended-crawl-take-pdf-files` found that the limit of memory is given only by the crawl's own steps)
 Specs: docs/specs/population.md

@@ -1,6 +1,6 @@
 # See when a model of the unattended crawl is down: a probe and a down clock for each entry the crawl uses
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from findings: the reviews of the judge step, the move step and the assembly of `2026-11-16-run-the-steps-of-the-unattended-crawl` found that the crawl sees only one of its models going down)
 Specs: docs/specs/population.md

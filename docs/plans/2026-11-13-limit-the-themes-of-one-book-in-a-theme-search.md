@@ -1,6 +1,6 @@
 # Limit the themes of one book in a theme search
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-13
 Candidate: theme-weave#theme-per-book
 Specs: docs/specs/theme.md

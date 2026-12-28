@@ -1,6 +1,6 @@
 # Count the crawl report the way the steps write the log
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from a finding: the whole-chain tests of `2026-11-16-run-the-steps-of-the-unattended-crawl` showed that `crawl-report` says DIFFERENT for a healthy run)
 Specs: docs/specs/population.md

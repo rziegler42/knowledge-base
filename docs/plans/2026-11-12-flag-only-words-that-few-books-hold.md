@@ -1,6 +1,6 @@
 # Flag only the words that few books hold
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-12
 Candidate: none (a correction that follows from a finding of the library run: the flag fires on 77 percent of the themes; the roadmap `theme-weave` is not changed)
 Specs: theme

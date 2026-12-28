@@ -1,6 +1,6 @@
 # Load PDF files from the owner's disk into the library with a command
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-19
 Candidate: none (work too small to need roadmap direction: it adds the one way into the library that the pipeline lacks, and the pipeline spec already treats every captured book alike; the owner's request, 2026-11-19: a folder of about 60 PDF files to load)
 Specs: docs/specs/pipeline.md ("Safety of captured content"), docs/specs/library.md

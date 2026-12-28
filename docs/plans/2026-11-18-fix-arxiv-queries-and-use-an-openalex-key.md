@@ -1,6 +1,6 @@
 # Fix the arXiv queries of the unattended crawl and let OpenAlex use the owner's key
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-18
 Candidate: none (corrections that follow from a finding: on the first full day arXiv search found nothing in about 190 requests, and OpenAlex's keyless daily budget was spent by the first burst of each UTC day)
 Specs: docs/specs/population.md

@@ -1,6 +1,6 @@
 # Run the theme extraction over the library
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-11
 Candidate: theme-weave#theme-unit
 Specs: theme

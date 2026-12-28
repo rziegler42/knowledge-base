@@ -1,6 +1,6 @@
 # Show the model where each block sits
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-11
 Candidate: theme-weave#theme-unit
 Specs: theme

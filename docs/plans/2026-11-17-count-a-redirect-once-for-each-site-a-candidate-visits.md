@@ -1,6 +1,6 @@
 # Count a redirect once for each site a candidate visits
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from a finding: the second supervised run of the unattended crawl, and the todo item made from it)
 Specs: docs/specs/population.md

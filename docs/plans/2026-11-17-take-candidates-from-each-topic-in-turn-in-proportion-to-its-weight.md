@@ -1,6 +1,6 @@
 # Take candidates from each topic in turn, in proportion to its weight
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from a finding: the third supervised run showed that the fetches of the unattended crawl all went to one topic, and the plan `2026-11-16-build-the-safeguards-of-the-unattended-crawl` recorded the spec's order of work as not met)
 Specs: docs/specs/population.md

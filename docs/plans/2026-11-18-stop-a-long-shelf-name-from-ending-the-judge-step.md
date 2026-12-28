@@ -1,6 +1,6 @@
 # Stop a long shelf name from ending the unattended judge step
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-18
 Candidate: none (a correction that follows from a finding: the first day of the unattended crawl showed 14 of 24 runs ended early with the judge refusal; the cause was read from the run with the hidden error shown)
 Specs: docs/specs/population.md

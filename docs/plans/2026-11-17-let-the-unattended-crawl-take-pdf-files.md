@@ -1,6 +1,6 @@
 # Let the unattended crawl take PDF files, behind a limit of memory and a switch
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from findings: the supervised runs showed that most scholarly works that are not on arXiv or Wikipedia have a PDF as their only full text, which the crawl rejects for its type; the spec, `docs/specs/population.md`, names the conditions on which a PDF may be taken)
 Specs: docs/specs/population.md

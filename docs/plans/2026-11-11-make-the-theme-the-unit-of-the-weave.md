@@ -1,6 +1,6 @@
 # Make the theme the unit of the weave
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-11
 Candidate: theme-weave#theme-unit
 Specs: theme, card, book, models
@@ -535,3 +535,7 @@ major. The owner chose to commit and approve after round 2, so the review did no
 - **Owner's decision (2026-11-11):** "Go with your recommendation": do not go on to Increment F now; revise the method and repeat the trial
   on the same six books. The changes are to Increments C and D of this approved plan, so they are made under a plan of their own
   (`2026-11-11-revise-the-theme-prompts-after-the-first-trial`). This plan stays `In Progress` and Increment F is not started.
+- **Closed (2026-12-28):** Increment F, the run over the library, was carried out under a plan of its own,
+  `2026-11-11-run-the-theme-extraction-over-the-library`, after the prompts were revised under
+  `2026-11-11-revise-the-theme-prompts-after-the-first-trial`; every increment of both is committed. Increments A to E of this plan are
+  committed as recorded above, so its status is set to `Completed`.

@@ -1,6 +1,6 @@
 # Cut a span that is too long to the part that fits, and flag the theme
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-12
 Candidate: none (a correction that follows from a finding: the Result of `2026-11-12-measure-the-size-bound-drops-of-pdfs`; the owner chose this fix on 2026-11-12)
 Specs: theme

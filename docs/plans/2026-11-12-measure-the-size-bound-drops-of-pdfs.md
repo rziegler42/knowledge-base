@@ -1,6 +1,6 @@
 # Measure the themes of PDFs that the size bound drops
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-12
 Candidate: none (a measurement that follows from a finding of the library run: 10.5 percent of the themes proposed for PDFs were dropped for the size bound; the fix depends on a number that is not known)
 Specs: theme

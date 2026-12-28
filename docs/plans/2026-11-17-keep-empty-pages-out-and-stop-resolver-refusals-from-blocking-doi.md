@@ -1,6 +1,6 @@
 # Keep empty pages out of the library and stop a publisher's refusal from blocking every DOI address
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (corrections that follow from findings: the first and third supervised runs of the unattended crawl, and two todo items made from them)
 Specs: docs/specs/population.md

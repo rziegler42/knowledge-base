@@ -1,6 +1,6 @@
 # Fix the sort of the OpenAlex citation walk, which OpenAlex rejects
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-18
 Candidate: none (a correction that follows from a finding: on the first day with the owner's key the walk's last request was answered with HTTP 400, and the cause was read from the real answer)
 Specs: docs/specs/population.md

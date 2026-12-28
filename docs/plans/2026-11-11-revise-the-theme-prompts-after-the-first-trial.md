@@ -1,6 +1,6 @@
 # Revise the theme prompts after the first trial
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-11
 Candidate: theme-weave#theme-unit
 Specs: theme

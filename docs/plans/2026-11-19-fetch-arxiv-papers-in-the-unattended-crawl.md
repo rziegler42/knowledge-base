@@ -1,6 +1,6 @@
 # Fetch the full paper of an arXiv candidate in the unattended crawl, under the plan's limit for PDF files
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-19
 Candidate: none (a correction that follows from a finding: the crawl rejects every candidate of the arXiv source without a request, and takes the abstract page of an arXiv paper that OpenAlex found; `docs/specs/population.md` says a candidate is fetched with `capture-url` or `capture-arxiv`)
 Specs: docs/specs/population.md ("Capture", the table of files, the type gate)

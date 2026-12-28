@@ -1,6 +1,6 @@
 # Make a put-off redirect hop wait a day, not an hour
 
-Status: Proposed
+Status: Completed
 Created: 2026-11-17
 Candidate: none (a correction that follows from a finding: the review of the per-day tests, `engine/tests/test_crawldays.py`, found that a candidate whose redirect leads to a site that is stopped or at its limit for the day can fail for good within hours)
 Specs: docs/specs/population.md
