@@ -29,7 +29,7 @@ only the owner's approval of the plan does.
    you apply and rerun the checks the fix affects.
 7. Run `wb settings` and read the line `level increment-verdict:`; run it alone, as one command. At `delegated` or `none`, run
    `wb run code-work delegable <plan>`: unless it reports the plan delegable, the level reads as `block`. At `delegated` with no
-   module that provides `peer-review`, report and wait. At `delegated`, the engine reviews too: run
+   module that provides `peer-review`, report and wait. At `delegated`, the engine reviews too, but not for a plan-only increment (step 10): run
    `wb run --provides peer-review review-engine review-increment '<plan>#<label>' --head <hash> -- <path>...` with the current HEAD,
    read as `commit-changes` reads the current commit, and the reviewed list, judge and record each finding as `evaluate-findings` says, and repeat until
    `wb run --provides peer-review review-engine convergence '<plan>#<label>'` says converged. If a fix follows a finding from either
@@ -42,11 +42,16 @@ only the owner's approval of the plan does.
 10. At `level increment-verdict: block`, at any reading but `delegated` or `none`, and for a plan that is not delegable, report and wait.
    Give the owner the changed paths, the verification as run, the findings and your recommendation. The verdict is the owner's; a
    reviewer's recommendation is not one. The owner's live trial proved `delegated`; a commit may still ask the owner.
-   - At `delegated`: the committed list is the reviewed list, the plan file and the files that
+   - At `delegated`, for any other increment: the committed list is the reviewed list, the plan file and the files that
      `wb run --provides peer-review review-engine record-paths '<plan>#<label>'` prints, less any you did not change: a
      commit holds only changed paths, as `commit-changes` says. Run
      `wb increment-check '<plan>#<label>' --head <hash> -- <path>...` with the same head and that list after the Result is written
      and just before the commit, then commit it at once. Change no file between them: an `ok:` covers the files as it read them.
+   - At `delegated`, for a plan-only increment, one that changed no file but its plan and for which `record-paths` refuses with
+     "there is no review of" (any other refusal stops the run): after step 9, the `reviewer` agent reviews what you wrote into
+     the plan, as step 6 says. Once its last round has no blocking finding, run no engine round and no increment check; run
+     `wb plan-status <plan>` just before the commit and change no file between them. Commit the plan file alone only if it
+     says `approved`; any other reading is a missing approval and stops the run.
    - At `none`, for a plan reported delegable, once your own review has converged on the final files: run no engine round and
      no increment check, and commit the reviewed list, the plan file and, if any, the changed files `record-paths` prints.
    - Then start the next increment. After the last one, run the whole-plan verification and set the status to `Completed`; commit
@@ -58,7 +63,7 @@ verification, a `refused:` line from the increment check, any security finding (
 of a wider run or a security review, a hard stop, a plan change that needs a new approval, and a push.
 
 Commit on the owner's word, or as step 10 allows: through `commit-changes` (`wb run safe-git commit`), with the head you expect
-(at `delegated`, the head the engine reviewed), the exact paths, a subject that names only what changed, and the `Plan:` trailer
+(at `delegated`, the head the engine reviewed; for a plan-only increment, the current one), the exact paths, a subject that names only what changed, and the `Plan:` trailer
 `<plan stem>#<label>`. Add no attribution unless the project allows it. Never push. At `block`, never start the next increment in
 the same breath: tell the owner the increment is committed and stop.
 

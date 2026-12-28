@@ -28,7 +28,8 @@ is built. A plan does not authorize work: only the owner's explicit statement of
    `A` to `Z`, then `AA`, `AB`, are unique and follow execution order. Each increment is one
    verified, reviewed local commit; split an increment that is too large for one commit.
 6. State for each increment its outcome, dependencies, affected areas, numbered steps,
-   verification and the evidence that completes it. Write the verification as the check that fits the
+   verification and the evidence that completes it. Put a step that only records an observation in the Result into the
+   increment it observes, or into the plan's close, where that fits. Write the verification as the check that fits the
    work: the nearest tests and the tests of the area it changes. Do not default it to the whole suite. Name a
    wider run only where the owner wants it or a specific risk calls for it, and say what the risk is. For
    the plan as a whole, say what is confirmed (each increment's recorded verification still stands) and what
