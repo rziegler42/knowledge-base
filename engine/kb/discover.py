@@ -8,6 +8,9 @@ source. It holds no state of its own beyond what it writes in the queue's `count
 
 - `source_off:<name>`, by day: a source that refused today is not asked again that day (a day is a UTC day, as OpenAlex's budget is), except that a
   refusal that says `for_day` is False (an OpenAlex 429 that shows budget left) leaves the source alone for the rest of that refill only and writes nothing here;
+- `source_off:openalex-walk`, by day: a citation walk refused for an HTTP status other than 401, 403 and 429 ends the walk for the rest of that day and
+  leaves OpenAlex's search on (`openalex-walk` is not a name in `SOURCES`, so the search does not read it); every other refusal of the walk is OpenAlex's
+  for the day, or for the refill, as above;
 - `walked:<work>`, under the day `permanent`: a kept work whose citations have been walked is not walked again;
 - `web_search_queries`, by day: the queries made to a search engine today;
 - `github_queries` and `github_skipped_queries`, by day: the requests made to GitHub's search today, and those of them it could not read (a
@@ -33,6 +36,8 @@ from collections.abc import MutableMapping
 from . import (KbError, agenttopics, config, crawlqueries, crawlqueue, crawltopics, models, srcarxiv, srclangsearch, srcopenalex, srcwebsearch,
                srcgithub, srcwikipedia, textutil, topiccursor)
 
+WALK_OFF = "source_off:openalex-walk"       # by day: the citation walk was refused for a status that ends only the walk
+WALK_WHOLE_SOURCE = (401, 403, 429)          # statuses of a refusal of the walk that are OpenAlex's for the day (or the refill), as a search's refusal is
 SOURCES = ("openalex", "arxiv", "wikipedia", "github", "web_search")  # the order in which a pick asks them
 PAGE = 10  # works asked for in one request
 MAX_PICKS = 50  # queries made in one refill, whatever the target
@@ -401,7 +406,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     with no letter or digit moves the cursor on and counts for nothing. `since` gives each outstanding agent topic the time it last
     became outstanding: a cursor that holds another starts again (a topic renewed after it finished, or added again). A source that
     refuses (`srcopenalex.SourceRefused`) is off for the rest of the day, or for the rest of this refill when the refusal says so
-    (`for_day` is False), and the others go on.
+    (`for_day` is False), and the others go on; a refusal of the citation walk for an HTTP status other than 401, 403 and 429 ends only the
+    walk for the rest of the day (`WALK_OFF`), and OpenAlex's search goes on.
 
     `conn` is a `crawlqueue` connection; `plan` the dictionary of `PLAN`; `topics` what `crawltopics.read_topics` gives; `now` a UTC time
     (`2026-11-16T10:00:00Z`; its date is the day); `get(url, headers=None, timeout=None) -> (status, headers, body)` the shared web client.
@@ -710,7 +716,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                 else:
                     search(_next(served, searches_of), False, stop)
 
-    if wander_part and (side or not state["extra"]) and plan["openalex"] and "openalex" not in off and not result["capped"]:
+    walk_off = _counter(conn, key_day, WALK_OFF)
+    if wander_part and (side or not state["extra"]) and plan["openalex"] and "openalex" not in off and not result["capped"] and walk_off:
+        note("discover", "skipped", source="openalex", reason="the walk is off for the day")
+    elif wander_part and (side or not state["extra"]) and plan["openalex"] and "openalex" not in off and not result["capped"]:
         kept = crawlqueue.kept_sources(conn, "openalex", plan["wander_depth"])
         fresh, listed = [], set()
         for work in kept:  # a work is listed once, and only if its citations have not been walked
@@ -726,7 +735,14 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                 found = registry["openalex"].wander(chosen, paced["openalex"], plan["wander_per_work"], plan["wander_depth"],
                                                     seen={k[0] for k in kept})
             except srcopenalex.SourceRefused as error:
-                refused("openalex", error)  # first, so that a refusal is recorded whatever happens to the rows found before it
+                if error.for_day is not False and error.status is not None and error.status not in WALK_WHOLE_SOURCE:
+                    # a refusal of the walk for an HTTP status (the 400 of a request the walk built, a 5xx) ends the walk for the day and not the search; a refusal
+                    # with no status (one about the key, a request that failed, an answer that is not what was expected) and a 401, 403 or 429 are OpenAlex's, as before
+                    _bump(conn, key_day, WALK_OFF)      # first, so that the walk's end is recorded whatever happens to the rows found before it
+                    result["refused"]["openalex"] = "walk: " + error.reason
+                    note("discover", "refused", source="openalex", reason="walk: " + error.reason)
+                else:
+                    refused("openalex", error)  # first, so that a refusal is recorded whatever happens to the rows found before it
                 store(error.partial, stop=full)
             else:
                 note("discover", "ok", source="openalex", n=len(found["candidates"]) + len(found["rejected"]))

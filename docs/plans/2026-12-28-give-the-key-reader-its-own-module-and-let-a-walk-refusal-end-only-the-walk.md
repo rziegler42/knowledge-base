@@ -1,6 +1,6 @@
 # Give the key reader its own module, and let a refusal of the citation walk end only the walk
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-28
 Candidate: none (two corrections left as deferred work by the plans `2026-11-18-add-langsearch-as-a-web-search-source` and `2026-11-18-fix-the-sort-of-the-openalex-citation-walk`)
 Specs: population
@@ -205,3 +205,42 @@ planned: the change reaches the crawl refill and the report's reading of its lin
 - **Review:** the reviewer agent, one round of 3: no blocking finding; the import of `keyfile` in `crawlrefill.py` was put in alphabetical
   order, as it noted, and the wording of criterion 1 is recorded above.
 - **Not run:** the full suite; a security review (above).
+- Committed as `6dea560`.
+
+### Increment B — A refusal of the citation walk for an HTTP status ends only the walk
+
+- **Changed:** `engine/kb/srcopenalex.py` (`SourceRefused` takes `status`, an int or `None`, set where `_fetch` raises for the 429 and for any
+  other status but 200; the module and class docstrings and the 429 comment state the rule); `engine/kb/discover.py` (`WALK_OFF =
+  "source_off:openalex-walk"` and `WALK_WHOLE_SOURCE = (401, 403, 429)`; the walk is skipped with a `skipped` line under `openalex`, "the walk
+  is off for the day", and no request counted when the day's count is set; a walk refusal with `for_day` not False and a status outside those
+  three writes the count first, records `walk: <reason>` under `openalex` in the result and as a `refused` line, then stores the rows found
+  before it; every other refusal goes to `refused` as before; the module and `fill` docstrings); `engine/kb/crawlrefill.py` (the `get`
+  docstring says a client failure is a refusal with no status); `engine/tests/test_srcopenalex.py` (one test: the status carried, `None` for
+  an answer that is not what was expected); `engine/tests/test_discover.py` (five tests: 400, 404, 500 and 503 end only the walk and keep the
+  rows; a later refill of the day searches, writes the skipped line, counts no walk request and does not walk, and the next day walks; the
+  count is written before the rows are stored; 401, 403, two day-ending 429s and five refusals with no status, the three about the key among
+  them, turn OpenAlex off as before; a refill-only 429 is handled as before); `engine/tests/test_crawlreport.py` (one test: the walk's refusal
+  line is counted under OpenAlex); `docs/specs/population.md` (the OpenAlex paragraph: the 429 sentence says "as a refusal of a search does",
+  and the walk's rule follows it).
+- **Seen failing first:** the new tests of `test_srcopenalex` and `test_discover` errored (26) on the missing `status` argument.
+- **Verification run** (in the worktree and again in `main`): `KB_CONFIG_DIR=<an empty folder> python -B -W error::ResourceWarning -m
+  unittest engine.tests.test_srcopenalex engine.tests.test_discover engine.tests.test_crawlrefill engine.tests.test_crawlreport
+  engine.tests.test_crawlstatus engine.tests.test_crawlcopies engine.tests.test_crawlworks engine.tests.test_agentworks`: 1385 tests, OK.
+  The run prints "unclosed database" ResourceWarnings, 1 from `test_crawlrefill` and 35 from `test_agentworks`; the same counts come from a
+  copy of the tree at `e9d3e24`, so they are older than this plan and are left for later, with an invalid escape that `test_crawlrefill` warns about. Six deliberate breaks, each against
+  `test_srcopenalex` and `test_discover`, files restored byte for byte: the day's count not read, 403 taken off the whole-source statuses, a
+  refusal with no status narrowed, the status not set for a non-200, and the count written after the rows were each caught; the `for_day`
+  test taken out of the narrowing condition survived, and is equivalent, since a 429, the only refusal that can say `for_day` False, is
+  among the whole-source statuses. `wb run code-work check` and `git diff --check` are clean.
+- **Review:** the reviewer agent, one round of 3: no blocking finding. Applied: the spec's 429 sentence still said "as every refusal of a
+  source does". Left as it is: the skipped line of a walk that is off is one of the lines a refill caps at 25, so in a busy refill it can be
+  counted as left out of the log; `crawl-status` shows the walk as off from the day's count in any case. The reviewer found no way for a
+  refusal about the key to reach the narrowed branch: those three are raised with no status, and a redirect with the key on is a client
+  failure, also with no status.
+- **Not run:** the full suite; a live refill; a security review (above).
+
+### The plan as a whole
+
+- After both increments were copied to `main`, the verification lines of A and B were each run there once on the whole tree: 312 and 1385
+  tests, OK.
+- The crawl approval is void (the fingerprint covers `engine/kb/`): the owner runs `crawl-approve` before the next crawl run is accepted.

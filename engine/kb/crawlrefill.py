@@ -464,7 +464,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
     def make_get(use, key=None):
         def get(url, headers=None, timeout=None):
             """The sources' `get`. The sources send their own `User-Agent` and `Accept`, which the client refuses from a caller (the policy sets both); every other header goes on. A request the client
-            refuses or cannot make is a `KbError` with a fixed text, which a source takes as its own refusal and discovery as the source being off for the day. With a `key` (OpenAlex's, as
+            refuses or cannot make is a `KbError` with a fixed text, which a source takes as its own refusal (with no status) and discovery as the source being off for the day. With a `key` (OpenAlex's, as
             `openalex_key = on` says) the address is given the key here, just before the client is called, or is refused if it may not have it."""
             if crawlguard.stop_requested(ctx.index_root):
                 raise _Stopped()

@@ -392,6 +392,14 @@ class RefusalTest(unittest.TestCase):
                 self.assertIn(str(status), str(error))
                 self.assertEqual(len(fake.calls), 1)
 
+    def test_a_refusal_for_a_status_carries_that_status_and_one_with_none_carries_none(self):
+        for status in (400, 401, 403, 404, 429, 500, 503, 301, 204):
+            with self.subTest(status=status):
+                self.assertEqual(self.refused(Fake(ok(b"{}", status))).status, status)
+        self.assertIsNone(self.refused(Fake(ok(b"not json"))).status)   # an answer that is not what was expected has no status
+        self.assertIsNone(srcopenalex.SourceRefused("the answer is not a JSON object").status)
+        self.assertEqual(srcopenalex.SourceRefused("status 400", status=400).status, 400)
+
     def test_a_body_that_is_not_the_expected_json_is_a_refusal(self):
         bad = [b"", b"<html>blocked</html>", b"not json", b"[]", b"[1,2]", b"\"text\"", b"null", b"{}", b'{"results": null}',
                b'{"results": {}}', b'{"results": [5]}', b'{"results": ["x"]}', b'{"results": [null]}', b"\xff\xfe{}",

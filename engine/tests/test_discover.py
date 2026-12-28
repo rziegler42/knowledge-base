@@ -1339,6 +1339,100 @@ class WanderTest(Case):
         self.assertEqual(source.wanders, [])
 
 
+    def refusing_walk(self, reason, status=None, for_day=True, address="https://w.example.org/r"):
+        source = Source("openalex", rows_for("openalex"))
+        partial = {"candidates": [candidate(address, found_from="openalex:W1", depth=1)], "rejected": []}
+
+        def wander(kept, get, per_work, max_depth, seen=()):
+            source.wanders.append(list(kept))
+            error = srcopenalex.SourceRefused(reason, status=status, for_day=for_day)
+            error.partial = partial
+            raise error
+
+        source.wander = wander
+        return source
+
+    def test_a_walk_refused_for_a_status_other_than_401_403_and_429_ends_only_the_walk_for_the_day(self):
+        for status in (400, 404, 500, 503):
+            with self.subTest(status=status):
+                self.conn.execute("DELETE FROM counters")
+                self.conn.execute("DELETE FROM candidates")
+                self.conn.commit()
+                self.log.lines.clear()
+                self.keep(1)
+                source = self.refusing_walk(f"status {status}", status=status, address=f"https://w.example.org/s{status}")
+                got = self.fill({"queue_high": 50, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+                self.assertEqual(got["refused"], {"openalex": f"walk: status {status}"})
+                counters = self.counters()
+                self.assertNotIn(("2026-11-16", "source_off:openalex"), counters)
+                self.assertEqual(counters[("2026-11-16", "source_off:openalex-walk")], 1)
+                self.assertNotIn(("permanent", "walked:W1"), counters)
+                self.assertIn(f"https://w.example.org/s{status}", [r[0] for r in self.rows()])   # the rows found before the refusal are kept
+                refused = self.log.of("discover", "refused")
+                self.assertEqual([(f["source"], f["reason"]) for f in refused], [("openalex", f"walk: status {status}")])
+                self.assertNotIn("openalex", got["off"])
+
+    def test_a_later_refill_of_the_day_after_a_walk_refusal_searches_openalex_and_does_not_walk(self):
+        self.keep(1)
+        source = self.refusing_walk("status 400", status=400)
+        self.fill({"queue_high": 50, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.assertEqual(len(source.wanders), 1)
+        searches = len(source.searches)
+        self.drain()
+        self.log.lines.clear()
+        got = self.fill({"queue_high": 50, "wander_share": 0.5, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.assertEqual(len(source.wanders), 1)                     # no second walk that day
+        self.assertGreater(len(source.searches), searches)           # the search is still asked
+        self.assertNotIn("openalex", got["refused"])
+        self.assertEqual(got["requests"].get("openalex", 0), len(source.searches) - searches)   # the skipped walk counts no request
+        skipped = [f for f in self.log.of("discover", "skipped") if f.get("source") == "openalex"]
+        self.assertEqual([f["reason"] for f in skipped], ["the walk is off for the day"])
+        self.fill({"queue_high": 50, "wander_share": 0.5, "queue_low": 10**5}, now=LATER, sources=self.sources(openalex=source))
+        self.assertEqual(len(source.wanders), 2)                     # the next day walks again
+
+    def test_the_walk_off_count_is_written_before_the_rows_are_stored(self):
+        self.keep(1)
+
+        def wander(kept, get, per_work, max_depth, seen=()):
+            error = srcopenalex.SourceRefused("status 400", status=400)
+            error.partial = {"candidates": [dict(candidate("https://w.example.org/a"), source="nonsense")], "rejected": []}
+            raise error
+
+        source = Source("openalex")
+        source.wander = wander
+        with self.assertRaises(KbError):
+            self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
+        self.assertEqual(self.counters()[("2026-11-16", "source_off:openalex-walk")], 1)
+
+    def test_a_walk_refused_with_401_403_a_day_ending_429_or_no_status_turns_openalex_off_for_the_day_as_before(self):
+        cases = [("status 401", 401), ("status 403", 403), ("status 429 (remaining none, retry-after none)", 429),
+                 ("status 429 (remaining 0, retry-after 30)", 429), ("the answer repeats the key, so it is not used", None),
+                 ("the OpenAlex key file is refused: the key file must have mode 600", None),
+                 ("the address is not one that the key may be sent to", None), ("the request was refused or failed", None),
+                 ("the answer is not a JSON object", None)]
+        for reason, status in cases:
+            with self.subTest(reason=reason):
+                self.conn.execute("DELETE FROM counters")
+                self.conn.execute("DELETE FROM candidates")
+                self.conn.commit()
+                self.keep(1)
+                source = self.refusing_walk(reason, status=status)
+                got = self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
+                self.assertEqual(got["refused"], {"openalex": reason})
+                counters = self.counters()
+                self.assertEqual(counters[("2026-11-16", "source_off:openalex")], 1)
+                self.assertNotIn(("2026-11-16", "source_off:openalex-walk"), counters)
+
+    def test_a_walk_refused_with_a_429_for_this_refill_only_is_handled_as_before(self):
+        self.keep(1)
+        source = self.refusing_walk("status 429 (remaining 4, retry-after none)", status=429, for_day=False)
+        got = self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, topics=[], sources=self.sources(openalex=source))
+        self.assertEqual(got["refused"], {"openalex": "status 429 (remaining 4, retry-after none)"})
+        counters = self.counters()
+        self.assertNotIn(("2026-11-16", "source_off:openalex"), counters)
+        self.assertNotIn(("2026-11-16", "source_off:openalex-walk"), counters)
+
+
 class NoChangeTest(Case):
     def test_a_refill_only_inserts_rows_and_only_changes_counters_whatever_the_sources_answer(self):
         self.conn.execute("INSERT INTO candidates (identity_key, address, source, source_id, depth, status, added, updated) "

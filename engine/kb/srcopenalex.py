@@ -15,7 +15,8 @@ What was read and what follows from it:
   zero, no header or anything else is a refusal for the day.
 - The answers are data. The size is capped, the JSON is read strictly (no repeated key, no NaN, nothing deeper than the parser takes), and
   every address in it is checked before it is used. An answer that is not what was expected is a refusal of the source for the day
-  (`SourceRefused`), with the reason and not a word of what the server sent.
+  (`SourceRefused`), with the reason and not a word of what the server sent; a refusal of the citation walk for an HTTP status other than
+  401, 403 and 429 ends only the walk for the day (the caller's rule, `discover.fill`), and carries that `status` so the caller can tell.
 
 How a work becomes a candidate (the spec's rules):
 
@@ -68,13 +69,15 @@ _NUMBER_HOST = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*"
 class SourceRefused(KbError):
     """OpenAlex refused, answered something that is not what was expected, or could not be asked. The source is off for the rest of the
     day (the caller records it), unless `for_day` is False: then it is off for the rest of this refill only (a 429 that shows budget left).
-    `reason` is a short cleaned text and never the server's words; `partial` holds what was found before the refusal, in the form `search`
-    and `wander` return, for the caller to keep."""
+    A refusal of the citation walk whose `status` is an HTTP status other than 401, 403 and 429 ends only the walk for the day (`discover.fill`).
+    `reason` is a short cleaned text and never the server's words; `status` is the HTTP status it was raised for, or `None` when it was not
+    raised for a status; `partial` holds what was found before the refusal, in the form `search` and `wander` return, for the caller to keep."""
 
-    def __init__(self, reason, partial=None, for_day=True):
+    def __init__(self, reason, partial=None, for_day=True, status=None):
         self.reason = textutil.clean(reason, 200)
         self.partial = partial if partial is not None else {"candidates": [], "rejected": []}
         self.for_day = for_day
+        self.status = status if type(status) is int else None
         super().__init__(f"OpenAlex: {self.reason}")
 
 
@@ -133,12 +136,12 @@ def _fetch(get, url):
         raise SourceRefused("the status is not a number")
     if status == 429:
         # The client keeps no body for a status other than 200, so the headers decide, and only as plain numbers: budget left (`X-RateLimit-Remaining`
-        # above zero) means a pace or a load answer, which ends this refill only; zero, absent or anything odd ends the day, as every refusal does.
+        # above zero) means a pace or a load answer, which ends this refill only; zero, absent or anything odd ends the day, as a refusal of a search does.
         remaining, retry = _plain_number(headers, "x-ratelimit-remaining"), _plain_number(headers, "retry-after")
         raise SourceRefused(f"status 429 (remaining {remaining or 'none'}, retry-after {retry or 'none'})",
-                            for_day=not (remaining is not None and float(remaining) > 0))
+                            for_day=not (remaining is not None and float(remaining) > 0), status=status)
     if status != 200:
-        raise SourceRefused(f"status {status}")
+        raise SourceRefused(f"status {status}", status=status)
     if not isinstance(body, bytes):
         raise SourceRefused("the answer is not bytes")
     if len(body) > MAX_BODY:

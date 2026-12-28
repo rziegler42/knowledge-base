@@ -128,6 +128,16 @@ class BuildTest(ReportBase):
         self.assertIn("`github`: 2 answers, 3 candidates found, 1 refusals, 1 queries it could not read", part)
         self.assertIn("GitHub repositories below the floor: `under the star floor` x 6", part)
 
+    def test_a_refusal_of_the_citation_walk_is_counted_under_openalex(self):
+        # plan `2026-12-28-give-the-key-reader-its-own-module-and-let-a-walk-refusal-end-only-the-walk`, Increment B: the refill writes
+        # `<source>: <reason>`, and a walk refusal keeps the source `openalex` with `walk: ` in its reason
+        def rec(outcome, reason, n=None):
+            return {"step": "discover", "outcome": outcome, "reason": reason, "n": n}
+        got = cr._discovery([rec("ok", "openalex", 4), rec("refused", "openalex: walk: status 400"),
+                             rec("skipped", "openalex: the walk is off for the day")])
+        self.assertEqual(got["sources"]["openalex"], {"answers": 1, "found": 4, "refused": 1, "unreadable": 0})
+        self.assertNotIn("openalex-walk", got["sources"])
+
     def test_the_markdown_searches_are_counted_with_what_they_found_and_dropped(self):
         # plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment E
         def rec(reason, n):
