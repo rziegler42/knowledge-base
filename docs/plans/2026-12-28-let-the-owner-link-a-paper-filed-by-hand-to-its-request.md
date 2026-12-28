@@ -1,6 +1,6 @@
 # Let the owner link a paper filed by hand to its request
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-28
 Candidate: none (a correction that follows from a finding: papers the owner filed by hand for a project's requests are not linked back to them, so the project's agent cannot tell from its requests that they arrived)
 Specs: docs/specs/crawl-topics.md, docs/specs/population.md
@@ -192,6 +192,11 @@ stated the books' state as observed at the link (now said to rest on the earlier
 the checks as "below" with no outcome (now given); the list was read without the five-minute wait step 2 names (said: only the news has
 the delay). Its two questions were answered from the runs: Python 3.15.0 is the engine's interpreter, and the list showed no reason.
 
+**Increment B, the `reviewer` agent (read only), rounds 1 and 2 of 3, 2026-12-28.** Round 1: blocking findings (one). Applied: the new
+paragraph of the skill sat inside the list of ending reasons, before its last bullet, and split it (blocking; the tests read the text
+folded and could not see it; the paragraph now follows the whole list); the docstring of the helper's `crawl_work` named only `remove`
+as refused (now names `link` too). Round 2, on the two fixes: both resolved, nothing new; no blocking findings.
+
 ## Deferred work
 
 - A book filed by hand is titled by its file name (for example `13998-61953-2-PB`), so searches and cards show that name; giving it the
@@ -230,3 +235,20 @@ reads five minutes after the links; only the news has that delay (`requestnews.D
 after the wait. The spec records it as an evidence entry with each request's earlier reason and the date it ended. `wb run code-work
 check`: no problems, after the plan's status line was corrected from "In progress", which A's commit carried and the check refuses, to
 "In Progress"; `git diff --check` clean.
+
+**Increment B (2026-12-28).** The helper refuses `crawl-work link` with its own message (only the owner links a book filed by hand to a
+request; tell the owner what the request asked for and when it was added), before any argument is parsed and with nothing sent to the
+engine, and its module docstring and `crawl_work`'s say so. The `ask-for-a-paper` skill, at `no open copy` and at `the file could not be
+used`, `the site refused`, `the fetch failed`, tells the agent to ask the owner to file the paper and link it to its request, and a
+paragraph after the list of ending reasons says to name what the request asked for and when (the list shows no request id), that only
+the owner links, and that a linked request is listed as `available` with its book and told in the news. The package is version 0.1.17.
+Tests: one new (`test_it_says_to_ask_the_owner_to_file_and_link_a_paper_that_did_not_come`); the refusal test of `crawl-work` gained
+three cases of `link`; the asserted version changed on purpose. Verification as run: against the old package files, without a workbench
+checkout the skill test and the version test failed, and with `KB_WORKBENCH_CHECKOUT` naming the owner's workbench checkout (and an
+empty config folder) the helper's refusal test failed; after the review's fixes, `engine/.venv/bin/python -B -m unittest
+engine.tests.test_package`: OK (185 skipped, as on every run without a workbench checkout), and with the checkout: OK, nothing skipped;
+`wb run code-work check`: no problems; `git diff --check` clean. This changes no file under `engine/kb`; the crawl approval stands. The
+package reaches other projects once the owner approves version 0.1.17 and installs it in them.
+
+**The plan as a whole (2026-12-28).** Each increment's recorded verification stands: B changed only the package and its test, and C no
+code. The two deferred entries were added to the owner's todo list when the plan was approved.

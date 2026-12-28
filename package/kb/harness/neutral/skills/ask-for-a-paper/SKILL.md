@@ -98,12 +98,17 @@ wait for it: go on with your work, note that you asked, and run the list of step
 When a request has ended without a book, the reason says why. Asking again by the same name seldom helps:
 
 - `no such work at the source`: check the id or the DOI against your source, and ask once more only if you had it wrong.
-- `no open copy`: no copy that may be fetched is known. If the owner has one, the owner can add it.
+- `no open copy`: no copy that may be fetched is known. If the owner has a copy, ask the owner to file it and link it to your request.
 - `rejected earlier`: the crawl fetched the work, or the address, before and decided against it. Tell the owner if you still need it.
-- `the file could not be used`, `the site refused`, `the fetch failed`: a copy was known and did not come. Tell the owner if it matters.
+- `the file could not be used`, `the site refused`, `the fetch failed`: a copy was known and did not come. Tell the owner if it matters:
+  if you still need it, ask the owner to find and file it and link it to your request.
 - `no single work has this title`: if you can find the DOI or the arXiv id, ask once by that.
 - `the address is blocked`: the owner's blacklist or a public list refuses the address, or a site that the crawl does not take holds it.
   Do not ask for it by another spelling.
 - `held for the owner`: the owner removed this address, or one that leads to the same place, before. Tell the owner if you still need it.
+
+When you ask the owner to file a paper and link it, name what your request asked for and when it was added, as the list shows them: the
+list shows no request id. Only the owner links a paper to a request, and the helper refuses `crawl-work link` to you. A linked request is
+listed as `available` with its book, as any other, and the project's news tells you of it.
 
 Only the owner removes a request. Say in your report which works you asked for and why.

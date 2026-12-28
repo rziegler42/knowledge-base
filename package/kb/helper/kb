@@ -39,7 +39,8 @@ bound of the approved plan. **A DOI or a title is sent out**, to OpenAlex, and a
 names**, whole, and is kept in the store, where every project's requests are; the reason and the project are kept and sent nowhere. ``crawl-work list`` changes nothing, takes the project it is for, and shows of each of that project's requests only what was asked for,
 the date, the state, the waiting or ending reason and the book id; a reply that holds another project's request or any other value of those fields
 fails whole, and a removed request is shown without what it asked for. The project is the caller's own claim: this is not access control.
-``crawl-work remove`` is refused: only the owner removes a request.
+``crawl-work remove`` is refused: only the owner removes a request. ``crawl-work link`` is refused too: only the owner links a book filed by
+hand to a request (the plan ``2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request``).
 
 ``crawl-topic add``, ``crawl-topic renew`` and ``crawl-topic fulfill`` **write**: they add a topic to, renew one in, or mark one fulfilled in,
 the owner's store of agent topics (``crawl/agent-topics.sqlite`` in the index root), within the bound of the owner's approved crawl plan, which
@@ -956,12 +957,15 @@ def worklist(data, project):
 
 def crawl_work(args, cwd):
     """``add`` writes to the owner's store of requests, and what it names the work by is later sent out by the crawl (see the module's text);
-    ``list`` reads and shows one project's requests, checked field by field (``worklist``); ``remove`` is the owner's and is refused."""
+    ``list`` reads and shows one project's requests, checked field by field (``worklist``); ``remove`` and ``link`` are the owner's and are refused."""
     if not args:
         raise Refused(USAGE)
     action, rest = args[0], args[1:]
     if action == "remove":
         raise Refused("only the owner removes a request for a paper, by running the engine; tell the owner which one and why")
+    if action == "link":
+        raise Refused("only the owner links a book filed by hand to a request, by running the engine; tell the owner what the request "
+                      "asked for and when it was added")
     if action == "list":
         values, extra = options("crawl-work list", rest, ("--project",))
         if extra:

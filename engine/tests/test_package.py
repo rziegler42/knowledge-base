@@ -1814,6 +1814,9 @@ class CrawlWorkTests(HelperCase):
 
     def test_remove_and_any_other_action_are_refused(self):
         self.refused("crawl-work", "remove", "--id", "19644448cded07c8", words="owner")
+        # plan 2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request, Increment B
+        for argv in (("link",), ("link", "--id", "19644448cded07c8", "--book", "01MAWK9JN5PGKGWCCZC9WPKNKN"), ("link", "--anything")):
+            self.refused("crawl-work", *argv, words="only the owner links a book filed by hand to a request")
         self.refused("crawl-work", "drop", words="usage")
         self.refused("crawl-work", words="usage")
 
@@ -2596,7 +2599,7 @@ class DeclarationTests(unittest.TestCase):
         self.assertEqual(package["modules"], ["kb"])
         self.assertEqual(module["provides"], ["kb:knowledge-search"])
         self.assertEqual(module["commands"]["kb"]["arguments"], ["search", "read", "read-start", "compare", "problem-search", "theme-walk", "card", "crawl-topic", "crawl-work", "used", "news"])
-        self.assertEqual(module["version"], "0.1.16")
+        self.assertEqual(module["version"], "0.1.17")
         self.assertEqual(module["fills"], [{"slot": "slot:policy", "source": "files/blocks/policy.md"}])
         self.assertIn("crawl topic", module["description"])
         self.assertIn("card", module["description"])
@@ -3414,6 +3417,15 @@ class AskForAPaperSkillTests(unittest.TestCase):
         for phrase in ("within half an hour", "can take a day or more", "do not wait for it", "go on with your work", "rejected earlier", "no open copy", "the file could not be used",
                        "tell the owner", "never reword", "only the owner removes a request"):
             self.assertIn(phrase, self.lower)
+
+    def test_it_says_to_ask_the_owner_to_file_and_link_a_paper_that_did_not_come(self):
+        # plan 2026-12-28-let-the-owner-link-a-paper-filed-by-hand-to-its-request, Increment B
+        for phrase in ("if the owner has a copy, ask the owner to file it and link it to your request",
+                       "if you still need it, ask the owner to find and file it and link it to your request",
+                       "name what your request asked for and when it was added", "the list shows no request id",
+                       "only the owner links a paper to a request", "a linked request is listed as `available` with its book"):
+            self.assertIn(phrase, self.lower)
+        self.assertNotIn("if the owner has one, the owner can add it", self.lower)
 
     def test_it_holds_no_control_character_no_escape_and_no_other_file_beside_it(self):
         self.assertNotIn("\x1b", self.text)
