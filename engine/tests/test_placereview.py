@@ -1024,6 +1024,91 @@ class BookTitle(ReviewCase):
         self.assertEqual([i["title"] for i in items], [""])
 
 
+class ReviewTwo(ReviewCase):
+    """The owner's answer to a place-2 proposal (the plan `2026-12-29-place-a-broad-work-on-a-subfield-shelf`, Increment B)."""
+
+    def two(self, title, answer="B: It is a general work on the whole field."):
+        book, _ = self.book_with(title, target="gene-editing")
+        self.answers[title] = answer
+        self.propose(prompt="place-2", book_ids=[book])
+        return book, self.pick_of(book)
+
+    def test_the_three_subfields_are_shown_with_their_paths_and_a_subfield_pick_is_said_as_such(self):
+        book, event = self.two("The gene book", "C: It covers the whole field.")
+        _, out, asked = self.session(["quit"])
+        by_slug = {s["slug"]: s for s in schema_data()["shelves"]}
+        self.assertIn("Broader subfields", out)
+        for letter, slug in zip("ABC", event["subfield_order"]):
+            self.assertIn("%s. %s | " % (letter, by_slug[slug]["name"]), out)
+            self.assertIn(by_slug[slug]["scope"], out)
+        self.assertIn("Life Sciences > Biology > Genetics |", out)                     # a subfield's path: its domain, its field and itself
+        self.assertIn("Physical Sciences > Engineering > Control |", out)
+        self.assertFalse([l for l in out.splitlines() if l[:5] in ("  A. ", "  B. ", "  C. ") and "a custom shelf" in l])
+        picked = [l for l in out.splitlines() if "model's pick" in l]
+        self.assertEqual(len(picked), 1)
+        self.assertIn("C. %s, a broader subfield" % by_slug[event["subfield_order"][2]]["name"], picked[0])
+        self.assertIn("A-C", asked[0])
+        self.assertEqual(asked[0], placereview.QUESTION_2)
+
+    def test_a_none_on_place_2_names_the_subfields_too(self):
+        self.two("Book none", "none: Nothing fits.")
+        _, out, _ = self.session(["quit"])
+        self.assertIn("none of the five shelves or three subfields fits", out)
+
+    def test_a_letter_records_a_subfield_and_ok_takes_a_subfield_pick(self):
+        a, ea = self.two("Book a", "B: broad.")
+        b, eb = self.two("Book b", "B: broad.")
+        c, ec = self.two("Book c", "2: fits.")
+        counts, _, _ = self.session(["A", "ok", "C"], book_ids=[a, b, c])
+        self.assertEqual(counts["confirmed"], 3)
+        (ca,), (cb,), (cc,) = self.confirmations(a), self.confirmations(b), self.confirmations(c)
+        self.assertEqual((ca["result"], ca["equals_pick"], ca["answer"]), ({"kind": "subfield", "shelf": ea["subfield_order"][0], "words": None}, False, "A"))
+        self.assertEqual((cb["result"], cb["equals_pick"]), ({"kind": "subfield", "shelf": eb["subfield_order"][1], "words": None}, True))
+        self.assertEqual((cc["result"], cc["equals_pick"]), ({"kind": "subfield", "shelf": ec["subfield_order"][2], "words": None}, False))
+        listed = placereview.listing(self.store, schema_path=self.schema_path)
+        self.assertEqual((listed["subfield"], listed["confirmed"], listed["accepted_pick"], listed["other_shelf"]), (3, 3, 1, 2))
+        self.assertEqual(placereview.state_of(self.store, a, shelfvectors._read_schema(self.schema_path)[0], shelfvectors._read_schema(self.schema_path)[1])[0], "confirmed")
+
+    def test_a_letter_is_no_answer_to_a_place_1_proposal(self):
+        self.proposed("Book one", answer="1: x.")
+        counts, out, asked = self.session(["A", "quit"])
+        self.assertEqual((counts["confirmed"], len(asked)), (0, 2))
+        self.assertIn("Type 1 to 5, ok", out)
+        self.assertNotIn("A to C", out)
+        self.assertEqual(asked[0], placereview.QUESTION)
+
+    def test_a_subfield_answer_that_its_proposal_did_not_offer_is_not_an_answer(self):
+        book, event = self.two("Book a")
+        self.session(["A"], book_ids=[book])
+        schema, schema_hash = shelfvectors._read_schema(self.schema_path)
+        (answer,) = self.confirmations(book)
+        self.assertTrue(placereview._confirmation_ok(answer, schema, event))
+        for shelf in ("biology", "gene-editing", "nowhere"):
+            with self.subTest(shelf=shelf):
+                self.assertFalse(placereview._confirmation_ok(dict(answer, result=dict(answer["result"], shelf=shelf)), schema, event))
+        self.assertFalse(placereview._confirmation_ok(answer, schema, dict(event, subfield_order=[s for s in event["subfield_order"] if s != answer["result"]["shelf"]] + ["x"])))
+        self.assertFalse(placereview._confirmation_ok(answer, schema, {k: v for k, v in event.items() if k != "subfield_order"}))
+
+    def test_accept_picks_leaves_out_a_subfield_pick_under_a_reason_of_its_own(self):
+        a, _ = self.two("Book a", "B: broad.")
+        b, _ = self.two("Book b", "2: fits.")
+        text, digest, items, left = placereview.accept_preview(self.store, schema_path=self.schema_path)
+        self.assertEqual([i["book"] for i in items], [b])
+        self.assertEqual(left["subfield_pick"], 1)
+        self.assertRegex(text, r"(?m)^  1 whose pick is a broader subfield")
+
+    def test_a_place_1_listing_has_no_subfield_count(self):
+        self.proposed("Book one", answer="1: x.")
+        self.session(["ok"])
+        self.assertNotIn("subfield", placereview.listing(self.store, schema_path=self.schema_path))
+
+    def test_a_place_1_accept_list_has_no_subfield_reason(self):
+        self.proposed("Book one", answer="1: x.")
+        text, digest, items, left = placereview.accept_preview(self.store, schema_path=self.schema_path)
+        self.assertNotIn("subfield_pick", left)
+        self.assertNotIn("subfield", text)
+
+
 class PlaceTwoShape(ReviewCase):
     """The shape check of a place-2 proposal (the plan `2026-12-29-place-a-broad-work-on-a-subfield-shelf`, Increment A). The fixture schema has three subfields, so all three are offered."""
 

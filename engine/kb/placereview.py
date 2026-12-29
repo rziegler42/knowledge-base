@@ -4,8 +4,8 @@
 one line of the book's event log (`placement_confirmed`). **A confirmation is a record, not filing:** it changes no book's shelf, card or file; moving books onto shelves is a later plan with its own
 governed steps.
 
-The owner answers a book with `1` to `5` (that shelf), `ok` (the model's pick, or its `none`), `none` (no shelf fits), `skip <words>` (cannot judge it; the words are kept) or `quit`; anything
-else is asked again and never guessed at. The model's pick is shown with its reason, because the owner is confirming a proposal; the earlier checks were blind because they measured. The event records
+The owner answers a book with `1` to `5` (that shelf), `ok` (the model's pick, or its `none`), `none` (no shelf fits), `skip <words>` (cannot judge it; the words are kept) or `quit`, and a proposal made with
+`place-2` also with `A` to `C` (that broader subfield, recorded with the result kind `subfield`); anything else is asked again and never guessed at. The model's pick is shown with its reason, because the owner is confirming a proposal; the earlier checks were blind because they measured. The event records
 whether the answer equals the pick, so that a count of confirmations is read for what it is and not as a measure of accuracy.
 
 **Only a person answers, as far as a command line can make sure.** The dialogue refuses to run unless its input is a terminal, and takes no answer from an argument, a file or the environment. That
@@ -33,6 +33,8 @@ SHOWN_SCOPE = 400
 _HEX = re.compile(r"[0-9a-f]{64}")
 _ANSWER_SKIP = re.compile(r"skip\s+(\S.*)")
 QUESTION = "Which shelf? 1-5 for that shelf, ok for the model's pick, none if no shelf fits, skip <words> if you cannot judge it, quit to stop: "
+QUESTION_2 = ("Which shelf? 1-5 for that shelf, A-C for that broader subfield, ok for the model's pick, none if nothing fits, skip <words> if you cannot judge it, "
+              "quit to stop: ")   # for a place-2 proposal
 
 
 def safe(value, limit):
@@ -100,8 +102,9 @@ def _subfields_ok(event, schema):
 _proposal_ok = proposal_ok  # the name it had while it was private; this module's own callers, `placeapply` and the tests still use it
 
 
-def _confirmation_ok(event, schema):
-    """True if a `placement_confirmed` event has exactly the shape `review` writes: a result that is a shelf of the schema, none, or skipped with the owner's words (1 to 300 characters)."""
+def _confirmation_ok(event, schema, proposal=None):
+    """True if a `placement_confirmed` event has exactly the shape `review` writes: a result that is a shelf of the schema, a subfield of the schema (for a place-2 proposal; with `proposal`
+    given, one of the three it offered), none, or skipped with the owner's words (1 to 300 characters)."""
     result = event.get("result")
     if type(result) is not dict or set(result) != {"kind", "shelf", "words"} or not _is_text(event.get("proposal")):
         return False
@@ -109,6 +112,10 @@ def _confirmation_ok(event, schema):
     equals = event.get("equals_pick")
     if kind == "shelf":
         return _is_text(shelf) and shelf in schema.by_slug and words is None and type(equals) is bool
+    if kind == "subfield":
+        offered = proposal.get("subfield_order") if isinstance(proposal, dict) else None
+        return (_is_text(shelf) and shelf in schema.level_sets["subfield"] and words is None and type(equals) is bool
+                and (proposal is None or (type(offered) is list and shelf in offered)))
     if kind == "none":
         return shelf is None and words is None and type(equals) is bool
     if kind == "skipped":
@@ -145,13 +152,13 @@ def state_of(store, book_id, schema, schema_hash):
     if (len(items) != 1 or items[0]["generation"] != proposal["generation"] or items[0]["version"] != proposal["version"]
             or items[0]["text_sha256"] != proposal["text_sha256"] or proposal["schema_sha256"] != schema_hash):
         return "stale", proposal, None
-    answered = [e for e in events if isinstance(e, dict) and e.get("event") == EVENT and _confirmation_ok(e, schema) and e["proposal"] == proposal["at"]]
+    answered = [e for e in events if isinstance(e, dict) and e.get("event") == EVENT and _confirmation_ok(e, schema, proposal) and e["proposal"] == proposal["at"]]
     return ("confirmed", proposal, answered[-1]) if answered else ("unconfirmed", proposal, None)
 
 
 def listing(store, schema_path=None):
     """The counts of where each book stands, read only: the books with a proposal event (`books`), those `unconfirmed` and `confirmed`, the confirmed by what the owner said (`accepted_pick`,
-    `other_shelf`, `none`, `skipped`) and the books `moved`, `stale`, `no_proposal` (the model's call failed) and `unreadable`. A skipped book counts as `skipped` and not as `confirmed`."""
+    `other_shelf`, `none`, `skipped`; of the first two, those answered with a subfield also as `subfield`, a key only when there is one) and the books `moved`, `stale`, `no_proposal` (the model's call failed) and `unreadable`. A skipped book counts as `skipped` and not as `confirmed`."""
     schema, schema_hash = shelfvectors._read_schema(schema_path or shelfvectors.DEFAULT_SCHEMA)
     counts = {"books": 0, "unconfirmed": 0, "confirmed": 0, "accepted_pick": 0, "other_shelf": 0, "none": 0, "skipped": 0, "stale": 0, "no_proposal": 0, "unreadable": 0, "moved": 0}
     for book_id in store.list_books():
@@ -172,6 +179,8 @@ def listing(store, schema_path=None):
             counts["none"] += 1
         else:
             counts["accepted_pick" if answer["equals_pick"] else "other_shelf"] += 1
+            if kind == "subfield":                      # a key only when there is such an answer, so a listing of place-1 books reads as it always did
+                counts["subfield"] = counts.get("subfield", 0) + 1
     return counts
 
 
@@ -187,6 +196,9 @@ def _address(made):
 def _path(schema, slug):
     ancestors = schema.ancestors.get(slug)
     by = schema.by_slug
+    if ancestors is None and slug in getattr(schema, "level_sets", {}).get("subfield", ()):          # a subfield offered by place-2: its domain, its field and itself
+        field = by[by[slug]["parent"]]
+        return " > ".join(safe(name, 200) for name in (by[field["parent"]]["name"], field["name"], by[slug]["name"]))
     if ancestors is None:
         return "%s (a custom shelf, with no domain or field)" % safe(by[slug]["name"], 200)
     return " > ".join(safe(by[ancestors[level]]["name"], 200) for level in ("domain", "field", "subfield")) + " > " + safe(by[slug]["name"], 200)
@@ -221,21 +233,36 @@ def _show(say, store, book_id, proposal, schema, number, total):
     say("Shelves, in the order the model saw them:")
     for n, slug in enumerate(proposal["order"], 1):
         say("  %d. %s | %s | %s" % (n, safe(schema.by_slug[slug]["name"], 200), _path(schema, slug), safe(schema.by_slug[slug]["scope"], SHOWN_SCOPE)))
+    second = _is_second(proposal)
+    if second:
+        say("Broader subfields, for a work broader than any of the five, in the order the model saw them:")
+        for letter, slug in zip(placement.LETTERS, proposal["subfield_order"]):
+            say("  %s. %s | %s | %s" % (letter, safe(schema.by_slug[slug]["name"], 200), _path(schema, slug), safe(schema.by_slug[slug]["scope"], SHOWN_SCOPE)))
     answer = proposal["answer"]
     if answer["kind"] == "shelf":
         say("The model's pick: %d. %s. Its reason: %s" % (answer["index"], safe(schema.by_slug[answer["chosen"]]["name"], 200), safe(answer.get("reason") or "", SHOWN_REASON)))
+    elif answer["kind"] == "subfield":
+        say("The model's pick: %s. %s, a broader subfield. Its reason: %s" % (answer["letter"], safe(schema.by_slug[answer["chosen"]]["name"], 200), safe(answer.get("reason") or "", SHOWN_REASON)))
     elif answer["kind"] == "none":
-        say("The model said none of the five fits. Its reason: %s" % safe(answer.get("reason") or "", SHOWN_REASON))
+        say(("The model said none of the five shelves or three subfields fits. Its reason: %s" if second else "The model said none of the five fits. Its reason: %s")
+            % safe(answer.get("reason") or "", SHOWN_REASON))
     else:
         say("The model gave no usable answer.")
 
 
+def _is_second(proposal):
+    """True for a proposal made with place-2 (one that offers subfields)."""
+    return proposal.get("prompt") == placement.PROMPT_2
+
+
 def _ask(input_fn, say, proposal):
-    """The owner's answer as `(typed, result, equals_pick)`, or None to stop. Anything that is not an answer is asked again."""
+    """The owner's answer as `(typed, result, equals_pick)`, or None to stop. Anything that is not an answer is asked again. A letter is an answer only to a place-2 proposal."""
     answer = proposal["answer"]
+    second = _is_second(proposal)
+    choices = "1 to 5, A to C" if second else "1 to 5"
     while True:
         try:
-            raw = input_fn(QUESTION)
+            raw = input_fn(QUESTION_2 if second else QUESTION)
         except EOFError:
             return None
         text = str(raw).strip()
@@ -245,12 +272,17 @@ def _ask(input_fn, say, proposal):
         if re.fullmatch(r"[1-5]", text):
             slug = proposal["order"][int(text) - 1]
             return typed, {"kind": "shelf", "shelf": slug, "words": None}, answer["kind"] == "shelf" and answer["chosen"] == slug
+        if second and re.fullmatch(r"[A-C]", text):
+            slug = proposal["subfield_order"][placement.LETTERS.index(text)]
+            return typed, {"kind": "subfield", "shelf": slug, "words": None}, answer["kind"] == "subfield" and answer["chosen"] == slug
         if text == "ok":
             if answer["kind"] == "shelf":
                 return typed, {"kind": "shelf", "shelf": answer["chosen"], "words": None}, True
+            if answer["kind"] == "subfield":
+                return typed, {"kind": "subfield", "shelf": answer["chosen"], "words": None}, True
             if answer["kind"] == "none":
                 return typed, {"kind": "none", "shelf": None, "words": None}, True
-            say("There is no model's pick to accept for this book: choose 1 to 5, none, skip <words> or quit.")
+            say("There is no model's pick to accept for this book: choose %s, none, skip <words> or quit." % choices)
             continue
         if text == "none":
             return typed, {"kind": "none", "shelf": None, "words": None}, answer["kind"] == "none"
@@ -259,11 +291,11 @@ def _ask(input_fn, say, proposal):
             words = safe(found.group(1), 10000)
             if words and len(words) <= MAX_WORDS:
                 return typed, {"kind": "skipped", "shelf": None, "words": words}, None
-        say("That is not an answer. Type 1 to 5, ok, none, skip and then your words (up to %d characters), or quit." % MAX_WORDS)
+        say("That is not an answer. Type %s, ok, none, skip and then your words (up to %d characters), or quit." % (choices, MAX_WORDS))
 
 
 def review(store, schema_path=None, book_ids=None, again=False, input_fn=input, say=print, is_tty=None):
-    """Take the owner through the proposals one book at a time and record each answer as a `placement_confirmed` event. Returns the counts: the books `asked`, `confirmed` (a shelf or none), `skipped`,
+    """Take the owner through the proposals one book at a time and record each answer as a `placement_confirmed` event. Returns the counts: the books `asked`, `confirmed` (a shelf, a subfield or none), `skipped`,
     and the books left out because they are `stale`, have `no_proposal` or are `unreadable`, and whether the owner stopped. Refused unless the input is a terminal. A book already confirmed is not shown again
     unless `again`. Nothing but event lines is written."""
     if type(again) is not bool:
@@ -318,15 +350,16 @@ ACCEPT_ANSWER = "accept-picks"
 ACCEPT_FORMAT = 1
 _DIGEST = re.compile(r"[0-9a-f]{32}")
 ACCEPT_LEFT = (("no_pick", "with a proposal that has no pick (the model gave no usable answer)"), ("confirmed", "already answered"),
+               ("subfield_pick", "whose pick is a broader subfield (answer it yourself with place-review)"),
                ("stale", "with a proposal that is out of date (run place-propose again)"), ("unreadable", "whose proposal or log cannot be read"),
                ("moved", "no longer on the shelf default"), ("no_proposal", "whose proposal is an error"))
 
 
 def accept_plan(store, schema_path=None):
     """`(items, left, schema_hash)`: the books that the step would answer, in the order of their ids (each unanswered, with a pick or a none and a card that is the one the proposal was made for), the counts
-    of the books it would not by reason (every reason of `ACCEPT_LEFT` is a key) and the hash of the schema file. Nothing is written."""
+    of the books it would not by reason (every reason of `ACCEPT_LEFT` but `subfield_pick` is a key; that one is a key only when a book has such a pick) and the hash of the schema file. Nothing is written."""
     schema, schema_hash = shelfvectors._read_schema(schema_path or shelfvectors.DEFAULT_SCHEMA)
-    items, left = [], {key: 0 for key, _ in ACCEPT_LEFT}
+    items, left = [], {key: 0 for key, _ in ACCEPT_LEFT if key != "subfield_pick"}   # a subfield pick is counted only when there is one, so a list of place-1 books reads as it always did
     for book_id in sorted(store.list_books()):
         found = state_of(store, book_id, schema, schema_hash)
         if found is None:
@@ -336,6 +369,9 @@ def accept_plan(store, schema_path=None):
             left[state] += 1
             continue
         answer = proposal["answer"]
+        if answer["kind"] == "subfield":                  # every subfield placement is the owner's own answer (`docs/specs/shelf.md`, "The owner's steps")
+            left["subfield_pick"] = left.get("subfield_pick", 0) + 1
+            continue
         if answer["kind"] not in ("shelf", "none"):
             left["no_pick"] += 1
             continue
