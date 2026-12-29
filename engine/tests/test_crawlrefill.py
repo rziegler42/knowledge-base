@@ -1345,9 +1345,9 @@ class KeyedLangSearch(Case):
                 b'{"url": "https://c.example/%6c%73-test-key-0123456789abcdef"},'
                 b'{"url": "https://d.example/%25256cs-test-key-0123456789abcdef"},'
                 b'{"url": "https://h.example/%2525252525256cs-test-key-0123456789abcdef"},'
-                b'{"url": "https://e.example/\u006cs-test-key-0123456789abcdef"},'
-                b'{"url": "https://\uff4cs-test-key-0123456789abcdef.example/x"},'
-                b'{"url": "https://f.example/x?q=\uff4c\uff53-test-key-0123456789abcdef"},'
+                b'{"url": "https://e.example/\\u006cs-test-key-0123456789abcdef"},'
+                b'{"url": "https://\\uff4cs-test-key-0123456789abcdef.example/x"},'
+                b'{"url": "https://f.example/x?q=\\uff4c\\uff53-test-key-0123456789abcdef"},'
                 b'{"url": "https://g.example/%256cs-test-key-0123456789abcdef"}]}}}')
         self.post = PostFake((200, {"content-type": "application/json"}, body))
         self.sources = {"openalex": Source("openalex"), "arxiv": Source("arxiv"), "wikipedia": Source("wikipedia"), "web_search": srclangsearch}

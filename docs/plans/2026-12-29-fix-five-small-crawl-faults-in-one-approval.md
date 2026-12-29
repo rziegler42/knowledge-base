@@ -1,6 +1,6 @@
 # Fix five small crawl faults in one approval, with the README stop wording and a test escape
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-29
 Candidate: none (small corrections that follow from findings of earlier reviews, checked against the code on 2026-12-29)
 Specs: crawl-topics.md, population.md
@@ -280,3 +280,41 @@ None.
   - Left, outside the plan's files or scope, for the owner's list:
     - the docstring at the top of `crawlstate.py` still says `end_removed` ends a row in one statement of its own;
     - the rows the requests step ends for a variant of a removed address (`_end_vetoed`) are still counted by no line.
+- **The copy to main (step 5):**
+  - A scratch script waited until `pgrep -f 'python.*-m kb crawl-run'` found no run, which was at 17:30:22 UTC on 2026-12-29, after the run
+    then in progress had ended.
+  - It then took the run lock with the main tree's `crawlguard.acquire_run_lock`, and copied the six files under `engine/kb/` as the
+    worktree commits hold them, each by atomic replace: A's two from `23bf308`, B's four from `a55dc0a`. It then released the lock.
+  - A's other files were then copied from `23bf308` and committed through the helper as `31bb24b`. Its tree equals `23bf308`'s.
+  - B's other files were copied from `a55dc0a`. Its main diff equals the worktree diff of `23bf308..a55dc0a`, and it was committed as
+    `8d620e3`, whose tree equals `a55dc0a`'s.
+  - Before the commits, the verification was rerun in main: A's tests gave 205 OK, and A's and B's six modules together gave 705 OK.
+  - A first diff comparison for A and B compared empty diffs (zsh did not split a variable of paths). It was redone by comparing the
+    commits' trees, which are identical.
+  - `python3 -m kb crawl-status` (from `engine/`, read only) afterwards shows `"covered": false` and the reason that the engine's code
+    changed since the plan was approved. The owner runs `crawl-approve`.
+
+### Increment C
+
+- **Done:**
+  - Both stop steps of `engine/README.md` say to wait until `crawl-status` shows `"running": false` and an empty `faults`. They also say
+    that `"running": false` is shown when the run lock's state cannot be told, and that `faults` names that and any fault of the lock
+    file or the stop file. The two steps are the order of steps for accepting the picks, and making `engine/.venv` again with copies.
+  - The three bytes literals of `test_crawlrefill.py` that held `\u` sequences write them with a doubled backslash. Because of B's tests,
+    they are now at lines 1348-1350 rather than 1298-1300.
+- **Verification:**
+  - A scratch `ast` comparison of every bytes literal before and after found 39 and 39, equal.
+  - `engine/.venv/bin/python -W error` compiling the file: no warning. The file before the change gave `SyntaxError: "\u" is an invalid
+    escape sequence`.
+  - `PY engine.tests.test_crawlrefill`: 179 tests OK.
+  - The README change was read in the diff.
+- **Review:** one reviewer round, with the `reviewer` agent; nothing blocking.
+  - Applied: the README sentence no longer ties `faults` to the unknown lock state alone, since it also names a fault of the lock file or
+    the stop file.
+
+### The plan as a whole
+
+- **Confirmed:** each increment's recorded verification stands. C changed `test_crawlrefill.py`, so it reran that module, as the plan says.
+- **Not done:** nothing in the plan's steps.
+- **Left for the owner's list:** the two items under Increment B's review.
+- **Not pushed:** the commits.
