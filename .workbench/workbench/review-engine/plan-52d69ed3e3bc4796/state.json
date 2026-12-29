@@ -1,0 +1,98 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-29T19:46:33Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "A place-2 run with no book named is refused and tested, in the plan and in the design"
+    },
+    {
+      "at": "2026-12-29T19:46:34Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "The report path is refused under the bulk root as well as the index root, through linked parents too, and made exclusively"
+    },
+    {
+      "at": "2026-12-29T19:46:34Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "The check is compared by the books it names; pick counts are read from the reports"
+    }
+  ],
+  "format": 1,
+  "generation": 6,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-29-place-a-broad-work-on-a-subfield-shelf.md",
+  "rounds": [
+    {
+      "at": "2026-12-29T19:41:17Z",
+      "bridge": "ask-codex",
+      "document_sha256": "779f568d51f2fdc30e1371ebede974cc8d8ae8b0bbc3f2e352a443a2f28a780e",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "abe3a8a0376140046e46e373120966c3bdb40edb3c4041ba24506de115516c31",
+      "usage": {
+        "input_tokens": 100145,
+        "output_tokens": 673,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-29T19:46:59Z",
+      "bridge": "ask-codex",
+      "document_sha256": "d1567997a8d43f455b092410a27d46ecb23fe3adcab589a2c31dd07f76cecc9b",
+      "file": "round-2.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "42fef5df4d6a06d5df7f88eb271a4bf6b693c2ad9beac1cceae5fe3a2c4e9efe",
+      "usage": {
+        "input_tokens": 142686,
+        "output_tokens": 433,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "cfcda245a0e0d94fe1ee6b8f986d82a10bab052136a29c798c95393d2aeabacd",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

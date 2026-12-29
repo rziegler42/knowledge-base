@@ -367,7 +367,9 @@ The schema is fixed, so shelves are not split or merged. The library may still s
 
 ### Placement on a subfield shelf, for a work broader than any topic
 
-This section is a design the owner asked for on 2026-12-29 and approved the same day, once a reviewer agent and Codex had reviewed it and converged.
+This section is a design the owner asked for on 2026-12-29 and approved the same day, once a reviewer agent and Codex had reviewed it and converged;
+the review of the plan that builds it then made two sentences stricter (the refusals of `place-propose --prompt place-2`, and where the trial's
+report may be written and how it is cleaned).
 The owner asked to skip the questions, so every statement in it is the assistant's call and keeps the mark **[proposed]**.
 
 - **[proposed]** **Why.** The placement above offers only home shelves, which are topic and custom shelves (`shelfmatch`: `Schema.home`). A
@@ -404,8 +406,9 @@ The owner asked to skip the questions, so every statement in it is the assistant
   made with `place-1` or `place-2` as current. Each keeps the other checks it makes now (`placement.is_current` the card, text, schema, vectors and
   prompt; `placereview.state_of` the card, text and schema, so a rebuild of `shelf-vectors` still stales no owner's answer); only the prompt check
   changes, from one version to these two. So the change re-proposes no book by itself and leaves every answer, `none` and `skip` included, tied to its
-  proposal. A book gets a `place-2` proposal only when the owner names it: `place-propose --prompt place-2 --again --book ID ...`, which refuses a book
-  the crawl fetched that has no terminal event yet, so that the crawl never meets a subfield answer.
+  proposal. A book gets a `place-2` proposal only when the owner names it: `place-propose --prompt place-2 --again --book ID ...`, which refuses a run that
+  names no book, and a book the crawl fetched unless the crawl has ended it for good (`crawl_unplaced` or `reshelved`; a held or rejected book can be
+  released or judged again and come back to the crawl), so that the crawl never meets a subfield answer.
 - **[proposed]** **The crawl does not change.** The crawl's move (`population.md`, "Filing and placement") keeps asking with `place-1` and keeps moving
   to home shelves only, so no crawl book gets a subfield pick and none is ended with "not a home shelf". A later change that lets the crawl follow
   subfield picks is a plan of its own.
@@ -414,8 +417,8 @@ The owner asked to skip the questions, so every statement in it is the assistant
   terminal. `place-review --accept-picks` leaves out a book whose pick is a subfield, counted under a reason of its own, so every subfield placement
   is the owner's own answer.
 - **[proposed]** **Measured before it is used: `place-trial`.** A command asks the chat model with `place-2` for the books of a set, sending their card texts
-  to the model server as `place-propose` does, and writes one report file at a path the owner gives, outside the index root; it writes nothing in the
-  library, no event and no shelf, and with `--check` it only says what it would ask. The report holds, per book, the title, the five shelves and three
+  to the model server as `place-propose` does, and writes one new report file at a path the owner gives, outside the index root and the library's own
+  folder, with every shown text cleaned as `place-review` cleans it; it writes nothing in the library, no event and no shelf, and with `--check` it only says what it would ask. The report holds, per book, the title, the five shelves and three
   subfields offered, the pick and the reason, and the book's current answer. Two sets: (a) every active book on `default` whose newest answer is `none`, the owner's typed ones and those
   taken by `--accept-picks` counted apart; and (b) 100 books drawn with a fixed seed from the active books on a topic or custom shelf whose `reshelved` move followed
   a `place-1` proposal and went to the shelf the model picked (by the owner's answer equal to the pick, by `--accept-picks` or by the crawl), the

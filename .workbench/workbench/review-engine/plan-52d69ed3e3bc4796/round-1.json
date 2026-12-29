@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, step 3; Completion criterion 4",
+      "problem": "The plan adds a prompt selector but does not require explicit book IDs for place-2. The design permits place-2 proposals only for books the owner names; a broad invocation could otherwise create proposals across the library.",
+      "severity": "major",
+      "suggestion": "Require explicit book IDs for place-2, refuse an invocation without them, and test that refusal alongside the crawl-book refusal."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment D, step 1",
+      "problem": "The output-path checks exclude the index root but do not exclude the library's separate bulk root. A report written there would violate the requirement that the trial write nothing in the library.",
+      "severity": "major",
+      "suggestion": "Refuse output paths within either library root, including paths resolved through linked parent directories, and test both roots."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment E, Verification",
+      "problem": "The plan requires --check counts to agree with the run's counts, but --check sends nothing and cannot predict the model's picks by kind, which the Result must record.",
+      "severity": "minor",
+      "suggestion": "Specify that --check verifies the number and identity of books to be asked; verify pick counts from the completed reports."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs explicit safeguards for owner-named proposals and trial output paths. Its trial verification should also distinguish planned book counts from model results.",
+  "verdict": "changes_needed"
+}
