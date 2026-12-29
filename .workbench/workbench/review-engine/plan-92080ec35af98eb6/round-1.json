@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment B, step 5",
+      "problem": "Checking for a running crawl with pgrep does not prevent a new run from starting while files are being copied. A run could load a mixture of old and new modules before the approval fingerprint is checked.",
+      "severity": "major",
+      "suggestion": "Hold the crawl run lock across the copy and relevant checks, or specify another mechanism that prevents a run from starting until the copy is complete."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment A, step 2",
+      "problem": "Checking that the store exists before opening it does not guarantee that the upgrade write will not recreate it: the file can disappear after the check, and SQLite's ordinary read-write connection can create it again.",
+      "severity": "major",
+      "suggestion": "Require the upgrade connection to open the existing database without creation, such as with SQLite's read-write URI mode, and test removal between the existence check and connection."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan leaves races in the worktree copy and the store upgrade that can defeat its intended safeguards.",
+  "verdict": "changes_needed"
+}

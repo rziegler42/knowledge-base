@@ -1,0 +1,217 @@
+# Fix five small crawl faults in one approval, with the README stop wording and a test escape
+
+Status: Proposed
+Created: 2026-12-29
+Candidate: none (small corrections that follow from findings of earlier reviews, checked against the code on 2026-12-29)
+Specs: crawl-topics.md, population.md
+
+## Goal
+
+Five small faults of the crawl's code are corrected in one change, so that the owner runs `crawl-approve` once for all of them:
+
+1. The read of the agent topics store, after it upgrades an old store, meets a store that vanished as a clear refusal and does not make
+   a new store on that path.
+2. `withdraw-kept` puts a book away only through the queue row that is that book's own row.
+3. The shelf step writes no log line for a pass whose only news is books waiting for their cards.
+4. The rows of removed requests that the requests step ends are counted in a log line.
+5. The judge step, when an error that is not the book's fault ends it, names that error and not only the fixed settings sentence.
+
+Beside them, with no engine code: both stop steps of the engine README say to wait for an empty `faults` as well as
+`"running": false`, and a test file of the crawl compiles under `-W error` without an invalid escape.
+
+## Scope
+
+- `engine/kb/agenttopics.py` (`_open_read`), `engine/kb/crawlwithdraw.py` (`_row_status` and its caller in `apply`),
+  `engine/kb/crawlshelves.py` (`_anything`), `engine/kb/crawlworks.py` (`run`, `end_removed`'s count), `engine/kb/crawlrefill.py`
+  (the `works` log line), `engine/kb/crawlsteps.py` (the judge step's refusal).
+- Their tests: `test_agenttopics.py`, `test_crawlwithdraw.py`, `test_crawlshelves.py`, `test_crawlworks.py`, `test_crawlrefill.py`,
+  `test_crawlsteps.py`.
+- Where a spec or the engine README states the behaviour changed (the shelf step's log line, the requests step's log line, the judge
+  step's refusal, `withdraw-kept`'s check), the sentence is corrected in place.
+- `engine/README.md`: the two stop steps (the placement order of steps for many proposals, and making `engine/.venv` again).
+- `engine/tests/test_crawlrefill.py`: the bytes literals that hold `\u` and `\uff..` sequences.
+
+## Non-goals
+
+- Any other fault on the owner's list, the shelf name limit of the store included.
+- A change to what `crawl-status` reports, or to how the runner reads the stop file.
+- A change to which errors the judge step counts as the book's fault; only the text of the refusal changes.
+- A change to what `withdraw-kept` lists or how its digest is made.
+- Restarting or stopping the owner's crawl loop.
+
+## Assumptions and constraints
+
+- Read on 2026-12-29 at `a8e4c4f`:
+  - `agenttopics._open_read` (lines 276-297): after an upgrade it calls `_write` (which opens with `create=True`) and then
+    `_connect(..., create=False)`, which returns `None` when the file is gone; `_shape(None)` then raises an `AttributeError`, which
+    neither `except` catches. If the file is removed between the first read and `_write`, `_write` makes a new empty store.
+  - `crawlwithdraw._row_status` (lines 126-131) reads only the row's `status`; `apply` (lines 157-170) then rejects `row["row"]`, the
+    candidate named by the book's `crawl_found` event, without checking that the row's `book_id` is that book.
+  - `crawlshelves._anything` (line 43) counts `not_ready`, so a pass where nothing else happened writes a line each run.
+  - `crawlworks.run` (line 599) discards `end_removed`'s count, and returns `None` before any count when no request is open;
+    `crawlrefill.works` (lines 651-657), the only caller of `run`, logs only `said["ended"]`.
+  - `crawlguard.acquire_run_lock` (line 119) takes the run lock as an exclusive, non-blocking `flock` on `<index root>/crawl.lock`,
+    and a run takes it as its first check (`crawlrun`'s docstring, check 1).
+  - `crawlsteps` (line 427): `raise crawlrun.StepRefused(JUDGE_SETTINGS) from None` for any `KbError` that is not the book's fault;
+    `crawlrun` logs a refusal through `log.safe` (line 303).
+  - `test_crawlrefill.py:1298-1300` holds `\u006c` and `\uff4c` sequences in bytes literals; in bytes they are not escapes, so the
+    bytes are a backslash and the letters, which the test means (a JSON escape). Compiling the file with warnings as errors fails
+    with `SyntaxError: "\u" is an invalid escape sequence`.
+  - `crawl-status`'s `state` gives `"running": false` also when the run lock's state cannot be told, and lists that under `faults`
+    (`crawlstatus.py:586-594`).
+- Engine edits void the crawl approval, because its fingerprint covers `engine/kb/`. Increments A and B are built in a git worktree,
+  committed there, and copied to the main tree in one sitting when no crawl run is under way (`pgrep -f 'python.*-m kb crawl-run'` finds
+  none), then committed in main through the commit helper; the owner then runs `crawl-approve`. From the copy until then, the crawl's runs
+  refuse. Nothing here makes or removes the stop file or restarts the loop.
+- Increment C changes no file under `engine/kb/` and is made in the main tree.
+- The tests are run from the root of the tree being tested with the main tree's pinned environment, with `KB_CONFIG_DIR` set to an
+  empty folder: `/Users/rziegler/projects/knowledge-base/engine/.venv/bin/python -W error::ResourceWarning -m unittest
+  engine.tests.<module> ...`. Below, that interpreter and its options are written `PY`.
+
+## Completion criteria
+
+1. Each of the five faults has a test that failed before its change and passes after it.
+2. The tests named in each increment pass.
+3. `engine/README.md`'s two stop steps say to wait until `crawl-status` shows `"running": false` and an empty `faults`.
+4. `test_crawlrefill.py` compiles with warnings as errors, and holds the same bytes as before in the literals changed.
+5. The main tree holds the changes of A and B, and `crawl-status` says the code is not covered until the owner's `crawl-approve`.
+
+## Increments
+
+### Increment A — The agent topics read after an upgrade, and withdraw-kept's row check
+
+**Outcome:** faults 1 and 2 are corrected.
+**Dependencies:** none.
+**Affected areas:** `engine/kb/agenttopics.py`, `engine/kb/crawlwithdraw.py`, their tests, any spec sentence on `withdraw-kept`'s
+check (`docs/specs/crawl-topics.md`), and the engine README's account of `withdraw-kept`.
+**Steps:**
+1. In a worktree, write a test that removes the store between the upgrade write and the reconnect of `_open_read` (patching `_write`
+   to remove the file after it runs) and expects a `KbError` that says the store went away; and one that removes the file before the
+   upgrade write and expects that no store exists afterwards. See both fail.
+2. In `_open_read`, raise the existing "went away while it was read" `KbError` when the reconnect returns `None`, and make the upgrade
+   write one that cannot create a store: an option of `_write` (and of `_connect`) by which the write connection is opened with
+   SQLite's `mode=rw` URI, which fails when the file is gone instead of making it, so that no check before the open can be raced;
+   `_write`'s other callers are unchanged. With that option `_write` raises the same "went away" `KbError` when `_connect` returns
+   `None` (the file gone before its look), and the `mode=rw` open fails into that `KbError` when the file goes between the look and
+   the SQLite open. In that form `_connect` also tells a file that went away between its look that it exists and its look at its
+   type (`os.path.lexists` false at the second look) from a path that is there and not a plain file, and raises the "went away"
+   `KbError` for the first. Tests cover the three windows: the file removed before `_connect`'s first look, between its two looks,
+   and after them and before the SQLite open (patching `sqlite3.connect` to remove it first); each expects that `KbError` and no
+   file afterwards.
+3. Write a test where the kept row named by a listed book's `crawl_found` event holds another book's id, and expect the book to be
+   skipped as not put away and the row left as it was. See it fail.
+4. Make `_row_status` take the book's id and return None when the row's `book_id` is not that book, and pass it from `apply`.
+5. Correct any spec sentence that says what `withdraw-kept` checks of the row, and the engine README's account of `withdraw-kept`,
+   which says it puts away exactly the books of the list read: it now says that a listed book whose queue row holds another book is
+   skipped as not put away.
+6. Run the verification and commit in the worktree.
+**Verification:** `PY engine.tests.test_agenttopics engine.tests.test_crawlwithdraw` from the worktree root: OK, the new tests seen
+failing first.
+**Evidence:** the worktree commit, and in main the one commit through the helper with the trailer
+`Plan: 2026-12-29-fix-five-small-crawl-faults-in-one-approval#A`.
+
+### Increment B — The log lines of the shelf, requests and judge steps
+
+**Outcome:** faults 3, 4 and 5 are corrected.
+**Dependencies:** A (the same worktree; both are copied to main together).
+**Affected areas:** `engine/kb/crawlshelves.py`, `engine/kb/crawlworks.py`, `engine/kb/crawlrefill.py`, `engine/kb/crawlsteps.py`,
+their tests, and the spec or README sentences that describe those lines.
+**Steps:**
+1. Write a test of the shelf step where a pass has only books waiting for their cards and expect no `shelf` log line; keep a pass with
+   waiting books and another event writing its line with the waiting count. See the first fail. Make `_anything` leave `not_ready` out.
+2. Write a test of the refill's `works` that expects a `discover` line naming how many rows of removed requests were ended, with no
+   request open; and one where the rest of the requests pass then fails (opening the library raises) and the line is still written
+   before the failure line. See them fail. Make `works` call `crawlworks.end_removed` itself, first, and write the line at once when
+   its count is above 0 (its own `try`, so that a log that cannot take a line does not lose the requests); `crawlworks.run` no longer
+   calls it, and its docstring and the module's say so. Adjust the tests of `run` that relied on it ending the rows. Make
+   `end_removed` end its rows in one transaction (`BEGIN IMMEDIATE`, then `COMMIT`, rolled back on any error, as `crawlstate` makes
+   its changes), so that a failure part way leaves every row queued and a later pass ends and counts them all; test it with an update
+   that fails after the first row, then a pass that succeeds and counts every row.
+3. Write a test of the judge step where the judgement raises a `KbError` that is not the book's fault with a known text, and expect the
+   `StepRefused` reason to hold both the settings sentence and that text. See it fail. Give the refusal the error's whole text after
+   `JUDGE_SETTINGS`, still `from None`, with no cleaning or cut of its own: the run passes the whole reason to `log.safe` (`crawlrun`,
+   line 303), which looks for the run's secrets in the whole text and for credential shapes in the cut text and a margin past it
+   (`crawllog._text`, lines 98-114), and withholds the line if it finds one. Test that a credential-like value placed where a cut at the log's limit would split it is withheld from the log line and from
+   the printed warning.
+4. Correct the spec or README sentences that describe these three lines.
+5. Run the verification and commit in the worktree. The files under `engine/kb/` that A changes and those that B changes are
+   disjoint (A: `agenttopics.py`, `crawlwithdraw.py`; B: `crawlshelves.py`, `crawlworks.py`, `crawlrefill.py`, `crawlsteps.py`);
+   if B needs to change a file under `engine/kb/` that A changed, stop and tell the owner. Then, when
+   `pgrep -f 'python.*-m kb crawl-run'` finds no run, copy to main **while holding the crawl's run lock** every file under
+   `engine/kb/` that A or B changed, as the commit that last changed it holds it (`git show <commit>:<path>`): one scratch script
+   takes the lock with the main tree's own `crawlguard.acquire_run_lock` (the exclusive, non-blocking `flock` on
+   `<index root>/crawl.lock` that every run takes first), stops without copying anything if the lock is held, replaces each file
+   atomically, and releases the lock. A run that starts meanwhile finds the lock held and ends at its first check with `a run is in
+   progress`, running no step, as when two runs meet; a run after the copy refuses at its fingerprint check until the owner's
+   `crawl-approve`. Then, with no lock needed (nothing outside `engine/kb/` is in the fingerprint), copy every other file of A as A's
+   commit holds it, check that main's diff against its HEAD for A's paths equals the worktree diff of A's commit, rerun A's
+   verification in main and commit A through the helper with exactly A's paths; then copy every other file of B as B's commit holds
+   it, check B's diff the same way, rerun B's verification and commit B with exactly B's paths. A file both changed (a spec or the
+   README) is thus committed in A as A left it and in B as B left it. Run `python3 -m kb crawl-status` (read only, from `engine/` in main) and record in the Result whether it says the
+   code is covered by the approval; it should say it is not. Tell the owner to run `crawl-approve`.
+**Verification:** `PY engine.tests.test_crawlshelves engine.tests.test_crawlworks engine.tests.test_crawlrefill
+engine.tests.test_crawlsteps` from the worktree root, and again with A's tests in main after the copy: OK, the new tests seen failing
+first.
+**Evidence:** the worktree commit, and in main the one commit through the helper with the trailer
+`Plan: 2026-12-29-fix-five-small-crawl-faults-in-one-approval#B`.
+
+### Increment C — The README stop wording and the test escape
+
+**Outcome:** completion criteria 3 and 4 hold.
+**Dependencies:** B (so that the test file changed here is the one B leaves).
+**Affected areas:** `engine/README.md`, `engine/tests/test_crawlrefill.py`.
+**Steps:**
+1. In both stop steps of `engine/README.md` (the order of steps for many proposals, and making `engine/.venv` again with copies), say
+   to wait until `crawl-status` shows `"running": false` and an empty `faults`, because `"running": false` is also shown when the run
+   lock's state cannot be told.
+2. In `test_crawlrefill.py`, write each `\u` and `\uff..` sequence of the bytes literals as `\\u` and `\\uff..`, so that the bytes are
+   unchanged and the file compiles with warnings as errors. Check the bytes are the same by comparing the literals' values before and
+   after in a scratch script.
+3. Run the verification and commit in main through the helper.
+**Verification:** `engine/.venv/bin/python -W error -c` compiling `engine/tests/test_crawlrefill.py`: no error; `PY
+engine.tests.test_crawlrefill`: OK; the README change is read in the diff.
+**Evidence:** the one commit in main with the trailer `Plan: 2026-12-29-fix-five-small-crawl-faults-in-one-approval#C`.
+
+## Verification for the plan as a whole
+
+Each increment's recorded verification stands unless a later increment changed its inputs. C changes `test_crawlrefill.py`, which B's
+verification ran, so `PY engine.tests.test_crawlrefill` is rerun in C, as its verification says. Nothing wider is run: each fix is
+inside one module and its own tests.
+
+## Risks and sensitive actions
+
+- The copy of A and B to main voids the crawl approval until the owner runs `crawl-approve`; the crawl's runs refuse until then. The
+  copy is made only when no run is under way, and while the copy holds the crawl's run lock, so that no run starts during it. The lock
+  is held for the copy alone, a few seconds; a run of the owner's loop that meets it ends as a run that meets another does.
+- Fault 5 puts the text of an engine error into a log line and the run's refusal. The whole text passes through `log.safe` as every
+  refusal does, before any cut, so a value that looks like a credential is withheld; the error texts of the judgement are made by
+  the engine.
+- No secret, network request or model call is added.
+
+## Review record
+
+Peer review of the plan through the review engine (bridge `ask-codex`): rounds 1 and 2 with `gpt-6.1-terra` (profile `standard`),
+rounds 3 to 5 with `gpt-6.2-sol` (profile `second-opinion`, after the owner moved the Codex CLI from 0.163.0 to 0.180.0, which the
+earlier version had refused). The bound was 3; the owner's level `ask` let it be extended twice, to the ceiling of 5. Outcome: not
+converged at the ceiling; every finding applied, and the last round found one, in the same area as round 4's.
+
+- Applied, R1-F1 and R2-F1 (major): the copy to main is made holding the crawl's run lock, so no run starts or runs during it.
+- Applied, R1-F2, R4-F1 and R5-F1 (major): the write of an old-shape store cannot make a store that went away, in every window
+  between `_connect`'s looks and the SQLite open (`mode=rw`), each with a test.
+- Applied, R2-F2 and R3-F1 (major): the count of rows ended for removed requests is logged at once by the refill, and the rows are
+  ended in one transaction, so no ended row goes uncounted.
+- Applied, R3-F2 (major): the judge step's refusal carries the error's whole text, so the log's credential check sees all of it.
+- Applied, R3-F3 (minor): `crawl-status` is read after the copy and its answer recorded.
+- Applied, R4-F2 (major): A and B are committed in main each with its own versions of the files they share, the engine files being
+  disjoint.
+- Applied, R4-F3 (minor): the engine README's account of `withdraw-kept` is corrected in A.
+- Rejected: none.
+- Left for the owner: whether to go on with the plan although the review ended at its ceiling without converging.
+
+## Deferred work
+
+None.
+
+## Result
+
+Empty until work starts.

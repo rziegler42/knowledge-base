@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R4-F1",
+      "location": "Increment A, steps 1–2",
+      "problem": "The plan handles a missing connection after the upgrade and tests deletion just before SQLite opens the file. It leaves an earlier case unspecified. If the store disappears before the upgrade connection checks for it, `_connect` can return `None` in no-create mode. `_write` currently assumes it received a connection, so the upgrade can still raise an `AttributeError` instead of the promised refusal.",
+      "severity": "major",
+      "suggestion": "Specify the missing-store behavior at the upgrade write boundary. Test deletion both before the connector checks for the file and between that check and the SQLite open. Require a clear `KbError` and no recreated file in both cases."
+    },
+    {
+      "id": "R4-F2",
+      "location": "Increment B, step 5",
+      "problem": "The plan copies the combined A and B versions before making two path-scoped commits in main. Both increments edit `docs/specs/crawl-topics.md`. Committing that path from the combined working tree in A would also record B’s shelf logging change, so the main commits would differ from the reviewed worktree increments.",
+      "severity": "major",
+      "suggestion": "Specify how to preserve each reviewed increment’s exact diff in main, including the separate versions of the shared spec, while keeping the engine copy under one run lock."
+    },
+    {
+      "id": "R4-F3",
+      "location": "Increment A, affected areas and step 5",
+      "problem": "The engine README says `withdraw-kept` puts exactly the previewed books away. The planned row ownership check can skip a previewed book at apply time, but A names only the spec for a documentation edit.",
+      "severity": "minor",
+      "suggestion": "Include the engine README in A and explain that apply skips a listed book when its queue row belongs to a different book."
+    }
+  ],
+  "format": 1,
+  "round": 4,
+  "summary": "The plan still needs to cover an early store disappearance and preserve the two reviewed diffs when they are committed in main. The withdrawal instructions also need to describe the new skip behavior.",
+  "verdict": "changes_needed"
+}

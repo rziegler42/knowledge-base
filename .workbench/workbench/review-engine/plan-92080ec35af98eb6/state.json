@@ -1,0 +1,262 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-29T15:43:52Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Step 5 now copies by atomic replace and runs the running-crawl check again after the copy; a run that starts mid-copy refuses at its fingerprint check, which precedes every step (crawlrun docstring, check 2), so only a run already under way could load a mix, and the second check rules that out or stops the work."
+    },
+    {
+      "at": "2026-12-29T15:43:57Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Step 2 now opens the write of the old-shape store with the SQLite mode=rw URI, which fails on a missing file instead of making it, and the test removes the file between the existence look and the SQLite open."
+    },
+    {
+      "at": "2026-12-29T15:45:14Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Step 5 now holds the crawl run lock, taken with the main tree crawlguard.acquire_run_lock, for the whole copy, so a run that starts meanwhile ends at its first check and runs no step; the copy stops if the lock is held."
+    },
+    {
+      "at": "2026-12-29T15:45:15Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "The refill works function now calls end_removed itself first and logs its count at once in its own try, before the rest of the requests pass; run no longer calls it, and a test covers a later failure."
+    },
+    {
+      "at": "2026-12-29T16:16:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "Step 2 now makes end_removed end its rows in one immediate transaction rolled back on error, with a test of a failure after the first row and a later pass that counts every row."
+    },
+    {
+      "at": "2026-12-29T16:16:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F2",
+      "reason": "Step 3 now gives the refusal the whole error text with no cut of its own, so the log check sees all of it (named secrets over the whole text, shapes past the cut, per crawllog _text), with a test of a credential placed across the limit."
+    },
+    {
+      "at": "2026-12-29T16:16:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F3",
+      "reason": "Step 5 now runs crawl-status read only in main after the copy and records whether it says the code is covered."
+    },
+    {
+      "at": "2026-12-29T16:19:09Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R4-F1",
+      "reason": "Step 2 now has _write, in its no-create form, raise the went-away KbError when _connect returns None, and tests cover removal before the look and between the look and the SQLite open, each expecting that error and no file."
+    },
+    {
+      "at": "2026-12-29T16:19:09Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R4-F2",
+      "reason": "Step 5 now requires disjoint engine files between A and B, copies all engine files under the run lock, then copies the other files of A as its commit holds them and commits A, then those of B and commits B, each diff checked against its worktree commit."
+    },
+    {
+      "at": "2026-12-29T16:19:10Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R4-F3",
+      "reason": "Increment A now names the engine README account of withdraw-kept and step 5 corrects it to say a listed book whose row holds another book is skipped."
+    },
+    {
+      "at": "2026-12-29T16:21:11Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R5-F1",
+      "reason": "Step 2 now has the no-create _connect tell a file gone between its two looks from one that is not a plain file, raising the went-away error, and the tests cover all three windows."
+    }
+  ],
+  "format": 1,
+  "generation": 19,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-29-fix-five-small-crawl-faults-in-one-approval.md",
+  "rounds": [
+    {
+      "at": "2026-12-29T15:43:16Z",
+      "bridge": "ask-codex",
+      "document_sha256": "ce8206294448b116c5b471f486613a936ff43804b38a9e7fbb63ac5b5d75af17",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "1aba4fc4790b423c60fef4796f55bb61636b7f62facc6b8014122bcad3ca3373",
+      "usage": {
+        "input_tokens": 187887,
+        "output_tokens": 1040,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-29T15:44:30Z",
+      "bridge": "ask-codex",
+      "document_sha256": "2d23efb374a86ba31893dbbec52ba72d4e506ce0d3511b560447ad5cf0731ed6",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "589ac0d33392f75a08e3820d7504877accf563d378373cd010e55a8848a15fc4",
+      "usage": {
+        "input_tokens": 137494,
+        "output_tokens": 963,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-29T16:16:03Z",
+      "bridge": "ask-codex",
+      "document_sha256": "f9d9d4ee596d1892ee8b60fd40a000fda6b6f73848024e61a14d70a8ca985a41",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.2-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.2-sol",
+        "options": {}
+      },
+      "sha256": "1dd0f33e13a90b742e47a4f6ccbcbcb23d4f32a161d8d88565d62bfe0259b335",
+      "usage": {
+        "input_tokens": 214298,
+        "output_tokens": 1145,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-29T16:18:29Z",
+      "bridge": "ask-codex",
+      "document_sha256": "13d4343c1adf26a1a0e75ce26ce7810d4d63bab835ab50e56ec6add7043228e7",
+      "file": "round-4.json",
+      "findings": [
+        {
+          "id": "R4-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R4-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R4-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.2-sol",
+      "n": 4,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.2-sol",
+        "options": {}
+      },
+      "sha256": "ef36c814ec3045962dd2943264e35d5c3e075575e22748d58d6a66ef57dd7098",
+      "usage": {
+        "input_tokens": 332904,
+        "output_tokens": 1655,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-29T16:20:56Z",
+      "bridge": "ask-codex",
+      "document_sha256": "d358b60808c0f4c747ea1b270dadcdda3c287ebe1ad739eb2ca03505047850eb",
+      "file": "round-5.json",
+      "findings": [
+        {
+          "id": "R5-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.2-sol",
+      "n": 5,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.2-sol",
+        "options": {}
+      },
+      "sha256": "757f13b67140a59e1dc7178a4aeec0991b5d5ed75c4f6f0a29657a19858609b3",
+      "usage": {
+        "input_tokens": 251281,
+        "output_tokens": 973,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "dcb7a1bb442cfc2bcbd63c3c6d77e8b4cafda636aec165a10321cfb0b3d4fccf",
+  "window": {
+    "bound": 5,
+    "first": 1
+  }
+}

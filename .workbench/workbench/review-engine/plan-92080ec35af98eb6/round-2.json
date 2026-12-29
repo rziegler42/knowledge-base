@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment B, step 5",
+      "problem": "The second process check can miss a crawl that starts and finishes during the copy. In particular, it can pass the fingerprint check before the first replacement, then load changed modules during its steps. The fingerprint is checked at startup, not before every step, so atomic replacement alone does not prevent a run with mixed code.",
+      "severity": "major",
+      "suggestion": "Coordinate the copy with the crawl run lock so no run can pass its startup check or execute while files are replaced."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment B, step 2",
+      "problem": "Returning the removed-row count only after the rest of crawlworks.run succeeds can still lose the count. end_removed commits its changes first; if opening the store or processing an open request then fails, the caller logs a failure without the count, and a later pass cannot recover it from end_removed.",
+      "severity": "major",
+      "suggestion": "Record the removed-row count immediately after end_removed succeeds, including when later request processing fails, and test that failure path."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan still permits a crawl to run during the copy and can lose the removed-row count on a later failure.",
+  "verdict": "changes_needed"
+}

@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R5-F1",
+      "location": "Increment A, steps 1–2",
+      "problem": "The plan misses a disappearance window inside `_connect`. If the file is deleted after `lexists` returns true but before `isfile` runs, `_connect` raises the existing “not a plain file” error before reaching SQLite. The planned `None` handling and `mode=rw` error handling do not cover this case, so the upgrade path can still give a misleading refusal.",
+      "severity": "major",
+      "suggestion": "Distinguish a missing file from a path that exists but is not a plain file during path validation. Add a regression test that removes the store between the existence check and the file-type check, then asserts the went-away error and confirms that no store was recreated."
+    }
+  ],
+  "format": 1,
+  "round": 5,
+  "summary": "The upgrade plan still misses one file-disappearance case before SQLite opens the store.",
+  "verdict": "changes_needed"
+}
