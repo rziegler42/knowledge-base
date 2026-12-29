@@ -178,6 +178,14 @@ class TheMove(Case):
         self.assertEqual(moved["to"], proposal["answer"]["chosen"])
         self.assertEqual(self.names(book)[-2:], ["placement_proposed", "reshelved"])
 
+    def test_the_crawl_still_asks_with_place_1_and_offers_no_subfield(self):
+        book = self.crawl_book("The gene book", target="gene-editing")
+        self.run_step()
+        (proposal,) = self.events(book, "placement_proposed")
+        self.assertEqual(proposal["prompt"], "place-1")
+        self.assertNotIn("subfields", proposal)
+        self.assertNotIn("Broader fields", "".join(p["prompt"] for p in self.prompts))
+
     def test_the_reshelved_line_has_exactly_these_fields_and_no_confirmation(self):
         book = self.crawl_book("The gene book", target="gene-editing")
         self.run_step()

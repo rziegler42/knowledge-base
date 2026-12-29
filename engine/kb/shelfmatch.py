@@ -132,6 +132,18 @@ def build_space(schema, vectors):
     return Space(schema, vectors)
 
 
+def closeness(space, query, slug):
+    """The cosine of the vector of one text to one subfield, field or domain shelf of the space (for a shelf that a ranking of k did not reach)."""
+    q = unit(query)
+    if len(q) != space.dim:
+        raise KbError("the query has %d numbers and the shelves have %d" % (len(q), space.dim))
+    for level in COARSE:
+        if slug in space.schema.level_sets[level]:
+            vector = space.level_vectors[level][space.levels[level].index(slug)]
+            return max(-1.0, min(1.0, sum(map(operator.mul, q, vector))))
+    raise KbError("%s is not a subfield, field or domain shelf of the schema" % slug)
+
+
 def place(space, query, k=5, extra=None):
     """The k nearest shelves of the home ranking and of each level ranking for the vector of one text. `extra` (a dictionary from slug to vector) adds home shelves that the schema does not have,
     the shelves the system made (`libshelves`): each must have a slug that is not in the schema and a vector of the space's length. With none the answer is what it always was; the level rankings

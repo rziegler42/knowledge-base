@@ -162,6 +162,9 @@ def main(argv=None):
     pp.add_argument("--check", action="store_true", help="print what would be sent, and send and write nothing")
     pp.add_argument("--again", action="store_true", help="propose again for books that already have a current proposal")
     pp.add_argument("--book", action="append", metavar="BOOK_ID", help="place this book (whatever its shelf); give it once for each book")
+    pp.add_argument("--prompt", choices=("place-1", "place-2"), default="place-1",
+                    help="place-1 (the default, the measured prompt) or place-2, which also offers three subfields for a work broader than any of the five shelves; place-2 needs --book "
+                         "and refuses a book the crawl can still work on")
     pr = sub.add_parser("place-review", help="go through the proposed shelves one book at a time in your own terminal and record your answer for each as a line of the book's own event log; "
                                              "it changes no book's shelf; it refuses unless its input is a terminal; --list prints where each book stands and needs none")
     pr.add_argument("--list", action="store_true", help="print the counts of where each book stands, read only")
@@ -507,9 +510,9 @@ def main(argv=None):
         if args.command == "place-propose":
             cfg = config.load()
             if args.check:
-                print(placement.describe(Store.open(write=False), cfg, book_ids=args.book, again=args.again))
+                print(placement.describe(Store.open(write=False), cfg, book_ids=args.book, again=args.again, prompt=args.prompt))
                 return 0
-            print(json.dumps(placement.propose(Store.open(), cfg, book_ids=args.book, again=args.again)))
+            print(json.dumps(placement.propose(Store.open(), cfg, book_ids=args.book, again=args.again, prompt=args.prompt)))
             return 0
         if args.command == "place-review":
             if args.digest is not None and not args.accept_picks:

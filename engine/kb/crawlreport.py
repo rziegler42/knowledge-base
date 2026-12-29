@@ -29,7 +29,7 @@ EARLIEST = datetime.date(2000, 1, 1)   # a report of an earlier day is refused
 UNKNOWN_HOST = "(unknown)"
 MAX_EVENTS_BYTES = 4 * 1024 * 1024     # a book's event log over this is not read for the report (it is counted)
 MAX_LISTED = 200                       # the most books listed under each heading of the books' own records (the totals are said)
-PROPOSAL_KINDS = ("shelf", "none", "malformed", "error")
+PROPOSAL_KINDS = ("shelf", "subfield", "none", "malformed", "error")    # `subfield`: a place-2 answer, which the owner asks for (`placement`)
 _ESCAPES = (("`", "%60"), ("|", "%7C"), ("<", "%3C"), (">", "%3E"))
 
 

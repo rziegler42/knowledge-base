@@ -48,7 +48,8 @@ def _is_text(value):
 
 
 def proposal_ok(event, schema):
-    """True if a `placement_proposed` event has exactly the shape `placement.propose` writes, with the five shelves among the schema's."""
+    """True if a `placement_proposed` event has exactly the shape `placement.propose` writes, with the five shelves among the schema's; a place-2 event also with its three subfields, and a
+    `subfield` answer only on such an event. Any other event is read as place-1 and may not carry subfields."""
     try:
         answer = event["answer"]
         order = event["order"]
@@ -61,15 +62,39 @@ def proposal_ok(event, schema):
         if (type(near) is not list or len(near) != placement.K or any(type(c) is not list or len(c) != 2 or not _is_text(c[0]) or type(c[1]) not in (int, float) for c in near)
                 or {c[0] for c in near} != set(order)):
             return False
-        if type(answer) is not dict or answer.get("kind") not in ("shelf", "none", "malformed", "error"):
+        second = event.get("prompt") == placement.PROMPT_2
+        if second:
+            if not _subfields_ok(event, schema):
+                return False
+        elif "subfields" in event or "subfield_order" in event or (type(answer) is dict and "letter" in answer):
+            return False
+        kinds = ("shelf", "none", "malformed", "error") + (("subfield",) if second else ())
+        if type(answer) is not dict or answer.get("kind") not in kinds:
+            return False
+        if second and answer.get("letter", "absent") is not None and answer["kind"] != "subfield":
             return False
         if answer["kind"] == "shelf":
             index = answer.get("index")
             if type(index) is not int or not 1 <= index <= placement.K or answer.get("chosen") != order[index - 1]:
                 return False
+        if answer["kind"] == "subfield":
+            letter = answer.get("letter")
+            if (type(letter) is not str or len(letter) != 1 or letter not in placement.LETTERS or answer.get("index") is not None
+                    or answer.get("chosen") != event["subfield_order"][placement.LETTERS.index(letter)]):
+                return False
         return True
     except (KeyError, TypeError):
         return False
+
+
+def _subfields_ok(event, schema):
+    """True if a place-2 event offers three different subfields of the schema, each with a number, and letters them in an order of the same three."""
+    offered, letters = event.get("subfields"), event.get("subfield_order")
+    if (type(offered) is not list or len(offered) != placement.SUBFIELDS
+            or any(type(c) is not list or len(c) != 2 or not _is_text(c[0]) or type(c[1]) not in (int, float) or c[0] not in schema.level_sets["subfield"] for c in offered)):
+        return False
+    slugs = [c[0] for c in offered]
+    return len(set(slugs)) == placement.SUBFIELDS and type(letters) is list and len(letters) == placement.SUBFIELDS and sorted(letters) == sorted(slugs)
 
 
 _proposal_ok = proposal_ok  # the name it had while it was private; this module's own callers, `placeapply` and the tests still use it

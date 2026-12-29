@@ -1024,5 +1024,63 @@ class BookTitle(ReviewCase):
         self.assertEqual([i["title"] for i in items], [""])
 
 
+class PlaceTwoShape(ReviewCase):
+    """The shape check of a place-2 proposal (the plan `2026-12-29-place-a-broad-work-on-a-subfield-shelf`, Increment A). The fixture schema has three subfields, so all three are offered."""
+
+    def two(self, answer="B: It is a general work on the whole field.", title="The gene book"):
+        book, _ = self.book_with(title, target="gene-editing")
+        self.answers[title] = answer
+        self.propose(prompt="place-2", book_ids=[book])
+        return book, self.pick_of(book), shelfvectors.load(self.index_root, self.cfg_models, schema_path=self.schema_path)["schema"]
+
+    def test_a_well_formed_place_2_event_passes_with_each_kind_of_answer(self):
+        for n, answer in enumerate(("B: broad.", "2: fits.", "none: no.", "no idea")):
+            with self.subTest(answer=answer):
+                _, event, schema = self.two(answer, title="Book %d" % n)
+                self.assertTrue(placereview.proposal_ok(event, schema))
+
+    def test_a_damaged_place_2_event_is_not_of_the_shape(self):
+        _, event, schema = self.two()
+        breaks = {
+            "a field chosen": lambda e: e["answer"].update(chosen="biology"),
+            "a chosen that is not the letter's": lambda e: e["answer"].update(chosen=e["subfield_order"][0]),
+            "a field slug offered": lambda e: e["subfields"].__setitem__(0, ["biology", 0.1]),
+            "a domain slug offered": lambda e: e["subfields"].__setitem__(0, ["life-sciences", 0.1]),
+            "a topic offered as a subfield": lambda e: e["subfields"].__setitem__(0, ["gene-editing", 0.1]),
+            "two subfields alike": lambda e: e["subfields"].__setitem__(1, list(e["subfields"][0])),
+            "two subfields": lambda e: e.update(subfields=e["subfields"][:2]),
+            "an order of other slugs": lambda e: e.update(subfield_order=["x", "y", "z"]),
+            "a letter D": lambda e: e["answer"].update(letter="D"),
+            "an index with a letter": lambda e: e["answer"].update(index=1),
+            "no letter key on a subfield answer": lambda e: e["answer"].pop("letter"),
+            "a closeness that is not a number": lambda e: e["subfields"].__setitem__(0, [e["subfields"][0][0], "near"]),
+        }
+        for name, mutate in breaks.items():
+            with self.subTest(name=name):
+                broken = copy.deepcopy(event)
+                mutate(broken)
+                self.assertFalse(placereview.proposal_ok(broken, schema))
+
+    def test_a_letter_on_a_shelf_answer_or_a_missing_letter_key_is_not_of_the_shape(self):
+        _, event, schema = self.two("2: fits.")
+        self.assertTrue(placereview.proposal_ok(event, schema))
+        self.assertFalse(placereview.proposal_ok(dict(event, answer=dict(event["answer"], letter="A")), schema))
+        self.assertFalse(placereview.proposal_ok(dict(event, answer={k: v for k, v in event["answer"].items() if k != "letter"}), schema))
+
+    def test_subfields_or_a_subfield_answer_on_a_place_1_event_are_not_of_the_shape(self):
+        _, two, schema = self.two()
+        self.assertFalse(placereview.proposal_ok(dict(two, prompt="place-1"), schema))                  # subfields and a letter on a place-1 event
+        plain = {k: v for k, v in two.items() if k not in ("subfields", "subfield_order")}
+        plain["prompt"] = "place-1"
+        self.assertFalse(placereview.proposal_ok(plain, schema))                                       # a subfield answer on place-1
+        plain["answer"] = {"kind": "shelf", "index": 1, "chosen": plain["order"][0], "reason": "r", "why": None, "reply": "1: r"}
+        self.assertTrue(placereview.proposal_ok(plain, schema))
+        self.assertFalse(placereview.proposal_ok(dict(plain, subfields=two["subfields"]), schema))
+        self.assertFalse(placereview.proposal_ok(dict(plain, subfield_order=two["subfield_order"]), schema))
+        self.assertFalse(placereview.proposal_ok(dict(plain, answer=dict(plain["answer"], letter="A")), schema))          # a letter on a place-1 answer
+        self.assertFalse(placereview.proposal_ok(dict(plain, answer=dict(plain["answer"], letter=None)), schema))
+
+
+
 if __name__ == "__main__":
     unittest.main()

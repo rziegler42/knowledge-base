@@ -1,6 +1,6 @@
 # Place a broad work on a subfield shelf
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-29
 Candidate: none (the shelves and placement are outside every roadmap; this plan builds the design the owner approved on 2026-12-29 in `shelf.md`, "Placement on a subfield shelf, for a work broader than any topic", after the owner's reading of the books placement leaves on `default`)
 Specs: shelf.md, population.md
@@ -201,4 +201,40 @@ move and the crawl report, whose tests are among these.
 
 ## Result
 
-Empty until work starts.
+Built in a worktree, one commit per increment, and copied into the main tree under the crawl's run lock with no crawl run under way; each
+increment's commit in the main tree holds the same files.
+
+- **Increment A.** `place-propose --prompt place-2`, the subfield choice, `shelfmatch.closeness`, both prompts current, the refusals (no book; a
+  crawl book the crawl can still work on, recognised by a `crawl_found` event or, after the review, by `auto_filed` too, since a run that dies
+  between filing and recording leaves such a book for the crawl to adopt), the place-2 shape in `proposal_ok`, and the crawl report's kind.
+  Verification: `PY engine.tests.test_placement engine.tests.test_placereview engine.tests.test_crawlmove engine.tests.test_crawlreport
+  engine.tests.test_shelfmatch`, Ran 489 tests, OK, before and after the review's fixes. The new tests against the code before A: in
+  `test_placement` 1 failure and 29 errors, `PlaceTwoShape` 7 errors, the crawl report's test a failure; the crawl's prompt test passes on both,
+  as it should (it pins unchanged behaviour). Review: a reviewer agent, 1 round, no blocking findings; applied the `auto_filed` refusal, a stray
+  letter on a place-1 answer refused, the refusal tests checking that nothing is sent and that `--check` refuses too, and the module's text.
+- **Increment B.** The subfields shown with their paths, letters on place-2 only, `ok` on a subfield pick, `_confirmation_ok` for the kind
+  `subfield` (in its proposal's list when given), the counts, and `--accept-picks` leaving a subfield pick out under a reason of its own; the
+  place-1 question, lines, accept list and listing are what they were. Verification: `PY engine.tests.test_placereview
+  engine.tests.test_placeapply`, Ran 191 tests, OK; A's tests rerun after B, Ran 338 tests, OK. The new class against A's code: 3 failures and
+  2 errors. Review: a reviewer agent, 1 round, no blocking findings; applied the `subfield` count of `--list` given only when there is one, and
+  the `review` docstring; its note for C (pass the proposal to `_confirmation_ok` in the record-only path) was applied in C.
+- **Increment C.** `place-apply` moves a book answered with a subfield only to one of the three its place-2 proposal offered (`_target_ok`),
+  for a move and for a record-only line, and counts any other subfield answer under `subfield_refused`; a place-1 list reads as before.
+  Verification: `PY engine.tests.test_placeapply engine.tests.test_placereview engine.tests.test_crawlmove`, Ran 289 tests, OK. The new class
+  against B's code: 3 errors, 4 passing (they pin refusals that already held). Review: a reviewer agent, 1 round, no blocking findings; applied
+  the count of a refused subfield answer under its own reason (it had been counted as unanswered), and a test that named a case the fixture
+  cannot build (the fixture schema has three subfields and a proposal offers all three; a subfield not offered is reached through the gate's own
+  test and B's answer check).
+- **Increment D.** `place-trial`. **The module was written before its tests, against the plan's order**; the tests were then written and run
+  against B's code, where they fail at the import, which shows little. Verification: `PY engine.tests.test_placetrial
+  engine.tests.test_placement`, Ran 103 tests, OK (the case-spelling test ran: the volume ignores case). Review: a reviewer agent, 2 rounds.
+  Round 1, one blocking finding, applied: the report gives each offered shelf's and subfield's closeness and counts the books under 0.45 to
+  every shelf, so the design's starting bar can be read from it. Also applied: counts by current answer and by what moved a book, a line per
+  book in set `placed` saying whether the pick differs from its shelf; set `none` taken as the newest answer to any proposal of the book, stale
+  or not, as the design says; the books left out named and counted by reason; a stop after five failed calls in a row; an unreadable reply's
+  line marked as the engine's note; the title as `place-review` shows it; `--check` output cleaned; a damaged move line that no longer stops the
+  choice; the report path compared with both roots by device and inode. Round 2, no blocking findings; applied "books to ask" in the head (a
+  stopped run's summary says how many were asked) and a refusal when a folder above the path cannot be read. Rejected: a stale shelf answer whose
+  shelves a later schema dropped is not read, so an older `none` can stand (answers are judged against the current schema, and it needs a schema
+  change in between); and the path `--check` prints is cleaned and can differ in shown form from the real one (display only, the owner's own
+  argument).

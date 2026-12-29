@@ -1237,6 +1237,12 @@ class BooksTest(StoreCase):
         self.assertNotIn("SECRET", json.dumps(got))
         self.assertNotIn("physics", json.dumps(got))
 
+    def test_a_place_2_answer_of_a_subfield_is_named_as_such_and_not_unreadable(self):
+        book = self.book(events=[self.proposal("subfield", chosen="SECRET-SUBFIELD", letter="A")])
+        got = self.facts(book)
+        self.assertEqual({e["book"]: e["proposal"] for e in got["left_default"]}, {book: "subfield"})
+        self.assertNotIn("SECRET", json.dumps(got))
+
     def test_the_newest_proposal_is_the_one_that_counts_and_a_proposal_of_another_shape_is_unreadable(self):
         book = self.book(events=[self.proposal("none"), self.proposal("malformed")])
         odd = self.book(events=[("placement_proposed", {"answer": "none"})])
