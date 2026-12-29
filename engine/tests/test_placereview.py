@@ -19,7 +19,7 @@ from engine.tests.test_card import MODEL
 from engine.tests.test_placement import LONG, PlaceCase
 from engine.tests.test_shelfmatch import schema_data
 
-from kb import KbError, card, placement, placereview
+from kb import KbError, card, placement, placereview, shelfvectors
 
 
 class ReviewCase(PlaceCase):
@@ -963,6 +963,65 @@ class AcceptDirectly(ShownDirectly):
                 if answer["kind"] == "shelf":
                     for word in ("Gene ", "Domain ", "Field ", "Sub "):
                         self.assertIn(word, text)
+
+
+class BookTitle(ReviewCase):
+    """A card made while its book had no title is shown with the book's title now; the text the model was sent is not changed
+    (plan `2026-12-28-show-the-books-title-in-placement-review-and-the-card-samples`, Increment A)."""
+
+    def untitled(self, title="Found later"):
+        book, version = self.book_with("")
+        self.propose(book_ids=[book])
+        self.store.set_metadata(book, title=title)
+        return book, version
+
+    def accept_preview(self):
+        return placereview.accept_preview(self.store, schema_path=self.schema_path)
+
+    def test_the_review_shows_the_books_title_and_the_card_is_not_changed(self):
+        book, version = self.untitled()
+        _, out, _ = self.session(["quit"], book_ids=[book])
+        self.assertIn("Book 1 of 1: Found later", out)
+        self.assertEqual(card.read(self.store, book, version)[1]["title"], "")
+
+    def test_the_list_of_accept_picks_holds_the_books_title_and_the_proposal_is_still_current(self):
+        book, _ = self.book_with("")
+        self.propose(book_ids=[book])
+        before, digest_before, _, _ = self.accept_preview()
+        self.store.set_metadata(book, title="Found later")
+        text, digest, items, left = self.accept_preview()
+        self.assertEqual([(i["book"], i["title"]) for i in items], [(book, "Found later")])   # listed: the proposal is unconfirmed, not stale
+        self.assertEqual(left["stale"], 0)
+        self.assertIn("title: Found later", text)
+        self.assertNotEqual(digest, digest_before)
+        (item,), _ = placement.select(self.store, book_ids=[book])
+        self.assertEqual(item["text_sha256"], self.pick_of(book)["text_sha256"])
+        loaded = shelfvectors.load(self.index_root, self.cfg_models, schema_path=self.schema_path)
+        self.assertTrue(placement.is_current(self.store.read_events(book), item, loaded))
+        self.assertEqual(card.read(self.store, book, item["version"])[1]["title"], "")
+
+    def test_a_card_with_a_title_is_shown_with_its_own(self):
+        book, _ = self.book_with("Own title")
+        self.propose(book_ids=[book])
+        self.store.set_metadata(book, title="Renamed since")
+        _, out, _ = self.session(["quit"], book_ids=[book])
+        self.assertIn("Book 1 of 1: Own title", out)
+        _, _, items, _ = self.accept_preview()
+        self.assertEqual([i["title"] for i in items], ["Own title"])
+
+    def test_a_root_that_cannot_be_read_when_the_title_is_taken_shows_the_cards_own(self):
+        book, _ = self.untitled()
+        real = self.store.read_book
+
+        def read_book(book_id, *a, **k):
+            if sys._getframe(1).f_code.co_name == "_shown_title":
+                raise KbError("gone")
+            return real(book_id, *a, **k)
+        with mock.patch.object(self.store, "read_book", read_book):
+            _, out, _ = self.session(["quit"], book_ids=[book])
+            _, _, items, _ = self.accept_preview()
+        self.assertIn("Book 1 of 1: \n", out + "\n")
+        self.assertEqual([i["title"] for i in items], [""])
 
 
 if __name__ == "__main__":

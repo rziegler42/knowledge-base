@@ -104,6 +104,7 @@ def _item(store, book_id, root, proposal, answer, to, schema, action):
         _, made = card.read(store, book_id, proposal["version"], proposal["generation"])
     except KbError:  # the card the proposal was made for cannot be read: it is not the card that is there
         return None
+    made = card.with_book_title(store, made, root)   # a card made with no title is shown with its book's title now, as place-review shows it
     safe = placereview.safe
     chosen = proposal["answer"]["chosen"] if proposal["answer"]["kind"] == "shelf" else None
     return {

@@ -21,7 +21,7 @@ from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on th
 from engine.tests.test_placereview import ReviewCase
 from engine.tests.test_shelfmatch import schema_data
 
-from kb import KbError, catalog, placeapply, store as store_module
+from kb import KbError, card, catalog, placeapply, store as store_module
 
 
 def tree(*roots):
@@ -137,7 +137,7 @@ class Listed(ApplyCase):
 
     def test_a_hostile_title_in_a_card_is_cleaned_in_the_item(self):
         self.answered("The gene book")
-        hostile = types.SimpleNamespace(read=lambda *a, **k: (1, {"title": "\x1b[31mRED\nTITLE\x07", "source": {}}))
+        hostile = types.SimpleNamespace(read=lambda *a, **k: (1, {"title": "\x1b[31mRED\nTITLE\x07", "source": {}}), with_book_title=card.with_book_title)
         with mock.patch.object(placeapply, "card", hostile):
             (item,), _, _ = self.plan()
         self.assertEqual(item["title"], "[31mRED TITLE")
@@ -981,6 +981,24 @@ class MoveCommandLine(MoveCase):
         self.assertEqual((code, out), (2, ""))
         self.assertIn("terminal", err)
         self.assertEqual(tree(self.store.bulk), before)
+
+
+class BookTitle(ApplyCase):
+    """A card made while its book had no title is listed with the book's title now
+    (plan `2026-12-28-show-the-books-title-in-placement-review-and-the-card-samples`, Increment A)."""
+
+    def test_the_preview_shows_the_books_title_for_a_card_made_with_none_and_a_cards_own_otherwise(self):
+        untitled, version = self.book_with("", target="gene-editing")
+        titled, _ = self.book_with("Own title", target="gene-editing")
+        self.propose(book_ids=[untitled, titled])
+        self.session(["ok", "ok"], book_ids=[untitled, titled])
+        self.store.set_metadata(untitled, title="Found later")
+        self.store.set_metadata(titled, title="Renamed since")
+        items, _, _ = self.plan()
+        self.assertEqual({i["book"]: i["title"] for i in items}, {untitled: "Found later", titled: "Own title"})
+        text, _, _, _ = placeapply.preview(self.store, schema_path=self.schema_path)
+        self.assertIn("title: Found later", text)
+        self.assertEqual(card.read(self.store, untitled, version)[1]["title"], "")
 
 
 if __name__ == "__main__":

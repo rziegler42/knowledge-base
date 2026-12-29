@@ -167,9 +167,20 @@ def _path(schema, slug):
     return " > ".join(safe(by[ancestors[level]]["name"], 200) for level in ("domain", "field", "subfield")) + " > " + safe(by[slug]["name"], 200)
 
 
+def _shown_title(store, book_id, made):
+    """The card as it is shown: a card made while its book had no title shows the book's title now (`card.with_book_title`); a root file that
+    cannot be read here gives the card itself. The text the model was sent is not this: it keeps the card's own title."""
+    try:
+        root = store.read_book(book_id)
+    except KbError:
+        return made
+    return card.with_book_title(store, made, root)
+
+
 def _show(say, store, book_id, proposal, schema, number, total):
     version = proposal["version"]
     _, made = card.read(store, book_id, version, proposal["generation"])
+    made = _shown_title(store, book_id, made)
     model = made.get("model") if isinstance(made.get("model"), dict) else {}
     say("")
     say("=" * 70)
@@ -308,6 +319,7 @@ def accept_plan(store, schema_path=None):
         except KbError:
             left["stale"] += 1
             continue
+        made = _shown_title(store, book_id, made)
         chosen = answer["chosen"] if answer["kind"] == "shelf" else None
         items.append({"book": book_id, "title": safe(made.get("title", ""), 300), "address": _address(made), "pick": chosen,
                       "pick_name": safe(schema.by_slug[chosen]["name"], 200) if chosen else None, "pick_path": _path(schema, chosen) if chosen else None,
