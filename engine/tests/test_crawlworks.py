@@ -230,7 +230,8 @@ class Resolving(Case):
         (row,) = self.rows()
         self.assertEqual(row["status"], "queued")
         agentworks.remove(self.index, request=ident, now=self.now)
-        self.assertIsNone(self.serve())                                  # no request is open: the pass still ends the row
+        self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 1)   # the refill ends it before the pass
+        self.assertIsNone(self.serve())
         (row,) = self.rows()
         self.assertEqual((row["status"], row["reason"]), ("rejected", crawlworks.REMOVED_ROW))
 
@@ -245,6 +246,29 @@ class Resolving(Case):
         crawlstate.link_work(self.conn, removed, found, made=False)          # found in the queue, not made for the request
         self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 0)
         self.assertEqual({r["status"] for r in self.rows()}, {"queued"})
+
+    def test_a_failure_part_way_leaves_every_row_queued_and_a_later_pass_ends_and_counts_them_all(self):
+        # plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`, increment B: the rows are ended in one transaction
+        rows = []
+        for n in range(3):
+            ident = self.ask("doi", f"10.1234/r{n}")
+            row = self.queued(f"https://a.test/r{n}")
+            crawlstate.link_work(self.conn, ident, row, made=True)
+            agentworks.remove(self.index, request=ident, now=self.now)
+            rows.append(row)
+        real, calls = crawlworks._reject_queued, []
+
+        def fails_after_the_first(conn, row, now):
+            calls.append(row)
+            if len(calls) == 2:
+                raise sqlite3.OperationalError("disk I/O error")
+            return real(conn, row, now)
+        with mock.patch.object(crawlworks, "_reject_queued", fails_after_the_first), self.assertRaises(sqlite3.OperationalError):
+            crawlworks.end_removed(self.conn, self.index, self.now)
+        self.assertEqual({r["status"] for r in self.rows()}, {"queued"})
+        self.assertFalse(self.conn.in_transaction)
+        self.assertEqual(crawlworks.end_removed(self.conn, self.index, self.now), 3)
+        self.assertEqual({r["status"] for r in self.rows()}, {"rejected"})
 
     def test_when_the_store_of_requests_cannot_be_read_no_row_is_ended(self):
         ident = self.ask()
@@ -1141,6 +1165,7 @@ class AddressServing(Case):
         self.serve()
         self.assertEqual(len(self.rows()), 2)
         agentworks.remove(self.index, request=first, now=self.now)
+        crawlworks.end_removed(self.conn, self.index, self.now)          # as the refill does before the pass
         self.serve()
         self.assertEqual(self.ended(second), ("ended", "held for the owner", None))
         self.assertEqual({(r["status"], r["reason"]) for r in self.rows()}, {("rejected", crawlworks.REMOVED_ROW)})

@@ -14,8 +14,8 @@ requests of `agentworks`:
 `rows` says which queued rows are taken first and which are taken for no other reason; the fetch gives both to `crawlstate.reserve`. What
 is linked is a request's row whatever the row says, and nothing else is: a row's topic, query or address is text that others can choose.
 
-Before both, `end_removed` ends as rejected (`REMOVED_ROW`) each queued row made for a request the owner removed that no open request links
-to, in one guarded statement of its own (`_reject_queued`).
+Before a pass of `run`, the refill calls `end_removed`, which ends as rejected (`REMOVED_ROW`) each queued row made for a request the owner
+removed that no open request links to, each in one guarded statement (`_reject_queued`), all in one transaction.
 
 This module writes to the store of requests through `agentworks`, to the queue through `crawlqueue` and `crawlstate` (and that one
 statement), and reads the books.
@@ -127,15 +127,25 @@ def end_removed(conn, index_root, now):
         return 0
     links = crawlstate.work_links(conn)
     kept = {row for request, (row, _made) in links.items() if request in open_ids}
+    rows = [row for request, (row, made) in links.items() if request in removed and made and row not in kept]
+    if not rows:
+        return 0                            # nothing to end: no write and no lock of the queue
     ended = 0
-    for request, (row, made) in links.items():
-        if request in removed and made and row not in kept and _reject_queued(conn, row, now):
-            ended += 1
+    conn.execute("BEGIN IMMEDIATE")         # one transaction: a failure part way leaves every row queued, and a later pass ends and counts them all
+    try:
+        for row in rows:
+            if _reject_queued(conn, row, now):
+                ended += 1
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
     return ended
 
 
 def _reject_queued(conn, row, now):
-    """`queued` to `rejected` with `REMOVED_ROW`, in one statement (the queue's connection commits each statement): a row in any other
+    """`queued` to `rejected` with `REMOVED_ROW`, in one statement (inside the transaction of `end_removed` when it calls it): a row in any other
     state, one a run has taken meanwhile included, is left as it is. True when the row was ended."""
     stamp = now.astimezone(datetime.timezone.utc).strftime(_STAMP)
     moved = conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, next_try = NULL, updated = ? WHERE id = ? AND status = 'queued'",
@@ -594,9 +604,9 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
     rest are what the refill queues and asks with. Returns None when no request is open, else `{"open", "ended"}`, the number that were open
     and how many of them ended. `clock` gives the time an end is stamped with, read at each end (the time the pass began, `now`, when it is
     not given), so that an end written late in a long pass is not stamped with its start (plan
-    `2026-12-21-tell-a-project-what-became-of-its-requests`, increment A)."""
+    `2026-12-21-tell-a-project-what-became-of-its-requests`, increment A). The queued rows of removed requests are not ended here: the
+    refill ends them first with `end_removed` and says how many (plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`)."""
     clock = clock or (lambda: now)
-    end_removed(conn, index_root, now)
     open_now = agentworks.open_requests(index_root)
     if not open_now:
         return None

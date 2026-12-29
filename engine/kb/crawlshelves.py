@@ -41,7 +41,9 @@ def _reason(report, extra):
 
 
 def _anything(report):
-    return bool(report["made"] or report["moved"] or report["recorded"] or report["assigned"] or report["not_ready"] or report["naming_failed"] or report["embed_failed"] or report["stopped"] or report["problem"])
+    """Whether the pass did or met something worth a line. Books that only wait for more of their topic (`not_ready`) are not: a pass
+    with nothing else writes no line, and a line written for another event still says how many wait."""
+    return bool(report["made"] or report["moved"] or report["recorded"] or report["assigned"] or report["naming_failed"] or report["embed_failed"] or report["stopped"] or report["problem"])
 
 
 def make_step(open_store=None, inputs=None, chat=None, embed=None, apply=None):

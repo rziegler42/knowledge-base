@@ -259,6 +259,23 @@ class Failures(StepCase):
         self.step(apply=run)(self.ctx())
         self.assertEqual(free, [True])
 
+    def report(self, **counts):
+        base = {"made": [], "moved": [], "recorded": [], "assigned": [], "not_ready": [], "skipped": [], "naming_failed": 0, "embed_failed": False, "stopped": False, "problem": None}
+        base.update(counts)
+        return lambda store, cfg, schema, planned, rows, **kw: base
+
+    def test_a_pass_where_books_only_wait_writes_no_line(self):
+        # plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`, increment B: books waiting for more of their topic are no event
+        self.make_books(1)
+        self.step(apply=self.report(not_ready=["a", "b"]))(self.ctx())
+        self.assertEqual(self.shelf_lines(), [])
+
+    def test_a_pass_with_an_event_still_says_how_many_books_wait(self):
+        self.make_books(1)
+        self.step(apply=self.report(moved=["a"], not_ready=["b", "c"]))(self.ctx())
+        (line,) = self.shelf_lines()
+        self.assertIn("waiting 2", line["reason"])
+
 
 class InTheChain(unittest.TestCase):
     def test_the_step_runs_after_the_move_so_that_a_book_is_ended_before_it_is_moved(self):

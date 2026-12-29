@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest import mock
 
-from engine.tests import ENGINE_DIR
+from engine.tests import ENGINE_DIR, test_crawlrun
 from engine.tests.test_crawlbooks import Case as BooksCase
 
 from kb import KbError, convert_run, crawlbooks, crawlguard, crawljudge, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate, crawlsteps, scan, scan_tool, stages
@@ -1475,6 +1475,18 @@ class JudgingFailures(JudgeCase):
             self.run_judge(judge=bad)
         self.assertEqual(self.events(book), before)
 
+    def test_the_refusal_says_the_settings_sentence_and_the_errors_own_text(self):
+        # plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`, increment B
+        self.ready()
+        bad = FakeJudge(error=KbError("the shelf vectors were made with another model"))
+        with mock.patch.object(crawlsteps.crawljudge, "converted_text", return_value=("A page", "text")), self.assertRaises(crawlrun.StepRefused) as raised:
+            self.run_judge(judge=bad)
+        text = str(raised.exception)
+        self.assertTrue(text.startswith(crawlsteps.JUDGE_SETTINGS), text)
+        self.assertIn("the shelf vectors were made with another model", text)
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
 
 class JudgingRecords(JudgeCase):
     def test_a_rejection_or_a_parked_book_takes_its_index_rows_out_in_the_same_run_and_a_kept_one_does_not(self):
@@ -1526,6 +1538,27 @@ class JudgingRecords(JudgeCase):
 class JudgeWiring(JudgeCase):
     def test_the_module_has_a_default_judgement_step(self):
         self.assertTrue(callable(crawlsteps.judge_step))
+
+class TheJudgeRefusalInARun(test_crawlrun.Case):
+    """The judge's refusal is given the error's whole text, and the run's log decides what may be shown: a credential that a cut at the log's
+    limit would split is withheld from the log line and from the printed warning (plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`,
+    increment B)."""
+
+    def test_a_credential_across_the_logs_limit_is_withheld_from_the_line_and_the_warning(self):
+        limit, token = crawllog.LIMITS["reason"], "abcdefgh1234567890"
+        at = crawlsteps.judge_refusal(KbError(" Bearer " + token)).index(token)
+        error = KbError("x" * (limit - 3 - at) + " Bearer " + token)          # the cut keeps "Bearer" and 3 characters of the token
+        text = crawlsteps.judge_refusal(error)
+        self.assertEqual(text.index(token), limit - 3)
+        cut = text[:limit]
+        self.assertFalse(any(p.search(cut) for p in (crawllog._HEADER, crawllog._BEARER)))      # what is logged, alone, holds no shape: the margin finds it
+
+        def refuse(ctx):
+            raise crawlrun.StepRefused(text) from None
+
+        self.assertEqual(self.do_run(steps={"lists": refuse}), 3)
+        self.assertEqual([l["reason"] for l in self.log_lines() if l["step"] == "refuse"], [crawllog.WITHHELD])
+        self.assertEqual(self.err, ["refused: " + crawllog.WITHHELD])
 
 
 if __name__ == "__main__":

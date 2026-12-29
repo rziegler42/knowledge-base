@@ -244,3 +244,39 @@ None.
   - Noted: the reviewer asked whether a rejected row of a book to finish or rescued could lack the book's id. `crawlstate.reject_kept` keeps
     `book_id`, and the only update that clears it moves a kept row back to `queued`, so no path was found. The live count covered kept rows
     only.
+
+### Increment B
+
+- **Done:**
+  - `crawlshelves._anything` leaves `not_ready` out. A pass with only waiting books writes no `shelf` line, and a line written for another
+    event still says `waiting N`.
+  - The refill's `works` calls `crawlworks.end_removed` first and writes `requests for works: queued rows of removed requests ended: N`
+    at once when N is above 0, under its own `try`. `crawlworks.run` no longer calls it, and its docstring and the module's say so.
+  - `end_removed` lists the rows to end first. With none it writes nothing and takes no lock. Otherwise it ends them in one
+    `BEGIN IMMEDIATE`/`COMMIT`, rolled back on any error.
+  - The judge step's refusal for an error that is not the book's is `crawlsteps.judge_refusal(error)`: `JUDGE_SETTINGS` and the error's
+    whole text in brackets, with no cut of its own, still `from None`.
+  - The shelf sentences of crawl-topics.md and the README now say that waiting books alone write no line. population.md has a new sentence
+    on the count line of the removed rows. No spec or README sentence described the judge refusal's text.
+- **Tests:**
+  - Two shelf tests: only waiting books give no line; another event gives a line with the waiting count.
+  - Three refill tests: the count line with no request open; the count line written before the failure line when opening the library
+    fails; no line with nothing to end.
+  - One works test: a failure after the first row leaves every row queued and no transaction open, and the next pass ends and counts all 3.
+  - Two judge tests: the refusal holds both texts and is raised `from None`; a full run, through the run tests' harness, withholds a
+    credential that the log's cut splits from the `refuse` line and from the printed warning. The cut keeps `Bearer` and 3 characters of the
+    token, so the cut text alone matches no credential pattern and only the margin finds it (checked in a scratch script).
+  - Seen failing first: the waiting-only shelf test, the two refill count tests, the works test (run against the old `crawlworks.py`: one row
+    was ended), the judge text test and the credential test.
+  - Two existing tests of `run` that relied on it ending the rows now call `end_removed` before the pass, as the refill does.
+- **Verification:** `PY engine.tests.test_crawlshelves engine.tests.test_crawlworks engine.tests.test_crawlrefill engine.tests.test_crawlsteps`
+  from the worktree root: 500 tests OK, before and after the review fixes. B changed no file under `engine/kb/` that A changed.
+- **Review:** one reviewer round, with the `reviewer` agent; nothing blocking.
+  - Applied:
+    - the run test class moved above the `__main__` guard;
+    - `end_removed` opens its transaction only when there is a row to end;
+    - a blank line after `judge_refusal`;
+    - the count line reworded so it reads right for 1.
+  - Left, outside the plan's files or scope, for the owner's list:
+    - the docstring at the top of `crawlstate.py` still says `end_removed` ends a row in one statement of its own;
+    - the rows the requests step ends for a variant of a removed address (`_end_vetoed`) are still counted by no line.

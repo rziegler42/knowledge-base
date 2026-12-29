@@ -337,6 +337,15 @@ JUDGE_DOWN = "the model server did not answer"
 JUDGE_TASK = "place-embed"                                                   # the task whose entry the judgement embeds with (`shelfvectors.TASK`)
 JUDGE_FAILED = "the stored conversion cannot be read"
 JUDGE_SETTINGS = "the judgement cannot be made: the embedding entry or the shelf vectors are not set up"
+
+
+def judge_refusal(error):
+    """The reason of the run's refusal when the judgement fails for a reason that is not the book's: `JUDGE_SETTINGS` and the error's whole
+    text, with no cleaning or cut of its own. The run gives the whole reason to `log.safe` (`crawlrun`), which looks for the run's secrets in
+    the whole text and for credential shapes in the cut text and a margin past it, and withholds the line and the warning if it finds one."""
+    return f"{JUDGE_SETTINGS} ({error})"
+
+
 JUDGE_THRESHOLD = "the judgement has no threshold: it is set in the supervised run, and no book is judged until it is"
 _RAN = ("scanned", "indexed")                 # (`indexed` is only ever done after `converted`)
 
@@ -424,7 +433,7 @@ def make_judge_step(judge=None, embed=None, open_store=None, statvfs=None, probe
                             ctx.trip(*crawlguard.bound_trip("judge", f"{streak} books in a row could not be judged"))
                             raise crawlrun.BreakerTripped()
                         continue
-                    raise crawlrun.StepRefused(JUDGE_SETTINGS) from None
+                    raise crawlrun.StepRefused(judge_refusal(error)) from None
                 outcome = result.get("outcome")
                 if outcome == "model_failed":                                # the model call failed: ask its own entry, and charge the book a try only when the entry answers
                     if not _entry_answers(ctx, probe, JUDGE_TASK):

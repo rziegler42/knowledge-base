@@ -20,7 +20,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_crawllists import Fetch
 from engine.tests.test_discover import Source, candidate, rows_for
 
-from kb import KbError, crawllog, crawlplan, crawlqueue, crawlrefill, crawlrun, crawlstate, srclangsearch, srcopenalex, webclient, weblists
+from kb import KbError, agentworks, crawllog, crawlplan, crawlqueue, crawlrefill, crawlrun, crawlstate, srclangsearch, srcopenalex, webclient, weblists
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -367,6 +367,56 @@ class Titles(Case):
         self.step_with_library()
         self.assertEqual(self.fetch.urls(), [Copies.URL])
         self.assertIsNone(self.title())
+
+
+class RemovedRequests(Case):
+    """The refill ends the queued rows of requests the owner removed first, and says how many at once (plan
+    `2026-12-29-fix-five-small-crawl-faults-in-one-approval`, increment B)."""
+
+    BOUND = {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30}
+
+    def setUp(self):
+        super().setUp()
+        self.fill_queue(5)  # no refill is due
+
+    def removed_row(self, value):
+        request = agentworks.add(self.index, kind="doi", value=value, reason="cited", project="sc2bot", bound=self.BOUND, now=self.now)["id"]
+        stamp = "2026-11-16T09:00:00Z"
+        row = self.conn.execute("INSERT INTO candidates(identity_key, address, source, domain, status, added, updated) VALUES (?,?,?,?,?,?,?)",
+                                (f"r-{value}", f"https://r.example/{value}", "openalex", "r.example", "queued", stamp, stamp)).lastrowid
+        crawlstate.link_work(self.conn, request, row, made=True)
+        agentworks.remove(self.index, request=request, now=self.now)
+        return row
+
+    def discover(self):
+        return [(l["outcome"], l["reason"]) for l in self.lines() if l["step"] == "discover"]
+
+    def status(self, row):
+        return self.conn.execute("SELECT status FROM candidates WHERE id = ?", (row,)).fetchone()[0]
+
+    def test_with_no_request_open_the_rows_of_removed_requests_are_ended_and_counted(self):
+        rows = [self.removed_row("10.1234/a"), self.removed_row("10.1234/b")]
+        self.step()
+        self.assertEqual([self.status(r) for r in rows], ["rejected", "rejected"])
+        self.assertIn(("ok", "requests for works: queued rows of removed requests ended: 2"), self.discover())
+
+    def test_the_count_is_written_before_a_later_failure_of_the_requests_pass(self):
+        row = self.removed_row("10.1234/a")
+        agentworks.add(self.index, kind="doi", value="10.1234/open", reason="cited", project="sc2bot", bound=self.BOUND, now=self.now)
+
+        def refuse():
+            raise KbError("the library cannot be opened")
+        ctx = self.ctx()
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=refuse, github_key_path=self.github_key_path())(ctx)
+        self.assertEqual(self.status(row), "rejected")
+        said = self.discover()
+        ended = said.index(("ok", "requests for works: queued rows of removed requests ended: 1"))
+        failed = next(i for i, (outcome, reason) in enumerate(said) if outcome == "failed" and "requests for works" in reason)
+        self.assertLess(ended, failed)
+
+    def test_with_nothing_to_end_no_line_is_written(self):
+        self.step()
+        self.assertEqual([r for r in self.discover() if "removed requests" in r[1]], [])
 
 
 class Client(Case):

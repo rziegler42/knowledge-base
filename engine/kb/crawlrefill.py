@@ -649,7 +649,15 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         time.sleep(plan["gap_openalex_s"])
 
     def works():
-        """The requests for one specific work (`crawlworks`): what has finished is ended and what is new is looked up, through OpenAlex's own `get`."""
+        """The requests for one specific work (`crawlworks`): first the queued rows of requests the owner removed are ended and their count
+        said at once, so that a later failure of the pass does not lose it; then what has finished is ended and what is new is looked up,
+        through OpenAlex's own `get`."""
+        removed = crawlworks.end_removed(ctx.conn, ctx.index_root, now)
+        if removed:
+            try:
+                log.write("discover", "ok", reason=f"requests for works: queued rows of removed requests ended: {removed}", n=removed, now=now)
+            except KbError:
+                pass                                # a log that cannot take the line does not lose the requests
         said = crawlworks.run(ctx.conn, plan, ctx.index_root, now, open_store=open_store or (lambda: library_store.Store(ctx.cfg, write=False)),
                               get=(gets or {}).get("openalex") or get, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
                               is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), sleep=time.sleep,
