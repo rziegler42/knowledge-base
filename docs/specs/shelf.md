@@ -445,6 +445,13 @@ The owner asked to skip the questions, so every statement in it is the assistant
   *FlashAttention* was the one on mind wandering and attention. 22 of the 168 were under 0.45 from every shelf. Of all 186, 4 came nearer
   their nearest field than their nearest topic, and 20 nearer their nearest subfield. Conclusion, a hypothesis that `place-trial` tests: a subfield is a good home for most of
   these books, and neither list alone picks it well, so the model is given both.
+- **[builder]** **Built** (`placement`, `placereview`, `placeapply`, `placetrial`; the plan `2026-12-29-place-a-broad-work-on-a-subfield-shelf`):
+  `place-propose --prompt place-2`, the letters in `place-review`, the move to an offered subfield in `place-apply` and `place-trial`, as this section
+  says; `engine/README.md`, "A broad work on a subfield shelf", says how they are run. Choices the builder made: a book the crawl filed but has not yet
+  recorded as found (`auto_filed`) is a crawl book for the refusal too; the trial's set `none` takes a book's newest answer to any of its proposals,
+  current or not; the trial's report gives each offered shelf's and subfield's closeness and counts the books under 0.45 to every shelf, so that the
+  starting bar can be read from it; and the trial stops after five failed calls in a row, as `place-propose` does. Nothing is proposed with `place-2`
+  until the owner has read the trial's reports.
 
 ### Changing a shelf's scope
 

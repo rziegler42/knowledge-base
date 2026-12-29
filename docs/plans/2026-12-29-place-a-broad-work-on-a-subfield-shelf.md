@@ -1,6 +1,6 @@
 # Place a broad work on a subfield shelf
 
-Status: In Progress
+Status: Completed
 Created: 2026-12-29
 Candidate: none (the shelves and placement are outside every roadmap; this plan builds the design the owner approved on 2026-12-29 in `shelf.md`, "Placement on a subfield shelf, for a work broader than any topic", after the owner's reading of the books placement leaves on `default`)
 Specs: shelf.md, population.md
@@ -238,3 +238,24 @@ increment's commit in the main tree holds the same files.
   shelves a later schema dropped is not read, so an older `none` can stand (answers are judged against the current schema, and it needs a schema
   change in between); and the path `--check` prints is cleaned and can differ in shown form from the real one (display only, the owner's own
   argument).
+- **The plan as a whole.** After D, on the main tree: `PY engine.tests.test_placement engine.tests.test_placereview engine.tests.test_placeapply
+  engine.tests.test_crawlmove engine.tests.test_crawlreport engine.tests.test_shelfmatch engine.tests.test_placetrial`, Ran 620 tests, OK; the
+  main tree's `engine/` was then the same as the worktree's commit of D. The copies voided the crawl's approval, and the owner ran `crawl-approve`
+  again, which succeeded. The crawl loop was stopped (`crawl.stop`) for the copies and the trial, on the owner's word.
+- **Increment E.** The README's sections "A broad work on a subfield shelf" and "The trial of `place-2`", the count of `place-apply`'s reasons
+  (17) and its new reason, and a "Built" note in the design's section of `shelf.md`, which names the builder's choices. Verification: read
+  against the code of A to D as committed. The trial, from the main tree at commit `edf4835`, with no crawl run under way: `wb run ask-ollama
+  check` (the server on the owner's network, plain http, unauthenticated; the measured models present), then for each set `place-trial --check`
+  and at once the run, each report written new into a folder the owner keeps outside the repository and both roots.
+  - Set `none`: population 169, one left out with no summary, 168 asked (155 answers taken by `--accept-picks`, 13 typed); the report asked the
+    same 168 books, by number and by id, as the `--check` just before it named. Picks by kind, read from the report: subfield 118, shelf 15,
+    none 35, malformed 0, error 0. Books under 0.45 to every shelf offered: 22, of which given a subfield: 19. 1,739.7 seconds. Report sha256
+    `ef3cc655459052b4fe9fb61547d929831e1742cfabbfdfb57809d05d6b9b65f0`.
+  - Set `placed`: population 4,400, 100 drawn with the seed 20261229 (89 moved by the crawl, 11 by `--accept-picks`), none left out; the report
+    asked the same 100 books as its `--check` named. Picks by kind: shelf 94, subfield 5, none 1, malformed 0, error 0. Picks that differ from
+    the book's shelf: a shelf 7, a subfield 5. Books under 0.45 to every shelf offered: 3, of which given a subfield: 0. 1,151.8 seconds. Report
+    sha256 `83286fb0fe9fd6bbe9ed7e2d2cf2aae34bf67891227f3a1ce9992af1c8789380`.
+  - The reading is the owner's. Against the design's starting bar, the counts alone say: in set `none`, 19 of the 22 books under 0.45 got a
+    subfield, where the bar allows one in five; in set `placed`, 5 of 100 changed from a topic to a subfield, at the bar's limit. Whether each
+    subfield pick is right is not in the counts. Until the owner accepts the result, nothing is proposed with `place-2`.
+- **Not done.** Nothing is proposed with `place-2` and no book was moved: that waits on the owner's reading of the two reports.
