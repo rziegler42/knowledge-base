@@ -1729,7 +1729,11 @@ class Books(StoreCase):
         files = [agenttopics.path_of(self.root), os.path.join(self.root, crawlqueue.FILE)]
 
         def digest():
-            return [hashlib.sha256(open(p, "rb").read()).hexdigest() for p in files]
+            sums = []
+            for p in files:
+                with open(p, "rb") as f:
+                    sums.append(hashlib.sha256(f.read()).hexdigest())
+            return sums
         before = digest()
         self.books()
         self.assertEqual(digest(), before)
