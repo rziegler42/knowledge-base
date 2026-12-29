@@ -89,7 +89,8 @@ def _cards(store, generations, books):
     found, unreadable = {}, 0
     wanted = None if generations is None else set(generations)
     for book_id in (books if books is not None else store.list_books()):
-        if store.read_book(book_id).get("state") != "active":
+        root = store.read_book(book_id)
+        if root.get("state") != "active":
             continue
         for version_id in store.version_ids(book_id):
             have = card.generations(store, book_id, version_id)
@@ -101,8 +102,8 @@ def _cards(store, generations, books):
                 except (KbError, OSError):
                     unreadable += 1
                     continue
-                if made["model"] is not None:
-                    found.setdefault(0 if wanted is None else number, []).append((book_id, version_id, made, number))
+                if made["model"] is not None:   # a card made with no title is listed with its book's title now; the card itself is not changed
+                    found.setdefault(0 if wanted is None else number, []).append((book_id, version_id, card.with_book_title(store, made, root), number))
     if wanted is not None:
         missing = sorted(wanted - set(found))
         if missing:

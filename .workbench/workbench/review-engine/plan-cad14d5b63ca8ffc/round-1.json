@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Assumptions and constraints; Increment A, step 1",
+      "problem": "The plan says every reader shows the card's own title when the book root cannot be read, but that is not the current behavior. Placement eligibility reads the root before either review list is built, place-apply excludes an unreadable root, and card-sample reads the root before collecting cards. The proposed test therefore cannot demonstrate the stated behavior through the commands without expanding their eligibility and error handling.",
+      "severity": "major",
+      "suggestion": "State the existing unreadable-root behavior for each command and limit the fallback test to a root read that fails after eligibility has already been established, or explicitly scope and design any intended change to eligibility."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan's unreadable-root requirement conflicts with the commands' existing eligibility and error handling.",
+  "verdict": "changes_needed"
+}

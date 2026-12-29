@@ -1125,5 +1125,29 @@ class CommandTest(SampleCase):
         self.assertFalse(os.path.exists(inside))
 
 
+class BookTitleTest(SampleCase):
+    """A card made while its book had no title is listed with the book's title now
+    (plan `2026-12-28-show-the-books-title-in-placement-review-and-the-card-samples`, Increment B)."""
+
+    def test_the_items_of_a_card_made_with_no_title_carry_the_books_title_and_a_titled_card_keeps_its_own(self):
+        blocks = [block("delta opening block"), block("the delta zebra method decides when to stop"), block("delta closing block")]
+        untitled, version = self.converted_book(blocks=blocks, title="Placeholder")
+        self.store.set_metadata(untitled, title="")
+        card.file(self.store, card.make(self.store, untitled, version, model=model_for("deltax"), records=[]))
+        self.assertEqual(card.read(self.store, untitled, version)[1]["title"], "")
+        self.store.set_metadata(untitled, title="Found later")
+        self.store.set_metadata(self.books["alpha"], title="Renamed since")
+        cardsample.sample(self.store, self.out, items=6, calibration=6, seed=3, books=[untitled, self.books["alpha"]])   # the calibration subset is the whole sample, so both files hold both books
+        for name in ("items.json", "calibration.json"):
+            with self.subTest(name=name):
+                listed = self.load(name)["items"]
+                self.assertTrue(listed)
+                titles = {(i["book_id"], i["title"]) for i in listed}
+                self.assertEqual(titles, {(untitled, "Found later"), (self.books["alpha"], "Book alpha")})
+        self.assertEqual(card.read(self.store, untitled, version)[1]["title"], "")
+        for name in ("items.json", "calibration.json"):
+            cardsample._load(os.path.join(self.out, name), name)   # the sample's own check of each item, the title included
+
+
 if __name__ == "__main__":
     unittest.main()

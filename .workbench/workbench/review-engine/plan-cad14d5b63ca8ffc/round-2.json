@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Assumptions and constraints, third bullet",
+      "problem": "The plan says card-sample leaves out a book whose root cannot be read. In fact, cardsample._cards reads the root outside its exception handler, so a read failure aborts sampling rather than skipping that book.",
+      "severity": "minor",
+      "suggestion": "Describe the existing failure behavior accurately and state that this plan preserves it."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has one inaccurate assumption about card-sample’s existing error behavior.",
+  "verdict": "no_meaningful_changes"
+}

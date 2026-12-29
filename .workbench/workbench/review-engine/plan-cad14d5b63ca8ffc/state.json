@@ -1,0 +1,88 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-28T21:23:57Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Checked the three commands: each already leaves out a book whose root cannot be read. The plan now states that, takes the title from the root they read, and tests a failing read only where place-review reads the root again."
+    },
+    {
+      "at": "2026-12-28T21:24:30Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "Confirmed at the root read in cardsample: no handler, so the sample stops. The plan now says so and keeps that behaviour."
+    }
+  ],
+  "format": 1,
+  "generation": 5,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-28-show-the-books-title-in-placement-review-and-the-card-samples.md",
+  "rounds": [
+    {
+      "at": "2026-12-28T21:23:31Z",
+      "bridge": "ask-codex",
+      "document_sha256": "163d9f09f346f08db9b832fa0c898433b90546a8295b6345e856e5fd6ea6513c",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "7ca6900096ee0dfb165403c0315014fdcc0d863433acdcc54514c91fe791b55d",
+      "usage": {
+        "input_tokens": 142446,
+        "output_tokens": 645,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-28T21:24:23Z",
+      "bridge": "ask-codex",
+      "document_sha256": "e0f24be011eee890ea57566524ae29812355e0b2f439e8e5481f5321702f1da2",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "bd1d4e34e467c187466a05e69c9ccad268128c398329f6c93d9a6e263607424c",
+      "usage": {
+        "input_tokens": 183737,
+        "output_tokens": 627,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    }
+  ],
+  "seal": "6689922b7b82ffeec5fba875fa792a098f4640b8e07ff2e27626024898e8a8ab",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
