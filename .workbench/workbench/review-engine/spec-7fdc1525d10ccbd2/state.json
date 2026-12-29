@@ -56,10 +56,17 @@
       "earlier": [],
       "finding": "R2-F4",
       "reason": "My contradiction. Dormant now means no operational rules file and no state, and the archived record of a retired shelf rules is explicitly not operational and does not count, so retiring a shelf returns it to dormant consistently."
+    },
+    {
+      "at": "2026-12-29T19:23:59Z",
+      "choice": "rejected",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "Outside the section under review; the statement it names is agreed by the owner and is not changed here"
     }
   ],
   "format": 1,
-  "generation": 11,
+  "generation": 15,
   "kind": "spec",
   "path": "docs/specs/shelf.md",
   "rounds": [
@@ -144,11 +151,64 @@
         "total_tokens": null
       },
       "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-29T19:23:48Z",
+      "bridge": "ask-codex",
+      "document_sha256": "1588812469f0c48b068c81ee2e130565e5c5cd03cde9bb95edfbefc3cbd4dfe7",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6-luna",
+      "n": 3,
+      "profile": "measured",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6-luna",
+        "options": {}
+      },
+      "sha256": "eb7e33a267e9245f472b65bf6d39df5bda6f03616cfb2c2511ac2fd87d21eae8",
+      "usage": {
+        "input_tokens": 75437,
+        "output_tokens": 627,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    },
+    {
+      "at": "2026-12-29T19:36:25Z",
+      "bridge": "ask-codex",
+      "document_sha256": "df1d2bd7c083cb87e6c633d4a065672893aada27646b2b93caa8480641c7279f",
+      "file": "round-4.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6-luna",
+      "n": 4,
+      "profile": "measured",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6-luna",
+        "options": {}
+      },
+      "sha256": "debcb95e5d09140047ce1765a62d285ae5ef84f33110b79f0ada36c08788ba57",
+      "usage": {
+        "input_tokens": 107036,
+        "output_tokens": 936,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
     }
   ],
-  "seal": "283e06c31db10beb9e7ecd89c6e192cf0a8ceb3085d31c82c655e249cb1511ff",
+  "seal": "182069ff580625a80cc3f00c9321c67396a7faf086f8d94952188a567673054a",
   "window": {
-    "bound": 3,
+    "bound": 4,
     "first": 1
   }
 }

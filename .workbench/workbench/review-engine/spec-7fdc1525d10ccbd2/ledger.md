@@ -3,15 +3,17 @@
 This file is a rendering of state.json for people. It is never read back.
 
 - Kind: spec
-- Rounds in this window: 2 of 3 rounds (ceiling 5)
-- Rounds in all: 2
-- Decisions recorded: 8
+- Rounds in this window: 4 of 4 rounds (ceiling 5)
+- Rounds in all: 4
+- Decisions recorded: 9
 - Closed: no
 
 ## Rounds
 
 - Round 1, 2026-11-14T16:32:17Z: the reviewer said changes_needed, the engine read changes_needed, 4 findings, model gpt-5.6-luna
 - Round 2, 2026-11-14T16:34:04Z: the reviewer said changes_needed, the engine read changes_needed, 4 findings, model gpt-5.6-luna
+- Round 3, 2026-12-29T19:23:48Z: the reviewer said no_meaningful_changes, the engine read no_meaningful_changes, 1 findings, model gpt-6-luna
+- Round 4, 2026-12-29T19:36:25Z: the reviewer said no_meaningful_changes, the engine read no_meaningful_changes, 0 findings, model gpt-6-luna
 
 ## Decisions
 
@@ -23,3 +25,4 @@ This file is a rendering of state.json for people. It is never read back.
 - R2-F2: applied on 2026-11-14T16:34:40Z: The gap predates this change, but the claim should be enforceable. Added a proposed statement that a visibility change takes effect at once, because every query uses the visible subset as it is at ...
 - R2-F3: applied on 2026-11-14T16:34:40Z: The agreed statement said an edit takes effect only after reapproval but not what runs meanwhile. Added that the host keeps each approved version as a snapshot bound to its digest, the crawler read...
 - R2-F4: applied on 2026-11-14T16:34:41Z: My contradiction. Dormant now means no operational rules file and no state, and the archived record of a retired shelf rules is explicitly not operational and does not count, so retiring a shelf re...
+- R3-F1: rejected on 2026-12-29T19:23:59Z: Outside the section under review; the statement it names is agreed by the owner and is not changed here

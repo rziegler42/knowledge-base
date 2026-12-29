@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "docs/specs/shelf.md:218-220",
+      "problem": "The agreed schema description says a book is not reshelved as the library grows, but later sections specify reshelving after schema revisions and scope changes. This leaves unclear whether those moves are exceptions or contradict the stated rule.",
+      "severity": "minor",
+      "suggestion": "Clarify that books stay on their current shelf during ordinary growth, with reshelving allowed only through the specified approved processes."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "One minor ambiguity remains in the reshelving rule.",
+  "verdict": "no_meaningful_changes"
+}

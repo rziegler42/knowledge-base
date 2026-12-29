@@ -365,6 +365,84 @@ The schema is fixed, so shelves are not split or merged. The library may still s
   **It is the owner's answer and not their approval:** a recorded answer is still a record (above), `place-apply` still prints its own list with its own digest, and no book moves until the owner runs that.
   It has no undo of its own: a book answered by it is asked again with `place-review --again --book ID`.
 
+### Placement on a subfield shelf, for a work broader than any topic
+
+This section is a design the owner asked for on 2026-12-29 and approved the same day, once a reviewer agent and Codex had reviewed it and converged.
+The owner asked to skip the questions, so every statement in it is the assistant's call and keeps the mark **[proposed]**.
+
+- **[proposed]** **Why.** The placement above offers only home shelves, which are topic and custom shelves (`shelfmatch`: `Schema.home`). A
+  general work (a textbook, an encyclopedia overview, a course, a reference list) is wider than any one topic, so the model rightly answers `none`
+  and the book stays on `default`, found by no shelf. A subfield shelf of the schema is the honest home for such a work: *Discrete Mathematics and
+  Combinatorics* for a discrete-mathematics textbook, *Electrical and Electronic Engineering* for a guide to signal integrity on circuit boards.
+- **[proposed]** **Goals.** A book that the matcher would leave with `none` because it is broad, not because it is off the schema, can be placed on
+  a subfield shelf: the model proposes it with a reason, the owner answers, and `place-apply` moves it, as it moves a book to a topic. Once counts per
+  shelf are built (they are not, above), such a book counts at its subfield and rolls up to the field and the domain.
+- **[proposed]** **Non-goals.** A field or a domain as a home (in the evidence below only 4 of 186 books came nearer a field than their nearest
+  topic, and a shelf as wide as a field says little); the books far from every shelf, which stay on `default`; the shelves the system made, which
+  placement does not yet read (Built, above); topic slugs too long for the store; a change to how a paper with an OpenAlex primary topic is placed;
+  any change to the crawl.
+- **[proposed]** **Anti-goals.** It fails, even if it works, if it pulls books off topic shelves they fit (a subfield is the answer only when no
+  offered topic fits); if it places by closeness alone (in the evidence below the nearest topic of *FlashAttention* was the one on mind wandering and
+  attention, and the nearest subfield of a survey of machine learning for malware was *Numerical Analysis*); or if a subfield shelf becomes the
+  place for whatever is hard to place.
+- **[proposed]** **The home shelves stay what they are.** A subfield is a second kind of target, for placement and the owner's moves only. `Schema.home`,
+  the home ranking, the crawl's judge and near-shelf check and the shelves the system made keep reading topic and custom shelves alone (Built, above:
+  "never a subfield, field or domain shelf"). A book moves to a subfield only if the shelf's level is `subfield` and it is in the list of subfields
+  that its own proposal recorded; a field or a domain is never a target, whatever an answer names.
+- **[proposed]** **How the model is asked: the prompt `place-2`.** The prompt keeps the five nearest home shelves, numbered 1 to 5, and adds three
+  subfields, lettered A to C. They are chosen so: the subfields that the five offered shelves belong to (a custom shelf has none), at most two, those
+  shared by more of the five first and a tie to the one whose nearest offered shelf is nearer; then the nearest subfields of the matcher's own subfield
+  ranking that are not yet listed, until there are three, so that at least one comes from the ranking. Both lists are shown in alphabetical order, as
+  the topics are now, so the order tells the model nothing about nearness. The answer is a number, a letter or `none`, with a one-line reason; for a
+  letter the reason says why the work is broader than the five shelves. The prompt says to choose a subfield only for a work that covers much of it,
+  never in place of a shelf that fits. The numbers two and three are starting values.
+- **[proposed]** **What is recorded.** A `place-2` proposal is a `placement_proposed` event as now, with `prompt` `place-2`, plus `subfields` (the
+  three slugs with their closeness) and `subfield_order` (the order shown); its answer has the kind `shelf`, `subfield`, `none`, `malformed` or `error`,
+  and for a subfield the chosen slug. The owner's answer in `place-review` is a number, a letter, `ok`, `none`, `skip` or `quit`, recorded in
+  `placement_confirmed` with the result kind `subfield` for a letter. A `place-1` proposal has no letters and its answers are read as now.
+- **[proposed]** **Both prompts are current, so nothing goes stale.** `place-propose`, `place-review`, `place-apply` and the crawl's move all take a proposal
+  made with `place-1` or `place-2` as current. Each keeps the other checks it makes now (`placement.is_current` the card, text, schema, vectors and
+  prompt; `placereview.state_of` the card, text and schema, so a rebuild of `shelf-vectors` still stales no owner's answer); only the prompt check
+  changes, from one version to these two. So the change re-proposes no book by itself and leaves every answer, `none` and `skip` included, tied to its
+  proposal. A book gets a `place-2` proposal only when the owner names it: `place-propose --prompt place-2 --again --book ID ...`, which refuses a book
+  the crawl fetched that has no terminal event yet, so that the crawl never meets a subfield answer.
+- **[proposed]** **The crawl does not change.** The crawl's move (`population.md`, "Filing and placement") keeps asking with `place-1` and keeps moving
+  to home shelves only, so no crawl book gets a subfield pick and none is ended with "not a home shelf". A later change that lets the crawl follow
+  subfield picks is a plan of its own.
+- **[proposed]** **The owner's steps.** `place-review` shows the subfields under the five shelves, each with its path (domain > field > subfield, not
+  "a custom shelf"), and `place-apply` lists and moves a book answered with a letter as it does one answered with a number, with the same digest and
+  terminal. `place-review --accept-picks` leaves out a book whose pick is a subfield, counted under a reason of its own, so every subfield placement
+  is the owner's own answer.
+- **[proposed]** **Measured before it is used: `place-trial`.** A command asks the chat model with `place-2` for the books of a set, sending their card texts
+  to the model server as `place-propose` does, and writes one report file at a path the owner gives, outside the index root; it writes nothing in the
+  library, no event and no shelf, and with `--check` it only says what it would ask. The report holds, per book, the title, the five shelves and three
+  subfields offered, the pick and the reason, and the book's current answer. Two sets: (a) every active book on `default` whose newest answer is `none`, the owner's typed ones and those
+  taken by `--accept-picks` counted apart; and (b) 100 books drawn with a fixed seed from the active books on a topic or custom shelf whose `reshelved` move followed
+  a `place-1` proposal and went to the shelf the model picked (by the owner's answer equal to the pick, by `--accept-picks` or by the crawl), the
+  report saying for each which of these moved it.
+  The owner reads the report, which is not blind (the reader sees the pick). In (a) each subfield pick is right, wrong, or should have stayed `none`;
+  in (b) each pick that differs from the book's shelf is read. Starting bar, for the owner to keep or change: in (a) at least four in five subfield picks
+  are right and at most one in five of the books under 0.45 to every shelf gets a subfield; in (b) at most 5 of 100 change from a topic to a subfield.
+  The rule for choosing the subfields was drawn from the books of set (a), so (a) is not an independent test, and (b) is. Only when the owner accepts
+  the result does the owner name books for `place-2`; until then nothing is proposed with it.
+- **[proposed]** **Constraints.** Every subfield of the schema has a vector (`shelf-vectors`) and a slug the store accepts (252 subfields, none over
+  64 characters, read on 2026-12-29). A change to the engine voids the crawl's approval; because `place-2` is chosen by the owner's flag and the crawl
+  keeps `place-1`, the build is one plan and one new crawl approval, and accepting the measurement needs no further engine change.
+- **[proposed]** **Left to the builder.** The prompt's wording within the rules above, the report's file format and the name of the reason
+  `--accept-picks` gives.
+- **[proposed]** **Open question for the owner.** Scouts are placed at the subfield level (above, and the decision
+  `2026-11-14-the-shelf-schema-is-our-own-list-from-openalex-and-lcc`, point 5), and a scout holds its few anchor books, overviews and surveys. A broad
+  work on a subfield shelf is close to such an anchor. Whether it becomes one, and whether that needs a decision record, is for when scouts are built.
+- **[proposed]** **Evidence** (read only, at commit `0c467b6`, with `qwen3-embedding:4b` on the owner's model server for the card texts, the
+  shelf vectors already built, and no chat model): 187 active books on `default` had a newest answer of `none`, skipped, or a shelf whose name the
+  store refuses; 186 had a card text to measure, of which 168 `none`, 14 skipped and 4 refused names. For the 168 `none` books, the subfield most of
+  the five offered shelves share was read against each title by the assistant, and not counted: where 4 or 5 of the shelves share it (32 books) it was
+  nearly always right; at 3 of 5 (38) mostly; at 2 or fewer (98) often wrong, and there the nearest subfield by vector fixed some books and broke
+  others; for instance the nearest subfield of a survey of machine learning for malware was *Numerical Analysis*, and the nearest topic of
+  *FlashAttention* was the one on mind wandering and attention. 22 of the 168 were under 0.45 from every shelf. Of all 186, 4 came nearer
+  their nearest field than their nearest topic, and 20 nearer their nearest subfield. Conclusion, a hypothesis that `place-trial` tests: a subfield is a good home for most of
+  these books, and neither list alone picks it well, so the model is given both.
+
 ### Changing a shelf's scope
 
 - **[agreed]** Widening a scope runs seeding again for the new part of the scope only, and never removes a book already held. It
