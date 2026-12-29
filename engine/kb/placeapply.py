@@ -13,7 +13,8 @@ moved. **The lock is the catalog's, which the index and vector writers take; the
 write, and the owner is asked to run nothing else against the library meanwhile.**
 
 **A list is made of records, and a record is not an approval.** A `placement_confirmed` line is what was typed in a terminal, or what anything able to write the library as the owner appended; the
-list takes it as a reason to *propose* a move and checks it against the proposal it answers (the same card and schema, and a shelf among the five that the proposal offered). The owner's approval is a
+list takes it as a reason to *propose* a move and checks it against the proposal it answers (the same card and schema, and a shelf among the five that the proposal offered, or, for a `place-2` proposal, a
+subfield among the three it offered: `docs/specs/shelf.md`, "Placement on a subfield shelf, for a work broader than any topic"). The owner's approval is a
 separate act: reading the text that `preview` returns and handing its digest back to the command that moves the books, which refuses a digest that is not the one of the list as it stands then.
 
 Every text in the preview is untrusted (a title and an address came from a web page, a reason is model output) and is cleaned as `place-review` cleans what it shows, so that no line of it can be mistaken
@@ -51,6 +52,7 @@ REASONS = (
     ("skipped", "the owner skipped it"),
     ("not_home", "the answered shelf is not a home shelf of the schema"),
     ("not_offered", "the answered shelf is not one of the five the proposal offered"),
+    ("subfield_refused", "the answered subfield is not one of the three its place-2 proposal offered, or not a subfield of the schema"),
     ("name_refused", "the store would refuse the shelf's name"),
     ("log_unusable", "its event log cannot safely take another line (it does not end in a newline, is read only or not a plain file, or holds two proposals made in the same second)"),
 )
@@ -94,6 +96,29 @@ def _moved_before(store, book_id, confirmation_at):
     return any(isinstance(e, dict) and e.get("event") == EVENT and e.get("confirmation") == confirmation_at for e in events)
 
 
+def _target_ok(proposal, result, to, schema):
+    """True if the answer `result` may move a book to `to` (`docs/specs/shelf.md`, "The home shelves stay what they are"): a shelf answer to a home shelf among the five the proposal offered, or a
+    subfield answer to a place-2 proposal whose subfield is of the level `subfield` and among the three that proposal offered. Nothing else is a target."""
+    if result["kind"] == "shelf":
+        return to in schema.home and to in proposal["order"]
+    if result["kind"] == "subfield":
+        offered = proposal.get("subfield_order")
+        return (proposal.get("prompt") == placement.PROMPT_2 and to in schema.level_sets["subfield"] and type(offered) is list and to in offered
+                and to in [s[0] for s in proposal.get("subfields") or [] if isinstance(s, list) and s])
+    return False
+
+
+def _refused_subfield_answer(store, book_id, proposal):
+    """True if the book's log holds an answer of the kind `subfield` to `proposal` that the answer check refused (a field, a domain, a subfield not offered, or one on a place-1 proposal):
+    such a book has an answer, and is counted under a reason of its own rather than as unanswered."""
+    try:
+        events = store.read_events(book_id)
+    except KbError:
+        return False
+    return any(isinstance(e, dict) and e.get("event") == placereview.EVENT and e.get("proposal") == proposal.get("at")
+               and isinstance(e.get("result"), dict) and e["result"].get("kind") == "subfield" for e in events)
+
+
 def _at_ok(value):
     return type(value) is str and _AT.fullmatch(value) is not None
 
@@ -106,7 +131,7 @@ def _item(store, book_id, root, proposal, answer, to, schema, action):
         return None
     made = card.with_book_title(store, made, root)   # a card made with no title is shown with its book's title now, as place-review shows it
     safe = placereview.safe
-    chosen = proposal["answer"]["chosen"] if proposal["answer"]["kind"] == "shelf" else None
+    chosen = proposal["answer"]["chosen"] if proposal["answer"]["kind"] in ("shelf", "subfield") else None
     return {
         "book": book_id, "action": action, "title": safe(made.get("title", ""), 300), "address": placereview._address(made), "from": FROM if action == "move" else None,
         "to": to, "to_name": safe(schema.by_slug[to]["name"], 200), "to_path": placereview._path(schema, to), "to_scope": safe(schema.by_slug[to]["scope"], placereview.SHOWN_SCOPE),
@@ -114,6 +139,7 @@ def _item(store, book_id, root, proposal, answer, to, schema, action):
         "reason": safe(proposal["answer"].get("reason") or "", placereview.SHOWN_REASON),
         "current_version": root.get("current_version"), "version": proposal["version"], "generation": proposal["generation"],
         "proposal_at": proposal["at"], "confirmation_at": answer["at"], "typed": safe(answer.get("answer") or "", 100),
+        "subfield": answer["result"]["kind"] == "subfield",
     }
 
 
@@ -128,12 +154,12 @@ def _to_record(store, book_id, root, schema, schema_hash):
     if not proposals or not placereview._proposal_ok(proposals[-1], schema) or proposals[-1]["schema_sha256"] != schema_hash:
         return None
     proposal = proposals[-1]
-    answered = [e for e in events if isinstance(e, dict) and e.get("event") == placereview.EVENT and placereview._confirmation_ok(e, schema) and e["proposal"] == proposal["at"]]
+    answered = [e for e in events if isinstance(e, dict) and e.get("event") == placereview.EVENT and placereview._confirmation_ok(e, schema, proposal) and e["proposal"] == proposal["at"]]
     if not answered:
         return None
     answer, to = answered[-1], root.get("shelf")
     result = answer["result"]
-    if result["kind"] != "shelf" or result["shelf"] != to or to not in schema.home or to not in proposal["order"] or not STORE_SHELF.fullmatch(to):
+    if result["kind"] not in ("shelf", "subfield") or result["shelf"] != to or not _target_ok(proposal, result, to, schema) or not STORE_SHELF.fullmatch(to):
         return None
     if not (_at_ok(proposal["at"]) and _at_ok(answer.get("at"))):
         return None
@@ -162,15 +188,20 @@ def _judge(store, book_id, schema, schema_hash):
     if found is None:
         return "no_proposal", None
     state, proposal, answer = found
+    if state == "unconfirmed" and _refused_subfield_answer(store, book_id, proposal):
+        return "subfield_refused", None
     if state != "confirmed":
         return _STATE_REASON[state], None
     result = answer["result"]
     if result["kind"] in ("none", "skipped"):
         return ("none" if result["kind"] == "none" else "skipped"), None
     to = result["shelf"]
-    if to not in schema.home or to == FROM:
+    if result["kind"] == "subfield":
+        if to == FROM or not _target_ok(proposal, result, to, schema):
+            return "subfield_refused", None
+    elif to not in schema.home or to == FROM:
         return "not_home", None
-    if to not in proposal["order"]:
+    elif to not in proposal["order"]:
         return "not_offered", None
     if not STORE_SHELF.fullmatch(to):
         return "name_refused", None
@@ -223,7 +254,13 @@ def render(items, left, schema_hash):
             "path: %s" % _clean(item["to_path"]),
             "scope: %s" % _clean(item["to_scope"]),
             "the model's pick: %s" % pick,
-            "the owner's answer: %s" % ("the model's pick" if item["equals_pick"] is True else "another of the five shelves"),
+        ]
+        if item.get("subfield"):           # lines only a subfield move has, so the text of a list of place-1 moves is what it was
+            lines += ["kind: a subfield shelf, broader than any topic (one of the three the place-2 proposal offered)",
+                      "the owner's answer: %s" % ("the model's pick" if item["equals_pick"] is True else "another of the three subfields")]
+        else:
+            lines.append("the owner's answer: %s" % ("the model's pick" if item["equals_pick"] is True else "another of the five shelves"))
+        lines += [
             "typed answer: %s" % _clean(item["typed"]),
             "the model's reason: %s" % _clean(item["reason"]),
             "current version of the book: %s" % _clean(item["current_version"]),

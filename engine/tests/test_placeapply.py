@@ -21,7 +21,7 @@ from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on th
 from engine.tests.test_placereview import ReviewCase
 from engine.tests.test_shelfmatch import schema_data
 
-from kb import KbError, card, catalog, placeapply, store as store_module
+from kb import KbError, card, catalog, placeapply, placereview, store as store_module
 
 
 def tree(*roots):
@@ -999,6 +999,96 @@ class BookTitle(ApplyCase):
         text, _, _, _ = placeapply.preview(self.store, schema_path=self.schema_path)
         self.assertIn("title: Found later", text)
         self.assertEqual(card.read(self.store, untitled, version)[1]["title"], "")
+
+
+
+class SubfieldMoves(MoveCase):
+    """The move to a subfield (the plan `2026-12-29-place-a-broad-work-on-a-subfield-shelf`, Increment C)."""
+
+    def two(self, title, key, answer="B: It is a general work."):
+        book, _ = self.book_with(title, target="gene-editing")
+        self.answers[title] = answer
+        self.propose(prompt="place-2", book_ids=[book])
+        self.session([key], book_ids=[book])
+        return book
+
+    def test_a_book_answered_with_an_offered_subfield_is_listed_and_moves_there(self):
+        picked = self.two("Broad book", "ok")
+        other = self.two("Broad other", "C")
+        order = {b: self.pick_of(b)["subfield_order"] for b in (picked, other)}
+        text, digest, items, left = placeapply.preview(self.store, schema_path=self.schema_path)
+        by_book = {i["book"]: i for i in items}
+        self.assertEqual((by_book[picked]["to"], by_book[other]["to"]), (order[picked][1], order[other][2]))
+        self.assertEqual((by_book[picked]["equals_pick"], by_book[other]["equals_pick"]), (True, False))
+        self.assertTrue(by_book[picked]["subfield"])
+        self.assertIn("kind: a subfield shelf, broader than any topic", text)
+        self.assertIn("the owner's answer: another of the three subfields", text)
+        self.assertRegex(text, r"(?m)^path: Life Sciences > Biology > Genetics$|^path: Physical Sciences > Engineering > (Control|Industrial)$")
+        self.assertEqual(text.split("\n")[-1], "digest: " + placeapply.digest_of(text.rsplit("\n", 1)[0]))
+        result = self.apply(digest)
+        self.assertIn(picked, result["moved"])
+        self.assertEqual(self.store.read_book(picked)["shelf"], order[picked][1])
+        (line,) = self.reshelved(picked)
+        self.assertEqual((line["from"], line["to"], line["via"], line["digest"]), ("default", order[picked][1], "place-apply", digest))
+
+    def test_a_list_of_place_1_moves_reads_as_before(self):
+        text = placeapply.preview(self.store, schema_path=self.schema_path)[0]
+        self.assertNotIn("subfield", text)
+        self.assertEqual(text.count("the owner's answer: another of the five shelves"), 1)
+
+    def test_a_field_or_domain_slug_or_an_unknown_one_written_by_hand_as_a_subfield_answer_is_not_moved_and_counted_apart(self):
+        # the fixture schema has three subfields and a place-2 proposal offers all three, so a subfield not offered is reached only through the gate test below and B's answer check
+        for n, shelf in enumerate(("biology", "life-sciences", "engineering", "nowhere"), 1):
+            with self.subTest(shelf=shelf):
+                book = self.two("Forged " + shelf, "quit")                         # no answer of its own: the forged line is its only one
+                self.forge(book, shelf, result={"kind": "subfield", "shelf": shelf, "words": None})
+                items, left, _ = self.plan()
+                self.assertNotIn(book, [i["book"] for i in items])
+                self.assertEqual((left["subfield_refused"], left["unconfirmed"]), (n, 1))     # MoveCase's own unanswered book is the one unconfirmed
+                self.assertEqual(self.store.read_book(book)["shelf"], "default")
+
+    def test_the_gate_itself_refuses_what_the_answer_check_lets_by_under_a_reason_of_its_own(self):
+        book = self.two("Broad book", "A")
+        proposal = self.pick_of(book)
+        hacked = dict(proposal, subfields=[s for s in proposal["subfields"] if s[0] != proposal["subfield_order"][0]])
+        real = placereview.state_of
+        with mock.patch.object(placereview, "state_of", lambda *a: (lambda f: (f[0], hacked if f[1]["at"] == proposal["at"] else f[1], f[2]))(real(*a)) if real(*a) else None):
+            items, left, _ = self.plan()
+        self.assertNotIn(book, [i["book"] for i in items])
+        self.assertEqual(left["subfield_refused"], 1)
+        schema = placereview.shelfvectors._read_schema(self.schema_path)[0]
+        result = {"kind": "subfield", "shelf": proposal["subfield_order"][0], "words": None}
+        self.assertTrue(placeapply._target_ok(proposal, result, result["shelf"], schema))
+        self.assertFalse(placeapply._target_ok(dict(proposal, prompt="place-1"), result, result["shelf"], schema))
+        self.assertFalse(placeapply._target_ok(proposal, dict(result, kind="shelf"), result["shelf"], schema))
+        self.assertFalse(placeapply._target_ok(proposal, result, "biology", schema))
+
+    def test_a_subfield_answer_on_a_place_1_proposal_is_not_moved(self):
+        book, _ = self.proposed("Place one book", answer="2: x.")
+        self.forge(book, "genetics", result={"kind": "subfield", "shelf": "genetics", "words": None})
+        items, left, _ = self.plan()
+        self.assertNotIn(book, [i["book"] for i in items])
+        self.assertEqual(left["subfield_refused"], 1)
+        self.assertEqual(self.store.read_book(book)["shelf"], "default")
+
+    def test_a_subfield_move_whose_line_was_not_written_is_recorded_only(self):
+        book = self.two("Broad book", "B")
+        to = self.pick_of(book)["subfield_order"][1]
+        self.store.set_shelf(book, to)                                             # a stop between the two writes of a move
+        (item,) = [i for i in self.plan()[0] if i["book"] == book]
+        self.assertEqual((item["action"], item["to"], item["from"]), ("record", to, None))
+        self.apply()
+        (line,) = self.reshelved(book)
+        self.assertEqual((line["action"], line["to"]), ("record", to))
+        self.assertEqual(self.store.read_book(book)["shelf"], to)
+
+    def test_a_book_put_by_hand_on_a_subfield_it_was_not_offered_is_not_recorded(self):
+        book = self.two("Broad book", "B")
+        offered = self.pick_of(book)["subfield_order"]
+        self.store.set_shelf(book, offered[0])                                     # the answer was B; the book is on A
+        self.assertNotIn(book, [i["book"] for i in self.plan()[0]])
+        self.store.set_shelf(book, "biology")
+        self.assertNotIn(book, [i["book"] for i in self.plan()[0]])
 
 
 if __name__ == "__main__":
