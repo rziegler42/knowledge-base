@@ -427,7 +427,7 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store
   and, like it, outside the approval's digest. `crawl-work add --arxiv|--doi|--title ... --reason ... --project ...` makes one, within an
   approved crawl plan (or `--address`, above); `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.
-- **[builder]** An arXiv id is stored without its version. A DOI is printable ASCII of at most 200 characters, stored in lower case. A
+- **[builder]** An arXiv id is stored without its version. A DOI is printable ASCII of at most 200 characters, stored in lower case. A new request for a DOI that holds `@` or `://` (an email address or an address) is refused when it is added; the rule is in the add only, so a request stored before it is still read. A
   title passes the text checks of a topic and is short enough to stand in a search address (1500 characters percent-encoded). Two requests
   are for the same work when they name it by the same kind and the value is equal, for a title without case, spacing or punctuation, and
   an arXiv id and the DOI arXiv gives that paper are one name. A work with a request open is not asked for again, and a work whose request

@@ -1,6 +1,6 @@
 # Say in the specs the DOI rule and the arXiv page addresses of a request
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-29
 Candidate: none (a correction that follows from a finding of the review of `2026-12-22-fix-small-faults-of-the-crawl-in-one-approval`, Increment D)
 Specs: crawl-topics.md, population.md
@@ -89,4 +89,25 @@ None.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- **Done:**
+  - crawl-topics.md (line 430) says a new request for a DOI that holds `@` or `://` is refused when it is added, and that a request stored
+    before the rule is still read.
+  - population.md (**Looking it up**) says an arXiv paper is also found by an active book holding a filed file under the address of its
+    own `/abs/`, `/pdf/` or `/html/` page, with any version or none. It says that a weeded or empty page found this way neither answers nor
+    ends the request. It also says the paper's `https://arxiv.org/abs/<id>` address itself, with no version, is compared as any other
+    address, so a book there that is not active ends the request with what became of it.
+  - The colon before "an active book ends the request" became a full stop.
+- **Verification:** the code lines named under Assumptions were read again at `c0667b4` and still do what the plan says. Both sentences
+  were read in the diff against them. `git diff --stat` shows only the two specs; the plan itself was committed before the work, as
+  `c0667b4`. No test was run.
+- **Review:** one reviewer round, with the `reviewer` agent.
+  - Applied, blocking: the first wording said no weeded page ends a request. The request's own lookup also compares the exact
+    `https://arxiv.org/abs/<id>` address (`crawlworks`, where a request by arXiv id is looked up), and `is_empty` passes over only an
+    active book with no file, so a weeded book at that address does end it. The sentence now limits the carve-out to the books the page
+    lookup finds, and states that exception. Completion criterion 2 is met as read for the books that lookup finds; its words are part of
+    the approved region and were not changed.
+  - Noted: the page lookup runs for every arXiv id the lookup holds (a DOI of arXiv, and an arXiv id OpenAlex gives for a DOI or a
+    title), not only for a request by arXiv id. The spec's wording ("An arXiv paper") already covers that; the plan's Goal is narrower.
+  - Noted: line 430 of crawl-topics.md is long, as some lines near it are.
