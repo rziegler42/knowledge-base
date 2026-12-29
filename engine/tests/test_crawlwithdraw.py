@@ -14,6 +14,12 @@ ON = document("gene-editing", 0.3)                   # a text whose fake embeddi
 
 
 class Case(RecordCase):
+    def crawl_book(self, *args, **kwargs):
+        """The shared crawl book, with its queue row holding the book's id, as the fetch step leaves a filed row (`crawlstate`)."""
+        book, version, row = super().crawl_book(*args, **kwargs)
+        self.conn.execute("UPDATE candidates SET book_id = ? WHERE id = ?", (book, row))
+        return book, version, row
+
     def keeper(self, below=0.45):
         return topickeep.Keeper(below, {agenttopics.key_of(TOPIC): (TOPIC + TOPIC_MARK, ["How is a hand scored?" + TOPIC_MARK])})
 
@@ -202,6 +208,16 @@ class Apply(Case):
         done = self.apply([book], digest=digest)
         self.assertEqual((done["withdrawn"], [s["book"] for s in done["skipped"]]), ([], [book]))
         self.assertEqual((self.events(book), self.store.read_book(book), self.row(row)["status"]), (before[0], before[1], "blocked"))
+
+    def test_a_book_whose_kept_queue_row_holds_another_book_is_skipped_and_the_row_is_left_as_it_was(self):
+        book, _, row = self.kept()
+        other, _, _ = self.kept(text=ON)
+        digest = self.listing([book])["digest"]
+        self.conn.execute("UPDATE candidates SET book_id = ? WHERE id = ?", (other, row))      # the row named by the book's event is now another book's
+        before = (self.events(book), self.store.read_book(book), self.row(row))
+        done = self.apply([book], digest=digest)
+        self.assertEqual((done["withdrawn"], [(s["book"], s["why"]) for s in done["skipped"]]), ([], [(book, crawlwithdraw.NOT_PUT_AWAY)]))
+        self.assertEqual((self.events(book), self.store.read_book(book), self.row(row)), before)
 
     def test_a_book_that_rejudge_rejected_rescued_can_be_put_away_though_its_queue_row_stays_rejected(self):
         book, _, row = self.crawl_book(OFF, topic=TOPIC)

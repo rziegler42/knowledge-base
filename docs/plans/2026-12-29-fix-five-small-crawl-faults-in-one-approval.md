@@ -1,6 +1,6 @@
 # Fix five small crawl faults in one approval, with the README stop wording and a test escape
 
-Status: Proposed
+Status: In Progress
 Created: 2026-12-29
 Candidate: none (small corrections that follow from findings of earlier reviews, checked against the code on 2026-12-29)
 Specs: crawl-topics.md, population.md
@@ -214,4 +214,33 @@ None.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+- **Done:** `agenttopics._connect` takes `existing`: the write connection opens with SQLite's `mode=rw`, which makes no file, and a store gone
+  between the two looks or before the open is the refusal "went away while it was read" (`WENT_AWAY`). `_write` takes `create`, which the
+  upgrade inside `_open_read` sets false, and it raises the same refusal when there is no store. `_open_read` raises it when the reconnect
+  after the upgrade finds none. `crawlwithdraw._row_status` takes the book's id and treats a row holding another book as changed, and `apply`
+  passes it. The README's withdraw-kept paragraph says such a book is skipped; the spec's sentence (crawl-topics.md) says nothing about the row
+  check, so it is unchanged.
+- **Tests:** four tests in `VanishedDuringTheUpgrade` cover the four windows:
+  - gone before the write's first look;
+  - gone between its two looks;
+  - gone before the SQLite open;
+  - gone after the upgrade and before the read reconnects.
+
+  Each expects the refusal and no file afterwards. One more test checks that the upgrade still narrows a group-readable store to 0600. The
+  withdraw test gives a row another book's id and expects the book skipped as `NOT_PUT_AWAY`, with its events, its record and its row
+  unchanged. Before the code change, the four window tests and the withdraw test failed (an AttributeError on None, a store made in two
+  windows, the "not a plain file" message, the book put away). The permission test failed before its fix (mode 0640 kept).
+- **Test fixture:** the shared fixture `RecordCase.crawl_book` leaves the row's `book_id` empty, so ten existing withdraw tests failed with the
+  new check. The withdraw tests' `Case.crawl_book` now sets it, as the fetch step does when it files a row (`crawlstate`, the update of a
+  fetched row). A read-only count of the live queue on 2026-12-29 found 4501 kept rows and none with an empty `book_id`.
+- **Verification:** `PY engine.tests.test_agenttopics engine.tests.test_crawlwithdraw` from the worktree root: 205 tests OK. That is 208
+  before the review fixes, less the four `Upgrade` tests the new class had inherited, plus the permission test.
+- **Review:** one reviewer round, with the `reviewer` agent; nothing blocking.
+  - Applied: the upgrade a reading makes again narrows a store others can read to 0600 (`_connect` narrows with `existing` as with
+    `create`); the new tests take the old-shape store from a base class with no tests, so the four `Upgrade` tests no longer run twice; the
+    README's skip sentence follows the steps of the move instead of coming before them.
+  - Noted: the reviewer asked whether a rejected row of a book to finish or rescued could lack the book's id. `crawlstate.reject_kept` keeps
+    `book_id`, and the only update that clears it moves a kept row back to `queued`, so no path was found. The live count covered kept rows
+    only.

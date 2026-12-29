@@ -123,12 +123,13 @@ def _named(books):
     return [ids.check_id(b) for b in books]
 
 
-def _row_status(conn, row):
-    """The status of the queue row of a book, or None when the row is missing or its id is not a whole number."""
+def _row_status(conn, row, book):
+    """The status of the queue row of `book`, or None when the row is missing, its id is not a whole number, or it holds another book
+    (the row a book's `crawl_found` event names is put away only while it is that book's own row)."""
     if type(row) is not int:
         return None
-    found = conn.execute("SELECT status FROM candidates WHERE id = ?", (row,)).fetchone()
-    return None if found is None else found[0]
+    found = conn.execute("SELECT status, book_id FROM candidates WHERE id = ?", (row,)).fetchone()
+    return None if found is None or found[1] != book else found[0]
 
 
 def _reason(closeness, below):
@@ -156,7 +157,7 @@ def apply(store, cfg, keeper, books, digest, now, embed=None):
         with closing(crawlqueue.connect(index_root)) as conn:
             for row in ready:
                 book = row["id"]
-                status = _row_status(conn, row["row"])
+                status = _row_status(conn, row["row"], book)
                 if status != "kept" and not ((row["finish"] or row["rescued"]) and status == "rejected"):          # the row must still be the book's kept row; for a book to finish the row this command rejected, and for a book that `rejudge-rejected` rescued the row it leaves rejected on purpose
                     skipped.append(_skip(book, NOT_PUT_AWAY))
                     continue

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from kb import KbError, agenttopics
 
@@ -477,9 +478,8 @@ OLD_SCHEMA = (
 )
 
 
-class Upgrade(StoreCase):
-    """A store of the 2026-12-04 shape is upgraded once, under the lock, by whichever opens it first, and its live topics are
-    outstanding (increment B)."""
+class OldShapeCase(StoreCase):
+    """A store of the 2026-12-04 shape, with two topics; no tests of its own."""
 
     def setUp(self):
         super().setUp()
@@ -509,6 +509,11 @@ class Upgrade(StoreCase):
         with open(agenttopics.path_of(self.root), "rb") as f:
             return f.read()
 
+
+class Upgrade(OldShapeCase):
+    """A store of the 2026-12-04 shape is upgraded once, under the lock, by whichever opens it first, and its live topics are
+    outstanding (increment B)."""
+
     def test_opened_first_by_the_command(self):
         self.add("Belief states")
         self.assertEqual(self.shape(), (3, ["events", "finishes", "fulfillments", "questions", "topics"]))
@@ -536,6 +541,72 @@ class Upgrade(StoreCase):
         self.assertIsInstance(got["unusable"], str)
         self.assertEqual(self.bytes(), before)
         self.assertEqual(self.shape()[0], 1)
+
+
+class VanishedDuringTheUpgrade(OldShapeCase):
+    """A store of the old shape that goes away while a reading upgrades it is a refusal that says so, and no store is made in its
+    place, whichever moment it goes (plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`, increment A)."""
+
+    def path(self):
+        return agenttopics.path_of(self.root)
+
+    def refused(self):
+        with self.assertRaises(KbError) as raised:
+            agenttopics._open_read(self.root, True)
+        self.assertIn("went away", str(raised.exception))
+        self.assertFalse(os.path.lexists(self.path()))
+
+    def test_gone_after_the_upgrade_and_before_the_read_connects_again(self):
+        real = agenttopics._write
+
+        def write_then_remove(index_root, act, **kwargs):
+            result = real(index_root, act, **kwargs)
+            os.remove(self.path())
+            return result
+        with mock.patch.object(agenttopics, "_write", write_then_remove):
+            self.refused()
+
+    def connects(self, before):
+        """`_connect` with `before()` run at the start of its second call, the one of the upgrade's write."""
+        real, calls = agenttopics._connect, []
+
+        def connect(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 2:
+                before()
+            return real(*args, **kwargs)
+        return mock.patch.object(agenttopics, "_connect", connect)
+
+    def test_gone_before_the_write_looks_for_it(self):
+        with self.connects(lambda: os.remove(self.path())):
+            self.refused()
+
+    def test_gone_between_the_writes_look_that_it_exists_and_its_look_at_its_type(self):
+        real_isfile, armed = os.path.isfile, []
+
+        def isfile(path):
+            if armed and path == self.path() and os.path.lexists(path):
+                os.remove(path)
+            return real_isfile(path)
+        with self.connects(lambda: armed.append(1)), mock.patch.object(agenttopics.os.path, "isfile", isfile):
+            self.refused()
+
+    def test_gone_after_the_writes_looks_and_before_sqlite_opens_it(self):
+        import sqlite3
+        real = sqlite3.connect
+
+        def connect(target, *args, **kwargs):
+            if "mode=ro" not in str(target) and os.path.lexists(self.path()):
+                os.remove(self.path())
+            return real(target, *args, **kwargs)
+        with mock.patch.object(agenttopics.sqlite3, "connect", connect):
+            self.refused()
+
+    def test_the_upgrade_a_reading_makes_still_lets_only_the_owner_read_the_store(self):
+        os.chmod(self.path(), 0o640)
+        conn, _shape = agenttopics._open_read(self.root, True)
+        conn.close()
+        self.assertEqual(os.stat(self.path()).st_mode & 0o777, 0o600)
 
 
 class ForRefill(StoreCase):

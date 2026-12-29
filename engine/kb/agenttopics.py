@@ -214,7 +214,13 @@ def _private(path):
     return st
 
 
-def _connect(index_root, create, read_only=False):
+WENT_AWAY = "the store of agent topics went away while it was read"
+
+
+def _connect(index_root, create, read_only=False, existing=False):
+    """A connection to the store, or None when there is none and `create` is false. With `existing` (a write that must not make a
+    store), the write connection is opened with SQLite's `mode=rw`, which fails on a missing file instead of making one, and a store
+    that goes away between the looks below or before that open is the refusal `WENT_AWAY`."""
     path = path_of(index_root)
     if os.path.islink(path):
         raise KbError("the store of agent topics is a link, which is not followed")
@@ -230,27 +236,36 @@ def _connect(index_root, create, read_only=False):
             os.close(fd)
             made = True
     if os.path.islink(path) or not os.path.isfile(path):
+        if existing and not os.path.lexists(path):
+            raise KbError(WENT_AWAY)  # gone between the look that it exists and the look at its type
         raise KbError("the store of agent topics is not a plain file")
     if made:
         os.chmod(path, 0o600, follow_symlinks=False)
     else:
         st = _private(path)
-        if create and st.st_mode & 0o077:
+        if (create or existing) and st.st_mode & 0o077:
             os.chmod(path, st.st_mode & 0o700, follow_symlinks=False)     # no one else reads it either
     try:
         if read_only:
             conn = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=ro", uri=True, timeout=30, isolation_level=None)
+        elif existing:
+            conn = sqlite3.connect("file:" + urllib.parse.quote(path) + "?mode=rw", uri=True, timeout=30, isolation_level=None)
         else:
             conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     except sqlite3.Error as e:
+        if existing and not os.path.lexists(path):
+            raise KbError(WENT_AWAY) from None
         raise KbError(f"the store of agent topics cannot be opened ({e})") from None
     return conn
 
 
-def _write(index_root, act):
+def _write(index_root, act, create=True):
     """Run `act(conn)` in one immediate transaction, the file made if it is new and upgraded if it is of the 2026-12-04 shape. A
-    failure leaves the store as it was. A store from before fulfillments is upgraded in the same way."""
-    conn = _connect(index_root, create=True)
+    failure leaves the store as it was. A store from before fulfillments is upgraded in the same way. With `create` false (the
+    upgrade a reading makes), no store is made: one that went away is the refusal `WENT_AWAY`."""
+    conn = _connect(index_root, create=True) if create else _connect(index_root, create=False, existing=True)
+    if conn is None:
+        raise KbError(WENT_AWAY)
     with closing(conn):
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -287,14 +302,20 @@ def _open_read(index_root, upgrade):
             raise
         if shape in ("old", "mid") and upgrade:
             conn.close()
-            _write(index_root, lambda _conn: None)
+            _write(index_root, lambda _conn: None, create=False)        # makes no store if it went away meanwhile
             conn = _connect(index_root, create=False, read_only=True)
-            shape = _shape(conn)
+            if conn is None:
+                raise KbError(WENT_AWAY)
+            try:
+                shape = _shape(conn)
+            except BaseException:
+                conn.close()
+                raise
         return conn, shape
     except sqlite3.Error as e:
         raise KbError(f"the store of agent topics cannot be read ({e})") from None
     except FileNotFoundError:          # removed between the look that it exists and its checks: no topic, and the seed refills
-        raise KbError("the store of agent topics went away while it was read") from None
+        raise KbError(WENT_AWAY) from None
 
 
 def _check_values(conn, shape):
