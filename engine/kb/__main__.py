@@ -7,7 +7,7 @@ import sys
 from . import (KbError, __version__, approvals, capture_arxiv, capture_file, capture_url, card, cardmake, catalog, config, convert_html,
                convert_pdf, convert_repo, convert_text, identity, index, library, models, process, read, scan, search, stages, textutil, trial)
 from . import capture_any, cardmarks, cardqueue, fetchers
-from . import placeapply, placement, placereview, shelfbuild, shelfschema, shelfvectors, themerun, themereflag, themevectors, walk, weave
+from . import placeapply, placement, placereview, placetrial, shelfbuild, shelfschema, shelfvectors, themerun, themereflag, themevectors, walk, weave
 from . import cardsample
 from . import discover
 from . import agenttopics, crawlapprove, crawlguard, crawlrun, crawlschedule
@@ -173,6 +173,12 @@ def main(argv=None):
     pr.add_argument("--accept-picks", action="store_true", help="print the list of books that would be answered with the model's pick (or its none), with a digest of that list (read only); "
                                                                  "with --digest, record exactly those answers, in your own terminal, if the list still has that digest; it moves no book")
     pr.add_argument("--digest", metavar="DIGEST", help="with --accept-picks: the digest on the last line of the list you read; it records the answers and needs a terminal")
+    pt = sub.add_parser("place-trial", help="ask the chat model with the prompt place-2 for the books of a set (none: the books answered none; placed: 100 books moved on a place-1 pick, "
+                                            "drawn with a fixed seed) and write one new report file at --out for you to read; it writes nothing in the library; the book texts go to "
+                                            "the models, so run it with --check first")
+    pt.add_argument("--set", required=True, choices=("none", "placed"), help="the set of books to ask about")
+    pt.add_argument("--out", required=True, metavar="PATH", help="the new report file, outside the index root and the library's own folder")
+    pt.add_argument("--check", action="store_true", help="name the books it would ask, and send and write nothing")
     pa = sub.add_parser("place-apply", help="print the list of books that your answers would move onto their shelves, with a digest of that list (read only); with --digest, make exactly those moves, "
                                             "in your own terminal, if the list still has that digest")
     pa.add_argument("--digest", metavar="DIGEST", help="the digest on the last line of the list you read; it makes the moves and needs a terminal")
@@ -529,6 +535,10 @@ def main(argv=None):
                 print(json.dumps(placereview.listing(Store.open(write=False))))
                 return 0
             print(json.dumps(placereview.review(Store.open(), book_ids=args.book, again=args.again)))
+            return 0
+        if args.command == "place-trial":
+            got = placetrial.run(Store.open(write=False), config.load(), args.set, args.out, check=args.check)
+            print(got if args.check else json.dumps(got))
             return 0
         if args.command == "place-apply":
             if args.digest is not None:
