@@ -453,6 +453,14 @@ class FillTest(Case):
         self.assertEqual(self.log.of("discover", "skipped")[0]["reason"], "the queue holds enough")
         self.assertGreater(self.fill({"queue_low": 6}, sources=self.sources())["added"], 0)
 
+    def test_the_rows_set_apart_for_requests_are_not_counted_as_the_queue(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E: a row of the crawl that a request linked
+        self.seed(5)
+        first = self.conn.execute("SELECT id FROM candidates ORDER BY id").fetchone()[0]
+        sources = self.sources()
+        self.assertEqual(self.fill({"queue_low": 5}, sources=sources, apart=frozenset())["added"], 0)
+        self.assertGreater(self.fill({"queue_low": 5}, sources=self.sources(), apart=frozenset({first}))["added"], 0)
+
     def seed(self, n):
         for i in range(n):
             crawlqueue.enqueue(self.conn, candidate(f"https://seed{i}.example.org/x"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)

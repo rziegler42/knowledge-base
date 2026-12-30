@@ -279,6 +279,16 @@ class Reserve(Case):
         self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW), 0)
         self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW + datetime.timedelta(days=1)), 1)
 
+    def test_the_rows_set_apart_are_those_reserve_leaves_and_are_not_takeable(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E
+        linked, made, other = self.add("linked", domain="l.example"), self.add("made", domain="m.example"), self.add("other", domain="o.example")
+        apart = crawlstate.set_apart({linked}, {made})
+        self.assertEqual(apart, frozenset({linked, made}))
+        self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW, apart=apart), 1)
+        self.assertEqual(crawlstate.queued_apart(self.conn, apart), 2)
+        self.assertEqual(self.reserve(held=apart)[0]["id"], other)                                 # in the ordinary order, reserve leaves the same rows
+        self.assertEqual(crawlstate.takeable_count(self.conn, self.plan, NOW, apart=frozenset()), 2)   # once its request has ended, a row counts again
+
     def test_the_takeable_count_changes_nothing(self):
         self.plan = plan(domain_refusals=1)
         self.conn.execute("INSERT INTO counters(day, key, n) VALUES ('2026-11-16', 'refusal:bad.example', 1)")

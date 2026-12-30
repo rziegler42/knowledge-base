@@ -242,10 +242,10 @@ def _stopped_today(conn, plan, now):
     return lambda domain: crawlguard.site_stopped(refusals, domain, plan)
 
 
-def _stalled(conn, plan, now):
+def _stalled(conn, plan, now, apart=None):
     """Whether a queue that holds `queue_low` rows or more is refilled all the same: when fewer than `queue_low` of its rows can be taken now (stopped sites, sites at their limit of the day, rows
     that wait for their time) and `crawlstate.claim_stalled_refill` gives a claim: its `"first"` or `"again"`, or None. Asking makes the claim, so it is asked only when the answer is to be acted on."""
-    if crawlstate.takeable_count(conn, plan, now) >= plan["queue_low"]:
+    if crawlstate.takeable_count(conn, plan, now, apart=apart) >= plan["queue_low"]:
         return None
     return crawlstate.claim_stalled_refill(conn, plan, now)
 
@@ -664,6 +664,12 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
                               get=(gets or {}).get("openalex") or get, pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, canon_address=_without_keys(held),
                               is_blocked=is_blocked, site_of=lambda host: webaddr.site_of(host, suffixes), sleep=time.sleep,
                               clock=ctx.clock)
+        if said is not None and said.get("rows_vetoed"):
+            try:
+                log.write("discover", "ok", reason=f"requests for works: queued rows of variants of removed addresses ended: {said['rows_vetoed']}",
+                          n=said["rows_vetoed"], now=now)
+            except KbError:
+                pass                                # a log that cannot take the line does not lose the requests
         if said is not None and said["ended"]:
             log.write("discover", "ok", reason=f"requests for works: {said['ended']} of {said['open']} ended", n=said["ended"], now=now)
 
@@ -688,12 +694,14 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
                     titles()
                 except KbError:
                     log.write("discover", "failed", reason="the lookup of titles failed", now=now)
+        # read after the requests and the copy search have linked and moved their rows: what `reserve` will leave is what the counts leave out
+        apart = crawlstate.set_apart(*crawlworks.rows(ctx.conn, ctx.index_root))
         try:
             result = discover.fill(ctx.conn, crawlplan.discovery_plan(plan), topics, now=_stamp(now), get=get, gets=gets, chat=chat if isinstance(entry, str) and entry else None, sources=sources, log=notes,
                                    cache=cache, is_blocked=is_blocked, canon_address=_without_keys(held), site_of=lambda host: webaddr.site_of(host, suffixes),
-                                   pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now),
+                                   pdfs=crawlfetch.pdf_limit(ctx, rss_reader) is not None, stalled=lambda: _stalled(ctx.conn, plan, now, apart),
                                    agent_topics=agent["topics"], quota_weights=weights, outstanding=agent["outstanding"], since=agent["since"], cursor=cursors,
-                                   new_topic_cap=plan["max_outstanding"], repo_max_mb=plan["repo_max_mb"], site_stopped=_stopped_today(ctx.conn, plan, now))
+                                   new_topic_cap=plan["max_outstanding"], repo_max_mb=plan["repo_max_mb"], site_stopped=_stopped_today(ctx.conn, plan, now), apart=apart)
             if result.get("requests"):          # noted only when the refill asked: not every run while the queue holds enough
                 if agent["unusable"] is not None:   # the seed refilled all the same: a damaged store must not stop the crawl
                     log.write("discover", "skipped", reason=log.safe(f"no agent topic is used: {agent['unusable']}"), now=now)

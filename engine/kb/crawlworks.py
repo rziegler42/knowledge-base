@@ -17,13 +17,13 @@ is linked is a request's row whatever the row says, and nothing else is: a row's
 Before a pass of `run`, the refill calls `end_removed`, which ends as rejected (`REMOVED_ROW`) each queued row made for a request the owner
 removed that no open request links to, each in one guarded statement (`_reject_queued`), all in one transaction.
 
-This module writes to the store of requests through `agentworks`, to the queue through `crawlqueue` and `crawlstate` (and that one
-statement), and reads the books.
+This module writes to the store of requests through `agentworks`, to the queue through `crawlqueue` and `crawlstate` (and the guarded
+statements of its own that end a queued row as rejected: `_reject_queued` and `_set_apart_beside`), and reads the books.
 The only requests it makes are those of `srcopenalex` through the `get` it is given."""
 import datetime
 from urllib.parse import quote, urlsplit
 
-from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlplan, crawlqueue, crawlstate, fetchers, identity, srcopenalex, stages, webaddr
+from . import KbError, agentworks, card, crawlbooks, crawlcopies, crawlfetch, crawlplan, crawlqueue, crawlstate, fetchers, identity, srcopenalex, stages, webaddr
 
 ARXIV_DOI = "10.48550/arxiv."
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -35,6 +35,7 @@ _FETCH_REASONS = {**{r.reason: r.agent for r in fetchers.reasons()}, crawlfetch.
 
 
 REMOVED_ROW = "the request for this work was removed"   # the reason a queued row made for a removed request ends with
+BESIDE_ROW = "another copy of the work serves its request"   # the reason a queued landing page of a requested work ends with
 
 
 def request_rows(conn, index_root):
@@ -153,6 +154,34 @@ def _reject_queued(conn, row, now):
     moved = conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, next_try = NULL, updated = ? WHERE id = ? AND status = 'queued'",
                          (REMOVED_ROW, stamp, row))
     return moved.rowcount == 1
+
+
+def _set_apart_beside(conn, index_root, row, now):
+    """End a queued landing page of a work whose copy now serves a request, as rejected with `BESIDE_ROW`, in one guarded statement: only a
+    row still queued and linked to no open or skipped request is changed (a request by address that links the page asked for the page itself). When
+    the store of requests cannot be read, nothing is changed. True when the row was ended (the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E)."""
+    try:     # a skipped request (`agentworks.skipped`) keeps its row too, as `request_rows` holds it
+        keys = sorted({f"work:{r['id']}" for r in agentworks.open_requests(index_root)} | {f"work:{i}" for i in agentworks.skipped(index_root)})
+    except (KbError, OSError):
+        return False
+    stamp = now.astimezone(datetime.timezone.utc).strftime(_STAMP)
+    linked = f" AND NOT EXISTS (SELECT 1 FROM counters WHERE day = ? AND n = candidates.id AND key IN ({', '.join('?' * len(keys))}))" if keys else ""
+    moved = conn.execute("UPDATE candidates SET status = 'rejected', reason = ?, next_try = NULL, updated = ? WHERE id = ? AND status = 'queued'" + linked,
+                         (BESIDE_ROW, stamp, row) + ((crawlstate.LINK_DAY, *keys) if keys else ()))
+    return moved.rowcount == 1
+
+
+def _ended_by_crawl(store, book):
+    """Whether the crawl rejected or held the book: it is not active and a `crawl_rejected` or `crawl_held` event is in force
+    (`crawlbooks.live`: one the owner's rejudge or release put aside is not)."""
+    try:
+        if store.read_book(book).get("state") == "active":
+            return False
+        events = crawlbooks.live(store.read_events(book))
+    except KbError:
+        return False
+    return any(isinstance(e, dict) and e.get("event") in ("crawl_rejected", "crawl_held") for e in events)
 
 
 def _version(store, book):
@@ -313,6 +342,7 @@ class _Lookup:
         self.ident = identity.Identity(index_root)
         self.titles = None
         self.source_down = False
+        self.beside = None                 # the queued landing page `held` passed over for the request being served
         self.utc_day = now.astimezone(datetime.timezone.utc).strftime("%Y-%m-%d")
         removed = agentworks.removed_ids(index_root)
         self.withdrawn = frozenset(row for request, (row, _made) in crawlstate.work_links(conn).items() if request in removed)
@@ -373,6 +403,13 @@ class _Lookup:
         keys = [f"arxiv:{p}" for p in papers] + [c for c in map(self.canonical, addresses) if c]
         for key in keys:
             found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ?", (key,)).fetchone()
+            if found:
+                return _row(self.conn, found[0])
+        for root in dict.fromkeys(r for r in map(agentworks.github_root, addresses) if r):
+            # a GitHub repository root is one repository in any case: a row discovery queued in the case a page wrote it is the same one
+            # (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E)
+            found = self.conn.execute("SELECT id FROM candidates WHERE identity_key = ? COLLATE NOCASE ORDER BY status IN ('queued', 'fetching') DESC, status = 'kept' DESC, id",
+                                      (root,)).fetchone()
             if found:
                 return _row(self.conn, found[0])
         if number:
@@ -437,7 +474,10 @@ class _Lookup:
             elif self.requeue(request, row):
                 return True
         if row is not None and copies is not None and row["status"] in ("queued", "fetching") and not self.serves(row, copies):
+            self.beside = row["id"]                 # a landing page: set apart once a copy serves the request (`_set_apart_beside`)
             row = None
+            if book and _ended_by_crawl(self.store, book):
+                return _end(self.index_root, request, said, self.clock())     # the crawl rejected or held the work: not queued again through its page
             if not isinstance(said, tuple):
                 return False                        # a book a failed try at that page left behind says nothing of the work's copies
         if row is not None:
@@ -600,15 +640,20 @@ class _Lookup:
                 return True
             work = same[0]
         addresses = work["addresses"] + doi_address + ([f"https://doi.org/{work['doi']}"] if work["doi"] and not doi_address else [])
+        self.beside = None
         if not self.held(ident, work["arxiv"], addresses, work["number"], work["copies"]):
             self.queue(ident, work["copies"], f"openalex:{work['number']}")
+            linked = crawlstate.work_links(self.conn).get(ident, (None, False))[0]
+            copy = _row(self.conn, linked) if linked not in (None, self.beside) else None
+            if self.beside is not None and copy is not None and copy["status"] in ("queued", "fetching", "kept"):
+                _set_apart_beside(self.conn, self.index_root, self.beside, self.now)    # a copy, queued or held already, now serves the request; one that ended serves nothing
         return True
 
 
 def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock=None):
     """One pass over the open requests. `open_store` opens the library, read only, and is called only when there is an open request; the
-    rest are what the refill queues and asks with. Returns None when no request is open, else `{"open", "ended"}`, the number that were open
-    and how many of them ended. `clock` gives the time an end is stamped with, read at each end (the time the pass began, `now`, when it is
+    rest are what the refill queues and asks with. Returns None when no request is open, else `{"open", "ended", "rows_vetoed"}`, the number that
+    were open, how many of them ended, and how many queued rows were ended for requests by a variant of a removed address (`_end_vetoed`). `clock` gives the time an end is stamped with, read at each end (the time the pass began, `now`, when it is
     not given), so that an end written late in a long pass is not stamped with its start (plan
     `2026-12-21-tell-a-project-what-became-of-its-requests`, increment A). The queued rows of removed requests are not ended here: the
     refill ends them first with `end_removed` and says how many (plan `2026-12-29-fix-five-small-crawl-faults-in-one-approval`)."""
@@ -620,8 +665,9 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
     counted = open_now
     by_address = {r["id"] for r in open_now if r["by"] == "address"}
     vetoed = agentworks.removed_loose(index_root) if by_address else frozenset()
+    rows_vetoed = 0
     for request in [r for r in open_now if r["id"] in by_address and agentworks.loose(r["asked"]) in vetoed]:     # first, before any lookup or link of this pass
-        _end_vetoed(conn, index_root, request["id"], now, clock())
+        rows_vetoed += _end_vetoed(conn, index_root, request["id"], now, clock())
     open_now = [r for r in open_now if _still_open(index_root, r["id"])] if vetoed else open_now
     links = crawlstate.work_links(conn)
     lookup = _Lookup(conn, plan, index_root, now, store, get, pdfs, canon_address, is_blocked, site_of, sleep, clock)
@@ -640,21 +686,24 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
         if request not in links and _still_open(index_root, request):
             _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row), request in by_address, pdfs), clock())
     left = {r["id"] for r in agentworks.open_requests(index_root)}
-    return {"open": len(counted), "ended": sum(1 for r in counted if r["id"] not in left)}
+    return {"open": len(counted), "ended": sum(1 for r in counted if r["id"] not in left), "rows_vetoed": rows_vetoed}
 
 
 def _end_vetoed(conn, index_root, request, now, stamp):
     """End a request by address whose loose form is that of an address the owner removed (the plan
     `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`) as held for the owner, and end a queued row made for it
-    that no other open request links to, as a removed request's row is ended. The links and the open requests are read as they stand."""
+    that no other open request links to, as a removed request's row is ended. The links and the open requests are read as they stand. True
+    when a row was ended (counted in what `run` returns, `rows_vetoed`)."""
     links = crawlstate.work_links(conn)
     linked = links.get(request)
+    ended = False
     if linked is not None and linked[1]:
         open_ids = {r["id"] for r in agentworks.open_requests(index_root)}
         others = {row for other, (row, _made) in links.items() if other != request and other in open_ids}
         if linked[0] not in others:
-            _reject_queued(conn, linked[0], now)
+            ended = _reject_queued(conn, linked[0], now)
     _end_quietly(index_root, request, "held for the owner", stamp)
+    return ended
 
 
 def _still_open(index_root, request):

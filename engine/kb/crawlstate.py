@@ -1,7 +1,8 @@
 """The ceilings, the counters and the changes of a candidate row (`docs/specs/population.md`, "The queue and the seen list" and "Safeguards"; the plan `2026-11-16-build-the-safeguards-of-the-unattended-crawl`, Increment E).
 
-`crawlstate` **makes the changes of state of a row of `candidates.sqlite`** (discovery adds rows, `crawlqueue` reads and counts them), with one exception: `crawlworks.end_removed`
-ends a queued row made for a request the owner removed as rejected, in one guarded statement of its own. It writes the `counters` table of the fetch's ceilings, the stalled refills and
+`crawlstate` **makes the changes of state of a row of `candidates.sqlite`** (discovery adds rows, `crawlqueue` reads and counts them), with exceptions in `crawlworks`: `end_removed`
+ends the queued rows made for requests the owner removed as rejected, in one transaction, and the requests step ends as rejected, each in one guarded statement, the queued row made
+for a request by a variant of a removed address and a queued landing page beside the copy that serves a request. It writes the `counters` table of the fetch's ceilings, the stalled refills and
 the requests for works; discovery and the refill write counters of their own to it too (`discover._bump`: the sources turned off for the day, the searches made, the measures of the topics). Each operation is one
 transaction (`BEGIN IMMEDIATE`, so two processes take turns and SQLite's own lock is the only lock), made only with `conn.execute`, and it is all done or not done: a failure before any statement rolls back. **No function
 deletes a row**, and none adds one.
@@ -120,15 +121,16 @@ def _takeable(domain, used, refusals, plan):
     return _SITE.fullmatch(domain) is not None and used.get(domain, 0) < plan["per_domain_per_day"] and not crawlguard.site_stopped(refusals, domain, plan)
 
 
-def takeable_count(conn, plan, now):
+def takeable_count(conn, plan, now, apart=None):
     """The number of queued rows that `reserve` could take now, one after the other, if the day's fetch, filed and batch ceilings allowed it: queued, with a site, due (`next_try`), at a site that is
-    not stopped for the day, and for each site no more rows than the site may still give today (`per_domain_per_day` less what it has given). A row queued for a request for one work is not counted. Reads and changes nothing."""
+    not stopped for the day, and for each site no more rows than the site may still give today (`per_domain_per_day` less what it has given). A row in `apart` (`set_apart`: the rows `reserve` never takes in
+    the ordinary order) is not counted; without it, the rows queued for a request, open or not (`made_rows`). Reads and changes nothing."""
     _plan_numbers(plan, "per_domain_per_day", "domain_refusals")
     stamp = _stamp(now)
     day = crawlplan.day_of(now, plan["timezone"])
     used = _used_today(conn, day)
     refusals = crawlguard.refusals_today(conn, plan, now)
-    made = made_rows(conn)
+    made = made_rows(conn) if apart is None else frozenset(apart)
     waiting = {}
     for ident, domain in conn.execute("SELECT id, domain FROM candidates WHERE status = 'queued' AND domain IS NOT NULL AND (next_try IS NULL OR next_try <= ?)", (stamp,)).fetchall():
         if ident not in made:
@@ -207,8 +209,19 @@ def made_rows(conn):
 
 def made_queued(conn):
     """How many queued rows were queued for a request. They are not the crawl's own to take, so what decides a refill does not count them."""
-    made = made_rows(conn)
-    return sum(1 for ident in made if conn.execute("SELECT 1 FROM candidates WHERE id = ? AND status = 'queued'", (ident,)).fetchone())
+    return queued_apart(conn, made_rows(conn))
+
+
+def set_apart(requested=frozenset(), held=frozenset()):
+    """The rows a request sets apart: those that serve an open request, linked or made for it, and those held (`crawlworks.rows`). `reserve`
+    never takes them in the ordinary order, and the refill's counts (`takeable_count`, `discover.fill`) leave out the same rows (the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E)."""
+    return frozenset(requested) | frozenset(held)
+
+
+def queued_apart(conn, apart):
+    """How many of the rows `apart` are queued."""
+    return sum(1 for ident in apart if conn.execute("SELECT 1 FROM candidates WHERE id = ? AND status = 'queued'", (ident,)).fetchone())
 
 
 def hold_work(conn, plan, now, request, room=False):
@@ -274,7 +287,7 @@ def reserve(conn, plan, now, run, filed, outstanding=frozenset(), requested=froz
     share = _seed_share(plan) if outstanding else None
     day = crawlplan.day_of(now, plan["timezone"])
     with _transaction(conn):
-        apart = frozenset(requested) | frozenset(held)
+        apart = set_apart(requested, held)
         asking = requested and _count(conn, day, REQUEST_FETCHES) < plan.get("requests_per_day", crawlplan.PLAN["requests_per_day"][2])
         if not asking and _count(conn, day, "fetch") >= plan["fetches_per_day"]:
             return None, "fetches_per_day"

@@ -375,7 +375,7 @@ def _once_down(chat):
 
 def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, log=None, cache=None, is_blocked=None, canon_address=None, site_of=None,
          arxiv_pacer=None, clock=time.monotonic, sleep=time.sleep, pdfs=False, stalled=None, agent_topics=(), quota_weights=None,
-         outstanding=(), since=None, cursor=None, new_topic_cap=None, repo_max_mb=0, site_stopped=None):
+         outstanding=(), since=None, cursor=None, new_topic_cap=None, repo_max_mb=0, site_stopped=None, apart=None):
     """Refill the queue (`docs/specs/crawl-topics.md`, "Serving a request"). A run may make two refills, in this order:
 
     - for new requests: each outstanding agent topic never searched (`outstanding`, its cursor at no search) gets one search, whatever
@@ -465,7 +465,10 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
               "refills": [], "searches": 0, "github_floor": {}, "github_skipped_queries": 0,
               "markdown": {"searches": 0, "queued": 0, "dropped": 0}}
     from . import crawlstate                      # here: `crawlstate` reads the plan's keys, which are built from this module's
-    queued = crawlqueue.counts(conn)["queued"] - crawlstate.made_queued(conn)     # the rows queued for a request are not the crawl's own
+    def not_own():          # the rows a request set apart (`crawlstate.set_apart`) are not the crawl's own; without `apart`, those queued for a request
+        return crawlstate.made_queued(conn) if apart is None else crawlstate.queued_apart(conn, apart)
+
+    queued = crawlqueue.counts(conn)["queued"] - not_own()
     limits = {"queued_total": plan["queued_total"], "queued_per_domain": plan["queued_per_domain"]}
     pass_through = {"canon_address": canon_address, "site_of": site_of, "now": now}
     off = {name for name in SOURCES if _counter(conn, key_day, f"source_off:{name}")}
@@ -698,7 +701,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     state["extra"] = claim == "again"      # set here: the searches for new topics above are the day's own
     wander_part = 0
     if (low or stalled_now) and not result["capped"]:
-        rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"] - crawlstate.made_queued(conn), stalled_now)
+        rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"] - not_own(), stalled_now)
         if rows:
             result["refills"].append("stalled" if stalled_now else "low")
             slots = _slots(rows)

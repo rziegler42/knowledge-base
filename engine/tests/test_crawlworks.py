@@ -518,6 +518,68 @@ class FromReview(Case):
         linked, made = crawlstate.work_links(self.conn)[ident]
         self.assertEqual((self.ended(ident)[0], made, [r["address"] for r in self.rows() if r["id"] == linked]), ("waiting", True, [PDF]))
 
+    def test_a_queued_landing_page_beside_the_copy_queued_for_the_request_is_set_apart(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E
+        row = self.queued(RECORD, source_id="openalex:W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+        linked, _made = crawlstate.work_links(self.conn)[ident]
+        status = {r["id"]: (r["status"], r["reason"]) for r in self.rows()}
+        self.assertEqual(status[row], ("rejected", crawlworks.BESIDE_ROW))
+        self.assertEqual(status[linked], ("queued", None))
+
+    def test_a_landing_page_is_left_queued_when_the_copy_found_has_already_ended(self):
+        # the review of increment E: a copy the queue holds in any state is a duplicate; one that ended serves nothing
+        row = self.queued(RECORD, source_id="openalex:W1")
+        failed = self.queued(PDF, status="failed", reason="failed 3 times: the site refused (HTTP 403)")
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+        self.assertEqual({r["id"]: r["status"] for r in self.rows()}[row], "queued")
+        self.assertEqual(crawlstate.work_links(self.conn)[ident][0], failed)        # the request was linked to the copy that ended
+
+    def test_a_book_the_owner_released_or_judged_again_is_no_reason_to_end_the_request(self):
+        for events in ([("crawl_held", {"reason": "held"}), ("crawl_released", {"kinds": ["near"]})],
+                       [("crawl_rejected", {"reason": "too far", "score": None, "stage": "judge"}), ("crawl_rejudged", {})]):
+            with self.subTest(events=events[1][0]):
+                self.setUp()
+                self.book(("url", RECORD), state="weeded", events=events)
+                self.queued(RECORD, source_id="openalex:W1")
+                ident = self.ask()
+                self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+                self.assertEqual(self.ended(ident)[0], "waiting")                # the copy is queued for it, as before
+
+    def test_an_active_book_the_owner_released_waits_for_its_card_through_its_kept_row(self):
+        book = self.book(("url", RECORD), events=[("crawl_held", {"reason": "held"}), ("crawl_released", {"kinds": ["near"]})])
+        kept = self.queued(OTHER_PDF, status="kept", book=book)
+        self.queued(RECORD, source_id="openalex:W1")
+        ident = self.ask()
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+        self.assertEqual((self.ended(ident)[0], crawlstate.work_links(self.conn)[ident]), ("waiting", (kept, False)))
+
+    def test_a_landing_page_that_a_request_by_address_links_is_left_queued(self):
+        row = self.queued(RECORD, source_id="openalex:W1")
+        by_address = agentworks.add(self.index, kind="address", value=RECORD, reason="cited", project="sc2bot", bound=BOUND, now=self.now,
+                                    admit=lambda address: None)["id"]
+        self.serve()
+        self.assertEqual(crawlstate.work_links(self.conn)[by_address], (row, False))
+        ident = self.ask(seconds=1)
+        self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+        links = crawlstate.work_links(self.conn)
+        self.assertEqual(links[by_address], (row, False))
+        self.assertNotEqual(links[ident][0], row)                               # the work request queues a copy of its own
+        self.assertEqual({r["id"]: r["status"] for r in self.rows()}[row], "queued")
+
+    def test_a_work_the_crawl_rejected_or_held_is_not_queued_again_through_its_landing_page(self):
+        for event, reason in (("crawl_rejected", "rejected earlier"), ("crawl_held", "held for the owner")):
+            with self.subTest(event=event):
+                self.setUp()
+                self.book(("url", RECORD), state="weeded", events=[(event, {"reason": "too far", "score": None, "stage": "judge"})])
+                row = self.queued(RECORD, source_id="openalex:W1")
+                ident = self.ask()
+                self.serve(Get({DOI: work(locations=[place(RECORD, PDF)])}))
+                self.assertEqual(self.ended(ident), ("ended", reason, None))
+                self.assertEqual([r["id"] for r in self.rows()], [row])          # no copy is queued
+
     def test_a_request_that_could_not_be_sent_waits_a_day_and_does_not_turn_the_source_off(self):
         ident = self.ask()
         sent = []
@@ -1382,6 +1444,17 @@ class AddressServing(Case):
         self.serve()
         with mock.patch.object(agentworks, "open_requests", side_effect=KbError("cannot be read")):
             self.assertEqual(crawlworks.fetch_rows(self.conn, self.index), (frozenset(), frozenset({self.rows()[0]["id"]}), frozenset(), frozenset()))
+
+    def test_a_github_row_of_discovery_in_another_case_serves_a_request_for_that_repository(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E
+        found = "https://github.com/Owner/Repo"
+        row = self.conn.execute("INSERT INTO candidates(identity_key, address, source, found_from, topic, domain, weight, status, added, updated) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                (found, found, "github", "q", "verification", "github.com", 1, "queued", "2026-11-16T10:00:01Z", "2026-11-16T10:00:01Z")).lastrowid
+        ident = self.address("https://github.com/owner/repo")
+        self.serve()
+        self.assertEqual(len(self.rows()), 1)                                   # no second row is queued
+        self.assertEqual(crawlstate.work_links(self.conn)[ident], (row, False))
+        self.assertEqual(self.lookups_spent(), 0)
 
     def test_with_repositories_off_for_the_run_a_topics_root_is_still_a_page(self):
         self.plan.update(repo_max_mb=5)

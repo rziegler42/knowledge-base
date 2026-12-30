@@ -414,6 +414,45 @@ class RemovedRequests(Case):
         failed = next(i for i, (outcome, reason) in enumerate(said) if outcome == "failed" and "requests for works" in reason)
         self.assertLess(ended, failed)
 
+    def test_a_row_of_the_crawl_that_an_open_request_links_is_not_counted_until_the_request_ends(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E
+        row = self.conn.execute("SELECT id FROM candidates ORDER BY id").fetchone()[0]
+        request = agentworks.add(self.index, kind="doi", value="10.1234/linked", reason="cited", project="sc2bot", bound=self.BOUND, now=self.now)["id"]
+        crawlstate.link_work(self.conn, request, row, made=False)
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=lambda: RequestLookupThatFails.Library(),
+                              github_key_path=self.github_key_path())(self.ctx())
+        self.assertNotIn(("skipped", "the queue holds enough"), self.discover())        # four rows of the crawl's own: a refill
+        self.assertGreater(sum(len(s.searches) for s in self.sources.values()), 0)
+
+    def test_a_row_of_the_crawl_linked_to_a_request_that_ended_counts_again(self):
+        row = self.conn.execute("SELECT id FROM candidates ORDER BY id").fetchone()[0]
+        request = agentworks.add(self.index, kind="doi", value="10.1234/linked", reason="cited", project="sc2bot", bound=self.BOUND, now=self.now)["id"]
+        crawlstate.link_work(self.conn, request, row, made=False)
+        agentworks.remove(self.index, request=request, now=self.now)
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=lambda: RequestLookupThatFails.Library(),
+                              github_key_path=self.github_key_path())(self.ctx())
+        self.assertIn(("skipped", "the queue holds enough"), self.discover())
+        self.assertEqual(self.status(row), "queued")
+
+    def test_the_rows_ended_for_a_variant_of_a_removed_address_are_counted_in_the_line(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment E
+        stamp = "2026-11-16T09:00:00Z"
+        rows = []
+        for value in ("http://a.test/p", "http://a.test/p?x=1"):
+            request = agentworks.add(self.index, kind="address", value=value, reason="cited", project="sc2bot", bound=self.BOUND, now=self.now,
+                                     admit=lambda address: None)["id"]
+            row = self.conn.execute("INSERT INTO candidates(identity_key, address, source, domain, status, added, updated) VALUES (?,?,?,?,?,?,?)",
+                                    (value, value, "request", "a.test", "queued", stamp, stamp)).lastrowid
+            crawlstate.link_work(self.conn, request, row, made=True)
+            rows.append((request, row))
+        agentworks.remove(self.index, request=rows[0][0], now=self.now)
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=lambda: RequestLookupThatFails.Library(),
+                              github_key_path=self.github_key_path())(self.ctx())
+        self.assertEqual([self.status(row) for _request, row in rows], ["rejected", "rejected"])
+        said = self.discover()
+        self.assertIn(("ok", "requests for works: queued rows of removed requests ended: 1"), said)
+        self.assertIn(("ok", "requests for works: queued rows of variants of removed addresses ended: 1"), said)
+
     def test_with_nothing_to_end_no_line_is_written(self):
         self.step()
         self.assertEqual([r for r in self.discover() if "removed requests" in r[1]], [])
