@@ -411,17 +411,24 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
     addresses are equal, and a GitHub repository root is compared in lower case, as its book is filed. A GitHub root written with `http`,
     the host `www.github.com`, a query, escapes or `//` is stored as the `https` root it spells, with no query.
   - **The owner's removal** refuses the removed address and every address of the same loose form: no scheme, the host in lower case with
-    no leading `www.`, the path with each escape of a character kept safe in a path decoded (`%2E` and `%2F` among them), the dot
-    segments removed again as RFC 3986 reads them, then each run of `/` made one, in lower case and with no trailing `/`, and no query (the plan
-    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`). A page in that class can no longer be asked for by
+    no leading `www.`, the path with each escaped character that is valid UTF-8 decoded wherever it stands in a run of escapes (a byte
+    that is not part of valid UTF-8 stays escaped), in its NFKC form, case-folded and in its NFKC form again, with each `\` read as `/`, then with each escape of
+    a character kept safe in a path decoded (`%2E` and `%2F` among them), the dot segments removed again as RFC 3986 reads them, then
+    each run of `/` made one, in lower case, with no trailing `/`, and no query (the plans
+    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address` and
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`). So another case of a non-ASCII letter, its decomposed form, a
+    fullwidth dot or a backslash in place of a slash is the same address to the removal. The address is compared as the agent gave it,
+    before it is routed, so a variant of a removed address that would now be stored as an arXiv paper or a DOI is refused too. A page in that class can no longer be asked for by
     any request; the owner can still file it with `kb capture`. The removal vetoes a name, not a page: another path or a redirector to
     the same content is not refused, and the blacklist is the veto on a site.
   - **Admitted:** it is refused, without repeating it, when the owner's blacklist, a stored public list or a kept URLhaus URL blocks it;
     when its host is an IP address that is not public, any IPv6 address (the queue takes a site only by a name or an IPv4 address),
     `localhost`, a single label or a name ending in `.localhost`, `.local` or `.internal`; and when no fetcher takes it under the approved plan's sizes. That covers a host a fetcher holds, an arXiv address with
     PDFs off, and a repository root with repositories off, which would otherwise be taken as a page.
-  - **Routed:** after it is admitted, an address the arXiv fetcher claims is stored as a request by arXiv id, and a `doi.org` or
-    `dx.doi.org` address as a request by DOI, under every check of a new DOI. A `doi.org` address that holds no DOI is refused.
+  - **Routed:** after it is admitted, an address the arXiv fetcher claims, its path read as it is compared (so `abs/2101%2E00001` is
+    the paper `2101.00001`), is stored as a request by arXiv id, and a `doi.org` or `dx.doi.org` address as a request by DOI, the DOI
+    read from the whole path decoded, under every check of a new DOI. A `doi.org` address that holds no DOI is refused, and so is one
+    whose path, decoded, holds a `.` or `..` segment (an escaped one; the canonical form already reads a written one away).
   - It is listed in `crawl-work list` and `request-news` with `by: "address"`. How the crawl serves it is in `fetchers.md`, "Requests by
     address".
 - **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store

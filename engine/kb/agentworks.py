@@ -165,19 +165,35 @@ def _compared_path(path):
     return re.sub(r"/+", "/", webaddr._dot_segments(re.sub(r"%([0-9A-Fa-f]{2})", decoded, path)))
 
 
-def loose(address):
-    """The loose form of a canonical address, used only to compare it with an address the owner removed (the plan
-    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`): no scheme, the host in lower case with no leading
-    `www.`, the path as it is compared (`_compared_path`: each escape of a character kept safe in a path decoded, dot segments removed, runs
-    of `/` made one) in lower case as text with
-    no trailing `/`, and no query (a canonical address has no fragment)."""
+def _utf8_decoded(path):
+    """`path` with each escaped character that is valid UTF-8 decoded, wherever it stands in a run of escapes; a byte that is not part of
+    valid UTF-8 is kept escaped, in upper case, so an invalid byte in front cannot keep a valid letter after it escaped."""
     import re
+
+    def decoded(match):
+        raw = bytes(int(h, 16) for h in re.findall(r"%([0-9A-Fa-f]{2})", match.group(0)))
+        text = raw.decode("utf-8", errors="surrogateescape")
+        return "".join(f"%{ord(c) - 0xDC00:02X}" if 0xDC80 <= ord(c) <= 0xDCFF else c for c in text)
+
+    return re.sub(r"(?:%[0-9A-Fa-f]{2})+", decoded, path)
+
+
+def loose(address):
+    """The loose form of a canonical address, used only to compare it with an address the owner removed (the plans
+    `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address` and
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment A): no scheme, the host in lower case with no leading
+    `www.`, and the path with each escaped character that is valid UTF-8 decoded (`_utf8_decoded`), in its NFKC form, case-folded and with each `\\` read
+    as `/`, then as it is compared (`_compared_path`: each escape of a character kept safe in a path decoded, dot segments removed, runs
+    of `/` made one), with no trailing `/`, and no query (a canonical address has no fragment). It is never stored or fetched, so it may
+    take as one more spellings than a server would: that can only hold more requests for the owner."""
+    import unicodedata
     from urllib.parse import urlsplit
     parts = urlsplit(address)
     host = (parts.hostname or "").lower()
     if host.startswith("www."):
         host = host[4:]
-    path = _compared_path(parts.path).lower().rstrip("/")
+    path = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", _utf8_decoded(parts.path)).casefold()).replace("\\", "/")   # again after the fold, as `title_key` does
+    path = _compared_path(path).lower().rstrip("/")
     return host + path
 
 
@@ -202,19 +218,24 @@ def github_root(address):
 def _routed(address):
     """`(kind, value)`: an address the arXiv fetcher claims names the paper, and a `doi.org` address names its DOI; any other stays an
     address. A `doi.org` address that holds no DOI is refused. A GitHub repository root written with `http` or the host `www.github.com`
-    is the `https` root, which the repository fetcher claims and its book is filed under, and so is a root with a query (`github_root`)."""
-    from urllib.parse import unquote, urlsplit
+    is the `https` root, which the repository fetcher claims and its book is filed under, and so is a root with a query (`github_root`).
+    The arXiv fetcher is asked about the address with its path as it is compared (`_compared_path`), so that an escaped spelling of a
+    paper's address names the paper; the DOI is read from the whole path decoded, nothing collapsed, and a path that decoded holds a `.`
+    or `..` segment holds no DOI (a server would read those away) (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`,
+    increment A)."""
+    from urllib.parse import unquote, urlsplit, urlunsplit
     from .fetchers import arxiv
-    paper = arxiv.arxiv_id(address)
+    parts = urlsplit(address)
+    paper = arxiv.arxiv_id(urlunsplit(parts._replace(path=_compared_path(parts.path))))
     if paper is not None:
         return "arxiv", paper
-    parts = urlsplit(address)
     root = github_root(address)
     if root is not None:
         return "address", root
     if parts.hostname in DOI_HOSTS:
         doi = unquote(parts.path[1:])
-        if parts.query or parts.fragment or not _DOI.fullmatch(doi):
+        if (parts.query or parts.fragment or not _DOI.fullmatch(doi)
+                or any(segment in (".", "..") for segment in doi.split("/"))):      # an escaped dot segment: a server would read it away
             raise KbError("a doi.org address that holds no DOI: give the DOI itself, or the address of the work's own page")
         return "doi", doi
     return "address", address
@@ -366,11 +387,13 @@ def _is_open(row):
 def add(index_root, *, kind, value, reason, project, bound, now, admit=None):
     """Ask for one work, open from now. Returns the request's id, what it asks for and when it was made. A request by address is checked by
     `admit` (of `admitter`) before it is routed, and without one it is refused."""
+    given = None                                  # the canonical address an address request was given as, before it is routed
     if kind == "address":
         if admit is None:
             raise KbError("a request by address is checked against the approved crawl plan, and none was given")
         address = check("address", value)[0]
         admit(address)
+        given = address
         kind, value = _routed(address)
     asked, key = check(kind, value)
     if kind == "doi" and _DOI_REFUSED.search(asked):                                  # (here and not in `check`: a row stored before the rule is still read)
@@ -384,9 +407,9 @@ def add(index_root, *, kind, value, reason, project, bound, now, admit=None):
 
     def act(conn, rows):
         same = [r for r in rows if _work_of(r[2], r[4]) == _work_of(kind, key)]
-        if kind == "address":                     # a variant of a removed address is the owner's removal too
-            near = loose(asked)
-            same += [r for r in rows if r[2] == "address" and r[8] is not None and loose(r[3]) == near]
+        if given is not None:                     # a variant of a removed address is the owner's removal too, whatever the address is routed to
+            near = {loose(given), loose(asked)} if kind == "address" else {loose(given)}
+            same += [r for r in rows if r[2] == "address" and r[8] is not None and loose(r[3]) in near]
         if any(r[8] is not None for r in same):
             raise KbError("the owner removed a request for this work: only the owner can ask for it again")
         if any(_is_open(r) for r in same):

@@ -1042,6 +1042,75 @@ class EscapedSpellings(AddressCase):
                 self.refused_address(value, "repositories", plan=address_plan(self.cfgdir) | {"repo_max_mb": 0})
 
 
+class EscapedRoutesAndLooseForms(AddressCase):
+    """The plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment A."""
+
+    def test_an_escaped_arxiv_address_routes_to_its_paper(self):
+        made = self.by_address("https://arxiv.org/abs/2101%2E00001")
+        self.assertEqual((made["by"], made["asked"]), ("arxiv", "2101.00001"))
+
+    def test_an_escaped_arxiv_address_is_held_after_its_paper_was_removed(self):
+        agentworks.remove(self.root, request=self.add("arxiv", "2101.00001")["id"], now=at(1))
+        for value in ("https://arxiv.org/abs/2101%2E00001", "https://arxiv.org/abs/x/%2E%2E/2101.00001", "https://arxiv.org//abs/2101.00001"):
+            with self.subTest(value=value):
+                self.refused_address(value, "only the owner")
+
+    def test_a_doi_address_with_an_escaped_dot_segment_holds_no_doi(self):
+        for value in ("https://doi.org/10.1234/%2E%2E/abc", "https://doi.org/10.1234/%2E/abc", "https://doi.org/10.1234/x/%2e%2e/abc"):
+            with self.subTest(value=value):
+                self.refused_address(value, "DOI")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_literal_dot_segment_is_read_away_before_the_doi_is_read(self):
+        self.assertEqual(agentworks._routed(webaddr.canon_address("https://doi.org/10.1234/x/../abc")), ("doi", "10.1234/abc"))
+
+    def test_a_doi_is_read_whole_and_not_as_a_compared_path(self):
+        for value, doi in (("https://doi.org/10.1234/a//b", "10.1234/a//b"), ("https://doi.org/10.1234/x%3Cy", "10.1234/x<y"),
+                           ("https://doi.org/10.1234/x%28y%29", "10.1234/x(y)")):
+            with self.subTest(value=value):
+                self.assertEqual(agentworks._routed(webaddr.canon_address(value)), ("doi", agentworks.check("doi", doi)[0]))
+
+    def test_an_invalid_byte_in_front_does_not_keep_a_letter_escaped(self):
+        removed = agentworks.loose(webaddr.canon_address("https://example.org/a/%C3%A9t%C3%A9"))
+        self.assertEqual(removed, "example.org/a/été")
+        self.assertEqual(agentworks.loose(webaddr.canon_address("https://example.org/a/%FF%2F%2E%2E%2F%C3%A9t%C3%A9")), removed)
+        self.assertEqual(agentworks.loose("https://example.org/a%FF%C3%A9"), "example.org/a%ffé")
+        agentworks.remove(self.root, request=self.by_address("https://example.org/a/%C3%A9t%C3%A9")["id"], now=at(5))
+        self.refused_address("https://example.org/a/%FF%2F%2E%2E%2F%C3%A9t%C3%A9", "only the owner")
+
+    def test_the_loose_form_of_non_ascii_and_other_spellings(self):
+        removed = agentworks.loose("https://example.org/Straße")
+        for value in ("https://example.org/STRASSE", "https://example.org/stra%C3%9Fe", "https://example.org/STRA%C3%9FE",
+                      "https://example.org/Stra%C3%9Fe/"):
+            with self.subTest(value=value):
+                self.assertEqual(agentworks.loose(value), removed)
+        self.assertEqual(agentworks.loose("https://example.org/caf%C3%A9"), agentworks.loose("https://example.org/cafe%CC%81"))   # NFC and NFD
+        self.assertEqual(agentworks.loose("https://example.org/a%EF%BC%8Ehtml"), agentworks.loose("https://example.org/a.html"))  # a fullwidth dot
+        self.assertEqual(agentworks.loose("https://example.org/a%5Cb"), agentworks.loose("https://example.org/a/b"))            # a backslash
+        self.assertEqual(agentworks.loose("https://example.org/a/%2E%2E/b"), "example.org/b")
+        self.assertNotEqual(agentworks.loose("https://example.org/a%FFb"), agentworks.loose("https://example.org/ab"))           # not UTF-8: kept
+
+    def test_a_variant_of_a_removed_address_is_refused_when_it_routes_to_a_paper(self):
+        # the security review of increments A to C (2026-12-30): the veto reads the address as given, before it is routed
+        for removed, asked in (("https://arxiv.org/abs/2101.00001/", "https://arxiv.org/abs/2101.00001"),
+                               ("https://ARXIV.org/abs/2101.00002/", "https://arxiv.org/abs/2101.00002")):
+            with self.subTest(removed=removed):
+                agentworks.remove(self.root, request=self.by_address(removed)["id"], now=at(5))
+                self.refused_address(asked, "only the owner")
+
+    def test_another_case_of_a_letter_with_a_mark_is_the_same_loose_form(self):
+        for lower, upper in (("%CE%90", "%CE%AA%CC%81"), ("%E1%BE%B7", "%CE%91%CD%82%CE%99")):
+            with self.subTest(lower=lower):
+                self.assertEqual(agentworks.loose(f"https://example.org/{lower}"), agentworks.loose(f"https://example.org/{upper}"))
+
+    def test_a_non_ascii_spelling_of_a_removed_address_is_refused(self):
+        agentworks.remove(self.root, request=self.by_address("https://example.org/Stra%C3%9Fe")["id"], now=at(5))
+        for value in ("https://example.org/STRASSE", "https://example.org/stra%C3%9Fe", "https://example.org/x%5C..%5CStra%C3%9Fe"):
+            with self.subTest(value=value):
+                self.refused_address(value, "only the owner")
+        self.assertEqual(self.by_address("https://example.org/other")["by"], "address")
+
+
 class AddressesShown(AddressCase):
     def test_the_command_takes_an_address(self):
         plan = self.plan
