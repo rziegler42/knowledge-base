@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 from engine.tests import test_crawlfetch
 
-from kb import KbError, crawlcopies, crawlqueue, crawlrefill, crawlstate, webaddr
+from kb import KbError, crawlcopies, crawlqueue, crawlrefill, crawlstate, srcopenalex, webaddr
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=UTC)
@@ -194,6 +194,31 @@ class Choosing(Case):
         self.run_pass(get, now=NOW + datetime.timedelta(days=1))
         self.assertEqual(([c["identity_key"] for c in self.copies()], len(get.urls)), (["arxiv:2101.00001"], 2))
 
+
+    def test_with_pdfs_off_a_work_left_with_only_pdf_copies_is_marked_so_for_that_day_only(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D
+        self.row()
+        self.run_pass(Get({"W1": [place(pdf=ARXIV), place(pdf=PDF)]}), pdfs=False)
+        self.assertTrue(crawlstate.pdf_only(self.conn, "W1", TODAY))
+        self.assertFalse(crawlstate.pdf_only(self.conn, "W1", "2026-11-17"))
+
+    def test_no_such_mark_when_a_pubmed_central_copy_is_queued_or_no_copy_is_left(self):
+        self.row("W1")
+        self.row("W2")
+        self.run_pass(Get({"W1": [place("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/"), place(pdf=PDF)], "W2": [place(is_oa=False)]}), pdfs=False)
+        self.assertEqual(len(self.copies()), 1)
+        for work in ("W1", "W2"):
+            self.assertFalse(crawlstate.pdf_only(self.conn, work, TODAY), work)
+        self.row("W3")
+        self.run_pass(Get({"W3": [place(pdf=PDF)]}), pdfs=True)
+        self.assertFalse(crawlstate.pdf_only(self.conn, "W3", TODAY))
+
+    def test_no_such_mark_when_a_pubmed_central_copy_was_found_and_not_queued(self):
+        # a PMC copy that is blocked today may be queued another day: the request waits for it
+        self.row()
+        self.run_pass(Get({"W1": [place(pdf=PDF), place("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/")]}), pdfs=False, blocked=("pmc.ncbi",))
+        self.assertEqual(self.copies(), [])
+        self.assertFalse(crawlstate.pdf_only(self.conn, "W1", TODAY))
 
 WALL = "the site asked for a bot check"
 REPO = "example.edu"          # the registrable domain of `repo.example.edu`
@@ -388,6 +413,22 @@ class SourceFaults(Case):
                 self.assertEqual(self.conn.execute("SELECT day, key FROM counters").fetchall(), [(TODAY, "source_off:openalex")] if day_long else [])
                 self.assertIsNone(self.run_pass(get))  # off for the rest of the day
                 self.assertEqual(len(get.urls), 1)
+
+    def test_a_network_failure_changes_no_row_and_does_not_turn_the_source_off_for_the_day(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D, step 2a
+        self.row(status="queued")
+        before = self.rows()
+        urls = []
+
+        def down(url, headers=None, timeout=None):
+            urls.append(url)
+            raise srcopenalex.NetworkFailed("the request was refused or failed")
+        self.assertTrue(self.run_pass(down)["refused"])
+        self.assertEqual(self.rows(), before)
+        self.assertEqual(self.conn.execute("SELECT day, key FROM counters").fetchall(), [])
+        get = Get({"W1": [place(PMC)]})
+        self.assertEqual(self.run_pass(get)["queued"], 1)                 # the next run asks again
+        self.assertEqual((len(urls), len(get.urls)), (1, 1))
 
 
 class KeptCopy(test_crawlfetch.StepCase):

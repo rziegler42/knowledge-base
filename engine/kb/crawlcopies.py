@@ -106,6 +106,10 @@ def _place(conn, plan, number, rows, copies, *, stamp, today, pdfs, canon_addres
         crawlstate.mark_copy(conn, number)
         return 1 if said == "queued" else 0
     crawlstate.mark_copy(conn, number, today if pdf_left else None)
+    if pdf_left and not any(kind == "pmc" for kind, _address, _key in copies):
+        # only PDF copies were left: a request for the work can end while PDF files are off (`crawlworks._refused`); a PubMed Central copy
+        # that was found and not queued today (its site refused or blocked, or the placing stopped early) may be queued another day
+        crawlstate.mark_pdf_only(conn, number, today)
     return 0
 
 

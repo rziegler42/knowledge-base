@@ -512,6 +512,18 @@ def mark_copy(conn, work, day=None):
         _bump(conn, day or "permanent", f"copy:{work}")
 
 
+def mark_pdf_only(conn, work, day):
+    """Record that the copy search of `work` (`W123`) on `day` left only PDF copies, while PDF files are off (`crawlcopies`; the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D). It is kept for that day only, as the search's own mark is."""
+    with _transaction(conn):
+        _bump(conn, day, f"copy-pdf-only:{work}")
+
+
+def pdf_only(conn, work, day):
+    """Whether the copy search of `work` on `day` left only PDF copies (`mark_pdf_only`)."""
+    return bool(_count(conn, day, f"copy-pdf-only:{work}"))
+
+
 def title_looked_up(conn, work):
     """Whether the title of `work` (`W123`) was asked for, or found not to be needed, for good (`crawltitles`)."""
     return bool(_count(conn, "permanent", f"title:{work}"))

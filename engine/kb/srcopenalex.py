@@ -66,14 +66,20 @@ _PLAIN_NUMBER = re.compile(r"[0-9]{1,15}(?:\.[0-9]{1,15})?")  # ASCII digits and
 _NUMBER_HOST = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", re.IGNORECASE)
 
 
+class NetworkFailed(KbError):
+    """What the refill's `get` raises when the client sent a request and the name, the connection or the time failed before any answer
+    came (`webclient.TRANSPORT`). Its text is fixed, and it holds no cause and no server's words."""
+
+
 class SourceRefused(KbError):
     """OpenAlex refused, answered something that is not what was expected, or could not be asked. The source is off for the rest of the
-    day (the caller records it), unless `for_day` is False: then it is off for the rest of this refill only (a 429 that shows budget left).
+    day (the caller records it), unless `for_day` is False: then it is off for the rest of this refill only (a 429 that shows budget left, or a network failure).
     A refusal of the citation walk whose `status` is an HTTP status other than 401, 403 and 429 ends only the walk for the day (`discover.fill`).
     `reason` is a short cleaned text and never the server's words; `status` is the HTTP status it was raised for, or `None` when it was not
     raised for a status; `partial` holds what was found before the refusal, in the form `search` and `wander` return, for the caller to keep."""
 
-    def __init__(self, reason, partial=None, for_day=True, status=None):
+    def __init__(self, reason, partial=None, for_day=True, status=None, network=False):
+        self.network = network               # the request was sent and the network failed before any answer (`NetworkFailed`)
         self.reason = textutil.clean(reason, 200)
         self.partial = partial if partial is not None else {"candidates": [], "rejected": []}
         self.for_day = for_day
@@ -130,6 +136,10 @@ def _fetch(get, url):
         status, headers, body = get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=TIMEOUT)
     except SourceRefused:
         raise
+    except NetworkFailed:
+        # off for the rest of this run only, as a 429 with budget left: the next run asks again (plan
+        # `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D)
+        raise SourceRefused("the request was refused or failed", for_day=False, network=True) from None
     except KbError:
         raise SourceRefused("the request was refused or failed") from None
     if type(status) is not int:

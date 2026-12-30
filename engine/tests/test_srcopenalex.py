@@ -27,6 +27,22 @@ def ok(body, status=200):
     return status, {"content-type": "application/json; charset=utf-8"}, body
 
 
+class NetworkMark(unittest.TestCase):
+    """A refusal that came from a network failure says so (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D)."""
+
+    def test_a_network_failure_is_marked_and_any_other_failure_is_not(self):
+        for error, network in ((srcopenalex.NetworkFailed("the request was refused or failed"), True), (KbError("the request was refused or failed"), False)):
+            with self.subTest(network=network):
+                def get(url, headers=None, timeout=None):
+                    raise error
+                with self.assertRaises(srcopenalex.SourceRefused) as caught:
+                    srcopenalex._fetch(get, "https://api.openalex.org/works?filter=doi:10.1234/a")
+                self.assertEqual(caught.exception.network, network)
+                self.assertEqual(caught.exception.for_day, not network)      # a network failure is off for that run only
+                self.assertIsNone(caught.exception.__cause__)
+        self.assertFalse(srcopenalex.SourceRefused("off").network)
+
+
 class Fake:
     """A stand-in for the shared web client: `get(url, headers=None, timeout=None) -> (status, headers, body)`. Every call is kept."""
 

@@ -10,8 +10,8 @@ import unittest
 from unittest import mock
 from urllib.parse import unquote, urlsplit
 
-from engine.tests import test_crawlfetch
-from kb import KbError, agentworks, card, crawlbooks, crawlfetch, crawlguard, crawlplan, crawlqueue, crawlrefill, crawlstate, crawlworks, srcopenalex, stages, webaddr
+from engine.tests import test_crawlcopies, test_crawlfetch
+from kb import KbError, agentworks, card, crawlbooks, crawlcopies, crawlfetch, crawlguard, crawlplan, crawlqueue, crawlrefill, crawlstate, crawlworks, srcopenalex, stages, webaddr
 
 BOUND = {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30}
 TITLE = "Using Lanchester attrition laws for combat prediction in StarCraft"
@@ -587,6 +587,46 @@ class FromSecurityReview(Case):
         self.assertEqual(len(get.urls), 2)
         self.assertIn("second", unquote(get.urls[1]))
 
+    def test_a_network_failure_with_nothing_back_ends_the_runs_lookups_and_holds_nothing(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D
+        for error, held in ((srcopenalex.NetworkFailed("the request was refused or failed"), False), (KbError("the request was refused or failed"), True)):
+            with self.subTest(network=not held):
+                self.setUp()
+                first = self.ask()
+                self.ask("doi", "10.1234/second", seconds=1)
+                urls = []
+
+                def get(url, headers=None, timeout=None):
+                    urls.append(url)
+                    raise error
+                self.serve(get)
+                self.assertEqual(len(urls), 1)                     # the run's asking stops (`source_down`)
+                self.assertEqual(crawlstate.work_held(self.conn, self.plan, self.now, first), held)
+                self.assertEqual(self.ended(first)[0], "waiting")
+
+    def test_an_http_refusal_still_holds_the_request_for_the_day(self):
+        ident = self.ask()
+        self.serve(Get(status=500))
+        self.assertTrue(crawlstate.work_held(self.conn, self.plan, self.now, ident))
+
+    def test_a_network_failure_of_the_copy_search_leaves_the_request_to_be_asked_at_the_next_run(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D, step 2a
+        self.queued(OTHER_PDF, status="failed", reason="failed 3 times: the site refused (HTTP 403)", source_id="openalex:W9")
+        ident = self.ask()
+
+        def down(url, headers=None, timeout=None):
+            raise srcopenalex.NetworkFailed("the request was refused or failed")
+        said = crawlcopies.run(self.conn, self.plan, down, self.now, pdfs=True, canon_address=webaddr.canon_address,
+                               is_blocked=lambda a: None, site_of=site_of)
+        self.assertTrue(said["refused"])
+        self.assertFalse(self.off())
+        self.serve(down)                                                   # the first run: the network is still down
+        self.assertFalse(crawlstate.work_held(self.conn, self.plan, self.now, ident))
+        get = Get({DOI: work()})
+        self.serve(get)                                                    # the next run, the same day, with the network back
+        self.assertEqual(len(get.urls), 1)
+        self.assertIn(ident, crawlstate.work_links(self.conn))             # served: its copy is queued and linked
+
     def removed_with_row(self, address, **kw):
         first = self.ask("doi", "10.1234/first")
         row = self.queued(address, **kw)
@@ -752,6 +792,36 @@ class Settling(Case):
         crawlstate.mark_copy(self.conn, "W7")
         self.serve()
         self.assertEqual(self.ended(ident), ("ended", "the site refused", None))
+
+    def refused_paper(self):
+        ident = self.ask()
+        row = self.queued(PDF, status="failed", reason="failed 3 times: the site refused (HTTP 403)", source_id="openalex:W7")
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        return ident
+
+    def test_with_pdfs_off_a_refused_paper_left_with_only_pdf_copies_today_ends(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D
+        today = crawlplan.day_of(self.now, self.plan["timezone"])
+        ident = self.refused_paper()
+        crawlstate.mark_pdf_only(self.conn, "W7", "2026-11-15")         # an earlier day: it waits for that day's copy search
+        self.serve(pdfs=False)
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        crawlstate.mark_pdf_only(self.conn, "W7", today)
+        self.serve(pdfs=True)                                            # with PDF files on, it waits until the copies are looked up for good
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.serve(pdfs=False)
+        self.assertEqual(self.ended(ident), ("ended", "PDF files are not taken", None))
+
+    def test_a_later_copy_search_that_finds_a_pubmed_central_copy_serves_the_request(self):
+        ident = self.refused_paper()
+        crawlstate.mark_pdf_only(self.conn, "W7", "2026-11-15")
+        get = test_crawlcopies.Get({"W7": [test_crawlcopies.place("https://pmc.ncbi.nlm.nih.gov/articles/PMC7/"), test_crawlcopies.place(pdf=PDF)]})
+        crawlcopies.run(self.conn, self.plan, get, self.now + datetime.timedelta(days=1), pdfs=False, canon_address=webaddr.canon_address,
+                        is_blocked=lambda a: None, site_of=site_of)
+        row, _made = crawlstate.work_links(self.conn)[ident]
+        self.assertIn("pmc.ncbi.nlm.nih.gov", self.conn.execute("SELECT address FROM candidates WHERE id = ?", (row,)).fetchone()[0])
+        self.serve(pdfs=False)
+        self.assertEqual(self.ended(ident)[0], "waiting")
 
     def test_a_refused_row_with_no_openalex_work_ends_at_once(self):
         ident = self.linked("failed", "failed 3 times: the site refused (HTTP 403)")

@@ -1213,6 +1213,23 @@ class WanderTest(Case):
         self.assertNotIn(("permanent", "walked:W1"), self.counters())
         self.assertNotIn(("2026-11-16", "source_off:openalex"), self.counters())
 
+    def test_a_network_failure_during_a_walk_writes_no_count_of_the_day(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D, step 2a: the refusal is the one OpenAlex gives
+        self.keep(1)
+        source = Source("openalex")
+
+        def down(url, headers=None, timeout=None):
+            raise srcopenalex.NetworkFailed("the request was refused or failed")
+
+        def wander(kept, get, per_work, max_depth, seen=()):
+            srcopenalex._fetch(down, "https://api.openalex.org/works?filter=cites:W1")
+
+        source.wander = wander
+        got = self.fill({"queue_high": 50, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=source))
+        self.assertIn("openalex", got["refused"])
+        self.assertNotIn(("2026-11-16", "source_off:openalex"), self.counters())
+        self.assertNotIn(("2026-11-16", "source_off:openalex-walk"), self.counters())
+
     def test_the_walk_is_counted_as_a_request_and_said_in_the_log(self):
         self.keep(1)
         got = self.fill({"queue_high": 20, "wander_share": 1.0, "queue_low": 10**5}, sources=self.sources(openalex=self.wanderer()))

@@ -23,7 +23,7 @@ The only requests it makes are those of `srcopenalex` through the `get` it is gi
 import datetime
 from urllib.parse import quote, urlsplit
 
-from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlqueue, crawlstate, fetchers, identity, srcopenalex, stages, webaddr
+from . import KbError, agentworks, card, crawlcopies, crawlfetch, crawlplan, crawlqueue, crawlstate, fetchers, identity, srcopenalex, stages, webaddr
 
 ARXIV_DOI = "10.48550/arxiv."
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -209,18 +209,21 @@ def _row(conn, ident):
     return dict(zip([d[0] for d in cur.description], found)) if found else None
 
 
-def _refused(conn, plan, row, by_address=False):
+def _refused(conn, plan, row, by_address=False, pdfs=True, today=None):
     """What a row that a site refused (or whose page was a bot check) says of a request for its work: `_WAIT` while another open copy is still to be looked for (`crawlcopies` takes only that source's rows), and the link
-    moves to the copy; else `the site refused`."""
+    moves to the copy; else `the site refused`. While PDF files are off (`pdfs` False), a work whose copy search of `today` left only PDF copies ends as
+    `PDF files are not taken` (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D)."""
     number = srcopenalex.work_number(row["source_id"])
     if by_address:
         return "the site refused"           # an address names the one source wanted: no other copy is looked for
     if number is not None and row["source"] == "openalex" and plan["openalex"] and not crawlstate.copy_looked_up(conn, number, "permanent"):
+        if not pdfs and today is not None and crawlstate.pdf_only(conn, number, today):
+            return "PDF files are not taken"
         return _WAIT
     return "the site refused"
 
 
-def _outcome(conn, plan, store, now, row, by_address=False):
+def _outcome(conn, plan, store, now, row, by_address=False, pdfs=True):
     """What has become of a linked row: `_WAIT`, `("book", id)` or a reason. For a request by address a refusal ends it (`_refused`)."""
     if row is None:
         return "the fetch failed"
@@ -236,7 +239,7 @@ def _outcome(conn, plan, store, now, row, by_address=False):
             return said if version and card.generations(store, book, version) else _WAIT
         return said
     if crawlcopies.REFUSED.fullmatch(reason):          # (before the book: a row of a bot check has its book, a row of an HTTP refusal has none)
-        return _refused(conn, plan, row, by_address)
+        return _refused(conn, plan, row, by_address, pdfs, crawlplan.day_of(now, plan["timezone"]))
     if book:
         return _of_book(store, book, "the file could not be used")
     if status == "rejected":
@@ -521,7 +524,8 @@ class _Lookup:
             return find(get)
         except srcopenalex.SourceRefused as refused:
             if not answered:                        # nothing came back: the request may be one that cannot be sent (an address over the client's limit), or the network is down
-                crawlstate.hold_work(self.conn, self.plan, self.now, request)
+                if not refused.network:             # a network failure is asked again at the next run (plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D)
+                    crawlstate.hold_work(self.conn, self.plan, self.now, request)
                 self.source_down = True
                 return _WAIT
             if answered[-1] not in (401, 403, 429):
@@ -625,7 +629,7 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
     for request in open_now:
         linked = links.get(request["id"])
         if linked is not None:
-            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0]), request["id"] in by_address), clock())
+            _end_quietly(index_root, request["id"], _outcome(conn, plan, store, now, _row(conn, linked[0]), request["id"] in by_address, pdfs), clock())
         elif lookups_left:
             try:
                 lookups_left = lookup.one(request)
@@ -634,7 +638,7 @@ def run(conn, plan, index_root, now, *, open_store, get, pdfs, canon_address, is
                     raise
     for request, (row, _made) in crawlstate.work_links(conn).items():        # a row found in this pass may already have finished
         if request not in links and _still_open(index_root, request):
-            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row), request in by_address), clock())
+            _end_quietly(index_root, request, _outcome(conn, plan, store, now, _row(conn, row), request in by_address, pdfs), clock())
     left = {r["id"] for r in agentworks.open_requests(index_root)}
     return {"open": len(counted), "ended": sum(1 for r in counted if r["id"] not in left)}
 

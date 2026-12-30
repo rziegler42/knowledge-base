@@ -1094,6 +1094,20 @@ class KeyedOpenAlex(Case):
         self.assertIsNone(error.__cause__)
         self.assertIsNone(error.__context__)
 
+    def test_a_network_failure_of_the_client_is_an_error_of_its_own_that_holds_none_of_what_it_said(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D
+        for category, network in ((webclient.TRANSPORT, True), (webclient.REFUSED, False), (webclient.ANSWER, False), (None, False)):
+            with self.subTest(category=category):
+                error = webclient.FetchError("the server said " + KEY)
+                error.category = category
+                self.fetch.replies[API + "&api_key=" + KEY] = error
+                self.run_step(arxiv=False)
+                seen = self.sources["openalex"].seen[0]
+                self.assertEqual(isinstance(seen, srcopenalex.NetworkFailed), network)
+                self.assertEqual(str(seen), "the request was refused or failed")
+                self.assertIsNone(seen.__cause__)
+                self.assertIsNone(seen.__context__)
+
     def test_a_stop_file_ends_a_keyed_request_as_it_ends_every_other(self):
         open(os.path.join(self.index, "crawl.stop"), "w").close()
         self.run_step(arxiv=False)
@@ -2301,6 +2315,53 @@ class KeyedGitHub(GitHubRefill):
                 with self.assertRaises(crawlrefill.srcopenalex.SourceRefused):
                     gh_get(url)
                 self.assertEqual(len(self.fetch.calls), before)
+
+
+class AnyAddress(dict):
+    """Replies of the fake client that give `reply` for every address."""
+
+    def __init__(self, reply):
+        super().__init__()
+        self.reply = reply
+
+    def get(self, url, default=None):
+        return self.reply
+
+
+class RequestLookupThatFails(Case):
+    """A request whose OpenAlex lookup fails is held for the day only when nothing could be sent or an answer came; when the network
+    failed it is asked again at the next run (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D)."""
+
+    BOUND = {"requests_per_day": 10, "request_lookups_per_day": 30, "requests_open": 30}
+
+    class Library:
+        """A library that holds no book."""
+
+        def find_identity(self, key):
+            return None
+
+    def setUp(self):
+        super().setUp()
+        self.fill_queue(5)  # no refill is due: only the requests step asks
+        self.plan.update(openalex_key=False)
+
+    def held_after(self, category):
+        request = agentworks.add(self.index, kind="doi", value="10.1234/net", reason="cited", project="sc2bot", bound=self.BOUND, now=self.now)["id"]
+        error = webclient.FetchError("the server said no")
+        error.category = category
+        self.fetch.replies = AnyAddress(error)
+        crawlrefill.make_step(fetch=self.fetch, sources=self.sources, call=self.call, open_store=lambda: self.Library(), github_key_path=self.github_key_path())(self.ctx())
+        self.assertTrue(any("openalex.org" in url for url in self.fetch.urls()))
+        return crawlstate.work_held(self.conn, self.plan, self.now, request)
+
+    def test_a_network_failure_is_asked_again_at_the_next_run(self):
+        self.assertFalse(self.held_after(webclient.TRANSPORT))
+
+    def test_a_request_that_could_not_be_sent_is_held_for_the_day(self):
+        self.assertTrue(self.held_after(webclient.REFUSED))
+
+    def test_an_answer_that_is_not_taken_holds_the_request_for_the_day(self):
+        self.assertTrue(self.held_after(webclient.ANSWER))
 
 
 if __name__ == "__main__":

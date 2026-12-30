@@ -474,12 +474,14 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
                 if address is None:
                     raise srcopenalex.SourceRefused("the address is not one that the key may be sent to")
             kept = {name: value for name, value in (headers or {}).items() if not (isinstance(name, str) and name.lower() in SET_BY_POLICY)}
-            failed = False
+            failed = None
             try:
                 result = fetch(address, policy=use, headers=kept or None, **({} if timeout is None else {"timeout": timeout}))
-            except webclient.FetchError:
-                failed = True
-            if failed:
+            except webclient.FetchError as e:
+                failed = e.category or webclient.ANSWER
+            if failed == webclient.TRANSPORT:
+                raise srcopenalex.NetworkFailed("the request was refused or failed")   # the network failed: asked again at the next run
+            if failed is not None:
                 raise KbError("the request was refused or failed")   # outside the `except`: the client's error, which may hold what a server said, is not this one's context
             if key is None:
                 return result

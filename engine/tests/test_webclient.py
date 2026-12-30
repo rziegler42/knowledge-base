@@ -550,6 +550,41 @@ class Limits(Net):
             self.get("http://mixed.test/")
         self.assertTrue(issubclass(webclient.PrivateAnswer, webclient.Refused))
 
+    def category(self, url, **kw):
+        with self.assertRaises(webclient.FetchError) as caught:
+            self.get(url, **kw)
+        return caught.exception.category
+
+    def test_each_error_says_its_category(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D: whether anything was sent, and whether an answer came
+        self.srv.routes["/html"] = reply(200, body=b"%PDF-1.7", ctype="text/plain")
+        self.srv.routes["/type"] = reply(200, body=b"{}", ctype="application/json")
+        self.srv.routes["/long"] = reply(200, [("Content-Length", "abc")], b"<html>", length=False)
+        self.srv.routes["/away"] = redirect("http://internal.test/")
+        self.srv.routes["/slow"] = lambda conn, path, headers: time.sleep(2)
+        self.srv.routes["/garbage"] = b"\x00\x01garbage with no status line\r\n\r\n"           # an answer that is not HTTP
+        self.srv.routes["/headers"] = reply(200, [(f"X-H{n}", "v") for n in range(500)], b"<html></html>")
+        self.srv.routes["/closed"] = lambda conn, path, headers: None                           # closed before any answer
+
+        def no_route(address, timeout):
+            raise OSError("no route")
+
+        for url, kw, expected in (("http://internal.test/", {}, webclient.REFUSED), ("http://a.test/x", {"policy": self.policy(check=lambda a: "held")}, webclient.REFUSED),
+                                  ("ftp://a.test/", {}, webclient.REFUSED), ("http://missing.test/", {}, webclient.TRANSPORT),
+                                  ("http://a.test/slow", {"timeout": 0.3, "total_timeout": 0.6}, webclient.TRANSPORT),
+                                  ("http://a.test/html", {}, webclient.ANSWER), ("http://a.test/type", {}, webclient.ANSWER),
+                                  ("http://a.test/long", {}, webclient.ANSWER), ("http://a.test/away", {}, webclient.ANSWER),
+                                  ("http://a.test/garbage", {}, webclient.ANSWER), ("http://a.test/headers", {}, webclient.ANSWER),
+                                  ("http://a.test/closed", {}, webclient.TRANSPORT)):
+            with self.subTest(url=url):
+                self.assertEqual(self.category(url, **kw), expected)
+        with mock.patch.object(webclient, "_dial", no_route):
+            self.assertEqual(self.category("http://a.test/x"), webclient.TRANSPORT)
+        with self.assertRaises(webclient.Refused) as caught:
+            webclient.post_json("http://a.test/x", b"", policy=self.policy(follow_redirects=False))
+        self.assertEqual(caught.exception.category, webclient.REFUSED)
+        self.assertIsNone(capture_url.FetchError("made elsewhere").category)
+
     def test_an_encoded_response_is_refused_and_identity_is_not(self):
         self.srv.routes["/gz"] = reply(200, [("Content-Encoding", "gzip")], b"<html></html>")
         self.srv.routes["/two"] = reply(200, [("Content-Encoding", "identity"), ("Content-Encoding", "br")], b"<html></html>")

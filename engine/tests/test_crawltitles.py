@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on the import path)
 
-from kb import KbError, crawlqueue, crawlstate, crawltitles
+from kb import KbError, crawlqueue, crawlstate, crawltitles, srcopenalex
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 12, 28, 12, 0, 0, tzinfo=UTC)
@@ -209,6 +209,17 @@ class Refused(Case):
         self.row("W2")
         self.run_pass(Get({}, status=503))
         self.assertEqual(self.conn.execute("SELECT count(*) FROM counters WHERE key LIKE 'title:%'").fetchone()[0], 0)
+
+    def test_a_network_failure_does_not_turn_openalex_off_for_the_day(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D, step 2a
+        self.row("W1")
+
+        def get(url, headers=None, timeout=None):
+            raise srcopenalex.NetworkFailed("the request was refused or failed")
+        said = self.run_pass(get)
+        self.assertTrue(said["refused"])
+        self.assertFalse(crawlstate.source_off(self.conn, "2026-12-28", crawltitles.SOURCE_OFF))
+        self.assertFalse(crawlstate.title_looked_up(self.conn, "W1"))
 
     def test_a_refusal_that_shows_budget_left_does_not_turn_openalex_off(self):
         self.row("W1")

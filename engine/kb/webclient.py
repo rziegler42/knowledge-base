@@ -61,6 +61,19 @@ _HEADER_KEYS = ("content-type", "content-length", "content-encoding", "content-l
                 "x-ratelimit-remaining", "x-ratelimit-reset", "ratelimit-limit", "ratelimit-remaining", "ratelimit-reset")
 
 
+REFUSED = "refused"          # the category of a `FetchError` of this client: nothing was sent (a policy or an address refusal)
+TRANSPORT = "transport"      # the name, the connection or a timeout before any answer came (or a deadline that cut the exchange)
+ANSWER = "answer"            # an answer came and was not taken (a redirect that is refused included)
+# (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment D)
+
+
+def _tagged(error, category):
+    """`error`, with `category` set unless it already has one (the one set nearest to where it was raised wins)."""
+    if error.category is None:
+        error.category = category
+    return error
+
+
 class Refused(FetchError):
     """A request the policy refuses, or a response it will not take. The reason is safe to log: it holds no header value the caller passed."""
 
@@ -466,21 +479,28 @@ def _request(parts, addresses, port, hop_headers, policy, timeout, total_timeout
         try:
             if cancelled.is_set() or time.monotonic() > started + total_timeout:
                 raise FetchError("timed out")
-            failure = None
+            failure, sent, malformed = None, False, False
             try:
                 shown = f"[{host}]" if ":" in host else host   # the default port of the scheme is never written
                 conn.request(method, target, body=body, headers={"Host": shown, **hop_headers})
+                sent = True
                 response = conn.getresponse()
             except Exception as e:
                 if _timed_out(e):
                     failure = "timed out"
                 elif isinstance(e, (OSError, http.client.HTTPException, ValueError)):
                     failure = f"network error: {type(e).__name__}"
+                    # a status line or headers that came and are not HTTP are an answer; a server that closed before answering is not
+                    malformed = sent and isinstance(e, http.client.HTTPException) and not isinstance(e, http.client.RemoteDisconnected)
                 else:
                     raise
             if failure is not None:
-                raise FetchError(failure)   # outside the `except`: a status line that holds the server's text (and the key) is not this error's context
-            return _read_response(response, policy, address, started + total_timeout, max_bytes, secrets, echoes)
+                # outside the `except`: a status line that holds the server's text (and the key) is not this error's context
+                raise _tagged(FetchError(failure), ANSWER) if malformed else FetchError(failure)
+            try:
+                return _read_response(response, policy, address, started + total_timeout, max_bytes, secrets, echoes)
+            except FetchError as e:
+                raise _tagged(e, ANSWER)           # an answer came: whatever it fails on is an answer's
         finally:
             if response is not None:
                 response.close()   # a response that was refused before it was read still holds a file on the socket
@@ -529,13 +549,23 @@ def post_json(url, body, *, policy, headers=None, max_bytes=MAX_BYTES, timeout=T
     the hook, the pacing, the credential (only over https, to its own host), the size, the time and the type of the answer. Returns `Result`, or raises `Refused` or `FetchError`. **The answer's body is data from the server:
     a server that holds the key can echo it there (the headers and the messages are scrubbed, the body is not), so a caller does not log or keep the body of a keyed answer.**"""
     if type(body) is not bytes or not 1 <= len(body) <= MAX_POST_BYTES:
-        raise Refused(f"the body of a POST is bytes, from 1 to {MAX_POST_BYTES} of them")
+        raise _tagged(Refused(f"the body of a POST is bytes, from 1 to {MAX_POST_BYTES} of them"), REFUSED)
     if policy.follow_redirects:
-        raise Refused("a POST follows no redirect")
+        raise _tagged(Refused("a POST follows no redirect"), REFUSED)
     return _exchange("POST", body, url, policy, headers, max_bytes, timeout, total_timeout)
 
 
 def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_timeout):
+    """One exchange, every error of it given its category (`REFUSED`, `TRANSPORT`, `ANSWER`): an error raised once an answer came, a
+    redirect's, is `ANSWER` unless it was given one where it was raised; before that a refusal is `REFUSED` and any other error `TRANSPORT`."""
+    answered = []
+    try:
+        return _hops(method, body, url, policy, headers, max_bytes, timeout, total_timeout, answered)
+    except FetchError as e:
+        raise _tagged(e, ANSWER if answered else REFUSED if isinstance(e, Refused) else TRANSPORT)
+
+
+def _hops(method, body, url, policy, headers, max_bytes, timeout, total_timeout, answered):
     try:
         address = webaddr.canon_address(url)
     except webaddr.AddressError as e:
@@ -592,11 +622,12 @@ def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_time
                 safe = _scrub(str(e), secrets)
                 if safe == str(e):
                     raise
-                rebuilt = (type(e), safe)
+                rebuilt = (type(e), safe, e.category)
             if rebuilt is not None:
-                raise rebuilt[0](rebuilt[1])   # outside the `except`, so that the unscrubbed error is not this one's context
+                raise _tagged(rebuilt[0](rebuilt[1]), rebuilt[2])   # outside the `except`, so that the unscrubbed error is not this one's context
         if isinstance(outcome, Result):
             return outcome
+        answered.append(True)                  # a redirect came: what is refused from here on is an answer's
         if not policy.follow_redirects:
             raise Refused("the server redirected, and this request follows no redirect")
         locations = outcome[1]

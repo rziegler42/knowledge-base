@@ -47,7 +47,10 @@ MAX_REDIRECTS = 5
 
 
 class FetchError(Exception):
-    """A fetch that did not give a page. The message is the reason that is recorded."""
+    """A fetch that did not give a page. The message is the reason that is recorded. `category` is set by the shared client
+    (`webclient.REFUSED`, `TRANSPORT` or `ANSWER`) and is None for an error raised elsewhere."""
+
+    category = None
 
 
 class PolicyError(FetchError):
