@@ -349,7 +349,7 @@ The schema is fixed, so shelves are not split or merged. The library may still s
   (the plan's Result). Read from the books' event logs on 2026-12-04, read only: 1,923 books have been moved, 20 on 2026-11-16 by the
   owner's answers one at a time, 419 on 2026-11-20 by the owner's taking of the model's picks (the plan
   `2026-11-20-accept-the-models-picks-for-all-proposed-books-in-one-step`) and 1,484 by the crawl on the model's pick, under the crawl
-  plan's standing approval (`population.md`). Not built: moving books the owner has not answered (other than those the crawl fetched itself), an undo, placement at capture, placement by an OpenAlex primary topic, the sampling and audit of choices, counts per shelf, the privacy and visibility of the holding shelf
+  plan's standing approval (`population.md`). Not built: moving books the owner has not answered (other than those the crawl fetched itself), an undo, placement at capture of a book the crawl did not fetch (a book the crawl fetched is proposed and moved by the crawl, `population.md`), placement by an OpenAlex primary topic, the sampling and audit of choices, counts per shelf, the privacy and visibility of the holding shelf
   and the tie margin.
 - **[proposed]** What an owner's answer is, and what it is not: the confirmation command refuses unless its input is a terminal, which stops a pipe, a file and an argument, but it is an interlock of the
   command line and **not proof that a person typed** (a program that holds a pseudo-terminal passes it, and anything that can write the library as the owner can append the same line). **A

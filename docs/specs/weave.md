@@ -148,7 +148,7 @@ tested. It does not cover how themes are made or how the agent searches, which h
   vectors of the two themes, which are their own words, taken at the level of the theme and not of the book, so that a book on
   several topics does not blur them. It is carried on each link as a number and never as a pass or fail. It stands in for field and
   does not measure it, and it fails when a transfer borrowed the vocabulary of its home field. Where Wikipedia or arXiv categories
-  exist they are shown beside it as evidence. The shelves' buckets are not used: every book is on the default shelf today.
+  exist they are shown beside it as evidence. The shelves' buckets are not used: the walk and its ranking do not read a book's shelf, though most books have moved off the default shelf since placement began (4,680 of the 4,734 books with a placement proposal had moved, read with `place-review --list` on 2026-12-30).
 - **[proposed]** Near-duplicates and themes of books marked as the same work are marked, so they do not create strong, useless *alike*
   threads (`theme.md`).
 
