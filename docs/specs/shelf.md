@@ -452,6 +452,17 @@ The owner asked to skip the questions, so every statement in it is the assistant
   current or not; the trial's report gives each offered shelf's and subfield's closeness and counts the books under 0.45 to every shelf, so that the
   starting bar can be read from it; and the trial stops after five failed calls in a row, as `place-propose` does. Nothing is proposed with `place-2`
   until the owner has read the trial's reports.
+- **[agreed]** **The trial's result, and the owner's acceptance** (2026-12-29). The owner read both reports, whose runs and hashes the plan
+  `2026-12-29-place-a-broad-work-on-a-subfield-shelf` records, and accepted `place-2` as it is, for the books the owner names. What the reading found:
+  - Set (a): of the 22 books under 0.45 to every shelf, 19 got a subfield, against a bar of one in five; the owner called 17 of those 19 right.
+    Of the other 99 subfield picks, 20 were read, drawn at random with the trial's seed 20261229 in two draws of 10 (the second leaving out the
+    first); the owner called 14 right. In all, 31 of the 39 subfield picks read were right (79 percent), one short of four in five. The errors went
+    one way: of the 8 wrong picks, 5 should have stayed `none`, 2 belonged on a shelf that was offered, and 1 on another place.
+  - Set (b): 5 of 100 books changed from a topic to a subfield, at the bar's limit; the owner called 4 of them better than the book's shelf and 1
+    either, none worse. Of the 7 that changed to another topic, 3 were better, 2 either and 2 worse.
+  - The owner accepted the result with the bar of (a) not met, because every subfield pick is the owner's own answer in `place-review`
+    (`--accept-picks` leaves it out), so a wrong pick costs one answer and moves nothing. If wrong subfield picks prove common in use, the change
+    the reading points to is a prompt that answers `none` unless a subfield clearly fits, measured again with `place-trial`.
 
 ### Changing a shelf's scope
 
