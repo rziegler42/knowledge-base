@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment B, step 2",
+      "problem": "A mismatch between the stored key and check(kind, asked) is treated as canonicalization drift without establishing that the stored pair was ever valid. A corrupted or tampered key therefore gets skipped rather than refusing the store; for a removed row, accepting the stored value can also weaken its veto. This contradicts the goal that any other fault still refuses the store.",
+      "severity": "major",
+      "suggestion": "Define a verifiable rule for recognized earlier canonical forms, reject mismatches that do not satisfy it, and test both corrupted open and removed rows."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment C, steps 1 and 3",
+      "problem": "A successful control lookup does not establish that the requested name received a definite nonexistent-name answer. A cached or independently resolvable control name can succeed while the requested domain's resolver or authoritative service is failing, so the plan can permanently reject a request during a temporary failure.",
+      "severity": "major",
+      "suggestion": "Use a way to distinguish a definitive negative answer from resolver failure, or treat ambiguous negative answers as retryable; test a successful control lookup alongside a temporary failure specific to the requested name."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment C, step 4",
+      "problem": "The claim that both private and nonexistent names wait alike during an outage is not ensured. An internal name can still resolve to a private address while the public control lookup fails, so it ends immediately while an indistinguishable nonexistent-name request is retried. A listing can then reveal which name resolved internally.",
+      "severity": "major",
+      "suggestion": "Define and test matching observable outcomes for private and nonexistent names when the control lookup fails, including when the private name still resolves."
+    },
+    {
+      "id": "R1-F4",
+      "location": "Increment F, steps 4–5 and assumptions on copying to main",
+      "problem": "The mirror-host and request-store checks precede the copy, but the crawl can run between the fresh check and acquisition of the first copy lock. It can create a mirror-host queue or identity row in that interval, invalidating the no-rekey assumption before the host rules change.",
+      "severity": "major",
+      "suggestion": "Recheck the affected live stores while holding the run lock immediately before the relevant change is copied, and stop if any affected rows exist."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan has gaps in store validation, DNS outcome handling, privacy, and the live-store checks before copying changes.",
+  "verdict": "changes_needed"
+}

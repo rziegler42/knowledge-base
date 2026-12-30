@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Assumptions and constraints: live-store checks under the run lock; Increment F, step 5",
+      "problem": "The run lock excludes crawl runs, but request additions and removals do not acquire that lock. An agent or the owner can change the request store after the check and before the copy, so the check does not ensure that the copied code meets the store it validated.",
+      "severity": "major",
+      "suggestion": "Coordinate the check and copy with the request store's write lock as well, or otherwise prevent and verify concurrent request-store writes throughout that interval."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment C, steps 3 and 5; goal 5",
+      "problem": "The plan says a resolver outage no longer ends affected requests, but it also makes those failures consume normal retries. Once retries are exhausted, the queue marks the row failed and the request ends, including during a prolonged outage. With retries set to one, even the first ending answer exhausts the budget.",
+      "severity": "major",
+      "suggestion": "Specify the intended behavior at retry exhaustion, including retries set to one, and align the goal, spec change, and tests with that decision."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has gaps in its live-store copy protection and its stated behavior when DNS retries are exhausted.",
+  "verdict": "changes_needed"
+}

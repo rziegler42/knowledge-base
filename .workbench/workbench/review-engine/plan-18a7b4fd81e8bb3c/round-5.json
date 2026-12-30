@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R5-F1",
+      "location": "Assumptions and constraints, live-store checks; Increment B, steps 2 and 4",
+      "problem": "The post-copy drift check cannot detect an old writer inserting a mirror URL as an address request. Admission routes through `_routed` before the write transaction, while validation calls `check` with the stored kind. A mirror URL can therefore pass validation as an address even though a new add would store an arXiv request. The row remains eligible to be served and never appears in the skipped count.",
+      "severity": "major",
+      "suggestion": "Validate stored address rows against the new routing rules or prevent old routing decisions from being written after the copy. Add a test for a mirror address prepared by the old code and inserted after the new code lands."
+    },
+    {
+      "id": "R5-F2",
+      "location": "Increment D, steps 1–2; docs/specs/population.md, “The copy and the link”",
+      "problem": "The proposed `FetchError` marker does not distinguish a network failure from an unusable answer. `Refused` subclasses `FetchError` and covers both pre-send refusals and responses the client will not take. The client also raises plain `FetchError` for received responses with invalid headers or excessive size. In those cases `ask` sees no returned status and can retry a response the plan and spec say should be held for the day.",
+      "severity": "major",
+      "suggestion": "Carry a structured failure category from the client through `make_get`. Distinguish pre-send policy refusals, transport failures, and received but unusable responses. Test all three through the live request path."
+    },
+    {
+      "id": "R5-F3",
+      "location": "Increment E, step 3",
+      "problem": "The proposed guarded update checks only that the landing-page row is still queued. That row can already serve a separate open request by address, whose requested source is the landing page itself. Ending the row after queuing a paper copy would also end that address request, contrary to the fetchers spec.",
+      "severity": "major",
+      "suggestion": "Keep a queued landing page eligible for any open request that names it directly. Add a test where an address request keeps its linked page while a work request queues a separate copy."
+    }
+  ],
+  "format": 1,
+  "round": 5,
+  "summary": "The plan still needs changes to detect stale routing across the copy, preserve OpenAlex response holds, and protect address requests linked to shared landing pages.",
+  "verdict": "changes_needed"
+}

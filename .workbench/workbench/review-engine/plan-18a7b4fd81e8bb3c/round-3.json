@@ -1,0 +1,43 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment A, steps 1–2",
+      "problem": "The plan uses a path comparison form to extract the DOI itself. Collapsing repeated slashes can change the DOI suffix, and replacing the existing full percent decode with `_compared_path` leaves escapes for printable characters outside the URL path-safe set encoded. This can change which DOI is requested or break matching against a removal made by DOI.",
+      "severity": "major",
+      "suggestion": "Define DOI extraction separately from loose path comparison. Preserve the decoded identifier characters and add tests that compare resolver URLs with their direct DOI equivalents, including a suffix with repeated slashes and an escaped printable character outside the path-safe set."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Increment B, step 2",
+      "problem": "The plan keeps a skipped open request's linked queue row set apart but gives the owner no recovery path. The current owner removal command finds the request through the same `_rows` helper used by reads. Filtering it there can hide the request from both listing and removal while its linked queue row stays reserved indefinitely.",
+      "severity": "major",
+      "suggestion": "Specify an owner-only path to remove a skipped request by ID without allowing it to be served. Test that the owner can remove it and that its linked queue row then follows the normal removal rules."
+    },
+    {
+      "id": "R3-F3",
+      "location": "Increment C, affected areas and steps 1–3",
+      "problem": "The plan requires giving back DNS lookup timeouts while preserving ordinary retries for other timeouts. The shared client applies the DNS deadline outside `resolve_checked`, and the fetch classifier currently maps lookup, connection, and response timeouts to the same `TIMED_OUT` reason. The proposed steps do not preserve the phase needed to apply the rule.",
+      "severity": "major",
+      "suggestion": "Include the shared client's resolver call site in scope and preserve a DNS-specific timeout through classification. Test a DNS deadline and a response deadline with the control lookup failing, and verify that only the DNS deadline gets its try back."
+    },
+    {
+      "id": "R3-F4",
+      "location": "Increment D, steps 3–4",
+      "problem": "Passing the PDF setting to `_refused` does not tell it whether a PMC copy remains. `_refused` currently sees the linked row and a completion mark. The alternative locations are obtained later by `crawlcopies`, and its day mark does not record whether PMC was checked and exhausted. Using the PDF setting alone could end a request with a usable PMC copy, while continuing to wait for the permanent mark leaves the original problem.",
+      "severity": "major",
+      "suggestion": "Specify how the copy search records that eligible non-PDF locations were checked and exhausted, and how the request step reads that result. Cover both a PDF-only result and a result with a usable PMC copy while PDFs are off."
+    },
+    {
+      "id": "R3-F5",
+      "location": "Risks and sensitive actions, Increment B and Increment C bullets",
+      "problem": "The risk summary says a tampered store still refuses and that Increment C bounds tries by `retries`. The plan explicitly skips a hand-altered key when it is the only mismatch and returns tries during an outage, permitting further attempts across runs.",
+      "severity": "minor",
+      "suggestion": "State which faults still refuse the store and distinguish the retry counter from the number of actual lookup attempts."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "Four implementation gaps remain in DOI routing, owner recovery for skipped requests, DNS timeout handling, and detecting remaining PMC copies. The risk summary also needs to reflect the revised behavior.",
+  "verdict": "changes_needed"
+}
