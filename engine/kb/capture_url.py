@@ -390,10 +390,15 @@ def _set_title(store, book_id, title):
 def _resume(store, ident, book_id, version_id, title=None):
     """If an earlier capture filed its payload before it stopped, check and adopt it. Returns a result to hand back,
     or None when there is nothing filed and the page has to be fetched (or stored) now. An adopted PDF (its primary
-    file is `paper.pdf`) gets `title` as a first try gives it."""
+    file is `paper.pdf`) gets `title` as a first try gives it; an adopted PDF or text file in a book of the kind `web page` (the kind
+    a failed fetch gives) gets the kind `paper` or `text`, and any other kind is left as it is."""
     outcome = stages.reconcile(store, book_id, version_id, "fetched", "original")
     if outcome == "adopted":
-        if store.read_version(book_id, version_id).get("primary") == "paper.pdf":
+        primary = store.read_version(book_id, version_id).get("primary")
+        came = "paper" if primary == "paper.pdf" else "text" if primary in ("text.txt", "text.md") else None
+        if came and store.read_book(book_id).get("kind") == "web page":
+            store.set_metadata(book_id, kind=came)     # as a fresh capture sets it (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F)
+        if primary == "paper.pdf":
             _set_title(store, book_id, title)
         _register_from_source(store, ident, book_id, version_id)
         source = store.read_version(book_id, version_id)["source"]

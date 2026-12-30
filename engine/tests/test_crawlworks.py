@@ -352,6 +352,31 @@ class Titles(Case):
         self.assertEqual(self.ended(ident)[0], "waiting")
 
 
+class RowTitles(Case):
+    """The row a request queues for a work found by OpenAlex carries the work's title (the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F)."""
+
+    def test_the_copy_of_a_work_found_by_its_doi_carries_the_works_title_cleaned(self):
+        raw = "  Using   Lanchester attrition laws\n for combat prediction  "
+        self.ask()
+        self.serve(Get({DOI: work(title=raw)}))
+        [row] = self.rows()
+        self.assertEqual(row["title"], srcopenalex.title_of(raw))
+        self.assertTrue(row["title"])
+
+    def test_the_copy_of_a_work_found_by_its_title_carries_the_works_title(self):
+        self.ask("title", TITLE)
+        self.serve(Get(found=[work(title=TITLE)]))
+        self.assertEqual([r["title"] for r in self.rows()], [srcopenalex.title_of(TITLE)])
+
+    def test_a_work_with_no_usable_title_and_an_arxiv_id_give_a_row_with_none(self):
+        self.ask()
+        self.serve(Get({DOI: work(title="   ")}))
+        self.ask("arxiv", "2101.00001", seconds=1)
+        self.serve()
+        self.assertEqual([r["title"] for r in self.rows()], [None, None])
+
+
 class AlreadyHeld(Case):
     def test_an_active_book_under_the_arxiv_id(self):
         book = self.book(("arxiv", "2101.00001"))

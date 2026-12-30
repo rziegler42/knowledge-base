@@ -1085,6 +1085,40 @@ class TextTest(CaptureCase):
         self.assertEqual((result["status"], result["book_id"]), ("filed", failed["book_id"]))
         self.assertEqual(self.store.read_book(result["book_id"])["kind"], "text")
 
+    def retried_and_stopped(self, path, body, ctype, **kw):
+        """A book a failed fetch left as a web page, whose retry filed `body` and stopped before anything after the filing was written."""
+        self.site.add(path, status=503, body=b"x")
+        failed = self.capture(path, **kw)
+        self.site.add(path, body, content_type=ctype)
+        real = self.store.file_payload
+
+        def filed_then_stopped(*a, **k):
+            real(*a, **k)
+            raise OSError("stopped")
+        with mock.patch.object(self.store, "file_payload", side_effect=filed_then_stopped):
+            with self.assertRaises(OSError):
+                self.capture(path, **kw)
+        self.assertEqual(self.store.read_book(failed["book_id"])["kind"], "web page")
+        return failed["book_id"]
+
+    def test_a_capture_resumed_after_a_stop_gets_the_kind_of_what_it_adopts(self):
+        # the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F
+        for n, (body, ctype, kw, kind) in enumerate(((PDF, "application/pdf", {"types": ("text/html", "application/pdf"), "pdf_max_bytes": 10_000}, "paper"),
+                                                     (NOTES, "text/plain; charset=utf-8", {"types": TEXTS, "text_max_bytes": 10_000}, "text"),
+                                                     (b"<html><body>a page</body></html>", "text/html", {"types": TEXTS}, "web page"))):
+            with self.subTest(kind=kind):
+                book = self.retried_and_stopped(f"/r{n}", body, ctype, **kw)
+                again = self.capture(f"/r{n}", **kw)
+                self.assertEqual((again["status"], again["book_id"]), ("held", book))
+                self.assertEqual(self.store.read_book(book)["kind"], kind)
+
+    def test_a_resumed_capture_leaves_any_other_kind_as_it_is(self):
+        book = self.retried_and_stopped("/o", NOTES, "text/plain; charset=utf-8", types=TEXTS, text_max_bytes=10_000)
+        self.store.set_metadata(book, kind="article")
+        again = self.capture("/o", types=TEXTS, text_max_bytes=10_000)
+        self.assertEqual((again["status"], again["book_id"]), ("held", book))         # the resume, not a fetch again
+        self.assertEqual(self.store.read_book(book)["kind"], "article")
+
     def test_plain_text_under_the_limit_is_filed_as_text_txt_with_the_kind_text(self):
         self.site.add("/n", NOTES, content_type="text/plain; charset=utf-8")
         result = self.capture("/n", types=TEXTS, text_max_bytes=10_000)

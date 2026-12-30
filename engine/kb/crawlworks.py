@@ -491,7 +491,9 @@ class _Lookup:
             return self.book_available(request, book) if isinstance(said, tuple) else _end(self.index_root, request, said, self.clock())
         return False
 
-    def queue(self, request, copies, source_id, takes=None):
+    def queue(self, request, copies, source_id, takes=None, title=None):
+        """Queue the first usable of `copies` for the request and link it. The row carries `title` when there is one: the work's, cleaned as
+        `crawlcopies` cleans it (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F)."""
         usable = [c for c in copies if self.pdfs or c[0] == "pmc"]
         if not usable:
             return _end(self.index_root, request, "PDF files are not taken" if copies else "no open copy", self.clock())
@@ -509,6 +511,8 @@ class _Lookup:
                 candidate["source_id"] = source_id
             if key:
                 candidate["identity_key"] = key
+            if title:
+                candidate["title"] = title
             said = crawlqueue.enqueue(self.conn, candidate, canon_address=self.canon, site_of=self.site_of, limits=limits,
                                       now=self.now.astimezone(datetime.timezone.utc).strftime(_STAMP))
             if said == "capped":
@@ -642,7 +646,7 @@ class _Lookup:
         addresses = work["addresses"] + doi_address + ([f"https://doi.org/{work['doi']}"] if work["doi"] and not doi_address else [])
         self.beside = None
         if not self.held(ident, work["arxiv"], addresses, work["number"], work["copies"]):
-            self.queue(ident, work["copies"], f"openalex:{work['number']}")
+            self.queue(ident, work["copies"], f"openalex:{work['number']}", title=srcopenalex.title_of(work["title"]))
             linked = crawlstate.work_links(self.conn).get(ident, (None, False))[0]
             copy = _row(self.conn, linked) if linked not in (None, self.beside) else None
             if self.beside is not None and copy is not None and copy["status"] in ("queued", "fetching", "kept"):
