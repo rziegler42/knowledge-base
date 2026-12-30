@@ -258,9 +258,18 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   owner removed the other request after the request step. A row the crawl holds for its own work at that address is the crawl's, and
   is fetched as the crawl's.
 - **[builder]** **A private name tells nothing:** a request by address whose host resolves to an address that is not fetched, and one
-  whose host does not resolve, both end as "the fetch failed": the fetch rejects the row at once in either case (a name that does not
-  resolve is not tried again), and the next request step ends the request. A lookup that times out is a failed try like any other,
-  and is tried again. During a resolver outage every request by address the fetch takes ends this way. A request whose host is on the owner's blacklist or a public list, or a host a fetcher holds, still ends as "the address is
+  whose host does not exist, are both an **ending answer**, and follow the same steps with the same stored reasons (the plan
+  `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C). An ending answer is definite only when a **control
+  lookup** of a known public name (`arxiv.org`), made at most once a fetch batch and only when a request by address meets a lookup
+  failure, succeeds: the first such answer gives its try back, and the second in a row rejects the row, and the next request step ends
+  the request as "the fetch failed". Any other result between them starts the count again. While the control fails, any lookup failure
+  of a request by address (an ending answer, a resolver that fails, a lookup that times out) is an outage: its try is given back and
+  nothing counts toward an ending, so a resolver outage that is under way when a fetch step makes its control lookup ends no request,
+  however long it lasts (the control is made once a step, so an outage that begins after it within the same step is not seen until the
+  next). The stored reasons of a row of the crawl's own are those of before: a name that does not exist is stored as one that could
+  not be resolved, and a lookup that timed out as a timeout, since the agents' helper lists only the reasons it knows. A resolver that fails, or a lookup that does not
+  answer in time, while the control succeeds is a failed try that counts, and the row ends when its tries reach `retries`; a timeout of
+  the connection or of the answer always counts. A request whose host is on the owner's blacklist or a public list, or a host a fetcher holds, still ends as "the address is
   blocked".
 - **[builder]** **A repository root is never taken as a page for a request.** A redirect hop of a page fetch to a GitHub root (on
   `github.com` or `www.github.com`, by `http` or `https`, with or without a query, its path read as it is compared: each escape of a

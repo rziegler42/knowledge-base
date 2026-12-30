@@ -240,7 +240,7 @@ def _outcome(conn, plan, store, now, row, by_address=False):
     if book:
         return _of_book(store, book, "the file could not be used")
     if status == "rejected":
-        if by_address and reason in (crawlfetch.NOT_ALLOWED, crawlfetch.RESOLVE):
+        if by_address and reason in (crawlfetch.NOT_ALLOWED, crawlfetch.RESOLVE, crawlfetch.ENDING_ANSWER):
             return "the fetch failed"               # a private answer and a name that does not resolve end alike: the ending tells no internal name
         return _FETCH_REASONS.get(reason, "the file could not be used")
     return "the fetch failed"

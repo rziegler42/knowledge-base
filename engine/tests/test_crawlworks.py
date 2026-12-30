@@ -1127,11 +1127,19 @@ class AddressServing(Case):
         self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
         self.assertEqual((crawlguard.load_state(self.index)[0]["history"], self.tripped), ([], []))
 
+    def twice(self, control=True):
+        """Two cycles, with the control lookup answering `control` and the row due again between them (plan
+        `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C: an ending answer ends at its second try in a row)."""
+        with mock.patch.object(crawlfetch, "control_lookup", lambda timeout: control):
+            for _ in range(2):
+                self.conn.execute("UPDATE candidates SET next_try = NULL")
+                self.cycle()
+
     def test_a_name_that_resolves_to_a_private_address_ends_as_the_fetch_failed(self):
         self.dns["inside.test"] = ["10.0.0.5"]
         self.doc("/p")
         ident = self.address("http://inside.test/p")
-        self.cycle()
+        self.twice()
         self.assertEqual(self.ended(ident)[:2], ("ended", "the fetch failed"))        # as a name that does not resolve: the ending tells no internal name
         self.assertEqual(self.srv.hits, [])
 
@@ -1143,20 +1151,28 @@ class AddressServing(Case):
         self.assertEqual(self.ended(ident)[:2], ("ended", "the address is blocked"))
 
     # -- the plan `2026-12-24-close-the-findings-of-the-security-review-of-requests-by-address`, increment B
-    def test_a_name_that_does_not_resolve_ends_in_one_pass_as_the_fetch_failed(self):
+    def test_a_name_that_does_not_exist_ends_at_its_second_answer_as_the_fetch_failed(self):
         ident = self.address("http://nowhere.test/p")
-        self.cycle()
+        self.twice()
         self.assertEqual(self.ended(ident)[:2], ("ended", "the fetch failed"))
         [row] = self.rows()
-        self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.RESOLVE))
+        self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.ENDING_ANSWER))
 
-    def test_a_private_answer_is_refused_as_the_client_says(self):
+    def test_in_a_resolver_outage_a_name_that_does_not_exist_ends_nothing(self):
+        ident = self.address("http://nowhere.test/p")
+        self.twice(control=False)
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        [row] = self.rows()
+        self.assertEqual((row["status"], row["tries"]), ("queued", 0))
+
+    def test_a_private_answer_is_stored_as_a_missing_name_is(self):
         self.dns["inside.test"] = ["10.0.0.5"]
         self.address("http://inside.test/p")
-        self.serve()
-        self.run_step()
-        [row] = self.rows()
-        self.assertEqual((row["status"], row["reason"]), ("rejected", crawlfetch.NOT_ALLOWED))
+        self.address("http://nowhere.test/p")
+        with mock.patch.object(crawlfetch, "control_lookup", lambda timeout: True):
+            self.serve()
+            self.run_step()
+        self.assertEqual({(r["status"], r["reason"], r["tries"]) for r in self.rows()}, {("queued", crawlfetch.ENDING_ANSWER, 0)})
 
     def test_a_variant_of_a_removed_address_already_queued_is_ended_and_its_row_is_not_fetched(self):
         self.doc("/p")

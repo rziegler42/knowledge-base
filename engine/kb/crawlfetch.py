@@ -66,6 +66,7 @@ CONNECT = "the connection was refused or did not answer"
 CERTIFICATE = "the server's certificate was not accepted"
 BROKEN = "the connection broke while the page was read"
 BAD_RESPONSE = "the server sent a response that could not be used"
+ENDING_ANSWER = "the host name gave no address that is fetched"         # stored for the first ending answer of a request by address; not in `REASONS`, which the helper copies (plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C)
 TIMED_OUT = "timed out"                                                  # the fixed reasons that `classify` gives besides the causes above, one name each so that `REASONS` is built from the same names
 FETCH_FAILED = "the fetch failed"
 REDIRECT_REFUSED = "a redirect was refused"
@@ -78,7 +79,7 @@ UNUSABLE = "the address is not usable"
 NOT_ALLOWED = "the address is not allowed"
 MIB = 1024 * 1024
 
-Outcome = namedtuple("Outcome", "kind reason retry")
+Outcome = namedtuple("Outcome", "kind reason retry ending lookup", defaults=(False, False))     # marks of a failed name lookup, never stored (`classify`)
 
 
 class FetchPolicy:
@@ -212,6 +213,8 @@ def classify(error):
     if not isinstance(error, capture_url.FetchError):
         raise error
     text = str(error)
+    if isinstance(error, webclient.PrivateAnswer):
+        return Outcome("blocked", NOT_ALLOWED, False, ending=True, lookup=True)       # a refusal as before; for a request by address an ending answer (`_Run.lookup_failed`)
     if isinstance(error, webclient.Refused):
         for said in fetchers.reasons():                        # the fixed refusals of the fetchers and of the registry (a hop off a repository's shapes, a held host), before `_blocked` reads substrings
             if text in ("refused: " + said.text, said.text):
@@ -251,10 +254,14 @@ def classify(error):
         return Outcome("rejected", NOT_A_PAGE, False)
     if text == "the response looks like binary or compressed data, not a web page":
         return Outcome("rejected", NOT_A_PAGE, False)
+    if text == capture_url.LOOKUP_TIMED_OUT:
+        return Outcome("failed", TIMED_OUT, True, lookup=True)          # stored as any timeout is; the mark tells the lookup's
     if text.startswith(TIMED_OUT):
         return Outcome("failed", TIMED_OUT, True)
+    if text.startswith(capture_url.NO_SUCH_NAME + ": "):
+        return Outcome("failed", RESOLVE, True, ending=True, lookup=True)     # stored as any failed lookup is
     if text.startswith("cannot resolve "):
-        return Outcome("failed", RESOLVE, True)
+        return Outcome("failed", RESOLVE, True, lookup=True)
     if text.startswith("cannot connect"):                                                  # "cannot connect to <host>: <why>" and "cannot connect: <why>"
         return Outcome("failed", CONNECT, True)
     if text == "the server's certificate was not accepted":
@@ -283,6 +290,21 @@ REASONS = frozenset({
     NO_COMMIT, NOT_ARCHIVE, STOPPED, *DEFERRED.values(), OWNER_BLOCK, LIST_BLOCK, UNUSABLE, NOT_ALLOWED, *(r.reason for r in fetchers.listed_reasons())})
 # what the fetchers are told of the crawl's limits (`fetchers.Fetcher.prepare`)
 CrawlLimits = fetchers.CallerLimits                    # the caller's limits a fetcher's `prepare` reads (moved to `fetchers`, which the owner's `kb capture` uses too)
+
+
+CONTROL_HOST = "arxiv.org"        # a known public name the crawl reaches anyway: its lookup tells a resolver outage from a definite answer
+
+
+def _control_lookup(timeout):
+    """Whether a lookup of `CONTROL_HOST` succeeds now, through the resolver and under the deadline a fetch's lookup has."""
+    try:
+        capture_url._with_deadline(lambda: capture_url.resolve_checked(CONTROL_HOST, 443, False), timeout, message=capture_url.LOOKUP_TIMED_OUT)
+        return True
+    except capture_url.FetchError:
+        return False
+
+
+control_lookup = _control_lookup      # looked up when it is called (a test gives its own)
 
 
 def _path_is_pdf(address):
@@ -375,6 +397,7 @@ class _Run:
         self.by_address = frozenset()  # the rows linked to an open request by address (`crawlworks.fetch_rows`): taken as what they are, not as a PDF only
         self.takers = frozenset()      # the rows that may take over an owner's book that holds no filed file: `by_address` and `crawlworks.paper_rows`
         self.taken = None              # set for each row: the book of the owner's it took over, if any
+        self.control = None            # the answer of the control lookup, made at most once a batch (`lookup_failed`)
 
     def now(self):
         return self.ctx.clock()
@@ -445,8 +468,10 @@ class _Run:
         """The end of a try that failed, was refused or was rejected, from `classify`: the row and the log. (A stop leaves the next turn of the loop to end the batch: it looks at the stop file first.)"""
         if self.pdf_only and out.reason == NOT_A_PAGE:
             out = Outcome("rejected", NOT_A_PDF, False)      # what came back was not the PDF that was listed
-        if self.for_address and out.reason == RESOLVE:
-            out = Outcome("rejected", RESOLVE, False)        # a request by address: a name that does not resolve ends at once, as a private answer does
+        if self.for_address and out.lookup:
+            out = self.lookup_failed(row, out)
+            if out is None:
+                return
         if out.kind in ("blocked", "rejected"):
             self.finish(row, "rejected", out.reason, book)
             self.say(out.kind, row, out.reason, book)
@@ -468,6 +493,27 @@ class _Run:
             self.finish(row, "failed", out.reason)
             self.say("failed", row, out.reason)
             self.note(False)
+
+    def lookup_failed(self, row, out):
+        """A failed name lookup of a request by address (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`,
+        increment C): only a definite answer ends it. With the control lookup failing, the failure is an outage and the try is given back.
+        An ending answer (`out.ending`: a name that does not exist, or one that resolves only to addresses that are not fetched, alike) with
+        the control succeeding is a try given back the first time and the row's end the second time in a row (its stored reason says so).
+        Any other lookup failure with the control succeeding counts as a try. Returns the outcome to finish with, or None when it is done."""
+        if self.control is None:
+            self.control = control_lookup(self.fp.total_timeout)
+        if not self.control:
+            reason = RESOLVE if out.ending else out.reason       # a private name and a missing one are stored alike
+            self.finish(row, "failed", reason, count_try=False, usual_wait=True)
+            self.say("skipped", row, reason)
+            return None
+        if not out.ending:
+            return out
+        if row.get("reason") == ENDING_ANSWER:
+            return Outcome("rejected", ENDING_ANSWER, False)
+        self.finish(row, "failed", ENDING_ANSWER, count_try=False, usual_wait=True)
+        self.say("failed", row, ENDING_ANSWER)
+        return None
 
     def one(self, row):
         """Take one candidate through the capture. A copy from a repository (`found_from` of a copy, an address that is not an article page of PubMed Central or a paper of arXiv) is taken as a PDF only:

@@ -575,6 +575,17 @@ class Finish(Case):
         with self.assertRaises(KbError):
             self.finish(self.add("odd", domain="o.example", status="fetching", tries=1), "failed", "x", count_try="no")
 
+    def test_a_try_given_back_for_a_failed_lookup_waits_as_a_counted_try_would(self):
+        # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C
+        for tries, wait in ((1, "2026-11-16T13:00:00Z"), (2, "2026-11-16T18:00:00Z"), (3, "2026-11-17T12:00:00Z")):
+            ident = self.add(f"look{tries}", domain="l.example", status="fetching", tries=tries)
+            self.finish(ident, "failed", "the host name gave no address that is fetched", count_try=False, usual_wait=True)
+            got = self.row(ident)
+            self.assertEqual((got["status"], got["tries"], got["next_try"]), ("queued", tries - 1, wait))
+        for kw in ({"usual_wait": True}, {"usual_wait": "yes", "count_try": False}, {"usual_wait": True, "count_try": False, "give_back": "{}"}):
+            with self.subTest(kw=kw), self.assertRaises(KbError):
+                self.finish(self.add(f"u{len(str(kw))}", domain="u.example", status="fetching", tries=1), "failed", "x", **kw)
+
     def test_a_put_off_try_gives_back_the_units_of_the_days_fetches_that_its_reserve_took(self):
         self.plan = plan(fetches_per_day=20, per_domain_per_day=5, requests_per_day=5)
         ordinary = self.add("p", domain="p.example", topic="seed")

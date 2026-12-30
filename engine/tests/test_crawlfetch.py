@@ -3240,5 +3240,156 @@ class Titles(StepCase):
         self.assertEqual(crawlstate.titles_due(self.conn, 10), ["W101", "W102"])
 
 
+def agenttopics_listed(reason):
+    from kb import agenttopics
+    return agenttopics.listed_reason(reason)
+
+
+class LookupFailuresOfARequestByAddress(StepCase):
+    """The plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C: only a definite answer ends a request by
+    address. An ending answer (a name that does not exist, or one that resolves only to addresses that are not fetched) ends it at its
+    second try in a row with the control lookup succeeding; a lookup failure while the control fails gives its try back."""
+
+    def setUp(self):
+        super().setUp()
+        self.plan.update(retries=1, requests_per_day=100)          # many tries of requested rows in one day
+        self.control = True
+        self.controls = 0
+
+        def control(timeout):
+            self.controls += 1
+            return self.control
+        patcher = mock.patch.object(crawlfetch, "control_lookup", control)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def request(self, host="a.test"):
+        from kb import agentworks
+        row = self.add("/p", host=host, source="request")
+        ident = agentworks.add(self.index, kind="address", value=f"http://{host}/p", reason="cited", project="sc2bot", bound=TAKE_BOUND, now=self.now,
+                               admit=lambda address: None)["id"]
+        crawlstate.link_work(self.conn, ident, row, made=True)
+        return row
+
+    def fails(self, error):
+        def get(*a, **k):
+            raise error
+        return mock.patch.object(webclient, "get", get)
+
+    def tries(self, row, error, n=1):
+        for _ in range(n):
+            self.conn.execute("UPDATE candidates SET next_try = NULL WHERE id = ?", (row,))
+            with self.fails(error):
+                self.run_step()
+        got = self.row(row)
+        return got["status"], got["reason"], got["tries"]
+
+    MISSING = FetchError(capture_url.NO_SUCH_NAME + ": a.test")
+    PRIVATE = webclient.PrivateAnswer("a.test is a private or local address (10.0.0.5)")
+    RESOLVER = FetchError("cannot resolve a.test: try again")
+    LOOKUP_SLOW = FetchError(capture_url.LOOKUP_TIMED_OUT)
+    SLOW = FetchError("timed out")
+
+    def test_the_new_texts_are_marks_on_the_outcome_and_store_the_reasons_of_today(self):
+        # no new text joins `REASONS`: the agents' helper keeps a copy of it
+        for error, stored, ending in ((self.MISSING, ("failed", crawlfetch.RESOLVE, True), True), (self.RESOLVER, ("failed", crawlfetch.RESOLVE, True), False),
+                                      (self.LOOKUP_SLOW, ("failed", crawlfetch.TIMED_OUT, True), False), (self.PRIVATE, ("blocked", crawlfetch.NOT_ALLOWED, False), True)):
+            with self.subTest(error=str(error)):
+                out = crawlfetch.classify(error)
+                self.assertEqual((out[:3], out.ending, out.lookup), (stored, ending, True))
+        for error in (self.SLOW, webclient.Refused("refused: the owner blocks this host"), FetchError("cannot connect to a.test: refused")):
+            out = crawlfetch.classify(error)
+            self.assertEqual((out.ending, out.lookup), (False, False), str(error))
+        self.assertNotIn(crawlfetch.ENDING_ANSWER, crawlfetch.REASONS)
+        self.assertEqual(agenttopics_listed(crawlfetch.ENDING_ANSWER), "another reason")
+
+    def test_a_row_of_the_crawls_own_retries_a_name_that_does_not_exist(self):
+        self.plan.update(retries=3)
+        row = self.add("/p")
+        self.assertEqual(self.tries(row, self.MISSING), ("queued", crawlfetch.RESOLVE, 1))
+        self.assertEqual(self.controls, 0)                      # the control is made only for a request by address
+
+    def test_a_first_ending_answer_gives_its_try_back_and_the_second_ends_the_row(self):
+        row = self.request()
+        self.assertEqual(self.tries(row, self.MISSING), ("queued", crawlfetch.ENDING_ANSWER, 0))
+        self.assertEqual(self.tries(row, self.MISSING), ("rejected", crawlfetch.ENDING_ANSWER, 1))
+
+    def test_another_result_between_two_ending_answers_starts_the_count_again(self):
+        self.plan.update(retries=3)
+        row = self.request()
+        self.tries(row, self.MISSING)
+        self.assertEqual(self.tries(row, self.RESOLVER)[0], "queued")
+        self.assertEqual(self.tries(row, self.MISSING), ("queued", crawlfetch.ENDING_ANSWER, 1))
+        self.assertEqual(self.tries(row, self.MISSING)[0], "rejected")
+
+    def test_with_the_control_failing_no_lookup_failure_ends_a_request(self):
+        self.control = False
+        for error in (self.MISSING, self.PRIVATE, self.RESOLVER, self.LOOKUP_SLOW):
+            with self.subTest(error=str(error)):
+                row = self.request(f"h{self.rows_added}.test")
+                status, reason, tries = self.tries(row, error, n=10)
+                self.assertEqual((status, tries), ("queued", 0))
+                self.assertNotEqual(reason, crawlfetch.ENDING_ANSWER)
+
+    def test_an_outage_between_two_ending_answers_starts_the_count_again(self):
+        row = self.request()
+        self.tries(row, self.MISSING)
+        self.control = False
+        self.tries(row, self.MISSING)
+        self.control = True
+        self.assertEqual(self.tries(row, self.MISSING), ("queued", crawlfetch.ENDING_ANSWER, 0))
+
+    def test_a_resolver_failure_or_a_slow_lookup_with_the_control_succeeding_counts(self):
+        self.plan.update(retries=2)
+        for error, reason in ((self.RESOLVER, crawlfetch.RESOLVE), (self.LOOKUP_SLOW, crawlfetch.TIMED_OUT)):
+            with self.subTest(reason=reason):
+                row = self.request(f"h{self.rows_added}.test")
+                self.assertEqual(self.tries(row, error), ("queued", reason, 1))
+                status, said, tries = self.tries(row, error)
+                self.assertEqual((status, tries), ("failed", 2))
+                self.assertIn(reason, said)
+
+    def test_a_timeout_of_the_connection_counts_whatever_the_control_says(self):
+        for control in (True, False):
+            with self.subTest(control=control):
+                self.control = control
+                row = self.request(f"h{self.rows_added}.test")
+                status, _said, tries = self.tries(row, self.SLOW)
+                self.assertEqual((status, tries), ("failed", 1))
+
+    def test_the_control_is_made_once_a_batch(self):
+        rows = [self.request(f"h{n}.test") for n in range(3)]
+        with self.fails(self.MISSING):
+            self.run_step()
+        self.assertEqual(self.controls, 1)
+        self.assertEqual({self.row(r)["status"] for r in rows}, {"queued"})
+
+    def test_a_private_name_and_a_missing_name_follow_the_same_steps(self):
+        # finding 4 of the 2026-12-24 security review stays closed: one listing cannot tell whether an internal name exists
+        for controls in ((True, True), (False, False), (True, False, True, True), (False, True, True)):
+            seen = []
+            for error in (self.MISSING, self.PRIVATE):
+                row = self.request(f"h{self.rows_added}.test")
+                steps = []
+                for control in controls:
+                    self.control = control
+                    steps.append(self.tries(row, error))
+                seen.append(steps)
+            with self.subTest(controls=controls):
+                self.assertEqual(seen[0], seen[1])
+
+    def test_the_control_asks_the_resolver_for_a_known_public_name(self):
+        asked = []
+
+        def resolve(host, port, allow_private):
+            asked.append((host, port, allow_private))
+            return ["93.184.216.71"]
+        with mock.patch.object(capture_url, "resolve_checked", resolve):
+            self.assertTrue(crawlfetch.__dict__["_control_lookup"](1))
+        self.assertEqual(asked, [(crawlfetch.CONTROL_HOST, 443, False)])
+        with mock.patch.object(capture_url, "resolve_checked", side_effect=FetchError("cannot resolve arxiv.org: x")):
+            self.assertFalse(crawlfetch.__dict__["_control_lookup"](1))
+
+
 if __name__ == "__main__":
     unittest.main()

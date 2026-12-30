@@ -354,10 +354,12 @@ PUT_OFF_MINUTES = 10           # how long a row put off with its try given back 
 PUT_OFF_MAX_MINUTES = 24 * 60
 
 
-def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=None, count=True, count_try=True, put_off_minutes=PUT_OFF_MINUTES, give_back=None):
+def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=None, count=True, count_try=True, put_off_minutes=PUT_OFF_MINUTES, give_back=None,
+           usual_wait=False):
     """Close the try of a `fetching` row: `kept` (with the `book_id`), `rejected` (final; a `book_id` may name the book it duplicates), or `failed` (this try failed: back to `queued` at a later `next_try`, or `failed` and
     final when `tries` has reached `retries`). With `refusal`, a failed try is a refusal of the site (403, 429, an abuse signal): it waits a day and, unless `count` is false, counts for the row's own site's refusals (a caller that charges the refusal to a different site, the one that a redirect led to and that answered it, passes `count=False`: the row's site is then not charged for what another site did). With `run`, only the run that took the row can finish it (a late finish of a try that was
-    given up and taken again by another run is refused)."""
+    given up and taken again by another run is refused). A try given back (`count_try` false) waits `put_off_minutes`, or with `usual_wait` the
+    wait a counted try would have (a failed name lookup of a request by address, `crawlfetch._Run.lookup_failed`)."""
     _plan_numbers(plan, "retries")
     ident = _id(ident)
     if not isinstance(status, str) or status not in FINISH_STATUSES:
@@ -372,6 +374,8 @@ def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=N
         raise KbError(f"a row is put off for more than 0 and at most {PUT_OFF_MAX_MINUTES} minutes")
     if give_back is not None and count_try:
         raise KbError("only a put-off gives back the units of the day's fetches")
+    if not isinstance(usual_wait, bool) or (usual_wait and (count_try or give_back is not None)):
+        raise KbError("only a try given back with no units waits as a counted try would")
     book = None
     if book_id is not None:
         book = textutil.clean(book_id, BOOK_MAX) if isinstance(book_id, str) else ""
@@ -390,8 +394,9 @@ def finish(conn, plan, ident, status, reason, book_id, now, refusal=False, run=N
         if not count_try:
             if give_back is not None:
                 _give_back(conn, row, give_back)                       # in the same transaction: no request was made for the row
+            wait = _wait(row["tries"]) if usual_wait else put_off_minutes / 60
             conn.execute("UPDATE candidates SET status = 'queued', tries = MAX(tries - 1, 0), reason = ?, next_try = ?, updated = ? WHERE id = ? AND status = 'fetching'",
-                         (text, _later(now, put_off_minutes / 60), stamp, ident))
+                         (text, _later(now, wait), stamp, ident))
             return
         if status == "failed":
             tries = row["tries"]

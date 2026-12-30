@@ -32,7 +32,7 @@ import zlib
 from urllib.parse import urljoin, urlsplit
 
 from . import __version__, textutil, webaddr
-from .capture_url import (MAX_BYTES, MAX_REDIRECTS, PAGE_TYPES, TIMEOUT, TOTAL_TIMEOUT, FetchError, PolicyError, _with_deadline,
+from .capture_url import (MAX_BYTES, MAX_REDIRECTS, PAGE_TYPES, TIMEOUT, TOTAL_TIMEOUT, LOOKUP_TIMED_OUT, FetchError, PolicyError, PrivateName, _with_deadline,
                           is_public, resolve_checked)
 
 GENERIC_USER_AGENT = f"knowledge-base/{__version__} (research library; single GET)"
@@ -63,6 +63,12 @@ _HEADER_KEYS = ("content-type", "content-length", "content-encoding", "content-l
 
 class Refused(FetchError):
     """A request the policy refuses, or a response it will not take. The reason is safe to log: it holds no header value the caller passed."""
+
+
+class PrivateAnswer(Refused):
+    """A refusal of a name that resolves to an address that is not fetched: an answer of the resolver (`capture_url.PrivateName`), told from
+    the other refusals so that a request by address can treat it as a name that does not exist (the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C). Its text is a refusal's as before."""
 
 
 class Result(tuple):
@@ -558,12 +564,14 @@ def _exchange(method, body, url, policy, headers, max_bytes, timeout, total_time
         _ask(policy, address)
         port = webaddr.DEFAULT_PORT[parts.scheme]
         try:
-            addresses = _with_deadline(lambda: resolve_checked(host, port, policy.allow_private), total_timeout)
+            addresses = _with_deadline(lambda: resolve_checked(host, port, policy.allow_private), total_timeout, message=LOOKUP_TIMED_OUT)
+        except PrivateName as e:
+            raise PrivateAnswer(str(e)) from None
         except PolicyError as e:
             raise Refused(str(e)) from None
         addresses = addresses[:MAX_ADDRESSES]
         if not policy.allow_private and not all(_acceptable(a) for a in addresses):
-            raise Refused(f"{host} resolves to an address that is not fetched")
+            raise PrivateAnswer(f"{host} resolves to an address that is not fetched")
         hop_headers = {"User-Agent": user_agent, "Accept": policy.accept, "Accept-Encoding": "gzip" if policy.accept_gzip else "identity"}
         if host == first.hostname and parts.scheme == first.scheme:   # not to another host, and not in the clear after a step down to http
             hop_headers.update(extras)

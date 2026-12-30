@@ -154,6 +154,30 @@ class HostGuardTest(unittest.TestCase):
             with self.assertRaises(capture_url.FetchError):
                 capture_url.check_host_allowed("internal.example", 80, allow_private=False)
 
+    def test_a_name_that_does_not_exist_is_told_from_a_resolver_that_failed(self):
+        # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C
+        missing = [socket.EAI_NONAME] + ([socket.EAI_NODATA] if hasattr(socket, "EAI_NODATA") else [])
+        for code in missing:
+            with mock.patch("socket.getaddrinfo", side_effect=socket.gaierror(code, "no such name")):
+                with self.assertRaises(capture_url.FetchError) as caught:
+                    capture_url.resolve_checked("nowhere.example", 80, False)
+            self.assertTrue(str(caught.exception).startswith(capture_url.NO_SUCH_NAME), code)
+            self.assertNotIsInstance(caught.exception, capture_url.PolicyError)
+        for code in (socket.EAI_AGAIN, socket.EAI_FAIL, socket.EAI_SERVICE):
+            with mock.patch("socket.getaddrinfo", side_effect=socket.gaierror(code, "try again")):
+                with self.assertRaises(capture_url.FetchError) as caught:
+                    capture_url.resolve_checked("nowhere.example", 80, False)
+            self.assertTrue(str(caught.exception).startswith("cannot resolve "), code)
+
+    def test_a_private_answer_is_its_own_kind_of_refusal(self):
+        with mock.patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("10.1.2.3", 80))]):
+            with self.assertRaises(capture_url.PrivateName):
+                capture_url.resolve_checked("internal.example", 80, False)
+        with self.assertRaises(capture_url.PolicyError) as caught:
+            capture_url.resolve_checked("a%41.example", 80, False)
+        self.assertNotIsInstance(caught.exception, capture_url.PrivateName)       # an escaped host is no answer of a resolver
+        self.assertTrue(issubclass(capture_url.PrivateName, capture_url.PolicyError))
+
     def test_one_private_address_among_several_refuses_the_name(self):
         fake = [(2, 1, 6, "", ("8.8.8.8", 80)), (2, 1, 6, "", ("127.0.0.1", 80))]
         with mock.patch("socket.getaddrinfo", return_value=fake):

@@ -527,16 +527,28 @@ class Limits(Net):
 
         started = time.monotonic()
         with mock.patch("socket.getaddrinfo", stuck):
-            with self.assertRaises(webclient.FetchError):
+            with self.assertRaises(webclient.FetchError) as caught:
                 self.get("http://slowdns.test/p", total_timeout=0.4)
         self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(str(caught.exception), capture_url.LOOKUP_TIMED_OUT)       # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C: told from another timeout
 
     def test_a_server_that_never_answers_runs_out_of_time(self):
         self.srv.routes["/p"] = lambda conn, path, headers: time.sleep(2)
         started = time.monotonic()
-        with self.assertRaises(webclient.FetchError):
+        with self.assertRaises(webclient.FetchError) as caught:
             self.get("http://a.test/p", timeout=0.3, total_timeout=0.6)
         self.assertLess(time.monotonic() - started, 3)
+        self.assertNotEqual(str(caught.exception), capture_url.LOOKUP_TIMED_OUT)
+        self.assertIn("timed out", str(caught.exception))
+
+    def test_a_private_answer_is_a_refusal_of_its_own_kind(self):
+        for url in ("http://internal.test/", "http://loop.test/"):
+            with self.assertRaises(webclient.PrivateAnswer):
+                self.get(url)
+        self.dns["mixed.test"] = ["93.184.216.34", "10.0.0.5"]
+        with self.assertRaises(webclient.PrivateAnswer):
+            self.get("http://mixed.test/")
+        self.assertTrue(issubclass(webclient.PrivateAnswer, webclient.Refused))
 
     def test_an_encoded_response_is_refused_and_identity_is_not(self):
         self.srv.routes["/gz"] = reply(200, [("Content-Encoding", "gzip")], b"<html></html>")

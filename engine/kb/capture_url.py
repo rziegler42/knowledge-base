@@ -54,7 +54,17 @@ class PolicyError(FetchError):
     """An address refused by policy: on the local machine or a private network."""
 
 
-def _with_deadline(fn, seconds, on_timeout=None, name="kb-fetch"):
+class PrivateName(PolicyError):
+    """A name that resolves to an address that is not public: an answer of the resolver, which a request by address treats as it treats a
+    name that does not exist (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment C)."""
+
+
+NO_SUCH_NAME = "the host name does not exist"          # the start of a lookup's failure when the resolver says the name is not there (EAI_NONAME, EAI_NODATA)
+LOOKUP_TIMED_OUT = "the name lookup timed out"         # the whole text of a lookup that did not answer within its deadline (`webclient.get`)
+_NO_SUCH_NAME_CODES = frozenset(getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA") if hasattr(socket, n))
+
+
+def _with_deadline(fn, seconds, on_timeout=None, name="kb-fetch", message="timed out"):
     """Run fn and give up after `seconds`, whatever it is waiting on (a connection, the headers, a name lookup).
 
     The work runs in a thread, which cannot be stopped from outside. When the time is up, `on_timeout` is called to cut
@@ -76,7 +86,7 @@ def _with_deadline(fn, seconds, on_timeout=None, name="kb-fetch"):
         if on_timeout is not None:
             on_timeout()
             worker.join(2)
-        raise FetchError("timed out")
+        raise FetchError(message)
     if "error" in box:
         raise box["error"]
     return box["value"]
@@ -113,13 +123,17 @@ def resolve_checked(host, port, allow_private):
         raise PolicyError(f"the host {host!r} is written with percent escapes")
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except (socket.gaierror, UnicodeError) as e:
+    except socket.gaierror as e:
+        if e.errno in _NO_SUCH_NAME_CODES:
+            raise FetchError(f"{NO_SUCH_NAME}: {host}") from None       # the resolver's answer; whether it can be trusted is the caller's (an outage can give it too)
         raise FetchError(f"cannot resolve {host}: {getattr(e, 'strerror', None) or e}") from None
+    except UnicodeError as e:
+        raise FetchError(f"cannot resolve {host}: {e}") from None
     addresses = []
     for info in infos:
         ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
         if not allow_private and not is_public(ip):
-            raise PolicyError(f"{host} is a private or local address ({ip})")
+            raise PrivateName(f"{host} is a private or local address ({ip})")
         if str(ip) not in addresses:
             addresses.append(str(ip))
     if not addresses:

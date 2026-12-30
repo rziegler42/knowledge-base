@@ -420,7 +420,10 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
     fullwidth dot or a backslash in place of a slash is the same address to the removal. The address is compared as the agent gave it,
     before it is routed, so a variant of a removed address that would now be stored as an arXiv paper or a DOI is refused too. A page in that class can no longer be asked for by
     any request; the owner can still file it with `kb capture`. The removal vetoes a name, not a page: another path or a redirector to
-    the same content is not refused, and the blacklist is the veto on a site.
+    the same content is not refused, and the blacklist is the veto on a site. A request stored as a paper, a DOI or a GitHub root does not keep
+    the address it was given, so removing a request for an address of the same loose form, made before or after it, does not end it:
+    it is the same work asked for by another name (accepted after the security review of the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`).
   - **Admitted:** it is refused, without repeating it, when the owner's blacklist, a stored public list or a kept URLhaus URL blocks it;
     when its host is an IP address that is not public, any IPv6 address (the queue takes a site only by a name or an IPv4 address),
     `localhost`, a single label or a name ending in `.localhost`, `.local` or `.internal`; and when no fetcher takes it under the approved plan's sizes. That covers a host a fetcher holds, an arXiv address with
