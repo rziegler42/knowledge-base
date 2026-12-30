@@ -1,0 +1,156 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-30T22:09:05Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "crawljudge charges a bot check to the site of the final address; Increment E now charges it only when that is the row own site, with a test"
+    },
+    {
+      "at": "2026-12-30T22:09:05Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "the constraints now say each increment is reviewed by the reviewer agent before its worktree commit, with the record kept in the plan"
+    },
+    {
+      "at": "2026-12-30T22:09:06Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "before each copy main HEAD must be the expected commit and the paths clean, or nothing is copied"
+    },
+    {
+      "at": "2026-12-30T22:28:03Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "the attempt record is now kept by list name across an address change, only the count in a row restarts, with a test of a failure at the old address then a refresh at the new one"
+    },
+    {
+      "at": "2026-12-30T22:28:04Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F2",
+      "reason": "discovery policies now give the three arXiv hosts with their own gap of 0 under the one key, with a test of the shared turn under a splitting suffix list"
+    },
+    {
+      "at": "2026-12-30T22:28:04Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F3",
+      "reason": "goal 2 now says a failure is asked again after one hour whatever refresh_hours is, and a success after refresh_hours, with a test"
+    }
+  ],
+  "format": 1,
+  "generation": 10,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval.md",
+  "rounds": [
+    {
+      "at": "2026-12-30T22:08:12Z",
+      "bridge": "ask-codex",
+      "document_sha256": "a58b879aba19a6fa80c58f6a04617b7044ac97b169b9b1e3c20ac8e62cb1b56e",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "7ca06c1d04ef1b3be7269a8dccb1021dee95f4fda60a5d283801133b072ce5b6",
+      "usage": {
+        "input_tokens": 112206,
+        "output_tokens": 864,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-30T22:22:58Z",
+      "bridge": "ask-codex",
+      "document_sha256": "ec16d48896780e8fbf4553b4261fd14af8974a4d78f56eeabecdfbb5c27a5d1c",
+      "file": "round-2.json",
+      "findings": [],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "no_meaningful_changes",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "85d1ae47b991252dd8ab9d98ac457bbdeaede94ea0f5949f8816ad364d8b6d26",
+      "usage": {
+        "input_tokens": 114402,
+        "output_tokens": 658,
+        "total_tokens": null
+      },
+      "verdict": "no_meaningful_changes"
+    },
+    {
+      "at": "2026-12-30T22:27:17Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c7e6ac0bc552691400d344dd0955ab4af89684cad5a7be5616059804c6b56d1c",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.2-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.2-sol",
+        "options": {}
+      },
+      "sha256": "e5bfcabd17b4b48a7b8fbbdc79a8bb53e833c4ca210aaacac6a0e27e6ac8f34d",
+      "usage": {
+        "input_tokens": 258998,
+        "output_tokens": 1211,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "cefee6886958576ebadc9e7a23853f51ac7ff8da8f2eaec49cbeee8d7a83ada9",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}

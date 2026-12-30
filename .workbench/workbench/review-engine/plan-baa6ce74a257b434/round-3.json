@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment A, step 2",
+      "problem": "The step requires the one-hour retry delay to survive a list address change, but also says to ignore the attempt record when it names a different address. If the address changes after a failed refresh, that rule discards both the retry timestamp and the failure reason that goal 2 requires.",
+      "severity": "major",
+      "suggestion": "Apply the retry delay and retain the last failure reason by list identity across address changes. State separately which fields reset on an address change, and test a failed attempt at the old address followed by a refresh at the new address within the hour."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Increment D, step 2",
+      "problem": "Goal 8 requires discovery and capture to share the same arXiv pacing turn even when the suffix list splits the three hosts. The step supplies the fixed-host mapping only to crawl fetch and owner capture. Discovery's policy still derives its pacing key from the suffix list, so a split host can use a different turn.",
+      "severity": "major",
+      "suggestion": "Make the fixed arXiv pacing key apply to discovery as well, while preserving discovery's existing gap. Verify the shared turn through the discovery and capture policies with a suffix list that splits the hosts."
+    },
+    {
+      "id": "R3-F3",
+      "location": "Increment A, step 5 and docs/specs/population.md, Public lists",
+      "problem": "The spec says downloads occur at most once per configured refresh interval. Goal 2 introduces a separate one-hour failure delay, but the plan does not say which interval controls retries when the configured interval exceeds an hour.",
+      "severity": "minor",
+      "suggestion": "Define how the one-hour failure delay interacts with the configured refresh interval, then update the spec and test a configured interval longer than one hour."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The plan leaves two implementation gaps in list retry handling and shared arXiv pacing, and needs to clarify how the retry delay interacts with the configured refresh interval.",
+  "verdict": "changes_needed"
+}
