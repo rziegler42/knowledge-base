@@ -3196,7 +3196,24 @@ class StatusTest(StoreCase):
         self.approve()
         got = self.status()["works"]
         self.assertEqual((got["open"], got["ended"], got["open_total"], got["ended_total"]), ([], [], 0, 0))
+        self.assertEqual(got["skipped"], {"n": 0, "ids": []})
         self.assertFalse((self.root / "crawl" / "agent-works.sqlite").exists())
+
+    def test_a_request_whose_stored_form_drifted_is_shown_as_skipped_and_not_as_open(self):
+        # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B
+        import sqlite3
+        from kb import agentworks
+        self.approve()
+        kept, drifted = self.ask_for("2101.00001"), self.ask_for("2101.00002")
+        conn = sqlite3.connect(agentworks.path_of(self.index))
+        try:
+            conn.execute("UPDATE requests SET key = '2101.00003' WHERE id = ?", (drifted,))
+            conn.commit()
+        finally:
+            conn.close()
+        got = self.status()["works"]
+        self.assertEqual([r["id"] for r in got["open"]], [kept])
+        self.assertEqual(got["skipped"], {"n": 1, "ids": [drifted]})
 
     def test_every_part_is_there_and_the_whole_is_plain_data(self):
         self.approve()

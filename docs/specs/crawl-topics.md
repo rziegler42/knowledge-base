@@ -434,6 +434,13 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
 - **[builder]** Requests are kept in `crawl/agent-works.sqlite` in the index root, under the file and lock rules of the agent topic store
   and, like it, outside the approval's digest. `crawl-work add --arxiv|--doi|--title ... --reason ... --project ...` makes one, within an
   approved crawl plan (or `--address`, above); `crawl-work list [--project <name>]` shows all of them or one project's; `crawl-work remove --id <id>` is the owner's.
+  A row that a later engine reads to another form than the one stored (its `check` gives another value or key, or a request by address
+  would now be routed to another kind, as after a change of the canonical form, or a value changed by hand) is a drifted row: it is never
+  served, listed for an agent or counted (so it holds no place in `requests_open` and does not stop a new request for the same work), a
+  queue row linked to it is set apart from the fetch, and `crawl-status` shows how many there are and their ids (`works.skipped`). The owner can still
+  remove one by its id; a removed drifted row is kept, and vetoes by its stored form, by the one it is read to now and by what each of
+  them is routed to, and it is listed with the value it is read to now, never as stored. Any other fault of a row, a value that is not
+  text among them, still refuses the whole store (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`).
 - **[builder]** An arXiv id is stored without its version. A DOI is printable ASCII of at most 200 characters, stored in lower case. A new request for a DOI that holds `@` or `://` (an email address or an address) is refused when it is added; the rule is in the add only, so a request stored before it is still read. A
   title passes the text checks of a topic and is short enough to stand in a search address (1500 characters percent-encoded). Two requests
   are for the same work when they name it by the same kind and the value is equal, for a title without case, spacing or punctuation, and

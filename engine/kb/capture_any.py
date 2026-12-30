@@ -90,6 +90,9 @@ def capture(store, ident, address, *, index_root, plan, limits, allow_private, m
         raise KbError("no fetcher takes the address")
     policy = _policy(fetcher, plan, limits, allow_private, matcher, index_root, registry, pacer)
     kwargs = fetchers.apply_limits(fetcher, policy, dict(prepared))
+    if fetcher.name == "arxiv":
+        from .fetchers import arxiv
+        claim = arxiv.named_version(address) or claim          # the owner's capture keeps the version the address names; the crawl's claim has none
     try:
         out = fetcher.capture(store, ident, address, claim, policy=policy, auto_filed=False, **kwargs)
     except webclient.Refused as e:

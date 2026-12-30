@@ -95,7 +95,10 @@ The engine already has fetchers in all but name. Read at commit `8eef4f2` on 202
 - **[proposed]** When two fetchers could claim the same address, the registry's order settles it, and a test holds that order. Adding a
   fetcher means placing it in the list and adding a test of what it takes from the fetcher after it.
 - **[proposed]** The first fetchers, in order:
-  1. `arxiv`: an arXiv id, or an arXiv address of an abstract or a PDF (today's `capture_arxiv`);
+  1. `arxiv`: an arXiv id, or an arXiv address of an abstract or a PDF on `arxiv.org`, any host under `.arxiv.org` (a mirror such as
+     `de.arxiv.org`) or `xxx.lanl.gov` (today's `capture_arxiv`; the paper is fetched from arXiv's own API and PDF hosts by its id).
+     Its claim has no version, as the crawl takes the latest; the owner's `kb capture` captures the version an address names (the plan
+     `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`);
   2. `github-repo`: a GitHub repository root (today's `capture_repo`);
   3. site and type fetchers as they are added, such as `mediawiki-api` for Liquipedia's wikis, which holds `liquipedia.net` exclusively;
   4. `web`: a page, a PDF, plain text or Markdown (today's `capture_url`).

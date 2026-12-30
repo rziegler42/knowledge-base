@@ -18,7 +18,7 @@ from engine.tests.test_store import StoreCase
 from engine.tests.test_webclient import Net, redirect, reply
 from engine.tests.test_weblists import Fake, ok as list_ok, plan as lists_plan
 
-from kb import KbError, capture_any, capture_arxiv, crawlguard, crawllists, fetchers, identity, webclient, weblists
+from kb import KbError, capture_any, capture_arxiv, crawlguard, crawllists, fetchers, identity, webaddr, webclient, weblists
 from kb import __main__ as cli
 
 PAGE = b"<html><head><title>A page</title></head><body>Some words on a page.</body></html>"
@@ -123,6 +123,24 @@ class EachKind(Case):
         self.assertEqual(seen[0][1]["fetcher"], "arxiv")
         self.assertIsInstance(seen[0][1]["policy"], webclient.Policy)
         self.assertEqual(self.srv.hits, [])
+
+    def test_the_version_an_arxiv_address_names_is_the_one_captured(self):
+        # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B: the owner's capture only
+        from kb.fetchers import arxiv
+        seen = []
+
+        def fake(store, ident, arxiv_id, **kw):
+            seen.append(arxiv_id)
+            return {"status": "filed", "book_id": "B", "version_id": "V"}
+
+        with mock.patch.object(capture_arxiv, "capture", fake):
+            for address in ("https://arxiv.org/abs/2101.00001v1", "https://arxiv.org/pdf/2101.00001v3.pdf", "https://arxiv.org/abs/2101.00001",
+                            "https://arxiv.org/abs/hep-th/9901001v2"):
+                code, _out, err = self.run_cli(address)
+                self.assertEqual(code, 0, err)
+        self.assertEqual(seen, ["2101.00001v1", "2101.00001v3", "2101.00001", "hep-th/9901001v2"])
+        self.assertEqual(arxiv.FETCHER.claim("https://arxiv.org/abs/2101.00001v1"), "2101.00001")      # the crawl's claim is unchanged
+        self.assertEqual(webaddr.identity_key("https://arxiv.org/abs/2101.00001v1"), "arxiv:2101.00001")
 
 
 class OutputAndExitCodes(Case):

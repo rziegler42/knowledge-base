@@ -45,10 +45,11 @@ def request_rows(conn, index_root):
     links = crawlstate.work_links(conn)
     try:
         open_ids, readable = {r["id"] for r in agentworks.open_requests(index_root)}, True
+        skipped = set(agentworks.skipped(index_root))
     except (KbError, OSError):
-        open_ids, readable = set(), False
+        open_ids, readable, skipped = set(), False, set()
     requested = frozenset(row for request, (row, _made) in links.items() if request in open_ids)
-    held = frozenset(row for request, (row, made) in links.items() if made and request not in open_ids) - requested
+    held = frozenset(row for request, (row, made) in links.items() if (made and request not in open_ids) or request in skipped) - requested     # a row linked to a skipped request (`agentworks.skipped`) is set apart, made for it or not
     unknown = frozenset() if readable else frozenset(row for row, _made in links.values())
     return requested, held, unknown
 
@@ -90,8 +91,9 @@ def fetch_rows(conn, index_root):
         opened = agentworks.open_requests(index_root)
         vetoed = agentworks.removed_loose(index_root)
         opened = [r for r in opened if not (r.get("by") == "address" and agentworks.loose(r["asked"]) in vetoed)]
+        skipped = set(agentworks.skipped(index_root))
     except (KbError, OSError):
-        opened = None
+        opened, skipped = None, set()
     open_ids = {r["id"] for r in opened or ()}
     keys = {}
     for r in opened or ():
@@ -101,7 +103,7 @@ def fetch_rows(conn, index_root):
             except KbError:
                 continue
     requested = frozenset(row for request, (row, _made) in links.items() if request in open_ids)
-    held = frozenset(row for request, (row, made) in links.items() if made and request not in open_ids) - requested
+    held = frozenset(row for request, (row, made) in links.items() if (made and request not in open_ids) or request in skipped) - requested
     paper_keys = {r["id"]: f"arxiv:{paper}" for r in opened or () for paper in [arxiv_paper(r)] if paper is not None}
     by_address, papers = set(), set()
     for request, (row, _made) in links.items():

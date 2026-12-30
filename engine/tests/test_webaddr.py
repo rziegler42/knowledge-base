@@ -314,6 +314,19 @@ class IdentityKey(unittest.TestCase):
         self.assertEqual(webaddr.identity_key("https://example.com/abs/2101.00001"), "https://example.com/abs/2101.00001")
         self.assertEqual(webaddr.identity_key("https://arxiv.org.evil.example/abs/2101.00001"), "https://arxiv.org.evil.example/abs/2101.00001")
 
+    def test_a_paper_on_an_arxiv_mirror_host_is_its_arxiv_key(self):
+        # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B
+        for given in ("https://xxx.lanl.gov/abs/2101.00001", "http://xxx.lanl.gov/pdf/2101.00001v2", "https://lanl.arxiv.org/abs/2101.00001",
+                      "https://de.arxiv.org/pdf/2101.00001v1.pdf", "https://DE.arXiv.org/abs/2101.00001v3"):
+            with self.subTest(given):
+                self.assertEqual(webaddr.identity_key(given), "arxiv:2101.00001")
+                self.assertEqual(webaddr.arxiv_paper(given), "2101.00001")
+        for other in ("https://notarxiv.org/abs/2101.00001", "https://arxiv.org.evil.example/abs/2101.00001", "https://lanl.gov/abs/2101.00001",
+                      "https://yxxx.lanl.gov/abs/2101.00001", "https://xxx.lanl.gov.evil.example/abs/2101.00001"):
+            with self.subTest(other):
+                self.assertEqual(webaddr.identity_key(other), webaddr.canon_address(other))
+                self.assertIsNone(webaddr.arxiv_paper(other))
+
     def test_an_arxiv_address_that_is_not_a_paper_is_an_ordinary_page(self):
         self.assertEqual(webaddr.identity_key("https://arxiv.org/list/cs.AI/recent"), "https://arxiv.org/list/cs.AI/recent")
 

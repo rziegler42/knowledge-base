@@ -615,8 +615,9 @@ class StoreFile(StoreCase):
             self.listed()
 
     def test_a_stored_value_that_fails_the_checks_refuses_the_store(self):
-        for column, value in (("asked", "see https://example.org/x"), ("kind", "address"), ("key", "something else"), ("id", "x"),
-                              ("added", "yesterday"), ("project", "two\nlines"), ("ended", "a text a server chose"), ("book", "../x")):
+        for column, value in (("asked", "see https://example.org/x"), ("kind", "address"), ("id", "x"),
+                              ("added", "yesterday"), ("project", "two\nlines"), ("ended", "a text a server chose"), ("book", "../x"),
+                              ("kind", "isbn"), ("reason", "two\nlines")):
             with self.subTest(column=column):
                 if os.path.exists(self.path()):
                     os.remove(self.path())
@@ -825,13 +826,13 @@ class AddressesStored(AddressCase):
         value = self.by_address("https://blog.example.org/caf%C3%A9")["asked"]
         self.assertEqual(agentworks.check("address", value), (value, value))
 
-    def test_a_stored_address_that_is_not_canonical_makes_the_store_refused(self):
-        self.by_address("https://blog.example.org/a")
-        with sqlite3.connect(agentworks.path_of(self.root)) as conn:
+    def test_a_stored_address_that_is_not_canonical_is_skipped(self):
+        made = self.by_address("https://blog.example.org/a")
+        with contextlib.closing(sqlite3.connect(agentworks.path_of(self.root))) as conn:
             conn.execute("UPDATE requests SET asked = 'HTTPS://Blog.Example.org/a', key = 'HTTPS://Blog.Example.org/a'")
-        conn.close()
-        with self.assertRaises(KbError):
-            self.listed()
+            conn.commit()
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(agentworks.skipped(self.root), [made["id"]])
 
     def test_without_an_admit_the_kind_is_refused(self):
         with self.assertRaises(KbError):
@@ -1093,7 +1094,8 @@ class EscapedRoutesAndLooseForms(AddressCase):
     def test_a_variant_of_a_removed_address_is_refused_when_it_routes_to_a_paper(self):
         # the security review of increments A to C (2026-12-30): the veto reads the address as given, before it is routed
         for removed, asked in (("https://arxiv.org/abs/2101.00001/", "https://arxiv.org/abs/2101.00001"),
-                               ("https://ARXIV.org/abs/2101.00002/", "https://arxiv.org/abs/2101.00002")):
+                               ("https://ARXIV.org/abs/2101.00002/", "https://arxiv.org/abs/2101.00002"),
+                               ("https://de.arxiv.org/abs/2101.00003/", "https://de.arxiv.org/abs/2101.00003")):     # a mirror host (Increment B)
             with self.subTest(removed=removed):
                 agentworks.remove(self.root, request=self.by_address(removed)["id"], now=at(5))
                 self.refused_address(asked, "only the owner")
@@ -1109,6 +1111,131 @@ class EscapedRoutesAndLooseForms(AddressCase):
             with self.subTest(value=value):
                 self.refused_address(value, "only the owner")
         self.assertEqual(self.by_address("https://example.org/other")["by"], "address")
+
+
+class DriftedRows(AddressCase):
+    """The plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B: a row that passes every check but whose
+    stored form `check` or the routing no longer gives is skipped, counted and never served; any other fault still refuses the store."""
+
+    def set_row(self, ident, **values):
+        with contextlib.closing(sqlite3.connect(agentworks.path_of(self.root))) as conn:
+            conn.execute("UPDATE requests SET " + ", ".join(f"{c} = ?" for c in values) + " WHERE id = ?", (*values.values(), ident))
+            conn.commit()
+
+    def drifting(self, old, new):
+        """`check` of `address` gives `new` for the stored `old`, as after a change of the canonical form."""
+        real = agentworks.check
+
+        def check(kind, raw):
+            return (new, new) if kind == "address" and raw == old else real(kind, raw)
+        return mock.patch.object(agentworks, "check", check)
+
+    def test_a_row_whose_key_was_changed_by_hand_is_skipped_counted_and_not_served(self):
+        kept, changed = self.add()["id"], self.add(value="2101.00002")["id"]
+        self.set_row(changed, key="2101.00003")
+        self.assertEqual([r["id"] for r in self.listed()], [kept])
+        self.assertEqual([r["id"] for r in agentworks.open_requests(self.root)], [kept])
+        self.assertEqual(agentworks.skipped(self.root), [changed])
+        self.add(value="2101.00003")                       # the changed key names no request: nothing is held by it
+
+    def test_any_other_fault_still_refuses_the_store(self):
+        ident = self.add()["id"]
+        for column, value in (("kind", "isbn"), ("ended", "gone"), ("book", "../x"), ("project", "a\nb"), ("reason", "a\nb")):
+            with self.subTest(column=column):
+                self.set_row(ident, **{column: value}, **({"ended_at": 5} if column in ("ended", "book") else {}))
+                with self.assertRaises(KbError):
+                    agentworks.open_requests(self.root)
+                with self.assertRaises(KbError):
+                    agentworks.skipped(self.root)
+                self.set_row(ident, kind="arxiv", ended=None, book=None, ended_at=None, project="sc2bot", reason="the paper the method is from")
+        self.assertEqual([r["id"] for r in self.listed()], [ident])
+
+    def test_a_drifted_removed_row_vetoes_by_its_stored_and_its_new_form(self):
+        ident = self.by_address("https://blog.example.org/a")["id"]
+        agentworks.remove(self.root, request=ident, now=at(1))
+        with self.drifting("https://blog.example.org/a", "https://blog.example.org/b"):
+            self.assertEqual(agentworks.skipped(self.root), [])          # a removed row is not skipped: its veto stands
+            self.assertIn("blog.example.org/a", agentworks.removed_loose(self.root))
+            self.assertIn("blog.example.org/b", agentworks.removed_loose(self.root))
+            for value in ("https://blog.example.org/A/", "https://blog.example.org/b", "https://blog.example.org/B/"):
+                with self.subTest(value=value):
+                    self.refused_address(value, "only the owner")
+            self.by_address("https://blog.example.org/c")
+
+    def test_a_drifted_removed_address_vetoes_by_what_its_new_form_routes_to(self):
+        # the security review of increments A to C: the form `check` gives is routed too
+        ident = self.by_address("https://blog.example.org/a")["id"]
+        agentworks.remove(self.root, request=ident, now=at(1))
+        self.set_row(ident, asked="https://doi.org./10.1234/abc", key="https://doi.org./10.1234/abc")
+        with self.assertRaises(KbError) as caught:
+            self.add("doi", "10.1234/abc")
+        self.assertIn("only the owner", str(caught.exception))
+
+    def test_a_value_that_is_not_text_refuses_the_store(self):
+        for column in ("key", "asked"):
+            with self.subTest(column=column):
+                ident = self.add(value=f"2101.0000{len(column)}")["id"]
+                self.set_row(ident, **{column: b"2101.00001"})
+                with self.assertRaises(KbError):
+                    agentworks.open_requests(self.root)
+                self.set_row(ident, **{column: f"2101.0000{len(column)}"})
+
+    def test_a_removed_drifted_row_is_listed_as_check_reads_it(self):
+        ident = self.add("title", TITLE)["id"]
+        agentworks.remove(self.root, request=ident, now=at(1))
+        self.set_row(ident, asked=TITLE + "\u202e")
+        [shown] = self.listed()
+        self.assertEqual(shown["asked"], agentworks.check("title", TITLE + "\u202e")[0])
+        self.assertNotIn("\u202e", shown["asked"])
+
+    def test_an_address_row_that_would_now_route_to_a_paper_is_skipped(self):
+        ident = self.by_address("https://blog.example.org/a")["id"]
+        self.set_row(ident, asked="https://de.arxiv.org/abs/2101.00001", key="https://de.arxiv.org/abs/2101.00001")
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(agentworks.skipped(self.root), [ident])
+
+    def test_a_row_of_the_crawls_own_linked_to_a_skipped_request_is_set_apart_and_not_reserved(self):
+        from kb import crawlworks
+        ident = self.add()["id"]
+        conn = crawlqueue.connect(self.root)
+        self.addCleanup(conn.close)
+        stamp = "2026-12-17T10:00:00Z"
+        row = conn.execute("INSERT INTO candidates (identity_key, address, source, status, domain, weight, topic, added, updated) "
+                           "VALUES (?,?,'arxiv','queued','arxiv.org',5,'logic',?,?)",
+                           ("arxiv:2101.00001", "https://arxiv.org/abs/2101.00001", stamp, stamp)).lastrowid
+        crawlstate.link_work(conn, ident, row, made=False)                       # found in the queue, not made for the request
+        conn.commit()
+        plan = dict(crawlplan.defaults(), timezone="UTC")
+        self.set_row(ident, key="2101.00009")
+        requested, held = crawlworks.rows(conn, self.root)
+        self.assertEqual((requested, held), (frozenset(), frozenset({row})))
+        self.assertEqual(crawlstate.reserve(conn, plan, T0, "run-1", 0, requested=requested, held=held), (None, "nothing_queued"))
+        self.set_row(ident, key="2101.00001")                                    # not drifted: the crawl's own row is taken as before
+        requested, held = crawlworks.rows(conn, self.root)
+        self.assertEqual(crawlstate.reserve(conn, plan, T0, "run-1", 0, requested=requested, held=held)[0]["id"], row)
+
+    def test_the_owner_can_remove_a_skipped_request_and_its_row_is_ended(self):
+        from kb import crawlworks
+        ident = self.add()["id"]
+        conn = crawlqueue.connect(self.root)
+        self.addCleanup(conn.close)
+        stamp = "2026-12-17T10:00:00Z"
+        row = conn.execute("INSERT INTO candidates (identity_key, address, source, status, domain, added, updated) VALUES (?,?,'arxiv','queued','arxiv.org',?,?)",
+                           ("arxiv:2101.00001", "https://arxiv.org/abs/2101.00001", stamp, stamp)).lastrowid
+        crawlstate.link_work(conn, ident, row, made=True)
+        conn.commit()
+        self.set_row(ident, key="2101.00009")
+        requested, held = crawlworks.rows(conn, self.root)
+        self.assertEqual((requested, held), (frozenset(), frozenset({row})))         # set apart from the fetch, not served
+        self.assertEqual(crawlworks.end_removed(conn, self.root, T0), 0)
+        self.assertEqual(agentworks.remove(self.root, request=ident, now=at(2))["id"], ident)
+        self.assertEqual((agentworks.skipped(self.root), agentworks.open_requests(self.root)), ([], []))
+        self.assertEqual(crawlworks.end_removed(conn, self.root, T0), 1)
+        self.assertEqual(conn.execute("SELECT status FROM candidates WHERE id = ?", (row,)).fetchone()[0], "rejected")
+        with self.assertRaises(KbError):
+            self.add()                                           # removed: vetoed by its stored key and by the one check gives
+        with self.assertRaises(KbError):
+            self.add(value="2101.00009")
 
 
 class AddressesShown(AddressCase):

@@ -9,7 +9,7 @@ name, an internationalised name and `:80` all give one key. **It makes no reques
     joiners) are therefore **refused and not mapped**, so that no two spellings can ever disagree.
   * `canon_address(url)` keeps only `http` and `https`, no credentials, the default port dropped and any other port refused, no fragment, an empty path as `/`, dot segments removed, percent escapes in upper case,
     non-ASCII encoded, the tracking parameters (every `utm_` and `mc_` parameter, and `fbclid` and `gclid`) removed, and at most 2,048 characters. It is idempotent.
-  * `identity_key(x)` is `arxiv:<id>` for an arXiv paper in any spelling (never with the version), else the canonical address; **a DOI is never a key**.
+  * `identity_key(x)` is `arxiv:<id>` for an arXiv paper in any spelling (never with the version), on any of arXiv's hosts (`is_arxiv_host`), else the canonical address; **a DOI is never a key**.
   * `arxiv_paper(address)` is the id of the arXiv paper whose `/abs/`, `/pdf/` or `/html/` page an address is, with any version, else `None`.
   * `site_of(host, suffixes)` is the registrable domain by the Public Suffix List; without a list it is the last two labels, and `site_info` says that the fallback was used.
 
@@ -41,7 +41,15 @@ _OLD_ID = r"[a-z]+(?:-[a-z]+)*(?:\.[A-Z]{2})?/\d{2}(?:0[1-9]|1[0-2])\d{3}"
 _ARXIV_ID = re.compile(rf"(?P<id>{_NEW_ID}|{_OLD_ID})(?:v(?P<v>[1-9]\d{{0,5}}))?", re.ASCII)
 _ARXIV_PATH = re.compile(rf"/(?:abs|pdf)/(?P<id>{_NEW_ID}|{_OLD_ID})(?:v[1-9]\d{{0,5}})?(?:\.pdf)?", re.ASCII)
 _ARXIV_PAGE = re.compile(rf"/(?:abs|pdf|html)/(?P<id>{_NEW_ID}|{_OLD_ID})(?:v[1-9]\d{{0,5}})?(?:\.pdf|/)?", re.ASCII)
-_ARXIV_HOSTS = ("arxiv.org", "www.arxiv.org", "export.arxiv.org")
+_ARXIV_HOSTS = ("arxiv.org", "www.arxiv.org", "export.arxiv.org")    # the hosts a book's address is looked up under (`crawlworks`)
+_ARXIV_MIRROR = "xxx.lanl.gov"                                          # arXiv's old name, still served
+
+
+def is_arxiv_host(host):
+    """Whether a canonical host is arXiv's: `arxiv.org`, every host under `.arxiv.org` (a mirror such as `de.arxiv.org` or
+    `lanl.arxiv.org`) and `xxx.lanl.gov` (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B). The
+    paper itself is still fetched from arXiv's own API and PDF hosts by its id."""
+    return host in _ARXIV_HOSTS or host == _ARXIV_MIRROR or host.endswith(".arxiv.org")
 _DOI_HOSTS = ("doi.org", "dx.doi.org")
 _DOI_TEXT = re.compile(r"(?:doi:|10\.\d{4,9}/)", re.I)
 _PATH_SAFE = frozenset("-._~!$&'()*+,;=:@/")
@@ -239,7 +247,7 @@ def identity_key(value):
     host = parts.hostname or ""
     if host in _DOI_HOSTS:
         _refuse("a DOI address is never an identity key: resolve it first")
-    if host in _ARXIV_HOSTS:
+    if is_arxiv_host(host):
         paper = _ARXIV_PATH.fullmatch(parts.path)
         if paper:
             return "arxiv:" + paper.group("id")
@@ -256,7 +264,7 @@ def arxiv_paper(address):
         parts = urlsplit(canon_address(address))
     except (KbError, ValueError):
         return None
-    if (parts.hostname or "") not in _ARXIV_HOSTS or parts.query:
+    if not is_arxiv_host(parts.hostname or "") or parts.query:
         return None
     found = _ARXIV_PAGE.fullmatch(parts.path)
     return found.group("id") if found else None

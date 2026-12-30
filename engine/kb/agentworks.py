@@ -310,39 +310,106 @@ def _shape(conn):
     return "ok"
 
 
-def _valid(row):
+def _judged(row):
+    """`"ok"` for a row this engine would write, `"drifted"` for one that passes every check but that `check` now gives another
+    `(asked, key)` than the one stored, or that a request by address would now route to another kind (as after a change of the canonical
+    form or of the routing, or a value changed by hand), and `"bad"` for any other (the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B). The store cannot prove that a drifted row was ever valid, so
+    one is never served."""
     _seq, ident, kind, asked, key, project, reason, added, removed, ended_at, ended, book = row
     if not isinstance(ident, str) or not _ID.fullmatch(ident) or type(added) is not int or not 0 <= added < MAX_TIME:
-        return False
+        return "bad"
     for t in (removed, ended_at):
         if t is not None and (type(t) is not int or not 0 <= t < MAX_TIME):
-            return False
+            return "bad"
     if ended_at is None:
         if ended is not None or book is not None:
-            return False
+            return "bad"
     elif (ended is None) == (book is None):
-        return False
+        return "bad"
     if ended is not None and ended not in ENDED:
-        return False
+        return "bad"
     if book is not None and (not isinstance(book, str) or not _BOOK.fullmatch(book)):
-        return False
+        return "bad"
+    if not isinstance(kind, str) or not isinstance(asked, str) or not isinstance(key, str):
+        return "bad"
     try:
-        return (check(kind, asked) == (asked, key) and _field(project, "project", agenttopics.MAX_PROJECT) == project
-                and _field(reason, "reason", agenttopics.MAX_REASON) == reason)
+        if _field(project, "project", agenttopics.MAX_PROJECT) != project or _field(reason, "reason", agenttopics.MAX_REASON) != reason:
+            return "bad"
+        now = check(kind, asked)
     except KbError:
-        return False
+        return "bad"
+    if now != (asked, key):
+        return "drifted"
+    if kind == "address":
+        try:
+            if _routed(asked) != ("address", asked):
+                return "drifted"            # an address that a request by address would now store as a paper, a DOI or another root
+        except KbError:
+            return "drifted"
+    return "ok"
 
 
-def _rows(conn):
-    """Every row, oldest first, each checked: a store that holds one this engine would not have written is not used."""
+def _valid(row):
+    return _judged(row) == "ok"
+
+
+def _rows(conn, drifted=False):
+    """Every row, oldest first, each checked: a store that holds one this engine would not have written is not used. A drifted row
+    (`_judged`) that the owner removed is kept, since its veto must stand (`removed_loose` and `add` read it by both forms); any other drifted
+    row is left out, so it is never served, listed for an agent or counted, unless `drifted` (the owner's removal, which finds it by id)."""
     rows = conn.execute("SELECT " + ", ".join(_COLUMNS) + " FROM requests ORDER BY seq LIMIT ?", (MAX_ROWS + 1,)).fetchall()
-    if len(rows) > MAX_ROWS or not all(_valid(r) for r in rows):
+    if len(rows) > MAX_ROWS:
         raise KbError(_OTHER_SHAPE)
-    return rows
+    judged = [(r, _judged(r)) for r in rows]
+    if any(j == "bad" for _r, j in judged):
+        raise KbError(_OTHER_SHAPE)
+    return [r for r, j in judged if j == "ok" or drifted or r[8] is not None]
 
 
-def _write(index_root, act):
-    """Run `act(conn, rows)` in one immediate transaction, the file made if it is new. A failure leaves the store as it was."""
+def _forms(row):
+    """The `(kind, key)` and the asked value a row is compared by: its stored ones, and for a drifted row also the ones `check` and the
+    routing now give, so that a drifted removed row vetoes by both."""
+    kinds = {(row[2], row[4], row[3])}
+    if _judged(row) == "drifted":
+        try:
+            asked, key = check(row[2], row[3])
+            kinds.add((row[2], key, asked))
+        except KbError:
+            return kinds
+        if row[2] == "address":
+            for value in {row[3], asked}:             # the stored address and the one `check` reads it to now, each routed
+                try:
+                    kind, routed = _routed(value)
+                    again, again_key = check(kind, routed)
+                except KbError:
+                    continue
+                kinds.add((kind, again_key, again))
+                kinds.add(("address", value, value))
+    return kinds
+
+
+def skipped(index_root):
+    """The ids of the drifted rows left out of every read (`_rows`), oldest first; a removed one is not among them."""
+    try:
+        conn = _connect(index_root, create=False)
+        if conn is None:
+            return []
+        with closing(conn):
+            conn.execute("BEGIN")
+            try:
+                if _shape(conn) == "empty":
+                    return []
+                return [r[1] for r in _rows(conn, drifted=True) if r[8] is None and _judged(r) == "drifted"]
+            finally:
+                conn.execute("ROLLBACK")
+    except sqlite3.Error as e:
+        raise KbError(f"the store of requests for works cannot be read ({e})") from None
+
+
+def _write(index_root, act, drifted=False):
+    """Run `act(conn, rows)` in one immediate transaction, the file made if it is new. A failure leaves the store as it was. `drifted`
+    gives `act` the drifted rows too (`_rows`)."""
     conn = _connect(index_root, create=True)
     with closing(conn):
         try:
@@ -351,7 +418,7 @@ def _write(index_root, act):
                 for statement in _SCHEMA:
                     conn.execute(statement)
                 conn.execute(f"PRAGMA user_version = {FORMAT}")
-            result = act(conn, _rows(conn))
+            result = act(conn, _rows(conn, drifted))
             conn.execute("COMMIT")
             return result
         except sqlite3.Error as e:
@@ -406,10 +473,11 @@ def add(index_root, *, kind, value, reason, project, bound, now, admit=None):
     t = _seconds(now)
 
     def act(conn, rows):
-        same = [r for r in rows if _work_of(r[2], r[4]) == _work_of(kind, key)]
+        work = _work_of(kind, key)
+        same = [r for r in rows if any(_work_of(k, v) == work for k, v, _a in _forms(r))]     # a drifted removed row vetoes by both forms
         if given is not None:                     # a variant of a removed address is the owner's removal too, whatever the address is routed to
             near = {loose(given), loose(asked)} if kind == "address" else {loose(given)}
-            same += [r for r in rows if r[2] == "address" and r[8] is not None and loose(r[3]) in near]
+            same += [r for r in rows if r[8] is not None and any(k == "address" and loose(a) in near for k, _v, a in _forms(r))]
         if any(r[8] is not None for r in same):
             raise KbError("the owner removed a request for this work: only the owner can ask for it again")
         if any(_is_open(r) for r in same):
@@ -491,7 +559,7 @@ def remove(index_root, *, request, now):
         conn.execute("UPDATE requests SET removed = ? WHERE seq = ?", (t, row[0]))
         return {"id": row[1], "removed": _stamp(t)}
 
-    return _write(index_root, act)
+    return _write(index_root, act, drifted=True)      # the owner can remove a drifted request by its id
 
 
 def finish(index_root, *, request, now, reason=None, book=None):
@@ -618,7 +686,7 @@ def removed_ids(index_root):
 
 def removed_loose(index_root):
     """The crawl's: the loose forms (`loose`) of the addresses of the requests by address the owner removed."""
-    return frozenset(loose(r[3]) for r in _read(index_root) if r[8] is not None and r[2] == "address")
+    return frozenset(loose(a) for r in _read(index_root) if r[8] is not None for k, _v, a in _forms(r) if k == "address")
 
 
 def _whereabouts(index_root, plan, now, store):
@@ -729,9 +797,12 @@ def listing(index_root, *, project=None, plan=None, now=None, store=None):
     out = []
     found = _read(index_root)
     where = _whereabouts(index_root, plan, now, store) if any(_is_open(r) for r in found) else None
-    for _seq, ident, kind, asked, _key, owner, reason, added, removed, ended_at, ended, book in found:
+    for row in found:
+        _seq, ident, kind, asked, _key, owner, reason, added, removed, ended_at, ended, book = row
         if mine is not None and agenttopics.key_of(owner) != mine:
             continue
+        if _judged(row) == "drifted":
+            asked = check(kind, asked)[0]          # a removed drifted row (the only kind read here) is shown as `check` reads it, never as stored
         if removed is not None:
             state, why, book = "removed", None, None
         elif book is not None:

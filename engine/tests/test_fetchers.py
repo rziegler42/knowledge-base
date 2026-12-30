@@ -94,6 +94,19 @@ class ClaimTest(unittest.TestCase):
             self.assertIsNone(github_repo.FETCHER.claim(address), address)
         self.assertIsNone(arxiv.FETCHER.claim("https://example.org/abs/2101.00001"))
 
+    def test_arxiv_claims_a_paper_on_its_mirror_hosts(self):
+        # plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B
+        for address in ("https://xxx.lanl.gov/abs/2101.00001", "https://lanl.arxiv.org/pdf/2101.00001v2", "https://de.arxiv.org/abs/2101.00001"):
+            self.assertEqual(self.chosen(address), ("arxiv", "2101.00001"), address)
+        self.assertEqual(self.chosen("https://notarxiv.org/abs/2101.00001")[0], "web")
+
+    def test_the_version_an_address_names_is_read_only_by_named_version(self):
+        self.assertEqual(arxiv.named_version("https://arxiv.org/abs/2101.00001v2"), "2101.00001v2")
+        self.assertEqual(arxiv.named_version("https://de.arxiv.org/pdf/2101.00001v1.pdf"), "2101.00001v1")
+        for address in ("https://arxiv.org/abs/2101.00001", "https://arxiv.org/abs/2101.00001?v=2", "https://example.org/abs/2101.00001v2",
+                        "https://arxiv.org/abs/2101.00001v0", "https://arxiv.org/list/cs.AI/recent"):
+            self.assertIsNone(arxiv.named_version(address), address)
+
     def test_a_claim_makes_no_request(self):
         with mock.patch.object(socket, "getaddrinfo", side_effect=AssertionError("a request")), mock.patch.object(socket, "create_connection", side_effect=AssertionError("a request")):
             for address in ("https://arxiv.org/abs/2101.00001", "https://github.com/owner/repo", "https://example.org/"):

@@ -82,8 +82,9 @@ python3 -m kb capture https://arxiv.org/abs/2101.00001       # an arXiv paper
 python3 -m kb capture https://github.com/owner/repo          # a GitHub repository, as its archive at a commit
 ```
 
-The fetcher that claims the address takes it (`docs/specs/fetchers.md`): `arxiv` for a paper of arXiv, `github-repo` for a repository root, and `web` for
-everything else. It prints one JSON line with the capture's own fields and `fetcher`, and exits 0 on `filed`, `held` or `duplicate`, 1 on `failed` (the reason is
+The fetcher that claims the address takes it (`docs/specs/fetchers.md`): `arxiv` for a paper of arXiv (an `/abs/` or `/pdf/` address on `arxiv.org`, any host
+under `.arxiv.org` such as `de.arxiv.org`, or `xxx.lanl.gov`; the version the address names, as `2101.00001v1`, is the one captured, and with none the latest),
+`github-repo` for a repository root, and `web` for everything else. It prints one JSON line with the capture's own fields and `fetcher`, and exits 0 on `filed`, `held` or `duplicate`, 1 on `failed` (the reason is
 recorded in the book, and a run again retries into it) and 2 on a refusal, before or during the fetch, which records nothing.
 
 - **One policy for every fetcher.** The honest generic user agent, whatever the crawl plan's `user_agent` says; the crawl plan's pacing (`min_gap_s`, `jitter`,

@@ -1028,9 +1028,13 @@ def _agent_store(index_root, now, bound):
 
 def works_report(index_root, values, plan_day, now, store):
     """The requests of agents for one specific work, read only: the open ones oldest first with where each is, the ended ones newest
-    first (up to 50 of each, with their totals), and the day's lookups and request fetches against the approved plan's ceilings."""
+    first (up to 50 of each, with their totals), the day's lookups and request fetches against the approved plan's ceilings, and the
+    rows of the store that are skipped because their stored form drifted (`agentworks.skipped`; the plan
+    `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment B), their count and up to 50 ids: none is served, and the
+    owner can remove one by its id."""
     from . import agentworks
     listed = agentworks.listing(index_root, plan=values if values and "timezone" in values else None, now=now, store=store)
+    skipped = agentworks.skipped(index_root)
     fetches = lookups = 0
     if listed:
         opened = open_queue(index_root)
@@ -1047,7 +1051,8 @@ def works_report(index_root, values, plan_day, now, store):
     opened_now = [shown(r) for r in listed if r["state"] not in ("available", "ended", "removed")]
     ended = [shown(r) for r in reversed(listed) if r["state"] in ("available", "ended", "removed")]
     return {"open": opened_now[:MAX_LISTED], "open_total": len(opened_now), "ended": ended[:MAX_LISTED], "ended_total": len(ended),
-            "fetches_today": _against(fetches, _limit(values, "requests_per_day")), "lookups_today": _against(lookups, _limit(values, "request_lookups_per_day"))}
+            "fetches_today": _against(fetches, _limit(values, "requests_per_day")), "lookups_today": _against(lookups, _limit(values, "request_lookups_per_day")),
+            "skipped": {"n": len(skipped), "ids": skipped[:MAX_LISTED]}}
 
 
 def topics_report(index_root, plan, now):
