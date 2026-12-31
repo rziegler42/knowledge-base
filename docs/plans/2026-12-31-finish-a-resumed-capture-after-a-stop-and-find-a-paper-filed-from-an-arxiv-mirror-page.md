@@ -1,6 +1,6 @@
 # Finish a resumed capture after a stop, and find a paper filed from an arXiv mirror page
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-31
 Candidate: none (two small faults left by the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`)
 Specs: fetchers
@@ -246,5 +246,40 @@ Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
   resumed Liquipedia page keeps no title. This is older than the plan, and is on the owner's list.
 - Noted: a failure inside the finishing work would now recur on each capture, because the stage stays not done. No path
   was found that files a payload without the source fields that work reads.
+
+Not run: the whole suite.
+
+### Increment B
+
+Built in the same worktree on top of Increment A's commit.
+- `crawlworks.book_at_arxiv_page` keeps its ranges over arXiv's own hosts. It then reads the `url` identities in two
+  searches, not one: one whose lower-case value holds `arxiv.org` or `lanl.gov` (`instr`), and one whose value holds a
+  character outside ASCII (a bound `GLOB` pattern).
+- It merges the two, drops the values the ranges already gave, and sorts the rest by value. Each value still counts only
+  when `webaddr.arxiv_paper` reads it as the paper.
+- Tests: in `test_crawlworks.py`, five tests in `AlreadyHeld`.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new tests on the code before the change:
+  - The mirror cases failed (request left waiting): `.arxiv.org` hosts, `xxx.lanl.gov`, `/%61bs/` and full-width.
+  - The test of two mirror addresses failed.
+  - The tests of non-matches and of arXiv's own host first passed, as guards.
+- The upper-case host case failed on a scratch copy with only `lower()` removed.
+- The plan's line (`test_crawlworks test_webaddr`, `-W error::ResourceWarning`): 237 tests, OK, no warnings.
+- A read-only timing on the owner's identity index, 2026-12-31:
+  - the search by host matched 199 values in 0.02 s;
+  - the search for a character outside ASCII matched none in 0.007 s.
+
+Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
+- Applied:
+  - The docstring says no address or id reaches the query text, and that the ranges cover arXiv's own hosts in canonical
+    form only. An own-host address in another form is looked at with the rest.
+  - New cases:
+    - a valid longer id that begins with the asked one;
+    - a `lanl.gov` lookalike host;
+    - an upper-case mirror host.
+  - The redundant ordering in SQL is dropped; the merge sorts.
+- Left as it is: the two searches by host do not depend on the paper, and run again for each paper of a request. They cost
+  milliseconds.
 
 Not run: the whole suite.

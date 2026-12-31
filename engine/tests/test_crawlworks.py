@@ -401,6 +401,49 @@ class AlreadyHeld(Case):
     def test_an_active_book_under_the_html_address_with_no_version(self):
         self.found_under("http://www.arxiv.org/html/2101.00001")
 
+    def test_an_active_book_under_any_page_address_of_the_paper_on_a_mirror_host(self):
+        # the plan `2026-12-31-finish-a-resumed-capture-after-a-stop-and-find-a-paper-filed-from-an-arxiv-mirror-page`, Increment B
+        asked = []
+        for n, address in enumerate(("https://de.arxiv.org/abs/{}", "https://lanl.arxiv.org/pdf/{}v2", "http://xxx.lanl.gov/html/{}",
+                                     "https://de.arxiv.org/%61bs/{}", "https://de.\uff41\uff52\uff58\uff49\uff56.org/abs/{}",
+                                     "https://DE.ARXIV.ORG/abs/{}")):
+            paper = f"2101.0001{n}"                                      # a paper of its own for each address, all served in one run
+            asked.append((address, self.book(("url", address.format(paper))), self.ask("arxiv", paper)))
+        self.serve()
+        for address, book, ident in asked:
+            with self.subTest(address=address):
+                self.assertEqual(self.ended(ident), ("available", None, book))
+
+    def test_a_longer_id_or_a_host_that_only_holds_the_letters_is_not_the_work(self):
+        self.book(("url", "https://de.arxiv.org/abs/2101.000012"))
+        self.book(("url", "https://arxiv.org.evil.test/abs/2101.00001"))
+        self.book(("url", "https://notarxiv.org/abs/2101.00001"))
+        self.book(("url", "https://xxx.lanl.gov.evil.test/abs/2101.00001"))
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident)[0], "waiting")
+        self.assertEqual([r["identity_key"] for r in self.rows()], ["arxiv:2101.00001"])
+
+    def test_a_valid_longer_id_that_begins_with_the_asked_one_is_not_the_work(self):
+        self.book(("url", "https://de.arxiv.org/abs/1501.00010"))           # a paper of its own, read by `arxiv_paper` as 1501.00010
+        ident = self.ask("arxiv", "1501.0001")
+        self.serve()
+        self.assertEqual(self.ended(ident)[0], "waiting")
+
+    def test_when_two_addresses_match_one_on_arxivs_own_hosts_is_returned_first(self):
+        self.book(("url", "http://de.arxiv.org/abs/2101.00001"))             # lower in order of value, but not on arXiv's own hosts
+        own = self.book(("url", "https://www.arxiv.org/abs/2101.00001"))
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, own))
+
+    def test_when_two_mirror_addresses_match_the_lower_in_order_of_value_is_returned(self):
+        self.book(("url", "http://lanl.arxiv.org/abs/2101.00001"))
+        first = self.book(("url", "http://de.arxiv.org/abs/2101.00001"))
+        ident = self.ask("arxiv", "2101.00001")
+        self.serve()
+        self.assertEqual(self.ended(ident), ("available", None, first))
+
     def test_a_book_under_the_address_of_another_paper_is_not_the_work(self):
         self.book(("url", "https://arxiv.org/html/2101.00002v1"))
         self.book(("url", "https://example.com/html/2101.00001v1"))

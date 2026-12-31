@@ -384,11 +384,27 @@ class _Lookup:
     def book_at_arxiv_page(self, paper):
         """A book filed under an address of the paper's own page on arXiv (`/abs/`, `/pdf/` or `/html/`, with any version or none;
         `webaddr.arxiv_paper`), as a capture of that page files it, and only an active one: a page that was weeded, or that a failed capture
-        left behind, says nothing of the paper itself, so it neither answers nor ends the request."""
+        left behind, says nothing of the paper itself, so it neither answers nor ends the request.
+
+        The addresses looked at are those that begin with a page of the paper on arXiv's own hosts, in canonical form (ranges over
+        `webaddr._ARXIV_HOSTS`), in order of value, then every other
+        address whose lower-case value holds `arxiv.org` or `lanl.gov`, or holds a character outside ASCII (a host kept in letters that
+        `webaddr` folds to ASCII), in order of value: so a book filed from a mirror host's page (the plan
+        `2026-12-31-finish-a-resumed-capture-after-a-stop-and-find-a-paper-filed-from-an-arxiv-mirror-page`, Increment B) is found, and
+        the book returned when two match is fixed. A host is never percent-encoded, so a search by host finds a page whose path is. No
+        address or id reaches the query text, and the two searches by host bind only fixed texts; a value counts only when
+        `webaddr.arxiv_paper` reads it as `paper`."""
         prefixes = [f"{scheme}://{host}/{page}/{paper}" for scheme in ("https", "http") for host in webaddr._ARXIV_HOSTS for page in ("abs", "pdf", "html")]
         ranges = " OR ".join("(value >= ? AND value < ?)" for _ in prefixes)
         found = self.ident._run(f"SELECT value, book_id FROM identity WHERE kind = 'url' AND ({ranges}) ORDER BY value",
                                 [bound for prefix in prefixes for bound in (prefix, prefix + "\x7f")], fetch=True)
+        seen = {value for value, _book in found}
+        rest = self.ident._run("SELECT value, book_id FROM identity WHERE kind = 'url' AND (instr(lower(value), ?) > 0 OR instr(lower(value), ?) > 0)",
+                               ["arxiv.org", "lanl.gov"], fetch=True)
+        others = self.ident._run("SELECT value, book_id FROM identity WHERE kind = 'url' AND value GLOB ?",
+                                 ["*[^\x01-\x7f]*"], fetch=True)
+        # the rest in order of value, each once
+        found = list(found) + sorted({(v, b) for v, b in list(rest) + list(others) if v not in seen})
         for value, book in found:
             if webaddr.arxiv_paper(value) != paper:
                 continue
