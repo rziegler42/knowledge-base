@@ -618,6 +618,16 @@ def reserve_card(conn, plan, now):
         return True
 
 
+def release_card(conn, plan, day):
+    """Give back one unit of `cards_per_day` taken on the plan day `day`, for a book that a card pass cut short never served (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B). Never below zero."""
+    _plan_numbers(plan, "cards_per_day")
+    if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+        raise KbError("the day of a card unit is a date")
+    with _transaction(conn):
+        conn.execute("UPDATE counters SET n = n - 1 WHERE day = ? AND key = 'card' AND n > 0", (day,))
+
+
 def note_refusal(conn, plan, now, site):
     """Count one refusal (403, 429, an abuse signal) by `site` in the plan's day."""
     _plan_numbers(plan, "domain_refusals")

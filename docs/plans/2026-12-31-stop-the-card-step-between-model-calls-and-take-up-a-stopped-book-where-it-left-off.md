@@ -290,3 +290,32 @@ existing test and so never ran (renamed). Applied too: `not_served` also needs n
 journal in memory instead of two reads of the file a book; both docstrings say `stop` must not raise; `StopTest` is above the main guard;
 four tests for the cases step 1 names. Round 2 closed all seven and gave no blocking finding; applied: `not_served` read under the lock;
 the docstring of `_serve`; a test of a `stop` that never answers.
+
+### Increment B
+
+Built in the worktree `cardstop` on A.
+
+- `crawlcards._work` gives the queue a `stop` (`inside`: the stop file, then the time budget, never the disk) and looks at it again
+  after every queue call, before any probe and the count of waiting books. A pass cut short ends the step with one `skipped` line, no
+  probe, no bound and no trip. `_close` spares only the books that are `failed` after the cut pass and were not after the pass before;
+  dropped books, books the plan left out and failures of an earlier pass are charged as before; a stop between passes and one between the
+  probes are as before.
+- The plan day of each unit taken is noted; on a cut, the books named not served by every pass of the step get their unit back through
+  the new `crawlstate.release_card` (one unit, a checked day, never below zero) while the plan's day is still that day.
+- The comment of `crawlrun.RUN_SECONDS`, the `crawlcards` docstring, the README (the stop file; the note that the card pass looks only
+  between passes, removed; the note on a card step cut short by the time budget) and the two sentences of `docs/specs/population.md`.
+  `engine/README.md` says nothing about the card pass and the stop file, and is unchanged.
+- Recorded, not changed: a stop between taking the units and the first pass is today's stop before a pass and gives no unit back; a pass
+  that ends with nothing waiting while the stop file appeared during its last call now writes the `skipped` line, and a book that failed
+  for good in it is spared.
+
+Verification as run: the new tests, against d904368 with the new test files, failed or errored (7 of 8 in `StopInsideAPass` and the
+`release_card` test; the one that passed is a pass with no stop). After the review, with the look after the queue returns removed, both
+subtests of the last-call test and the between-passes test fail. The plan's line, `PY engine.tests.test_crawlcards engine.tests.test_crawlstate
+engine.tests.test_crawlrun engine.tests.test_crawlchain engine.tests.test_cardqueue` from the worktree root: 484 tests, OK; after the
+review fixes, 484, OK.
+
+Review: the reviewer agent, two exchanges. Round 1 had one blocking finding: the test of a last call failing as the stop came never
+reached the look after the queue returns (the queue's own look caught it first); it now makes the stop after the pass, for the stop file
+and the budget, and the between-passes test checks that no probe is made. Applied too: a book left out is charged in a cut pass; the
+fakes give the two new keys; the look after the queue returns runs after every call. Round 2 closed them and gave no blocking finding.

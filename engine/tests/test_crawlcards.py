@@ -17,7 +17,7 @@ from engine.tests import ENGINE_DIR  # noqa: F401  (puts the engine folder on th
 from engine.tests.test_cardmake import block
 from engine.tests.test_cardqueue import CARD, TEXT, QueueCase
 
-from kb import KbError, agentworks, card, cardqueue, cardstate, crawlbooks, crawlcards, crawlguard, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate
+from kb import KbError, agentworks, card, cardmake, cardqueue, cardstate, crawlbooks, crawlcards, crawlguard, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate
 
 NOW = datetime.datetime(2026, 11, 16, 12, 0, 0, tzinfo=datetime.timezone.utc)
 DIGEST = "a" * 32
@@ -162,12 +162,13 @@ class Case(QueueCase):
     def stub_run(self, status, reason=HOSTILE, catalog=None, generation=None):
         """A `cardqueue.run` that makes no call and says every book of the run ended with `status` and a reason (hostile text, so a test can show it is not copied)."""
 
-        def run(store, cfg, run_id, passes=1, launcher=None, root=None):
+        def run(store, cfg, run_id, passes=1, launcher=None, root=None, stop=None):
             manifest = cardstate.read_manifest(self.index_root, run_id)
             items = [{"book_id": i["book_id"], "version_id": i["version_id"], "status": status, "generation": generation, "reason": reason, "attempts": 2} for i in manifest.items]
             counts = {k: 0 for k in cardqueue.STATE_KEYS}
             counts[status] = len(items)
-            return {"run": run_id, "form": "sentences", "passes": 1, "counts": counts, "items": items, "catalog": catalog, "catalog_note": ""}
+            return {"run": run_id, "form": "sentences", "passes": 1, "counts": counts, "items": items, "catalog": catalog, "catalog_note": "",
+                    "stopped": None, "not_served": []}
 
         return mock.patch.object(cardqueue, "run", run)
 
@@ -438,6 +439,7 @@ class StopAndDisk(Case):
         self.assertEqual(self.events(book, "crawl_step_failed"), [])
         self.assertEqual(self.lines()[-1]["reason"], "the stop file is present")
         self.assertEqual(self.tripped, [])
+        self.assertEqual(self.probes, [])                                                  # the stop is seen when the queue returns, before any probe
 
     def test_the_disk_floor_before_the_step_takes_no_unit_and_asks_no_model_and_is_not_a_failure(self):
         (book,) = self.crawl_books(1)
@@ -730,11 +732,12 @@ class ModelServer(Case):
         self.crawl_books(1)
         calls = []
 
-        def run(store, cfg, run_id, passes=None, launcher=None, root=None):
+        def run(store, cfg, run_id, passes=None, launcher=None, root=None, stop=None):
             calls.append(1)
             manifest = cardstate.read_manifest(self.index_root, run_id)
             items = [{"book_id": i["book_id"], "version_id": i["version_id"], "status": "waiting", "generation": None, "reason": "", "attempts": 0} for i in manifest.items]
-            return {"run": run_id, "form": "sentences", "passes": 1, "counts": {"waiting": 1, "done": 0, "failed": 0, "dropped": 0}, "items": items, "catalog": None, "catalog_note": ""}
+            return {"run": run_id, "form": "sentences", "passes": 1, "counts": {"waiting": 1, "done": 0, "failed": 0, "dropped": 0}, "items": items, "catalog": None, "catalog_note": "",
+                    "stopped": None, "not_served": []}
 
         with mock.patch.object(cardqueue, "run", run), self.assertRaises(crawlrun.BreakerTripped):
             self.run_step()
@@ -1108,11 +1111,12 @@ class Bounds(Case):
         self.crawl_books(1)
         calls = []
 
-        def run(store, cfg, run_id, passes=None, launcher=None, root=None):
+        def run(store, cfg, run_id, passes=None, launcher=None, root=None, stop=None):
             calls.append(passes)
             manifest = cardstate.read_manifest(self.index_root, run_id)
             items = [{"book_id": i["book_id"], "version_id": i["version_id"], "status": "waiting", "generation": None, "reason": "", "attempts": 0} for i in manifest.items]
-            return {"run": run_id, "form": "sentences", "passes": 1, "counts": {"waiting": 1, "done": 0, "failed": 0, "dropped": 0}, "items": items, "catalog": None, "catalog_note": ""}
+            return {"run": run_id, "form": "sentences", "passes": 1, "counts": {"waiting": 1, "done": 0, "failed": 0, "dropped": 0}, "items": items, "catalog": None, "catalog_note": "",
+                    "stopped": None, "not_served": []}
 
         with mock.patch.object(cardqueue, "run", run), self.assertRaises(crawlrun.BreakerTripped):
             self.run_step()
@@ -1156,6 +1160,126 @@ class Wiring(Case):
         with self.assertRaises(KbError):
             self.run_step()
         self.assertEqual(self.log(), [])
+
+
+class StopInsideAPass(Case):
+    """The stop file and the time budget inside a pass of the queue (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B)."""
+
+    def after_calls(self, count, effect):
+        """A patch that lets `count` model calls through, then does `effect()` once, after the last of them."""
+        real, made = cardmake.models.run_job, []
+
+        def run_job(*args, **kw):
+            out = real(*args, **kw)
+            made.append(1)
+            if len(made) == count:
+                effect()
+            return out
+
+        return mock.patch.object(cardqueue.cardmake.models, "run_job", run_job)
+
+    def scripted(self, *reports, effect=None):
+        """A `cardqueue.run` that gives, call by call, the reports `reports` makes (each a function of the run's book ids)."""
+        given = list(reports)
+
+        def run(store, cfg, run_id, passes=1, launcher=None, root=None, stop=None):
+            ids = [i["book_id"] for i in cardstate.read_manifest(self.index_root, run_id).items]
+            report = given.pop(0)(ids)
+            if effect is not None and not given:
+                effect()
+            items = [{"book_id": b, "version_id": "v1", "status": s, "generation": 1 if s == "done" else None, "reason": "", "attempts": a}
+                     for b, (s, a) in zip(ids, report["items"])]
+            counts = {k: sum(1 for x in items if x["status"] == k) for k in cardqueue.STATE_KEYS}
+            return {"run": run_id, "form": "sentences", "passes": 1, "counts": counts, "items": items, "catalog": None, "catalog_note": "",
+                    "stopped": report.get("stopped"), "not_served": report.get("not_served", [])}
+
+        return mock.patch.object(cardqueue, "run", run)
+
+    def journal_calls(self, book):
+        root = os.path.join(self.index_root, cardstate.FOLDER)
+        for run in os.listdir(root):
+            if os.path.exists(os.path.join(root, run, cardstate.MANIFEST)):
+                found = cardstate.read(self.index_root, run, book, self.version(book))
+                if found is not None:
+                    return len(found.entries)
+        return 0
+
+    def test_the_stop_file_after_a_call_ends_the_step_quietly_keeps_the_calls_and_gives_back_the_unit_of_the_book_not_served(self):
+        first, second = self.crawl_books(2)
+        with self.after_calls(1, self.stop):
+            self.run_step()
+        self.assertEqual(len(self.log()), 1)
+        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines()], [("skipped", crawlcards.STOPPED)])
+        self.assertEqual((self.probes, self.tripped), ([], []))
+        self.assertEqual(self.journal_calls(first), 1)
+        self.assertEqual(self.events(first, "crawl_step_failed") + self.events(second, "crawl_step_failed"), [])
+        self.assertEqual(self.cards_taken(), 1)                       # the second book's unit is given back; the first used its unit
+
+    def test_the_time_budget_spent_after_a_call_ends_the_step_the_same_way(self):
+        first, second = self.crawl_books(2)
+        ctx = self.ctx()
+        ctx.deadline = self.now + datetime.timedelta(minutes=30)
+        with self.after_calls(1, lambda: self.later(hours=1)):
+            self.run_step(ctx)
+        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines()], [("skipped", crawlcards.SPENT)])
+        self.assertEqual((len(self.log()), self.probes, self.tripped), (1, [], []))
+        self.assertEqual(self.cards_taken(), 1)
+
+    def test_a_last_call_that_fails_as_the_stop_file_appears_or_the_budget_is_spent_makes_no_probe_and_charges_nothing(self):
+        for reason in (crawlcards.STOPPED, crawlcards.SPENT):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.set_plan(down_card={"Page 0": 1})
+                (book,) = self.crawl_books(1)
+                ctx = self.ctx()
+                ctx.deadline = self.now + datetime.timedelta(minutes=30)
+                patch, passes = self.after_a_pass(self.stop if reason == crawlcards.STOPPED else lambda: self.later(hours=1))
+                with patch:                                           # the card call fails, the pass ends, and then the stop or the budget comes
+                    self.run_step(ctx)
+                self.assertEqual(len(passes), 1)
+                self.assertEqual((self.probes, self.tripped), ([], []))
+                self.assertEqual(self.events(book, "crawl_step_failed"), [])
+                self.assertEqual(self.lines()[-1]["reason"], reason)
+
+    def test_a_cut_pass_still_charges_a_dropped_book_and_one_left_out_and_spares_one_that_failed_in_it(self):
+        dropped, failing, waiting = self.crawl_books(3)
+        left_out = self.crawl_books(1, "Pending", state="pending")[0]
+        cut = lambda ids: {"items": [("dropped", 0), ("failed", 2), ("waiting", 0)], "stopped": crawlcards.STOPPED, "not_served": [ids[2]]}
+        with self.scripted(cut):
+            self.run_step()
+        self.assertEqual(len(self.events(dropped, "crawl_step_failed")), 1)
+        self.assertEqual(len(self.events(left_out, "crawl_step_failed")), 1)
+        self.assertEqual(self.events(failing, "crawl_step_failed") + self.events(waiting, "crawl_step_failed"), [])
+        self.assertEqual(self.cards_taken(), 3)                       # four taken, and the unit of the book never served given back
+
+    def test_a_book_that_failed_before_the_cut_pass_is_still_charged(self):
+        early, other = self.crawl_books(2)
+        first = lambda ids: {"items": [("failed", 2), ("waiting", 1)]}
+        cut = lambda ids: {"items": [("failed", 2), ("waiting", 1)], "stopped": crawlcards.STOPPED, "not_served": []}
+        with self.scripted(first, cut):
+            self.run_step()
+        self.assertTrue(self.probes)                                  # the failure of the first pass was asked about, and the entries answered
+        self.assertEqual(len(self.events(early, "crawl_step_failed")), 1)
+        self.assertEqual(self.events(other, "crawl_step_failed"), [])
+
+    def test_no_unit_is_given_back_for_a_book_whose_card_was_filed_or_on_another_day(self):
+        filed, waiting = self.crawl_books(2)
+        cut = lambda ids: {"items": [("done", 0), ("waiting", 0)], "stopped": crawlcards.STOPPED, "not_served": [ids[1]]}
+        with self.scripted(cut):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 1)                       # the waiting book's unit back; the filed book keeps its unit
+        later = self.crawl_books(1, "Later")[0]
+        with self.scripted(lambda ids: {"items": [("waiting", 0)] * len(ids), "stopped": crawlcards.STOPPED, "not_served": ids},
+                           effect=lambda: self.later(days=1)):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 1 + 3)                   # three units taken that day; after midnight none is given back
+
+    def test_a_pass_with_no_stop_is_as_before(self):
+        books = self.crawl_books(2)
+        self.run_step()
+        self.assertTrue(all(self.carded(b) for b in books))
+        self.assertEqual(self.cards_taken(), 2)
 
 
 if __name__ == "__main__":

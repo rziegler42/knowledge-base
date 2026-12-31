@@ -880,6 +880,23 @@ class Counters(Case):
         self.assertEqual(self.counters()[("2026-11-16", "card")], 2)
         self.assertTrue(crawlstate.reserve_card(self.conn, self.plan, NOW + datetime.timedelta(days=1)))
 
+    def test_a_card_unit_is_given_back_for_its_day_and_never_below_zero(self):
+        # the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B
+        self.plan = plan(cards_per_day=2)
+        crawlstate.reserve_card(self.conn, self.plan, NOW)
+        crawlstate.reserve_card(self.conn, self.plan, NOW)
+        crawlstate.release_card(self.conn, self.plan, "2026-11-16")
+        self.assertEqual(self.counters()[("2026-11-16", "card")], 1)
+        self.assertTrue(crawlstate.reserve_card(self.conn, self.plan, NOW))      # the unit given back can be taken again
+        for _ in range(3):
+            crawlstate.release_card(self.conn, self.plan, "2026-11-16")
+        self.assertEqual(self.counters()[("2026-11-16", "card")], 0)
+        crawlstate.release_card(self.conn, self.plan, "2026-11-17")             # a day with no unit: nothing
+        self.assertNotIn(("2026-11-17", "card"), self.counters())
+        for bad in ("2026-11-16;", None, 20261116):
+            with self.subTest(day=bad), self.assertRaises(KbError):
+                crawlstate.release_card(self.conn, self.plan, bad)
+
     def test_a_hop_to_another_site_is_counted_apart_up_to_the_same_cap_and_not_when_it_is_stopped(self):
         self.plan = plan(per_domain_per_day=2, domain_refusals=2)
         self.assertEqual([crawlstate.charge_hop(self.conn, self.plan, NOW, "v.example") for _ in range(3)], ["", "", "the site is at its limit for the day"])

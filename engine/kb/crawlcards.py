@@ -13,7 +13,10 @@ What this step guards:
   later books wait for the next run. A unit is taken before the work, so a death or a failed try after it leaves a unit that was not used (it counts too much, never too little); a book that fails tries again with
   a new unit in the next run.
 - **The stop file and the disk floors are looked at before each unit and before each pass of the queue**, not only at the start. A refusal by either is a quiet end of the step (one `skipped` line with a fixed reason),
-  not a failure and not a trip, and a book that waits at it has no failed try. A pass is the unit the queue can be stopped at: the queue does not look at the stop file inside a pass.
+  not a failure and not a trip, and a book that waits at it has no failed try. **Inside a pass, the stop file and the time budget are looked at before each book and each model call that is not saved**
+  (the queue's `stop`; the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B), and again when the queue returns, before any probe. A pass cut
+  short is a quiet end too: one `skipped` line, no probe, no count toward the bound and no trip; a book whose call failed in that pass is not charged a try, and every other book is charged as it would be. The unit
+  of `cards_per_day` of each book that no pass of the step served (no model call made, none saved) is given back (`crawlstate.release_card`) when the plan's day is still the day it was taken.
 - **The queue is run one pass at a time, up to its own bound** (`cardqueue.PASS_CAP`). A pass that ends with books still waiting after the last pass is a stage that hit a bound: the step trips the breaker as a
   `stage_bound` (`ctx.trip`) and the run ends.
 - **A book the queue cannot give a card is a failed try of that book** (`crawlbooks.fail_step`, step `card`, one try for the run however many times the queue asked), with a fixed reason; at the plan's `retries` such
@@ -37,7 +40,7 @@ One `card` line is written for each book that ends in this run (`ok`, `failed` f
 The step is not attached to `crawl-run` here (Increment M assembles the steps). The module makes no request and reads no environment variable; the queue makes the calls through the configured entries."""
 import os
 
-from . import KbError, card, cardqueue, cardstate, crawlbooks, crawlguard, crawlrun, crawlstate, crawlsteps
+from . import KbError, card, cardqueue, cardstate, crawlbooks, crawlguard, crawlplan, crawlrun, crawlstate, crawlsteps
 from . import index as index_stage
 from . import store as library_store
 
@@ -190,14 +193,18 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
     def _work(ctx, library, digests):
         scan = crawlbooks.scan_crawl_books(library)
         todo = _requested_first(ctx.conn, ctx.index_root, scan, _waiting(library, scan, digests))
-        chosen, limit = [], None
+        chosen, limit, unit_day = [], None, {}
         for book in todo:
             if len(chosen) >= cardstate.MAX_ITEMS:
                 limit = BATCH
                 break
             limit = _refusal(ctx, read_space)
-            if limit is None and not crawlstate.reserve_card(ctx.conn, ctx.plan, ctx.clock()):
-                limit = CEILING
+            if limit is None:
+                taken = ctx.clock()
+                if not crawlstate.reserve_card(ctx.conn, ctx.plan, taken):
+                    limit = CEILING
+                else:
+                    unit_day[book] = crawlplan.day_of(taken, ctx.plan["timezone"])
             if limit is not None:
                 break
             chosen.append(book)
@@ -211,13 +218,34 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
         planned = {item["book_id"] for item in cardstate.read_manifest(ctx.index_root, summary["run"]).items}
         left_out = [book for book in chosen if book not in planned and not _has_card(library, book)]
         report, down, stopped, bound, uncharged, answered = None, False, None, False, False, set()
+        never, spare = None, set()
+
+        def inside():                                    # the look inside a pass: the stop file and the time budget, never the disk
+            if crawlguard.stop_requested(ctx.index_root):
+                return STOPPED
+            return SPENT if crawlrun.spent(ctx) else None
+
         try:
             for _ in range(cardqueue.PASS_CAP):
                 stopped = _refusal(ctx, read_space)
                 if stopped:
                     break
-                report = cardqueue.run(library, ctx.cfg, summary["run"], passes=1, launcher=launcher, root=root)
-                if any(i["status"] == "failed" or (i["status"] == "waiting" and i["attempts"] > 0) for i in report["items"]):
+                before = {i["book_id"]: i["status"] for i in (report or {"items": []})["items"]}
+                report = cardqueue.run(library, ctx.cfg, summary["run"], passes=1, launcher=launcher, root=root, stop=inside)
+                named = set(report.get("not_served") or ())
+                never = named if never is None else never & named
+                cut = report.get("stopped")
+                failed = any(i["status"] == "failed" or (i["status"] == "waiting" and i["attempts"] > 0) for i in report["items"])
+                if cut is None:
+                    cut = inside()                       # a stop that came during the last call of the pass: before any probe or count
+                if cut is not None:                      # a pass cut short: quiet, no probe, no bound; a book that failed in it is not charged
+                    stopped = cut
+                    spare = {i["book_id"] for i in report["items"] if i["status"] == "failed" and before.get(i["book_id"]) != "failed"}
+                    for book in sorted(never or ()):
+                        if book in unit_day and crawlplan.day_of(ctx.clock(), ctx.plan["timezone"]) == unit_day[book]:
+                            crawlstate.release_card(ctx.conn, ctx.plan, unit_day[book])
+                    break
+                if failed:
                     try:
                         verdict = _answers(ctx, probe, answered)
                     except crawlrun.BreakerTripped:
@@ -237,18 +265,19 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
                 ctx.trip(*crawlguard.bound_trip("card", f"the queue still had books waiting after {cardqueue.PASS_CAP} passes"))
                 raise crawlrun.BreakerTripped()
         finally:
-            _close(ctx, library, report, left_out, down, stopped or limit, uncharged)
+            _close(ctx, library, report, left_out, down, stopped or limit, uncharged, spare)
 
     return step
 
 
-def _close(ctx, library, report, left_out, down, ended, uncharged=False):
-    """The lines and the failed tries of what this run did: each book that ended, each book the queue could not plan, the catalog, and why the step ended early."""
+def _close(ctx, library, report, left_out, down, ended, uncharged=False, spare=()):
+    """The lines and the failed tries of what this run did: each book that ended, each book the queue could not plan, the catalog, and why the step ended early. A book in
+    `spare`, whose call failed in a pass that was cut short, is not charged a try."""
     for item in (report or {"items": []})["items"]:
         if item["status"] == "done":
             generation = item["generation"]
             _say(ctx, "ok", f"generation {generation}" if isinstance(generation, int) and not isinstance(generation, bool) else None, item["book_id"])
-        elif item["status"] in ("failed", "dropped") and not down and not uncharged:
+        elif item["status"] in ("failed", "dropped") and not down and not uncharged and item["book_id"] not in spare:
             _failed_try(ctx, library, item["book_id"], FAILED if item["status"] == "failed" else DROPPED)
     if not down and not uncharged:
         for book in left_out:

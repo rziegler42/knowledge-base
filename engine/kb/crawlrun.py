@@ -27,7 +27,7 @@ from . import KbError, crawlapprove, crawlguard, crawllog, crawlqueue, crawlstat
 
 CHECKS = ("lock", "approved", "stop", "breaker", "disk", "ceilings", "model")
 POINTS = ("lists", "earlier_work", "refill", "fetch", "idle")
-RUN_SECONDS = 3600                     # the time budget of one run: when it is spent, no step is begun and no book is begun in the scan, the convert, the judge and the fetch (a book that is going is finished), and the run ends at the next point; the card queue's pass and the move are not cut (see their steps)
+RUN_SECONDS = 3600                     # the time budget of one run: when it is spent, no step is begun and no book is begun in the scan, the convert, the judge and the fetch (a book that is going is finished), and the run ends at the next point; the move is not cut, and the card queue's pass is cut before its next model call (see their steps)
 EXIT_DONE, EXIT_REFUSED, EXIT_BREAKER = 0, 3, 4
 WORDS = {EXIT_DONE: "0 (done)", EXIT_REFUSED: "3 (refused)", EXIT_BREAKER: "4 (the circuit breaker is tripped)"}
 LABELS = {"lock": "the run lock", "approved": "the approved plan", "stop": "the stop file", "breaker": "the circuit breaker", "disk": "the disk floors",
