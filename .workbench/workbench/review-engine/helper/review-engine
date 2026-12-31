@@ -280,8 +280,9 @@ def read_document(root, argument, kind):
 
 def read_target(root, head, names):
     """The `Target` of a round of an increment's review, or `Refused`. The head is checked for its form only: the engine
-    runs no git. Each name is a project-relative path of printable ASCII, at most `MAX_PATH` characters, in its one
-    spelling, outside any ``.git`` directory, named once (in any case), and either a regular file of at most
+    runs no git. Each name is a project-relative path of letters, digits and ``._/+@-`` only, at most `MAX_PATH` characters,
+    in its one spelling, outside any ``.git`` directory, not a name that may hold credentials (`credential_name`), named once
+    (in any case), and either a regular file of at most
     `MAX_NAMED_FILE` bytes reached through no link, whose SHA-256 is read, or absent from the tree; at most `MAX_PATHS`."""
     if not isinstance(head, str) or re.fullmatch(HEAD, head) is None:
         raise Refused("the head is not the full hash of a commit, 40 lower-case hexadecimal digits")
