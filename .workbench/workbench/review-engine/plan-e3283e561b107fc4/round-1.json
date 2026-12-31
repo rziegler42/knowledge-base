@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, steps 3–4; Completion criterion 3",
+      "problem": "The plan promises to return units when the time budget is spent before the first queue call, but it does not add a time-budget check before that call. The current pre-pass check only tests the stop file and disk floor; the budget is checked inside the queue call, by which point the proposed no-call condition is false.",
+      "severity": "major",
+      "suggestion": "Add an explicit time-budget check before each queue call, including the first, and specify that an already-spent budget ends the step without making the call so the no-call release applies."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan leaves its pre-pass time-budget case unimplemented.",
+  "verdict": "changes_needed"
+}

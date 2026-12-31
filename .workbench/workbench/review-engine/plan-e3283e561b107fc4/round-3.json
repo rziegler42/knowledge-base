@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Scope and Non-goals, treatment of books left out of a successful plan",
+      "problem": "The plan says these books always keep their units and receive a NOT_PLANNED try. It also requires refunding every chosen book when the manifest read fails after planning succeeds. In that case the step cannot identify the left-out books or charge their tries.",
+      "severity": "major",
+      "suggestion": "State explicitly that the refund of every chosen book takes precedence when the manifest cannot be read, and specify which try accounting applies if another error occurs after the left-out books have been identified."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Goal and Non-goals, persistence after a queue call",
+      "problem": "A process killed after a queue call returns but before the history write completes can still lose that call’s rejections. The plan describes the remaining loss window only as a kill during the call.",
+      "severity": "minor",
+      "suggestion": "Describe the durability boundary as the completion of the history write. Earlier persisted calls survive a kill, and the current call’s rejections can be lost until its write completes."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "Clarify refunds and try accounting after a successful plan, and state when rejected digests become durable.",
+  "verdict": "changes_needed"
+}
