@@ -620,7 +620,9 @@ def reserve_card(conn, plan, now):
 
 def release_card(conn, plan, day):
     """Give back one unit of `cards_per_day` taken on the plan day `day`, for a book that a card pass cut short never served (the plan
-    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B). Never below zero."""
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B), or one of a card step that
+    ended before it began its first queue call (the plan
+    `2026-12-31-keep-the-card-steps-rejected-journals-when-a-queue-call-fails-and-give-back-units-when-no-pass-ran`). Never below zero."""
     _plan_numbers(plan, "cards_per_day")
     if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
         raise KbError("the day of a card unit is a date")

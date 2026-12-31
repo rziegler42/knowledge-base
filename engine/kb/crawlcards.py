@@ -17,9 +17,13 @@ What this step guards:
   (the queue's `stop`; the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B), and again when the queue returns, before any probe. A pass cut
   short is a quiet end too: one `skipped` line, no probe, no count toward the bound and no trip; a book whose call failed in that pass is not charged a try, and every other book is charged as it would be. The unit
   of `cards_per_day` of each book that no pass of the step served (no model call made, none saved) is given back (`crawlstate.release_card`) when the plan's day is still the day it was taken.
+  **A step that ends before it begins its first queue call gives back units too** (the plan `2026-12-31-keep-the-card-steps-rejected-journals-when-a-queue-call-fails-and-give-back-units-when-no-pass-ran`):
+  at a refusal before the first pass, or an error after the plan was read back and before the first call, those of the books the queue planned (a book it left out keeps its unit and is charged its try); at a
+  plan the queue refuses, or any error from the first unit taken to the plan read back, those of every chosen book, and no book is charged. A unit goes back only on the plan day it was taken. A release that fails is one `failed` line and hides nothing.
 - **A book stopped part way is taken up by a later step from its saved calls** (Increment C of that plan): the step keeps its last `MAX_RUNS` queue runs, and the journals that did not
   replay with the run that found them, in `<index root>/crawl/card-run.json` (private; a file not exactly in its form is read as none), and plans with them (`cardqueue.plan`'s
-  `carry_from` and `carry_reject`). The file is written after the plan and, when a queue call reports rejected journals, again in the step's `finally`; a failure to write it is one `failed` line.
+  `carry_from` and `carry_reject`). The file is written after the plan, after each queue call that put a journal aside (the queue appends each one to the step's list as it is put aside, so a call that
+  raises keeps them too), and again in the step's `finally`; a failure to write it is one `failed` line. A process killed during a call, or before the write after it, loses that call's rejections only.
 - **The queue is run one pass at a time, up to its own bound** (`cardqueue.PASS_CAP`). A pass that ends with books still waiting after the last pass is a stage that hit a bound: the step trips the breaker as a
   `stage_bound` (`ctx.trip`) and the run ends.
 - **A book the queue cannot give a card is a failed try of that book** (`crawlbooks.fail_step`, step `card`, one try for the run however many times the queue asked), with a fixed reason; at the plan's `retries` such
@@ -44,6 +48,7 @@ The step is not attached to `crawl-run` here (Increment M assembles the steps). 
 import json
 import os
 import re
+import sqlite3
 
 from . import KbError, card, cardqueue, cardstate, crawlbooks, crawlguard, crawlplan, crawlrun, crawlstate, crawlsteps
 from . import index as index_stage
@@ -65,6 +70,7 @@ SPENT = "the time budget of the run is spent"
 CARD_TASKS = ("card-embed", "card-notes", "card", "card-check", "card-more")           # the tasks whose entries a card calls, in the order they are asked
 SETTINGS = "the models for cards are not set up"
 HISTORY_FAILED = "the list of the step's card runs could not be written"
+RELEASE_FAILED = "a unit of cards_per_day could not be given back"
 HISTORY = "card-run.json"       # in `<index root>/crawl`: the step's own recent queue runs, and the journals that did not replay
 MAX_RUNS = 20
 MAX_HISTORY_BYTES = 8 * 1024 * 1024   # the runs and every rejection whose run is among them (a rejection is about 100 bytes)
@@ -237,34 +243,38 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
         scan = crawlbooks.scan_crawl_books(library)
         todo = _requested_first(ctx.conn, ctx.index_root, scan, _waiting(library, scan, digests))
         chosen, limit, unit_day = [], None, {}
-        for book in todo:
-            if len(chosen) >= cardstate.MAX_ITEMS:
-                limit = BATCH
-                break
-            limit = _refusal(ctx, read_space)
-            if limit is None:
-                taken = ctx.clock()
-                if not crawlstate.reserve_card(ctx.conn, ctx.plan, taken):
-                    limit = CEILING
-                else:
-                    unit_day[book] = crawlplan.day_of(taken, ctx.plan["timezone"])
-            if limit is not None:
-                break
-            chosen.append(book)
-        if not chosen:
-            _say(ctx, "skipped", limit or NOTHING)
-            return
-        runs, rejected = _read_history(ctx.index_root)
-        try:
-            summary = cardqueue.plan(library, ctx.cfg, book_ids=chosen, carry_from=runs, carry_reject=set(rejected))
-        except KbError:
-            raise crawlrun.StepRefused(SETTINGS) from None
-        runs = [summary["run"]] + [r for r in runs if r != summary["run"]]
-        _write_history(ctx, runs, rejected)
-        planned = {item["book_id"] for item in cardstate.read_manifest(ctx.index_root, summary["run"]).items}
-        left_out = [book for book in chosen if book not in planned and not _has_card(library, book)]
+        try:                                             # from the first unit taken to the first queue call: an error gives back every unit taken
+            for book in todo:
+                if len(chosen) >= cardstate.MAX_ITEMS:
+                    limit = BATCH
+                    break
+                limit = _refusal(ctx, read_space)
+                if limit is None:
+                    taken = ctx.clock()
+                    if not crawlstate.reserve_card(ctx.conn, ctx.plan, taken):
+                        limit = CEILING
+                    else:
+                        unit_day[book] = crawlplan.day_of(taken, ctx.plan["timezone"])
+                if limit is not None:
+                    break
+                chosen.append(book)
+            if not chosen:
+                _say(ctx, "skipped", limit or NOTHING)
+                return
+            runs, rejected = _read_history(ctx.index_root)
+            try:
+                summary = cardqueue.plan(library, ctx.cfg, book_ids=chosen, carry_from=runs, carry_reject=set(rejected))
+            except KbError:
+                raise crawlrun.StepRefused(SETTINGS) from None
+            runs = [summary["run"]] + [r for r in runs if r != summary["run"]]
+            _write_history(ctx, runs, rejected)
+            planned = {item["book_id"] for item in cardstate.read_manifest(ctx.index_root, summary["run"]).items}
+            left_out = [book for book in chosen if book not in planned and not _has_card(library, book)]
+        except BaseException:
+            _give_back(ctx, unit_day, unit_day)          # the books the queue would have served are not known: every unit taken goes back, and no book is charged
+            raise
         report, down, stopped, bound, uncharged, answered = None, False, None, False, False, set()
-        never, spare, pending = None, set(), []
+        never, spare, pending, begun = None, set(), [], False
 
         def inside():                                    # the look inside a pass: the stop file and the time budget, never the disk
             if crawlguard.stop_requested(ctx.index_root):
@@ -277,9 +287,11 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
                 if stopped:
                     break
                 before = {i["book_id"]: i["status"] for i in (report or {"items": []})["items"]}
-                report = cardqueue.run(library, ctx.cfg, summary["run"], passes=1, launcher=launcher, root=root, stop=inside)
-                if report.get("rejected"):
-                    pending.extend(report["rejected"])
+                kept = len(pending)
+                begun = True
+                report = cardqueue.run(library, ctx.cfg, summary["run"], passes=1, launcher=launcher, root=root, stop=inside, keep_rejected=pending)
+                if len(pending) > kept:                  # the rejections of this call are written before anything else happens
+                    _write_history(ctx, runs, {**rejected, **{d: summary["run"] for d in pending}})
                 named = set(report.get("not_served") or ())
                 never = named if never is None else never & named
                 cut = report.get("stopped")
@@ -315,9 +327,25 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
         finally:
             if pending:                                  # the journals that did not replay are kept as rejected, also when the step is cut or trips
                 _write_history(ctx, runs, {**rejected, **{d: summary["run"] for d in pending}})
+            if not begun:                                # no queue call was begun: the planned books get their units back; a left-out book keeps its unit and its try
+                _give_back(ctx, unit_day, planned)
             _close(ctx, library, report, left_out, down, stopped or limit, uncharged, spare)
 
     return step
+
+
+def _give_back(ctx, unit_day, books):
+    """Give back the unit of `cards_per_day` of each book in `books` that took one on the plan day of now (the plan
+    `2026-12-31-keep-the-card-steps-rejected-journals-when-a-queue-call-fails-and-give-back-units-when-no-pass-ran`). A release that fails is
+    one `failed` line with a fixed reason, and the rest are not tried; it never hides why the step ended."""
+    today = crawlplan.day_of(ctx.clock(), ctx.plan["timezone"])
+    for book in sorted(books):
+        if unit_day.get(book) == today:
+            try:
+                crawlstate.release_card(ctx.conn, ctx.plan, today)
+            except (KbError, sqlite3.Error):
+                _say(ctx, "failed", RELEASE_FAILED)
+                return
 
 
 def _close(ctx, library, report, left_out, down, ended, uncharged=False, spare=()):

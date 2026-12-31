@@ -1,6 +1,6 @@
 # Keep the card step's rejected journals when a queue call fails, and give back its units when no pass ran
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-31
 Candidate: none (two small faults left by the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`)
 Specs: population
@@ -181,4 +181,37 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in the worktree `cardunits` on 3545231.
+
+- `cardqueue.run` takes `keep_rejected`, a list or None; anything else is refused. `_serve` appends a rejected digest to the
+  call's own list and to that list before it removes the journal and saves the manifest.
+- `crawlcards._work`:
+  - It passes `pending` as `keep_rejected`; the extend line is gone.
+  - It writes `card-run.json` after each queue call that added to `pending`, and in `finally` as before.
+  - From the first unit taken to the plan read back, an error or `StepRefused` gives back every unit taken (`_give_back`) and
+    is raised again, with no try charged.
+  - When no queue call was begun, the `finally` gives back the units of the planned books before `_close`, which charges the
+    left-out books as before.
+  - A release that fails is one `failed` line, `RELEASE_FAILED`, and the step stops releasing and goes on to its own end.
+    Criterion 3 asks for one line, so the other releases of that step are not tried.
+- The docstrings of the `crawlcards` module, `cardqueue.run` and `crawlstate.release_card`, and the card sentence of
+  `docs/specs/population.md`. The sentence now also says what the step looks at between passes (the stop file and the disk
+  floors) and inside a pass (the stop file and the time budget).
+- The four stand-ins of `cardqueue.run` take the new keyword. `test_the_disk_floor_is_read_before_each_unit` now expects the
+  unit back, as criterion 4 names. No other existing test changed.
+
+**Verification as run**, from the worktree root, with an empty `KB_CONFIG_DIR`:
+- The new and changed tests against 3545231's code: 10 failures and 8 errors. The errors come from the unknown keyword and the
+  missing constant.
+- The other-day test and the spent-budget test pass on that code too, as criterion 3 expects.
+- The plan's line, `engine/.venv/bin/python -W error::ResourceWarning -m unittest engine.tests.test_cardqueue
+  engine.tests.test_crawlcards engine.tests.test_crawlstate`: 325 tests, OK, with no "unclosed" or "Exception ignored" in
+  the output. This was after a new test that left a file open was fixed, and again after the review's text fixes.
+
+**Review:** the reviewer agent, one exchange, no blocking finding. Applied:
+- the module docstring names an error after the plan was read back;
+- the spec sentence says the day rule, and which case charges a try.
+
+The early return of `_give_back`, on which it asked, is kept as said above.

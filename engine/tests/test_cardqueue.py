@@ -1155,6 +1155,41 @@ class CarryTest(QueueCase):
         self.assertEqual(self.states(report), {book: "dropped"})
         self.assertEqual(report["rejected"], [])
 
+    def bad_carried_run(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        source = self.journal(first, book)
+        bad = cardstate.Journal(source.header, [dict(source.entries[0], job="card-check")])
+        cardstate.write(self.index_root, first, book, self.store.read_book(book)["current_version"], bad)
+        return self.plan(book_ids=[book], carry_from=[first])["run"], cardstate.digest(bad)
+
+    def test_a_rejection_reaches_the_callers_list_as_it_is_made_also_when_the_call_then_raises(self):
+        run, digest = self.bad_carried_run()
+        kept = ["earlier"]
+        with mock.patch.object(cardqueue.catalog, "rebuild", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
+            self.run_queue(run, keep_rejected=kept)
+        self.assertEqual(kept, ["earlier", digest])
+
+    def test_a_rejection_reaches_the_callers_list_before_the_manifest_is_saved(self):
+        run, digest = self.bad_carried_run()
+        kept, real_remove, removed = [], cardqueue.cardstate.remove, []
+        with mock.patch.object(cardqueue.cardstate, "remove", lambda *a, **kw: (removed.append(list(kept)), real_remove(*a, **kw))[1]), \
+                mock.patch.object(cardqueue, "_save", side_effect=cardqueue.ManifestFault("no")), self.assertRaises(cardqueue.ManifestFault):
+            self.run_queue(run, keep_rejected=kept)
+        self.assertEqual(removed, [[digest]])                                # in the list before the journal is removed
+        self.assertEqual(kept, [digest])
+
+    def test_the_report_names_only_the_rejections_of_its_own_call(self):
+        run, digest = self.bad_carried_run()
+        kept = ["earlier"]
+        report = self.run_queue(run, keep_rejected=kept)
+        self.assertEqual((report["rejected"], kept), ([digest], ["earlier", digest]))
+
+    def test_a_list_to_keep_rejections_in_that_is_not_a_list_is_refused(self):
+        for bad in ("x", (), {}, set()):
+            with self.subTest(bad=bad), self.assertRaises(KbError):
+                cardqueue.run(self.store, self.loaded(), "no-such-run", keep_rejected=bad)
+
 
 if __name__ == "__main__":
     unittest.main()

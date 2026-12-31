@@ -163,7 +163,7 @@ class Case(QueueCase):
     def stub_run(self, status, reason=HOSTILE, catalog=None, generation=None):
         """A `cardqueue.run` that makes no call and says every book of the run ended with `status` and a reason (hostile text, so a test can show it is not copied)."""
 
-        def run(store, cfg, run_id, passes=1, launcher=None, root=None, stop=None):
+        def run(store, cfg, run_id, passes=1, launcher=None, root=None, stop=None, keep_rejected=None):
             manifest = cardstate.read_manifest(self.index_root, run_id)
             items = [{"book_id": i["book_id"], "version_id": i["version_id"], "status": status, "generation": generation, "reason": reason, "attempts": 2} for i in manifest.items]
             counts = {k: 0 for k in cardqueue.STATE_KEYS}
@@ -494,7 +494,7 @@ class StopAndDisk(Case):
 
         with mock.patch.object(crawlstate, "reserve_card", reserve):
             self.run_step(statvfs=statvfs)
-        self.assertEqual(self.cards_taken(), 1)
+        self.assertEqual(self.cards_taken(), 0)                                # the floor stopped the step before its first queue call: the unit is given back
         self.assertEqual(self.log(), [])
         self.assertFalse(any(self.carded(b) for b in books))
 
@@ -733,7 +733,7 @@ class ModelServer(Case):
         self.crawl_books(1)
         calls = []
 
-        def run(store, cfg, run_id, passes=None, launcher=None, root=None, stop=None):
+        def run(store, cfg, run_id, passes=None, launcher=None, root=None, stop=None, keep_rejected=None):
             calls.append(1)
             manifest = cardstate.read_manifest(self.index_root, run_id)
             items = [{"book_id": i["book_id"], "version_id": i["version_id"], "status": "waiting", "generation": None, "reason": "", "attempts": 0} for i in manifest.items]
@@ -1112,7 +1112,7 @@ class Bounds(Case):
         self.crawl_books(1)
         calls = []
 
-        def run(store, cfg, run_id, passes=None, launcher=None, root=None, stop=None):
+        def run(store, cfg, run_id, passes=None, launcher=None, root=None, stop=None, keep_rejected=None):
             calls.append(passes)
             manifest = cardstate.read_manifest(self.index_root, run_id)
             items = [{"book_id": i["book_id"], "version_id": i["version_id"], "status": "waiting", "generation": None, "reason": "", "attempts": 0} for i in manifest.items]
@@ -1184,7 +1184,7 @@ class StopInsideAPass(Case):
         """A `cardqueue.run` that gives, call by call, the reports `reports` makes (each a function of the run's book ids)."""
         given = list(reports)
 
-        def run(store, cfg, run_id, passes=1, launcher=None, root=None, stop=None):
+        def run(store, cfg, run_id, passes=1, launcher=None, root=None, stop=None, keep_rejected=None):
             ids = [i["book_id"] for i in cardstate.read_manifest(self.index_root, run_id).items]
             report = given.pop(0)(ids)
             if effect is not None and not given:
@@ -1385,6 +1385,56 @@ class CarryAcrossSteps(Case):
         self.assertEqual(planned[0]["carried"], 0)                             # neither the copy in between nor the source is carried
         self.assertTrue(self.carded(book))
 
+    def bad_carry(self, books=1):
+        """`books` crawl books; a first step stopped after one call, and the journal of the first book in that run made one that does not replay. Returns the books and its digest."""
+        ids = self.crawl_books(books)
+        self.stopped_step()
+        first = self.history()["runs"][0]
+        version = self.version(ids[0])
+        source = cardstate.read(self.index_root, first, ids[0], version)
+        bad = cardstate.Journal(source.header, [dict(source.entries[0], job="card-check")])
+        cardstate.write(self.index_root, first, ids[0], version, bad)
+        return ids, cardstate.digest(bad)
+
+    def test_a_rejection_is_kept_when_the_queue_call_that_made_it_raises(self):
+        (book,), digest = self.bad_carry()
+        with mock.patch.object(cardqueue.catalog, "rebuild", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
+            self.run_step()                                                    # the book is made from nothing, and the call raises at the catalog
+        self.assertEqual([x["digest"] for x in self.history()["rejected"]], [digest])
+
+    def test_a_rejection_is_kept_when_the_save_of_the_manifest_after_it_fails(self):
+        (book,), digest = self.bad_carry()
+        removed, real_remove, real_save = [], cardqueue.cardstate.remove, cardqueue._save
+
+        def remove(*a, **kw):
+            removed.append(1)
+            return real_remove(*a, **kw)
+
+        def save(*a, **kw):
+            if removed:
+                raise cardqueue.ManifestFault("the manifest could not be saved")
+            return real_save(*a, **kw)
+
+        with mock.patch.object(cardqueue.cardstate, "remove", remove), mock.patch.object(cardqueue, "_save", save), \
+                self.assertRaises(cardqueue.ManifestFault):
+            self.run_step()
+        self.assertEqual([x["digest"] for x in self.history()["rejected"]], [digest])
+
+    def test_a_rejection_is_written_before_the_next_queue_call_begins(self):
+        (book, other), digest = self.bad_carry(books=2)
+        self.set_plan(down_card={"Page 1": 1})                                 # the other book fails once, so a second pass is made
+        real, seen = cardqueue.run, []
+
+        def run(*a, **kw):
+            seen.append(self.history()["rejected"])
+            return real(*a, **kw)
+
+        with mock.patch.object(cardqueue, "run", run):
+            self.run_step()
+        self.assertGreaterEqual(len(seen), 2)
+        self.assertEqual(seen[0], [])
+        self.assertEqual([x["digest"] for x in seen[1]], [digest])
+
     def test_rejections_are_kept_while_their_run_is_on_the_list_and_dropped_when_it_leaves(self):
         ctx = self.ctx()
         many = {f"{n:064x}": "run-a" for n in range(250)}
@@ -1417,6 +1467,104 @@ class CarryAcrossSteps(Case):
             self.run_step()
         self.assertTrue(self.carded(book))
         self.assertIn(("failed", crawlcards.HISTORY_FAILED), [(x["outcome"], x["reason"]) for x in self.lines()])
+
+
+
+class UnitsOfAStepThatBeganNoQueueCall(Case):
+    """The units of a step that ends before its first queue call are given back (the plan
+    `2026-12-31-keep-the-card-steps-rejected-journals-when-a-queue-call-fails-and-give-back-units-when-no-pass-ran`)."""
+
+    def after_plan(self, effect, only=None):
+        """A `cardqueue.plan` that plans (only the first `only` books, when given) and then does `effect()`."""
+        real = cardqueue.plan
+
+        def plan(*a, **kw):
+            if only is not None:
+                kw = dict(kw, book_ids=kw["book_ids"][:only])
+            summary = real(*a, **kw)
+            effect()
+            return summary
+
+        return mock.patch.object(cardqueue, "plan", plan)
+
+    def test_a_stop_file_seen_before_the_first_pass_gives_back_the_units(self):
+        books = self.crawl_books(2)
+        with self.after_plan(self.stop):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 0)
+        self.assertEqual(self.log(), [])
+        self.assertEqual(self.lines()[-1]["reason"], crawlcards.STOPPED)
+        self.assertFalse(any(self.events(b, "crawl_step_failed") for b in books))
+
+    def test_a_disk_floor_seen_before_the_first_pass_gives_back_the_units(self):
+        self.crawl_books(2)
+        floor = {"low": False}
+        with self.after_plan(lambda: floor.update(low=True)):
+            self.run_step(statvfs=lambda path: short(path) if floor["low"] else roomy(path))
+        self.assertEqual(self.cards_taken(), 0)
+        self.assertEqual(self.lines()[-1]["reason"], crawlcards.DISK)
+
+    def test_a_unit_is_not_given_back_on_another_day(self):
+        self.crawl_books(2)
+        with self.after_plan(lambda: (self.later(hours=13), self.stop())):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 2)
+
+    def test_a_book_left_out_of_the_plan_keeps_its_unit_and_is_charged_its_try(self):
+        planned, left = self.crawl_books(2)
+        with self.after_plan(self.stop, only=1):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 1)
+        self.assertEqual(len(self.events(left, "crawl_step_failed")), 1)
+        self.assertEqual(self.events(planned, "crawl_step_failed"), [])
+
+    def test_a_plan_the_queue_refuses_gives_back_the_unit_of_every_chosen_book(self):
+        self.crawl_books(2)
+        with mock.patch.object(cardqueue, "plan", side_effect=KbError("no")), self.assertRaises(crawlrun.StepRefused):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 0)
+
+    def test_an_error_while_the_books_are_chosen_gives_back_the_units_taken_so_far(self):
+        self.crawl_books(3)
+        real, taken = crawlstate.reserve_card, []
+
+        def reserve(*a, **kw):
+            if len(taken) == 2:
+                raise RuntimeError("boom")
+            taken.append(1)
+            return real(*a, **kw)
+
+        with mock.patch.object(crawlstate, "reserve_card", reserve), self.assertRaises(RuntimeError):
+            self.run_step()
+        self.assertEqual(self.cards_taken(), 0)
+
+    def test_an_error_reading_the_manifest_gives_back_every_unit_and_charges_no_try(self):
+        books = self.crawl_books(2)
+        patcher = mock.patch.object(cardstate, "read_manifest", side_effect=RuntimeError("boom"))
+        self.addCleanup(mock.patch.stopall)
+        with self.after_plan(patcher.start), self.assertRaises(RuntimeError):
+            self.run_step()
+        patcher.stop()
+        self.assertEqual(self.cards_taken(), 0)
+        self.assertFalse(any(self.events(b, "crawl_step_failed") for b in books))
+
+    def test_a_release_that_fails_is_one_failed_line_and_the_step_ends_with_its_own_reason(self):
+        self.crawl_books(2)
+        import sqlite3
+        with self.after_plan(self.stop), mock.patch.object(crawlstate, "release_card", side_effect=sqlite3.OperationalError("database is locked")):
+            self.run_step()
+        reasons = [(x["outcome"], x["reason"]) for x in self.lines()]
+        self.assertEqual(reasons.count(("failed", crawlcards.RELEASE_FAILED)), 1)
+        self.assertEqual(reasons[-1], ("skipped", crawlcards.STOPPED))
+        self.assertNotIn("locked", json.dumps(self.lines()))
+
+    def test_a_budget_spent_before_the_first_pass_gives_the_units_back_through_the_cut_pass(self):
+        self.crawl_books(2)
+        ctx = self.ctx()
+        ctx.deadline = self.now
+        self.run_step(ctx)
+        self.assertEqual(self.cards_taken(), 0)
+        self.assertEqual(self.log(), [])
 
 
 if __name__ == "__main__":

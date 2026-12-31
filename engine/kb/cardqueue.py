@@ -187,7 +187,7 @@ def _fail(index_root, manifest, item, reason):
         _save(index_root, manifest)
 
 
-def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=None, rejected=None):
+def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=None, rejected=None, keep=None):
     """Take one book as far as the models in `allow` go. Returns "paused" (it waits for another model), "blocked" (a call failed:
     leave it for the next pass), "stopped" (`stop` answered before a call that is not saved: the book waits, its calls kept) or "finished"
     (its card is filed, or it is dropped or failed). With `stop`, `seen` (a dict) is told the reason of a stop (`"reason"`) and, in
@@ -262,12 +262,15 @@ def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=No
             return "stopped"
         except (cardstate.Stale, cardmake.JournalFault) as e:
             if carried is not None and isinstance(e, (cardstate.Stale, cardmake.ReplayFault)):
-                # a carried journal that does not replay: put it aside in this run only, and make the card from nothing, once
+                # a carried journal that does not replay: put it aside in this run only, and make the card from nothing, once;
+                # the digest is in the lists first, so a removal or a save that fails still leaves it with the caller
+                if rejected is not None:
+                    rejected.append(carried)
+                if keep is not None:
+                    keep.append(carried)
                 cardstate.remove(index_root, manifest.run, book_id, version_id)
                 del item["carried"], item["carried_calls"]
                 _save(index_root, manifest)
-                if rejected is not None:
-                    rejected.append(carried)
                 carried, journal = None, None
                 continue
             _finish(index_root, manifest, item, "dropped", f"the saved state of the card is not usable: {e}")
@@ -292,7 +295,7 @@ def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=No
     return "finished"
 
 
-def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None):
+def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None, keep_rejected=None):
     """Run a planned run until nothing is waiting or `passes` passes have been made, and return the report: the counts, each book
     with its status, generation and reason, the passes made, and the result of rebuilding the catalog (None if no card was made now).
     A run that is run again goes on from where it was.
@@ -304,7 +307,14 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None
     why (`"stopped"`, else None) and names in `"not_served"` the books still waiting with no attempt for which no model call was made in
     this call and whose journal holds no call beyond those it was carried with (a book whose card was filed, one dropped and one whose
     call failed are never named); with a `stop`, that list is given by every call, stopped or not. `stop` must not raise: it is called
-    inside the work of a book, where an error is a failure of that book."""
+    inside the work of a book, where an error is a failure of that book.
+
+    `keep_rejected`, if given, is the caller's list: each carried journal that does not replay is appended to it as it is put aside,
+    before its removal and the save of the manifest, so the caller keeps it also when this call raises (the plan
+    `2026-12-31-keep-the-card-steps-rejected-journals-when-a-queue-call-fails-and-give-back-units-when-no-pass-ran`). The report's
+    `"rejected"` names only the journals put aside in this call."""
+    if keep_rejected is not None and type(keep_rejected) is not list:
+        raise KbError("the list to keep rejected journals in is a list")
     index_root = store.cfg["index_root"]
     if type(passes) is not int or not 1 <= passes <= 10:
         raise KbError("the number of passes is a whole number from 1 to 10")
@@ -327,7 +337,7 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None
                             break
                     try:
                         outcome = _serve(store, cfg, manifest, item, allow, launcher, root, stop=stop, seen=seen if stop is not None else None,
-                                         rejected=rejected)
+                                         rejected=rejected, keep=keep_rejected)
                     except ManifestFault:
                         raise
                     except Exception as e:  # whatever one book's data does to the program, the other books go on; only the kind is shown
