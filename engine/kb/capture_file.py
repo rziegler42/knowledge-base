@@ -8,7 +8,9 @@ the folder of the file and the raw name are stored and returned nowhere.
 **A duplicate is told by an atomic claim of the hash in the identity index** (`Identity.register` keeps the first holder). The order for one file: look up the hash (a holder that exists and is `active` and finished is a
 duplicate, with nothing written; one of the owner's that is not finished is finished with this file; anything else, an entry for a book that does not exist or is not active, is stale); make the book (so that it is live when it can
 be found); claim the hash for it; read the holder again (a claim made in between by another wins, and this book is weeded with a `capture_failed` event); file the payload. An error of any kind, a stop included, after the book is
-made weeds it before it leaves. `lock(index_root)` keeps two runs of the command apart (an exclusive, non-blocking `flock`). The crawl's capture does not take the lock; it meets the claim in the index.
+made weeds it before it leaves. `lock(index_root)` keeps two runs of the command apart (an exclusive, non-blocking `flock`); `locks(index_root)`, which the command holds, takes it and then the crawl's run lock, so
+that no capture of the crawl runs during a load, and refuses while a crawl run holds the run lock. A load first sets aside an empty book of its own that a hard kill left before the hash was claimed (`_take_up_empty`; the plan
+`2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment D). An owner's address command takes no lock; it meets the claim in the index.
 
 The module makes no request."""
 import contextlib
@@ -16,9 +18,10 @@ import errno
 import fcntl
 import hashlib
 import os
+import sqlite3
 import stat
 
-from . import KbError, __version__, ids, stages, textutil
+from . import KbError, __version__, crawlguard, ids, stages, textutil
 from .store import now
 
 TOOL = f"capture-file {__version__}"
@@ -26,6 +29,10 @@ MAX_BYTES = 100_000_000                 # the largest file taken, in bytes
 NAME_CHARS = 200                        # the cleaned base name is cut to this
 LOCK = "capture-file.lock"
 HEADER = b"%PDF-"
+RUN_LOCK_HELD = "a crawl run holds the run lock: write the stop file, wait for the run to end, then run capture-file again"
+EMPTY_NOT_SET_ASIDE = "an empty book that an earlier run left cannot be set aside, so nothing was loaded"
+EMPTY_REASON = "an earlier run stopped before the book was filed"
+INDEX_NOT_READ = "the identity index cannot be read, so nothing was loaded"
 
 
 @contextlib.contextmanager
@@ -49,6 +56,74 @@ def lock(index_root):
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def locks(index_root):
+    """Hold both locks of a load: the command's own (`lock`), then the crawl's run lock (`crawlguard.acquire_run_lock`), so that no capture
+    of the crawl runs while files are loaded (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment D). A
+    run lock that a crawl run holds is refused with `RUN_LOCK_HELD`, before any file is read. Both are released when the block ends,
+    however it ends; a `load` generator that is broken out of early and kept does not hold them."""
+    with lock(index_root):
+        run = crawlguard.acquire_run_lock(index_root)
+        if run is None:
+            raise KbError(RUN_LOCK_HELD)
+        with run:
+            yield
+
+
+def _empty_of_ours(root):
+    """The hash of an empty book of this command's: active, not `auto_filed`, a `paper` with no version, whose only identity key is one
+    `sha256` value. None for any other book."""
+    keys = root.get("identity_keys") or {}
+    if not isinstance(keys, dict):
+        return None                                   # a damaged root is not this shape
+    hashes = keys.get("sha256")
+    if (root.get("state") != "active" or root.get("auto_filed") is True or root.get("kind") != "paper" or root.get("current_version")
+            or set(keys) != {"sha256"} or not isinstance(hashes, list) or len(hashes) != 1 or not isinstance(hashes[0], str)):
+        return None
+    return hashes[0]
+
+
+def _take_up_empty(store, ident):
+    """Set aside each empty book of this command's that a kill left and that the index does not name for its hash. One the index names
+    (a kill after the claim) is left: the load of its file finishes it. Its hash is never claimed for an empty book, which would make the
+    crawl answer `held` for that file. A book that is not read back `weeded` refuses the load with `EMPTY_NOT_SET_ASIDE`; a root that
+    cannot be read is passed over."""
+    for book_id in store.list_books():
+        try:
+            root = store.read_book(book_id)
+        except KbError:
+            continue
+        digest = _empty_of_ours(root)
+        if digest is None:
+            continue
+        try:
+            holder = ident.lookup("sha256", digest)
+        except sqlite3.Error:
+            raise KbError(INDEX_NOT_READ) from None
+        if holder == book_id:
+            continue
+        if store.version_ids(book_id):
+            continue                                  # a version was made, though the root names none: not this shape
+        _set_aside(store, book_id, EMPTY_REASON, EMPTY_NOT_SET_ASIDE)
+
+
+def _set_aside(store, book_id, reason, refusal):
+    """Weed a book with a `capture_failed` event, and read its state back; `KbError(refusal)` when it does not read `weeded`. Unlike `_weed`,
+    a failed write is not passed over: the caller makes a new book only once this one is set aside."""
+    try:
+        if not any(e.get("event") == "capture_failed" for e in store.read_events(book_id)):
+            store.append_event(book_id, "capture_failed", reason=reason)
+    except (KbError, OSError):
+        pass                                          # an event log that cannot be read or written does not stop the weeding
+    try:
+        store.set_state(book_id, "weeded")
+        if store.read_book(book_id).get("state") == "weeded":
+            return
+    except (KbError, OSError):
+        pass
+    raise KbError(refusal)
 
 
 def clean_name(path):
@@ -271,9 +346,11 @@ def expand(paths):
 
 def load(store, ident, paths, max_bytes=MAX_BYTES):
     """Capture every file of `expand(paths)` in turn and yield one dict for each: the result of `capture` (`filed`, `duplicate` or `refused`), or `skipped` with a reason. An error of any kind for one file (the store, the file system, the index database) is a refusal of that file,
-    with a cleaned reason, and the next file is taken. The caller holds `lock`."""
+    with a cleaned reason, and the next file is taken. The caller holds `locks`. First, an empty book a kill left is taken up
+    (`_take_up_empty`)."""
     if type(max_bytes) is not int or max_bytes < 1:
         raise KbError("the size limit must be a whole number from 1")
+    _take_up_empty(store, ident)
     for item in expand(paths):
         if item[0] in ("skipped", "refused"):
             yield _result(item[0], item[1], reason=item[2])

@@ -12,7 +12,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests.test_capture_arxiv import PDF1, PDF2
 from engine.tests.test_store import StoreCase
 
-from kb import capture_file
+from kb import capture_file, crawlguard
 
 
 class CommandCase(StoreCase):
@@ -118,6 +118,23 @@ class Refusals(CommandCase):
         self.assertIn("another run of capture-file holds the lock", done.stderr)
         self.assertEqual(self.books(), [])
         self.assertEqual(self.run_kb(path).returncode, 0)                    # and the lock is free again after the holder ends
+
+    def test_a_run_started_while_a_crawl_run_holds_the_run_lock_is_refused_and_files_nothing(self):
+        # the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment D
+        path = self.write("a.pdf")
+        run = crawlguard.acquire_run_lock(self.index)
+        try:
+            done = self.run_kb(path)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertIn(capture_file.RUN_LOCK_HELD, done.stderr)
+            self.assertEqual(self.books(), [])
+            self.assertIsNone(crawlguard.acquire_run_lock(self.index))       # the crawl still holds it
+        finally:
+            run.release()
+        self.assertEqual(self.run_kb(path).returncode, 0)                   # and with the run lock free, the file is filed
+        after = crawlguard.acquire_run_lock(self.index)
+        self.assertIsNotNone(after)                                          # and the load let it go
+        after.release()
 
     def test_a_file_name_with_control_and_bidirectional_characters_is_shown_cleaned_and_the_folder_never(self):
         name = "Evil" + chr(0x202e) + " Name" + chr(0x200b) + chr(7) + chr(10) + "line.pdf"

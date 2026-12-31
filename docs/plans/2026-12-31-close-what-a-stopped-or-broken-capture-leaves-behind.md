@@ -427,3 +427,49 @@ Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
   - the test checks that no new request is made and that the sweep's reason is on the `capture_failed` event.
 
 Not run: the whole suite.
+
+### Increment D
+
+Built in the same worktree on top of Increment C's commit.
+- `capture_file.locks` takes the command's own lock, then the crawl's run lock. It refuses with a fixed reason that names
+  the stop file while a crawl run holds the run lock, and it releases both however its block ends. The `capture-file`
+  branch of `__main__.py` holds it around its loop. The increment's Affected areas leave that file out, though the Scope
+  asks for the change.
+- At the start of `load`, `_take_up_empty` makes one pass over the library for an empty book of the command's:
+  - a book the index names for its hash is left;
+  - any other is weeded with `capture_failed`, and its state is read back; a book that does not read `weeded` refuses
+    the load;
+  - a root that cannot be read is passed over;
+  - so are a root whose keys are not a mapping, and a book with a version folder but no current version;
+  - an index that cannot be read refuses the load;
+  - an event log that cannot be read does not stop the weeding.
+- Docs:
+  - the module docstring and the spec's `capture-file` paragraph (`docs/specs/pipeline.md`) say so;
+  - so does `engine/README.md`: its lines on the command's refusals and on the stop file had become false. The plan does
+    not name that file; AGENTS.md asks that a changed command be recorded where the project documents it.
+- Tests:
+  - `EmptyBooks` and `Locks` in `test_capture_file.py`;
+  - in `test_capture_file_command.py`, a run refused while a crawl run holds the run lock, then a load once it is free.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new tests on the code before the change:
+  - six failed as expected: the two of `locks`, the empty book before the claim, the empty book with another holder or
+    a stale entry, the refusal when the state cannot be set, and the command test;
+  - the guards of a book the index names and of books of other shapes passed.
+- The plan's line (`test_capture_file test_capture_file_command test_crawlguard`, `-W error::ResourceWarning`): 176
+  tests, OK, after the review fixes.
+
+Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
+- Applied:
+  - the module docstring had not been written;
+  - `engine/README.md`, as above;
+  - a root whose keys are not a mapping no longer ends a load in a traceback;
+  - an index error in the pass is a refusal;
+  - an event log that cannot be read no longer stops the weeding;
+  - tests of these, and of the book with a version folder.
+- Left:
+  - the refusal names no book;
+  - an `OSError` from listing the library is the command's exit 1, as for other commands;
+  - no test covers a state that is set but does not read back `weeded`.
+
+Not run: the whole suite.

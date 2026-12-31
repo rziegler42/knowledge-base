@@ -900,7 +900,7 @@ def main(argv=None):
         if args.command == "capture-file":
             store = Store.open()
             counts = {"filed": 0, "duplicate": 0, "refused": 0, "skipped": 0}
-            with capture_file.lock(store.cfg["index_root"]):
+            with capture_file.locks(store.cfg["index_root"]):          # its own lock and the crawl's run lock (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment D)
                 for row in capture_file.load(store, identity.Identity(store.cfg["index_root"]), args.paths, max_bytes=args.max_bytes):
                     counts[row["status"]] += 1
                     print(json.dumps({k: v for k, v in row.items() if v is not None}), flush=True)

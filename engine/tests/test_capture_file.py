@@ -7,6 +7,7 @@ import errno
 import hashlib
 import json
 import os
+import sqlite3
 import types
 import unittest
 from unittest import mock
@@ -14,7 +15,7 @@ from unittest import mock
 from engine.tests.test_capture_arxiv import PDF1, PDF2
 from engine.tests.test_store import StoreCase
 
-from kb import KbError, capture_file, identity, ids, stages, textutil
+from kb import KbError, capture_file, crawlguard, identity, ids, stages, textutil
 
 HEADER_ONLY = b"%PDF-"
 
@@ -526,6 +527,171 @@ class Load(FileCase):
             with self.assertRaises(KbError):
                 list(capture_file.load(self.store, self.ident, [self.files], max_bytes=bad))
         self.assertEqual(self.active(), [])
+
+
+class EmptyBooks(FileCase):
+    """The pass at the start of a load over the empty books a kill left (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`,
+    Increment D). A kill is stood for by an error at a step with the weeding after an error switched off."""
+
+    def killed_at(self, step, data=PDF1, name="a.pdf"):
+        """The book a hard kill at `step` (`made`: before the claim; `claimed`: after it) leaves."""
+        path = self.write(name, data)
+
+        def hook(at):
+            if at == step:
+                raise KeyboardInterrupt()
+        with mock.patch.object(capture_file, "_weed", lambda *a, **k: None), self.assertRaises(KeyboardInterrupt):
+            self.capture(path, step_hook=hook)
+        (book,) = [b for b in self.active() if not self.store.read_book(b)["current_version"]]
+        return book, path
+
+    def load(self, *paths):
+        return list(capture_file.load(self.store, self.ident, list(paths)))
+
+    def names(self, book):
+        return [e["event"] for e in self.store.read_events(book)]
+
+    def test_an_empty_book_left_before_the_claim_is_set_aside_and_the_file_is_filed_once(self):
+        empty, path = self.killed_at("made")
+        self.assertIsNone(self.ident.lookup("sha256", self.digest()))
+        (row,) = self.load(path)
+        self.assertEqual(row["status"], "filed")
+        self.assertEqual(self.active(), [row["book_id"]])                # one live book, not two
+        self.assertEqual(self.store.read_book(empty)["state"], "weeded")
+        self.assertIn("capture_failed", self.names(empty))
+
+    def test_an_empty_book_whose_hash_another_live_book_holds_or_a_stale_entry_names_is_set_aside(self):
+        empty, path = self.killed_at("made")
+        holder = self.capture(path)["book_id"]                          # today's order: a second, complete book of the same file
+        self.assertEqual(set(self.active()), {empty, holder})
+        self.assertEqual(self.load(self.write("other.pdf", PDF2))[0]["status"], "filed")
+        self.assertNotIn(empty, self.active())
+        self.assertIn(holder, self.active())
+        stale, path2 = self.killed_at("made", PDF1 + b"2", "b.pdf")
+        self.ident.register("sha256", self.digest(PDF1 + b"2"), ids.new_book_id())    # an entry for a book that was never made
+        self.assertEqual(self.load(path2)[0]["status"], "filed")
+        self.assertNotIn(stale, self.active())
+
+    def test_an_empty_book_that_the_index_names_is_left_to_the_load_which_finishes_it(self):
+        empty, path = self.killed_at("claimed")
+        self.assertEqual(self.ident.lookup("sha256", self.digest()), empty)
+        (row,) = self.load(path)
+        self.assertEqual((row["status"], row["book_id"]), ("filed", empty))
+        self.assertEqual(self.active(), [empty])
+        self.assertNotIn("capture_failed", self.names(empty))
+
+    def test_the_pass_leaves_every_book_of_another_shape_alone_and_passes_over_one_it_cannot_read(self):
+        d = self.digest(b"elsewhere")
+        others = {"with a version": self.capture(self.write("v.pdf", PDF2))["book_id"],
+                  "with an address": self.store.create_book(title="", kind="paper", identity_keys={"sha256": [d], "url": "http://a.test/p"}),
+                  "with an arXiv id": self.store.create_book(title="", kind="paper", identity_keys={"sha256": [d], "arxiv": "2101.00001"}),
+                  "of the crawl": self.store.create_book(title="", kind="paper", identity_keys={"sha256": [d]}, auto_filed=True),
+                  "of another kind": self.store.create_book(title="", kind="web page", identity_keys={"sha256": [d]}),
+                  "with two hashes": self.store.create_book(title="", kind="paper", identity_keys={"sha256": [d, self.digest(b"x")]})}
+        weeded = self.store.create_book(title="", kind="paper", identity_keys={"sha256": [d]})
+        self.store.set_state(weeded, "weeded")
+        unreadable = self.store.create_book(title="", kind="paper", identity_keys={"sha256": [self.digest(b"u")]})
+        real = self.store.read_book
+
+        def read_book(book_id):
+            if book_id == unreadable:
+                raise KbError("unreadable")
+            return real(book_id)
+        with mock.patch.object(self.store, "read_book", side_effect=read_book):
+            self.assertEqual(self.load(), [])
+        for name, book in others.items():
+            with self.subTest(name):
+                self.assertEqual(self.store.read_book(book)["state"], "active")
+                self.assertNotIn("capture_failed", self.names(book))
+        self.assertNotIn("capture_failed", self.names(weeded))
+        self.assertEqual(self.store.read_book(unreadable)["state"], "active")
+
+    def test_an_empty_book_with_a_version_folder_or_a_damaged_root_is_left_and_the_load_runs(self):
+        folder = self.store.create_book(title="", kind="paper", identity_keys={"sha256": [self.digest(b"f")]})
+        damaged = self.store.create_book(title="", kind="paper", identity_keys={"sha256": [self.digest(b"d")]})
+        real_versions, real_read = self.store.version_ids, self.store.read_book
+
+        def read_book(book_id):
+            root = real_read(book_id)
+            return dict(root, identity_keys=["not", "a", "mapping"]) if book_id == damaged else root
+        with mock.patch.object(self.store, "version_ids", side_effect=lambda b: ["v1"] if b == folder else real_versions(b)), \
+                mock.patch.object(self.store, "read_book", side_effect=read_book):
+            self.assertEqual(self.load(), [])
+        for book in (folder, damaged):
+            self.assertEqual(self.store.read_book(book)["state"], "active")
+            self.assertNotIn("capture_failed", self.names(book))
+
+    def test_an_index_that_cannot_be_read_refuses_the_load(self):
+        empty, path = self.killed_at("made")
+        with mock.patch.object(identity.Identity, "lookup", side_effect=sqlite3.OperationalError("disk I/O error")):
+            with self.assertRaises(KbError) as caught:
+                self.load(path)
+        self.assertEqual(str(caught.exception), capture_file.INDEX_NOT_READ)
+        self.assertEqual(self.active(), [empty])
+
+    def test_an_event_log_that_cannot_be_read_does_not_stop_the_weeding(self):
+        empty, path = self.killed_at("made")
+        real = self.store.read_events
+
+        def read_events(book_id, *a, **k):
+            if book_id == empty:
+                raise KbError("bad log")
+            return real(book_id, *a, **k)
+        with mock.patch.object(self.store, "read_events", side_effect=read_events):
+            gen = capture_file.load(self.store, self.ident, [path])
+            row = next(gen)
+            gen.close()
+        self.assertEqual(row["status"], "filed")
+        self.assertEqual(self.store.read_book(empty)["state"], "weeded")
+
+    def test_an_empty_book_that_cannot_be_set_aside_refuses_the_load_and_nothing_is_filed(self):
+        empty, path = self.killed_at("made")
+        with mock.patch.object(type(self.store), "set_state", side_effect=KbError("disk gone")):
+            with self.assertRaises(KbError) as caught:
+                self.load(path)
+        self.assertEqual(str(caught.exception), capture_file.EMPTY_NOT_SET_ASIDE)
+        self.assertEqual(self.active(), [empty])                          # no second live book
+        self.assertIsNone(self.ident.lookup("sha256", self.digest()))
+
+
+class Locks(FileCase):
+    """Both locks of a load (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment D)."""
+
+    def free(self):
+        run = crawlguard.acquire_run_lock(self.index)
+        self.assertIsNotNone(run, "the run lock is still held")
+        run.release()
+        with capture_file.lock(self.index):
+            pass
+
+    def test_both_are_taken_and_both_are_free_after_the_block_however_it_ends(self):
+        with capture_file.locks(self.index):
+            self.assertIsNone(crawlguard.acquire_run_lock(self.index))
+            with self.assertRaises(KbError):
+                with capture_file.lock(self.index):
+                    pass
+        self.free()
+        with self.assertRaises(RuntimeError):
+            with capture_file.locks(self.index):
+                raise RuntimeError("boom")
+        self.free()
+        self.write("a.pdf")
+        with capture_file.locks(self.index):
+            kept = capture_file.load(self.store, self.ident, [self.files])
+            next(kept)                                                    # broken out of early, and still referenced
+        self.free()
+        self.assertIsNotNone(kept)
+
+    def test_a_crawl_run_holding_the_run_lock_refuses_the_locks_and_leaves_its_lock_held(self):
+        run = crawlguard.acquire_run_lock(self.index)
+        self.addCleanup(run.release)
+        with self.assertRaises(KbError) as caught:
+            with capture_file.locks(self.index):
+                self.fail("the locks were taken while a crawl run held the run lock")
+        self.assertEqual(str(caught.exception), capture_file.RUN_LOCK_HELD)
+        self.assertIsNone(crawlguard.acquire_run_lock(self.index))            # still the crawl's
+        with capture_file.lock(self.index):                                    # the command's own lock was let go
+            pass
 
 
 class Lock(FileCase):
