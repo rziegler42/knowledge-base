@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment E — Scope and completion criterion 5",
+      "problem": "The plan relies on weeding an invalid unfinished holder before filing a replacement, but the existing `_weed` helper suppresses failures when setting the book’s state. If that write fails, the original book can remain active while the replacement is filed, leaving two live books.",
+      "severity": "major",
+      "suggestion": "Require the replacement to be filed only after the original holder is confirmed weeded; refuse the file if setting or verifying that state fails. Add a test for that failure."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs a failure check before replacing an invalid unfinished book.",
+  "verdict": "changes_needed"
+}

@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment D, Scope and completion criterion 4",
+      "problem": "The startup pass has no failure rule for weeding an unclaimed empty book. The existing `_weed` helper suppresses state-write errors. If the pass continues after such an error, the load can file a replacement while the empty book is still active, recreating the duplicate Increment D is meant to prevent.",
+      "severity": "major",
+      "suggestion": "Require the pass to confirm the empty book is weeded before allowing a new filing for its hash. Add a test that forces the state write to fail and verifies that no second live book is created."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Increment E, Scope and completion criterion 5",
+      "problem": "Reading the original source before `_file` overwrites it protects ownership classification for only one attempt. When an earlier payload matches the incoming PDF bytes, `_file` rewrites the source before `stages.reconcile` can reject the payload. An unfinished holder from another source can therefore be refused on the first load and misclassified as a `capture-file` book and weeded on the next.",
+      "severity": "major",
+      "suggestion": "Preserve the original source when validation fails, and add a two-load regression test for an unfinished holder from another source whose PDF bytes match but whose payload fails reconciliation."
+    },
+    {
+      "id": "R3-F3",
+      "location": "Risks and sensitive actions, Increment D",
+      "problem": "The risk section says the startup pass weeds an empty book only when another live book holds its hash. The scope and completion criterion also require weeding when the index entry is missing or stale.",
+      "severity": "minor",
+      "suggestion": "Describe all three cases in the risk section so the owner can see the full scope of the state changes."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "Two recovery paths still need safeguards: a failed startup cleanup can leave a duplicate, and a failed validation can erase the source information that protects another capture’s book on retry.",
+  "verdict": "changes_needed"
+}

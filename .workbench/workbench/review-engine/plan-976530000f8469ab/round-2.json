@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope: capture_file load lock; completion criterion 4",
+      "problem": "A generator's finally block does not run merely because a consumer breaks out of iteration. If the consumer retains the generator without closing it, the run lock remains held, contrary to the stated early-stop guarantee.",
+      "severity": "major",
+      "suggestion": "Define an explicit close or context-manager contract for consumers and update the command to use it. Test an early stop while retaining the generator, then verify the lock is released when the contract is followed."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The early-stop lock-release guarantee needs an explicit consumer contract.",
+  "verdict": "changes_needed"
+}
