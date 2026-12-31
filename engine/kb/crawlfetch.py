@@ -681,7 +681,9 @@ def make_step(capture=None, open_store=None, statvfs=None, rss_reader=None, capt
 
 def _sweep(ctx, library):
     """Finish what a death left: an active `auto_filed` book with no `crawl_found` whose fetch never worked (it has no version, or its `fetched` stage is not done) is weeded as a failed capture, so that it is not
-    counted for ever and no later step meets a book with no payload. A retry of its address revives it. An orphan whose payload was filed is left for the capture to adopt. First, a book taken from the
+    counted for ever and no later step meets a book with no payload. An orphan whose payload was filed but whose stage was not marked done before the death is weeded too: the retry of its row (`crawlstate.requeue_stale`
+    queues a row that has tries left) finds the book by its address, makes it active again (`adopt`, for a book weeded with `capture_failed`) and adopts the payload; a row out of tries is
+    made `failed`, and its book stays weeded with its payload (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment C). First, a book taken from the
     owner for a request (`Scan.taken`), in any state, is given back unless it is active and filled (`_filled`), which the retry adopts; such a book is never weeded."""
     scan = crawlbooks.scan_crawl_books(library)
     for book in scan.taken:                          # a book taken from the owner for a request, still marked the crawl's: given back unless it is active and filled, which the retry adopts

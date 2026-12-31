@@ -24,7 +24,7 @@ from engine.tests.test_store import StoreCase, make_writable
 from engine.tests.test_weblists import Fake, ok as list_ok, plan as lists_plan
 from engine.tests.test_webclient import PRIVATE, Net, PeerSock, redirect, reply
 
-from kb import KbError, capture_arxiv, capture_url, crawlbooks, crawlfetch, crawlguard, crawllog, crawlplan, crawlqueue, crawlrefill, crawlrun, crawlstate, identity, library, store, webclient, weblists
+from kb import KbError, capture_arxiv, capture_url, crawlbooks, crawlfetch, crawlguard, crawllog, crawlplan, crawlqueue, crawlrefill, crawlrun, crawlstate, identity, library, stages, store, webclient, weblists
 from kb.capture_url import FetchError
 
 NOW = datetime.datetime(2026, 11, 16, 12, 0, tzinfo=datetime.timezone.utc)
@@ -2194,6 +2194,36 @@ class Crashes(StepCase):
         self.assertEqual(self.store.read_book(filed["book_id"])["state"], "active")
         self.assertNotIn("capture_failed", self.names(filed["book_id"]))
         self.assertEqual(crawlbooks.filed_count(self.store), 1)
+
+    def test_an_orphan_whose_payload_was_filed_but_not_marked_done_is_weeded_by_the_sweep_and_the_retry_revives_and_adopts_it(self):
+        # the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment C
+        self.doc("/p")
+        ident = self.add("/p")
+        real = stages.mark
+
+        def died_at_the_done_mark(store, book, version, stage, status, **kw):
+            if (stage, status) == ("fetched", "done"):
+                raise Boom()                                   # the process dies after the payload is filed, before its stage is marked
+            return real(store, book, version, stage, status, **kw)
+        with mock.patch.object(capture_url.stages, "mark", side_effect=died_at_the_done_mark), self.assertRaises(Boom):
+            self.run_step()
+        (book,) = self.store.list_books()
+        version = self.store.read_book(book)["current_version"]
+        self.assertIsNotNone(self.store.payload_dir(book, version, "original"))
+        self.assertNotEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
+        self.later(minutes=31)
+        crawlstate.requeue_stale(self.conn, self.plan, self.now)
+        self.later(hours=2)
+        hits = len(self.srv.hits)
+        self.run_step()                                       # the sweep weeds the orphan, and the retry revives it and adopts its payload
+        self.assertEqual(len(self.srv.hits), hits)            # adopted, not fetched again
+        failed = [e for e in self.store.read_events(book) if e["event"] == "capture_failed"]
+        self.assertEqual([e.get("reason") for e in failed], ["the capture did not finish"])     # the sweep's reason
+        self.assertEqual((self.row(ident)["status"], self.row(ident)["book_id"]), ("kept", book))
+        self.assertEqual(self.store.read_book(book)["state"], "active")
+        self.assertEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
+        self.assertEqual(self.names(book).count("filed"), 1)
+        self.assertEqual(self.store.list_books(), [book])
 
     def test_a_book_found_for_another_candidate_is_not_taken_over(self):
         self.doc("/p")

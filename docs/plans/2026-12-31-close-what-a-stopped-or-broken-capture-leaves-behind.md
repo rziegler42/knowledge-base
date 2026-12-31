@@ -404,3 +404,26 @@ Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
   - `test_capture_url.py` needed no change, though the plan names it.
 
 Not run: the whole suite.
+
+### Increment C
+
+Built in the same worktree on top of Increment B's commit. No code changed.
+- `crawlfetch._sweep`'s docstring says that an orphan whose payload was filed but not marked done is weeded too. The retry of
+  a row with tries left revives it and adopts the payload; a row out of tries is made `failed`, and its book stays weeded.
+- Test: `test_an_orphan_whose_payload_was_filed_but_not_marked_done_is_weeded_by_the_sweep_and_the_retry_revives_and_adopts_it`
+  in `test_crawlfetch.py`. A death at the `done` mark, then the stale sweep and the retry. It checks the sweep's
+  `capture_failed` reason, the row `kept` with the same book, the book active, the stage done, one `filed` event, no new
+  request and no second book.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new test passed on the code before the change, as the plan expects; it guards the behaviour.
+- The plan's line (`-W error::ResourceWarning -m unittest engine.tests.test_crawlfetch`): 295 tests, OK, after the review
+  fixes.
+
+Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
+- Applied:
+  - the docstring and the test's name say "filed but not marked done", so they no longer read against the existing test
+    of a book whose payload was filed and marked done;
+  - the test checks that no new request is made and that the sweep's reason is on the `capture_failed` event.
+
+Not run: the whole suite.
