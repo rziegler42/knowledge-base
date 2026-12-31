@@ -1574,6 +1574,31 @@ class ResetOne(Files):
         self.assertIn("public_suffix.meta.json", os.listdir(self.lists))
         self.assertIsNone(self.matcher().blocked("bad.example"))
 
+    # --- the plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment B ---
+
+    def test_files_whose_names_differ_only_in_case_are_the_lists_and_are_removed(self):
+        os.makedirs(self.lists, mode=0o700, exist_ok=True)
+        os.chmod(self.lists, 0o700)
+        mine = ["Phishing_Domains.META.json", "PHISHING_DOMAINS.ABCDEF0123456789.TXT", "phishing_Domains.Attempt.JSON"]
+        others = ["Public_Suffix.meta.json", "phishing_domains.notes.json", "phishing_domains.abcdef0123456789.dat",
+                  "ph\u0131shing_domains.meta.json"]       # only ASCII case: a dotless i is another name (and another file, on APFS too)
+        for name in mine + others:                     # made by these names alone: the test means the same on a case-sensitive volume
+            self.write(os.path.join(self.lists, name), "x")
+        removed = weblists.reset_stored(self.lists, "phishing_domains")
+        self.assertEqual(removed, sorted(mine))
+        self.assertEqual(sorted(os.listdir(self.lists)), sorted(others))
+
+    def test_the_record_goes_first_so_a_reset_cut_short_leaves_no_record(self):
+        self.stocked()
+        self.write(os.path.join(self.lists, "phishing_domains.attempt.json"), "{}")
+        blocker = os.path.join(self.lists, "phishing_domains." + "0" * 16 + ".txt")
+        os.mkdir(blocker)                              # a data file's name that cannot be unlinked
+        with self.assertRaises(weblists.ListError) as caught:
+            weblists.reset_stored(self.lists, "phishing_domains")
+        self.assertNotIn("phishing_domains.meta.json", os.listdir(self.lists))
+        self.assertIn("phishing_domains.attempt.json", os.listdir(self.lists))   # last, after the data files
+        self.assertIn("phishing_domains.meta.json", str(caught.exception))       # named among what was removed before it
+
     def test_the_suffix_list_is_reset_by_its_name(self):
         self.stocked()
         removed = weblists.reset_stored(self.lists, "public_suffix")

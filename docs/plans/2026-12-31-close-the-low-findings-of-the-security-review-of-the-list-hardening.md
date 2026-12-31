@@ -190,3 +190,21 @@ after the review fixes, 820 tests, OK.
 Review: the reviewer agent, one exchange, no blocking finding. Applied: an overflowing number is refused (F1); the cases of completion
 criterion 3 in both readers' tests (F3); a comment (F4). Recorded: the two readers open the file differently, the status also refusing a
 file not the owner's, which only root could place in the owner's private folder (F2, as step 2 allows).
+
+### Increment B
+
+Built in the worktree `lowfix` on A.
+
+- `weblists.reset_stored` takes a list's files whatever the ASCII case of their names (`re.IGNORECASE | re.ASCII`), and removes the record
+  first, then the data files, then the attempt record; it still returns the names removed, sorted, and an error names the files removed
+  before it in the order they went. `crawlguard.reset_list` and its message are unchanged.
+- `Matcher._sweep` stays case-exact, as the Non-goals say.
+- Spec: the reset sentence of `docs/specs/population.md`.
+
+Verification as run: both new tests failed first (the case test removed nothing; the order test left the record). The dotless-i case,
+added after the review, was seen failing without `re.ASCII`. A long-s name was dropped from that test: on APFS it is the same file as the
+name in ASCII case, so the test wrote one file twice. The plan's line, `PY engine.tests.test_weblists engine.tests.test_crawlguard
+engine.tests.test_crawllists` from the worktree root: 323 tests, OK; after the review fixes, with C's files set aside, 323 tests, OK.
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: the case match is ASCII only, so a dotless i or a long s cannot
+make another name the list's (F1); the order test also shows the attempt record outlasting a data file that cannot be removed (F2).

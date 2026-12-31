@@ -387,7 +387,8 @@ def reset_stored(lists_dir, name):
     """The owner's reset of one stored list (`crawl-list-reset`): remove its record, its data files (`<name>.<16 hex>.<extension>`, the one in use and any
     left behind) and its attempt record from the lists folder, and nothing else. The folder must be a plain folder of ours that group and others cannot use,
     opened without following a link; each file is removed by its name in that folder, so a link there is removed as a link. A name that is not one of
-    `LISTS` is refused. Returns the names removed, sorted. The caller holds the crawl's run lock (the plan
+    `LISTS` is refused. A file is the list's whatever the ASCII case of its name, and the record is removed first, then the data files, then the
+    attempt record, so a reset cut short leaves no record. Returns the names removed, sorted. The caller holds the crawl's run lock (the plan
     `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B)."""
     names = [n for n, _k, _u, _r in LISTS]
     if not isinstance(name, str) or name not in names:
@@ -402,18 +403,22 @@ def reset_stored(lists_dir, name):
         info = os.fstat(fd)
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
             raise ListError("the lists folder is not the private one (a folder of ours that only we can use): nothing is removed")
-        own = re.compile(rf"{re.escape(name)}\.(?:meta\.json|attempt\.json|[0-9a-f]{{16}}\.{re.escape(EXTENSIONS[name])})")
+        own = re.compile(rf"{re.escape(name)}\.(?:meta\.json|attempt\.json|[0-9a-f]{{16}}\.{re.escape(EXTENSIONS[name])})", re.IGNORECASE | re.ASCII)   # any ASCII case: on a
+        # case-insensitive volume a name in another case is the same file (the plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment B)
+
+        def order(entry):              # the record first, so a reset cut short leaves no record; then the data files; the attempt record last
+            low = entry.lower()
+            return (0 if low.endswith(".meta.json") else 2 if low.endswith(".attempt.json") else 1, entry)
         removed = []
-        for entry in sorted(os.listdir(fd)):
-            if own.fullmatch(entry):
-                try:
-                    os.unlink(entry, dir_fd=fd)
-                except FileNotFoundError:
-                    continue
-                except OSError as e:
-                    raise ListError(f"{entry} could not be removed ({e.strerror}); removed before it: {', '.join(removed) or 'nothing'}") from None
-                removed.append(entry)
-        return removed
+        for entry in sorted((e for e in os.listdir(fd) if own.fullmatch(e)), key=order):
+            try:
+                os.unlink(entry, dir_fd=fd)
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                raise ListError(f"{entry} could not be removed ({e.strerror}); removed before it: {', '.join(removed) or 'nothing'}") from None
+            removed.append(entry)
+        return sorted(removed)
     finally:
         os.close(fd)
 
