@@ -165,15 +165,18 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
 - **[proposed]** A card in the making can be stopped and taken up again without a call being paid for twice. The answer to each
   call that has succeeded is kept in a journal in the library's index root, which can be deleted at any time without losing a card; a
   card made again from a journal is the card it would have been. A journal made for another card, another setting, another model or
-  another version of a prompt is refused as stale, and a stop is possible only before a call for a model that the caller is not
-  serving, so that work can be done one model at a time.
+  another version of a prompt is refused as stale. A stop is possible before a call for a model that the caller is not serving, so that
+  work can be done one model at a time, and, when the caller asks for it, before any call that is not saved and before a refused answer
+  is asked once more; the calls made are kept (plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`,
+  Increment A).
 - **[proposed]** The cards of many books can be made in one run that works through the models one at a time. A run is planned first, as
   a snapshot of the books that need a card, and sends nothing; a book that arrives later is not in it. It then visits each model once
   for all the books that are waiting for it, so that a model is loaded as few times as the work allows whatever the number of books,
   grouping by the server and model the owner's config names and not by the registry entry. A card is filed as soon as its last call is
   made. A call that fails, or a card that cannot be filed, is tried once more and then reported; a book whose conversion changed since
   the plan, whose saved state was made with other settings, or that is no longer active, is dropped and reported. A run can be stopped
-  at any point and run again without a saved call being made twice, and only one run works at a time, whatever its name. The run starts
+  at any point and run again without a saved call being made twice; a caller that asks for it is stopped before the next call that is not
+  saved, and the run then says why and which books it did not serve, with no try counted against the book and the pass not counted, and only one run works at a time, whatever its name. The run starts
   only when the owner starts it.
 - **[proposed]** A list of topics or key ideas that may have been cut off, or that lost most of its items, is offered one more
   round by a second model, named in the owner's config as the task `card-more`, which is optional. The round is offered when the

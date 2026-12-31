@@ -942,5 +942,94 @@ class CommandTest(QueueCase):
         self.assertIn("refused:", r.stderr)
 
 
+class StopTest(QueueCase):
+    """A queue run told to stop (the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`,
+    Increment A): it ends before the next call that is not saved, the book waits with its calls kept and no attempt, the pass is not
+    counted, and the report says why and which books were not served."""
+
+    def test_a_stop_inside_a_pass_ends_the_run_before_the_next_call_and_names_the_books_not_served(self):
+        first, second = self.books(2)
+        listed = self.plan(book_ids=[first, second])
+        report = self.run_queue(listed["run"], stop=lambda: "halt" if len(self.log()) >= 1 else None)
+        self.assertEqual(len(self.log()), 1)
+        self.assertEqual(report["stopped"], "halt")
+        self.assertEqual(report["not_served"], [second])            # the first had a call, saved
+        self.assertEqual((report["passes"], self.manifest(listed["run"]).passes), (0, 0))
+        self.assertEqual([(i["status"], i["attempts"]) for i in self.manifest(listed["run"]).items], [("waiting", 0), ("waiting", 0)])
+        self.assertIsNone(report["catalog"])
+        version = self.store.read_book(first)["current_version"]
+        self.assertEqual(len(cardstate.read(self.index_root, listed["run"], first, version).entries), 1)
+        again = self.run_queue(listed["run"])
+        self.assertEqual(again["counts"]["done"], 2)
+        self.assertEqual(len(self.log()), 3 * 2)                     # the saved call is not made again
+        self.assertIsNone(again["stopped"])
+        self.assertEqual(again["not_served"], [])
+
+    def test_a_stop_before_any_book_makes_no_call_and_names_every_book(self):
+        books = self.books(2)
+        listed = self.plan(book_ids=books)
+        report = self.run_queue(listed["run"], stop=lambda: "halt")
+        self.assertEqual(self.log(), [])
+        self.assertEqual((report["stopped"], report["not_served"], report["passes"]), ("halt", books, 0))
+
+    def test_a_card_filed_from_the_metadata_before_the_stop_is_done_and_not_named(self):
+        small = self.converted_book(blocks=[block("a very short note")], title="Small")[0]
+        big = self.books(1)[0]
+        listed = self.plan(book_ids=[small, big])
+        version = self.store.read_book(small)["current_version"]
+        report = self.run_queue(listed["run"], stop=lambda: "halt" if card.generations(self.store, small, version) else None)
+        self.assertEqual(self.states(report), {small: "done", big: "waiting"})
+        self.assertEqual(report["not_served"], [big])
+        self.assertEqual(self.log(), [])
+        self.assertIsNotNone(report["catalog"])                     # a card was filed, so the catalog is rebuilt
+
+    def test_with_no_stop_the_report_says_none_and_the_calls_are_as_before(self):
+        self.books(2)
+        report = self.run_queue(self.plan()["run"])
+        self.assertEqual((report["stopped"], report["not_served"]), (None, []))
+        self.assertEqual(len(self.log()), 3 * 2)
+
+    def test_a_stop_at_the_first_look_inside_a_book_before_its_first_call_names_it(self):
+        books = self.books(2)
+        listed = self.plan(book_ids=books)
+        looks = []
+
+        def stop():
+            looks.append(1)
+            return "halt" if len(looks) >= 2 else None   # the look before the book says no; the look before its first call says stop
+        report = self.run_queue(listed["run"], stop=stop)
+        self.assertEqual(self.log(), [])
+        self.assertEqual((report["stopped"], report["not_served"]), ("halt", books))
+
+    def test_a_book_whose_first_answer_was_refused_before_the_stop_had_a_call_and_is_not_named(self):
+        first, second = self.books(2)
+        self.set_plan(bad_notes={"Book 0": 1})
+        listed = self.plan(book_ids=[first, second])
+        report = self.run_queue(listed["run"], stop=lambda: "halt" if len(self.log()) >= 1 else None)
+        self.assertEqual(len(self.log()), 1)
+        self.assertEqual(report["not_served"], [second])
+
+    def test_a_book_whose_call_failed_in_an_earlier_pass_is_not_named(self):
+        first, second = self.books(2)
+        self.set_plan(down_notes={"Book 0": 1})
+        listed = self.plan(book_ids=[first, second])
+        self.run_queue(listed["run"], passes=1)
+        self.assertEqual([i["attempts"] for i in self.manifest(listed["run"]).items], [1, 0])
+        report = self.run_queue(listed["run"], stop=lambda: "halt")
+        self.assertEqual(report["not_served"], [])        # the first has an attempt; the second is done
+
+    def test_with_a_stop_that_never_answers_a_whole_pass_names_no_book(self):
+        self.books(2)
+        report = self.run_queue(self.plan()["run"], stop=lambda: None)
+        self.assertEqual((report["stopped"], report["not_served"], report["counts"]["done"]), (None, [], 2))
+
+    def test_a_book_with_calls_saved_by_an_earlier_call_of_the_run_is_not_named(self):
+        first, second = self.books(2)
+        listed = self.plan(book_ids=[first, second])
+        self.run_queue(listed["run"], stop=lambda: "halt" if len(self.log()) >= 1 else None)
+        report = self.run_queue(listed["run"], stop=lambda: "halt")
+        self.assertEqual(report["not_served"], [second])
+
+
 if __name__ == "__main__":
     unittest.main()

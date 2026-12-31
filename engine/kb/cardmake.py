@@ -677,6 +677,18 @@ class Pause(Exception):
         self.entry = entry
 
 
+class Stopped(Exception):
+    """The caller's `stop` answered before the next call of a card that is not in the journal (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment A). The calls made so far
+    are in the journal, and the card can be taken up again from it. `called` is true when a call was made that was not saved: a first
+    answer was refused and the stop came before it was asked once more. It is not a KbError, as `Pause` is not."""
+
+    def __init__(self, reason, called=False):
+        super().__init__(reason)
+        self.reason = reason
+        self.called = called
+
+
 def _expected(cfg, conversion, title, kind, form="sentences"):
     """What the card made with these arguments will be made with, and what a journal for it must say: the title as it is used, the
     kind of source, the number of pieces the book has and the number that will be read, the model entry of each kind of work and the
@@ -729,7 +741,7 @@ IDENTITY_KEYS = ("book_id", "version_id", "conversion")
 
 
 def make_model_part(cfg, conversion, title, launcher=None, root=None, kind="book", journal=None, allow=None, identity=None, form="sentences",
-                    on_refused=None):
+                    on_refused=None, stop=None):
     """Make the model part of a card for a converted book. Returns {"model": the checked values, "records": how each call was made,
     "pieces": pieces read, "calls": calls made, "reasons": why the card is partial, "notes": the number of points in the notes and
     how many of them have a quote that occurs in their piece, "checks": the number of items checked against the note they cite and
@@ -746,7 +758,9 @@ def make_model_part(cfg, conversion, title, launcher=None, root=None, kind="book
     version and conversion (a dict with the keys book_id, version_id and conversion, which the caller must give with a journal); a
     saved call that is not the call being made, an answer that is not valid, and calls in the journal that the card does not make are
     refused too. With `allow`, a set of model entries that the caller is serving now (it needs a journal), a call for any other entry
-    that is not yet in the journal raises `Pause` before it is made.
+    that is not yet in the journal raises `Pause` before it is made. With `stop`, a function that gives the reason to stop now or None (it
+    needs a journal too), a call that is not yet in the journal is not made when it answers, and neither is the second ask of a refused
+    answer: `Stopped` is raised with the calls made so far in the journal. `stop` must not raise.
 
     `form` is the form of the card call (`FORMS`): `sentences`, which asks for the summary and the neutral parts as sentences that notes
     support, or `earlier`, which asks for them as plain text and marks the lists and the limit. A form that is not one of them is refused
@@ -766,6 +780,13 @@ def make_model_part(cfg, conversion, title, launcher=None, root=None, kind="book
     notes_model, card_model, check_model, more_model = (expected["tasks"][k] for k in ("notes", "card", "check", "more"))
     if allow is not None and journal is None:
         raise KbError("a stop before a model that is not being served needs a journal to keep the calls made so far")
+    if stop is not None and journal is None:
+        raise KbError("a stop before a call needs a journal to keep the calls made so far")
+
+    def stopping(called=False):
+        reason = stop() if stop is not None else None
+        if reason:
+            raise Stopped(reason, called)
     if journal is not None:
         if not isinstance(identity, dict) or set(identity) != set(IDENTITY_KEYS):
             raise KbError("a journal is used with the identity of the card: its book, its version and the conversion in use")
@@ -780,6 +801,7 @@ def make_model_part(cfg, conversion, title, launcher=None, root=None, kind="book
                 raise JournalFault("the saved state of the card is not the sequence of calls that is being made")
             out = {"values": _recheck(job, saved["values"]), "record": saved["record"]}
         else:
+            stopping()
             if allow is not None and entry not in allow:
                 raise Pause(entry)
             try:
@@ -790,6 +812,7 @@ def make_model_part(cfg, conversion, title, launcher=None, root=None, kind="book
                         on_refused(refusal)
                     except Exception:   # keeping the answer is for the owner to read: it must not stop the card or hide the refusal
                         pass
+                stopping(called=True)
                 out = models.run_job(cfg, entry, retry_prompt(prompt, str(refusal)), job, launcher=launcher, root=root)
             if journal is not None:
                 try:

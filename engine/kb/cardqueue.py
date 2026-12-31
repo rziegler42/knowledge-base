@@ -16,7 +16,8 @@ waiting for it, so that a model is loaded as few times as the work allows, whate
 The models are grouped by the server and model the config names for them, not by the entry: two entries that name the same server and
 model are one visit, and each call keeps the options of its own entry. The state of a run is a manifest and a journal of each book's
 calls (`cardstate`), in the index root, derived and disposable. Only one holder of a run's lock runs it at a time; the lock is released
-when the holder ends or is killed. A run that is stopped at any point and run again repeats no call that was saved."""
+when the holder ends or is killed. A run that is stopped at any point and run again repeats no call that was saved; a caller may also
+give `run` a `stop`, looked at before each book and each call that is not saved (`run`)."""
 import secrets
 import time
 
@@ -145,9 +146,11 @@ def _fail(index_root, manifest, item, reason):
         _save(index_root, manifest)
 
 
-def _serve(store, cfg, manifest, item, allow, launcher, root):
+def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=None):
     """Take one book as far as the models in `allow` go. Returns "paused" (it waits for another model), "blocked" (a call failed:
-    leave it for the next pass) or "finished" (its card is filed, or it is dropped or failed)."""
+    leave it for the next pass), "stopped" (`stop` answered before a call that is not saved: the book waits, its calls kept) or "finished"
+    (its card is filed, or it is dropped or failed). With `stop`, `seen` (a dict) is told the reason of a stop (`"reason"`) and, in
+    `"called"`, the books for which a model call was made, saved or not."""
     index_root = store.cfg["index_root"]
     book_id, version_id = item["book_id"], item["version_id"]
     try:
@@ -197,12 +200,22 @@ def _serve(store, cfg, manifest, item, allow, launcher, root):
                                            kind=mechanical["kind"], save=save, form=manifest.form)
         else:
             journal.set_save(save)
+        before = len(journal.entries)
         part = cardmake.make_model_part(cfg, loaded[1], mechanical["title"], launcher=launcher, root=root, kind=mechanical["kind"],
                                         journal=journal, allow=allow, form=manifest.form,
                                         on_refused=lambda refusal: cardmake.keep_aside(store, refusal, book_id, version_id),
-                                        identity={"book_id": book_id, "version_id": version_id, "conversion": loaded[0]})
+                                        identity={"book_id": book_id, "version_id": version_id, "conversion": loaded[0]}, stop=stop)
+        _note_calls(seen, book_id, journal, before)
     except cardmake.Pause:
+        _note_calls(seen, book_id, journal, before)
         return "paused"
+    except cardmake.Stopped as e:
+        _note_calls(seen, book_id, journal, before)
+        if seen is not None:
+            seen["reason"] = e.reason
+            if e.called:
+                seen["called"].add(book_id)
+        return "stopped"
     except (cardstate.Stale, cardmake.JournalFault) as e:
         _finish(index_root, manifest, item, "dropped", f"the saved state of the card is not usable: {e}")
         return "finished"
@@ -225,10 +238,19 @@ def _serve(store, cfg, manifest, item, allow, launcher, root):
     return "finished"
 
 
-def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None):
+def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None):
     """Run a planned run until nothing is waiting or `passes` passes have been made, and return the report: the counts, each book
     with its status, generation and reason, the passes made, and the result of rebuilding the catalog (None if no card was made now).
-    A run that is run again goes on from where it was."""
+    A run that is run again goes on from where it was.
+
+    `stop`, if given, is a function that gives the reason to stop now, or None (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment A). It is looked at before
+    each book is served and, through `cardmake.make_model_part`, before each call that is not saved. When it answers, the run ends at once:
+    the book waits with its calls kept and no attempt counted, the pass is not counted, and the manifest is saved. The report then says
+    why (`"stopped"`, else None) and names in `"not_served"` the books still waiting with no attempt for which no model call was made in
+    this call and whose journal holds no call beyond those it was carried with (a book whose card was filed, one dropped and one whose
+    call failed are never named); with a `stop`, that list is given by every call, stopped or not. `stop` must not raise: it is called
+    inside the work of a book, where an error is a failure of that book."""
     index_root = store.cfg["index_root"]
     if type(passes) is not int or not 1 <= passes <= 10:
         raise KbError("the number of passes is a whole number from 1 to 10")
@@ -236,29 +258,41 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None):
         raise KbError("there is no run with that name; make one with `cards-queue plan`")
     sequence = _sequence(cfg)
     turns = _turns(cfg, sequence)
-    made_now, made_passes = 0, 0
+    made_now, made_passes, stopped, seen = 0, 0, None, {"reason": None, "called": set()}
     with cardstate.lock(index_root, run_id):
         manifest = cardstate.read_manifest(index_root, run_id)
-        while made_passes < passes and any(i["status"] == "waiting" for i in manifest.items):
-            made_passes += 1
+        while stopped is None and made_passes < passes and any(i["status"] == "waiting" for i in manifest.items):
             blocked = set()
             for _, allow in turns:
                 for position, item in enumerate(manifest.items):
                     if item["status"] != "waiting" or position in blocked:
                         continue
+                    if stop is not None:
+                        stopped = stop() or None
+                        if stopped is not None:
+                            break
                     try:
-                        outcome = _serve(store, cfg, manifest, item, allow, launcher, root)
+                        outcome = _serve(store, cfg, manifest, item, allow, launcher, root, stop=stop, seen=seen if stop is not None else None)
                     except ManifestFault:
                         raise
                     except Exception as e:  # whatever one book's data does to the program, the other books go on; only the kind is shown
                         _fail(index_root, manifest, item, f"an unexpected error ({type(e).__name__})")
                         outcome = "blocked" if item["status"] == "waiting" else "finished"
+                    if outcome == "stopped":
+                        stopped = seen["reason"]
+                        break
                     if outcome == "blocked":
                         blocked.add(position)
                     elif item["status"] == "done":
                         made_now += 1
-            manifest.passes += 1
+                if stopped is not None:
+                    break
+            if stopped is None:
+                made_passes += 1
+                manifest.passes += 1
             _save(index_root, manifest)
+        not_served = [i["book_id"] for i in manifest.items if i["status"] == "waiting" and i["attempts"] == 0 and i["book_id"] not in seen["called"]
+                      and _no_call_saved(index_root, run_id, i)] if stop is not None else []     # read under the lock: no other holder changes them
     catalog_result, note = None, ""
     if made_now:
         try:
@@ -269,7 +303,27 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None):
         note = ("no card was made by this call, so the catalog was not rebuilt; if cards of this run were made before, run "
                 f"`{catalog.COMMAND}`")
     return {"run": run_id, "form": manifest.form, "passes": made_passes, "counts": _counts(manifest), "items": _items(manifest), "catalog": catalog_result,
-            "catalog_note": note}
+            "catalog_note": note, "stopped": stopped, "not_served": not_served}
+
+
+def _note_calls(seen, book_id, journal, before):
+    """Note in `seen` that a call was made for the book when its journal holds more calls than before (`seen` None: nothing is noted)."""
+    if seen is not None and len(journal.entries) > before:
+        seen["called"].add(book_id)
+
+
+def _carried_calls(item):
+    """The number of calls the book's journal was carried into this run with (none in a run whose journals were not carried)."""
+    return 0
+
+
+def _no_call_saved(index_root, run_id, item):
+    """Whether the book's journal in this run holds no call beyond those it was carried with; a journal that cannot be read says no."""
+    try:
+        journal = cardstate.read(index_root, run_id, item["book_id"], item["version_id"])
+    except KbError:
+        return False
+    return journal is None or len(journal.entries) <= _carried_calls(item)
 
 
 _STAGE = {"card-notes": "notes", "card": "card", "card-check": "check", "card-more": "round"}

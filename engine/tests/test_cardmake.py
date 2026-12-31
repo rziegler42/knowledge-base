@@ -1395,7 +1395,7 @@ class JournalTest(Base):
 
     IDENTITY = {"book_id": BOOK_ID, "version_id": "v1", "conversion": None}
 
-    def run_with(self, replies, journal=None, allow=None, cfg=None, title="A paper on stopping", identity=None, texts=None):
+    def run_with(self, replies, journal=None, allow=None, cfg=None, title="A paper on stopping", identity=None, texts=None, stop=None):
         """Make the card with `replies` as the replies of the calls that are made now; the fake counts its calls from the start."""
         for name in os.listdir(self.dir):
             if name.startswith(("args-", "stdin-")) or name == "n":
@@ -1404,7 +1404,8 @@ class JournalTest(Base):
         conv = self.conv() if texts is None else conversion(*[block(x) for x in texts])
         if identity is None and journal is not None:
             identity = self.IDENTITY
-        return cardmake.make_model_part(cfg or self.cfg(), conv, title, launcher=self.launcher, journal=journal, allow=allow, identity=identity)
+        return cardmake.make_model_part(cfg or self.cfg(), conv, title, launcher=self.launcher, journal=journal, allow=allow, identity=identity,
+                                        stop=stop)
 
     def whole(self):
         return comparable(self.run_with(self.replies()))
@@ -1452,6 +1453,44 @@ class JournalTest(Base):
         out = self.run_with(replies[len(journal.entries):], journal=journal, allow={"notes", "cardm", "checker", "morem"})
         self.assertEqual(comparable(out), whole)
         self.assertEqual(out["more"]["status"], "ran")  # the stop in the round was not taken for a failed round
+
+    # a stop before any call that is not saved (the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-
+    # it-left-off`, Increment A)
+    def test_a_stop_before_a_call_that_is_not_saved_keeps_the_calls_made_and_the_card_made_again_repeats_none(self):
+        whole = self.whole()
+        replies = self.replies()
+        journal = self.journal()
+        with self.assertRaises(cardmake.Stopped) as cm:
+            self.run_with(replies, journal=journal, stop=lambda: "halt" if len(self.calls()) >= 1 else None)
+        self.assertEqual((cm.exception.reason, cm.exception.called), ("halt", False))
+        self.assertEqual((len(self.calls()), len(journal.entries)), (1, 1))
+        out = self.run_with(replies[1:], journal=journal, stop=lambda: None)
+        self.assertEqual(comparable(out), whole)
+        self.assertEqual(len(self.calls()), len(replies) - 1)
+
+    def test_a_stop_that_answers_after_a_refused_answer_is_not_asked_again_and_the_refusal_is_still_kept(self):
+        bad = answer(topics=["early rule", "stopping rule"], topics_support=["1.1"])   # not the length of the topics: refused
+        replies = [reply(n) for n in self.NOTES_REPLIES] + [reply(bad), reply(bad)]
+        journal, seen = self.journal(), []
+        self.script(*replies)
+        stop = lambda: "halt" if len(self.calls()) >= 3 else None
+        with self.assertRaises(cardmake.Stopped) as cm:
+            cardmake.make_model_part(self.cfg(), self.conv(), "A paper on stopping", launcher=self.launcher, journal=journal,
+                                     identity=self.IDENTITY, on_refused=seen.append, stop=stop)
+        self.assertEqual((cm.exception.reason, cm.exception.called), ("halt", True))
+        self.assertEqual(len(self.calls()), 3)          # the second ask of the card is not made
+        self.assertEqual(len(journal.entries), 2)       # the refused answer is not saved
+        self.assertEqual(len(seen), 1)
+        rest = self.replies()[2:]                       # made again, the refused call is the one call asked again, and the card is made
+        out = self.run_with(rest, journal=journal)
+        self.assertEqual(len(self.calls()), len(rest))
+        self.assertIsNotNone(out["model"])
+
+    def test_a_stop_before_a_call_needs_a_journal(self):
+        with self.assertRaises(KbError) as cm:
+            self.run_with(self.replies(), stop=lambda: None)
+        self.assertIn("journal", str(cm.exception))
+        self.assertEqual(self.calls(), [])
 
     def stale(self, journal, **kw):
         """Make the card from a copy of `journal` and expect it to be refused as stale before any call is made."""

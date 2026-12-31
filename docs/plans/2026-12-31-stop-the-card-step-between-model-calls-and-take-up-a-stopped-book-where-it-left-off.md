@@ -266,4 +266,27 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in the worktree `cardstop`.
+
+- `cardmake.Stopped` (with the reason, and `called` when a refused first answer was not asked again), and the `stop` of
+  `make_model_part`: refused without a journal, looked at before each call that is not saved and before the second ask of a refused
+  answer. `stop` must not raise.
+- `cardqueue.run` and `_serve` take `stop`: a look before each book, the run ends at a stop with the book waiting and no attempt, the
+  pass not counted and the manifest saved. The report gives `"stopped"` and `"not_served"`: the books waiting with no attempt, no model
+  call in this call (noted from the journal in memory, or from `Stopped.called`) and no call saved in the run beyond those carried
+  (`_carried_calls`, 0 until Increment C). With a `stop`, every call gives the list, stopped or not, because Increment B gives a unit back
+  only for a book named in every pass; it is read under the queue's lock. With no `stop` the list is empty and the calls are as before.
+- Spec: `docs/specs/card.md`, the stop of a card in the making and the run of the queue.
+
+Verification as run: the new tests, against the committed engine code, errored (the six first written; two existing tests that the
+`-k stop` filter also picked errored, because the test helper now passes `stop=`). With `_no_call_saved` made to say yes always, the test of
+calls saved by an earlier call fails. The plan's line, `PY engine.tests.test_cardmake engine.tests.test_cardmake_earlier
+engine.tests.test_cardqueue` from the worktree root: 463 tests, OK; after the first review, 468, OK; after the second, 469, OK.
+
+Review: the reviewer agent, two exchanges. Round 1 had one blocking finding: the new test of a stop with no journal had the name of an
+existing test and so never ran (renamed). Applied too: `not_served` also needs no call saved in the run; the calls are counted from the
+journal in memory instead of two reads of the file a book; both docstrings say `stop` must not raise; `StopTest` is above the main guard;
+four tests for the cases step 1 names. Round 2 closed all seven and gave no blocking finding; applied: `not_served` read under the lock;
+the docstring of `_serve`; a test of a `stop` that never answers.
