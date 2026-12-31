@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, step 2; Completion criterion 3",
+      "problem": "The stop check is placed before the first call in `ask`, but a refused answer can trigger a second `models.run_job` call inside the retry handler without returning to that check. A stop file appearing during the first call therefore does not prevent the retry, contrary to the goal and the spec's requirement to check between every model call.",
+      "severity": "major",
+      "suggestion": "Check the stop callback immediately before the retry as well, and test a stop triggered by a refused first answer."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment C, steps 2–3",
+      "problem": "The pointer is replaced with each newly planned run, but only journals for books selected into that run are copied. If a stopped book is omitted from an intervening run, for example because the daily card ceiling limits the selection, its journal remains in an older run and is no longer reachable on the following run. The book then repeats its saved calls.",
+      "severity": "major",
+      "suggestion": "Preserve access to unfinished journals across runs even when their books are not selected, and test an intervening run that omits a stopped book."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment C, step 2; Assumptions and constraints",
+      "problem": "A matching header does not establish that a journal's saved calls are valid for the current sequence. The existing maker also checks saved jobs, entries, answers and surplus calls during replay; a journal that passes the proposed header check can still cause the book to be dropped instead of starting from nothing.",
+      "severity": "major",
+      "suggestion": "Define how invalid carried entries are detected or recovered from without dropping the book, and test a matching-header journal with invalid saved calls."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan leaves gaps in stopping retries and retaining or safely recovering saved work across runs.",
+  "verdict": "changes_needed"
+}

@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment B, steps 1 and 3",
+      "problem": "The queue can finish a pass without reaching another stop check if the last model call fails while the stop file is created or the time budget expires. The report then has no stop reason, and `_answers` can launch its first probe without checking either condition. This violates the population spec's requirement that the stop file prevent the next model call.",
+      "severity": "major",
+      "suggestion": "Check both stop conditions after the queue returns and before the first probe. Test a last call that fails as the stop file appears or the budget expires, and verify that the step skips the probe and leaves that call failure uncharged."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Increment C, steps 2–3",
+      "problem": "Replay recovery deletes the source journal by run name. A manual `cards-queue run` can advance that source between the copy in `plan` and replay in the new run. The crawl lock does not cover manual queue runs, so recovery can delete a journal that now contains work beyond the copied snapshot.",
+      "severity": "major",
+      "suggestion": "Under the queue lock, remove the source only if it still matches the copied snapshot. Add a test where the source advances after the copy and recovery preserves it."
+    },
+    {
+      "id": "R3-F3",
+      "location": "Increment C, steps 1–3",
+      "problem": "A bad journal can be copied through several runs before its first replay, for example when a run stops before serving the book. Recovery deletes the current copy and its immediate source, leaving an older copy eligible for the next carry. That contradicts the test requirement that the next run not carry it again.",
+      "severity": "major",
+      "suggestion": "Make replay failure invalidate the rejected snapshot across the retained run list, and test a journal copied through an intervening run that stopped before serving the book."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The plan still allows a probe after a stop and can either delete newer journal work or carry a rejected journal again.",
+  "verdict": "changes_needed"
+}

@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R4-F1",
+      "location": "Increment A, step 3; Increment B, step 3",
+      "problem": "The refund rule uses whether `_serve` took up a book as a proxy for whether the book was served. The stop can first be observed inside `make_model_part`, after `_serve` starts but before the book's first model call. The book is still waiting, has no saved calls or attempts, and produced no card, yet it keeps its daily unit.",
+      "severity": "major",
+      "suggestion": "Track whether the book started a model call or had saved calls, and continue to exclude filed, dropped, and failed books. Add a test that stops at the first in-book check and verifies the refund."
+    },
+    {
+      "id": "R4-F2",
+      "location": "Increment C, steps 3–4",
+      "problem": "Step 4 schedules the history write once the plan is made, but the rejected hashes become available only after the queue runs. The plan does not specify a later write, so recovery can remove the current copy while leaving an older copy eligible for the next crawl.",
+      "severity": "major",
+      "suggestion": "Specify when the new run name is recorded and when rejected hashes from each queue report are persisted. Verify that a fresh crawl step reads the rejection from disk and skips the older copy."
+    },
+    {
+      "id": "R4-F3",
+      "location": "Increment C, step 4; Scope, A carried journal that fails on replay",
+      "problem": "The 200-hash cap can evict a rejection while a copy of the journal is still in one of the 20 eligible source runs. A queue run can contain more than 200 books, so even one run can exceed the cap. An evicted journal can then be carried again, contrary to the recovery guarantee.",
+      "severity": "major",
+      "suggestion": "Retain rejections for as long as any eligible source run can supply that journal, and test more than 200 rejections while the source run remains eligible."
+    }
+  ],
+  "format": 1,
+  "round": 4,
+  "summary": "The plan still needs to refund books stopped before their first call and preserve journal rejections for as long as older copies can be carried.",
+  "verdict": "changes_needed"
+}

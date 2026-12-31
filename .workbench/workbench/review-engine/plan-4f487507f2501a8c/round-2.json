@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, step 3; Increment B, step 3; Scope, Units given back",
+      "problem": "The definition of `not_served` includes every book with no model call or saved call, including a metadata-only book whose card was successfully filed before the pass was cut. Refunding its unit lets the crawl make another card beyond the daily ceiling.",
+      "severity": "major",
+      "suggestion": "Exclude completed books from refunds, and test a cut pass that files a metadata-only card before stopping."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The refund rule can return a daily unit for a card that was successfully made.",
+  "verdict": "changes_needed"
+}
