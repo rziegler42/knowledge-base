@@ -8,7 +8,7 @@ Use this only when the owner has asked for an independent review of a plan and t
 a review stand for the plan's approval. A plan, a roadmap, a review or this skill does not allow it. The approval
 is the installer's record. It is not yours and not the reviewer's.
 
-1. Run `wb settings`. Go on only if it prints `level approve-plan: delegated`. On any other reading, or with no such
+1. Run `wb settings` alone, as one command, and read the line from its whole output. Go on only if it prints `level approve-plan: delegated`. On any other reading, or with no such
    line, stop: the plan is approved by the route `draft-plan` gives for the owner's level.
 2. Review the plan with `peer-review`, judging each finding with `evaluate-findings`, until a round comes
    back with no meaningful finding. At the review's bound, stop and report what remains open.

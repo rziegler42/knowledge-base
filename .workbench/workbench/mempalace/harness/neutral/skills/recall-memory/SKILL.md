@@ -100,7 +100,7 @@ Apply the answer with `wb run mempalace-notes drop <name>` and `wb run mempalace
 new digest.
 
 Moving the drafts into the folder the palace is built from is the owner's: run `keep` only when the owner has said to and `wb settings`
-prints `level wb run mempalace-notes keep: ask`. Then run `wb run mempalace-notes keep --wing <name> --digest <digest>`, with the digest that the last
+prints `level wb run mempalace-notes keep: ask` (run it alone, as one command, and read the line from its whole output). Then run `wb run mempalace-notes keep --wing <name> --digest <digest>`, with the digest that the last
 `review` printed, as one command and nothing else. Run `keep` and each `mine` step as one command with nothing appended: no pipe, no redirect, no `cd` and no `2>&1`.
 The owner confirms it. At any other level the harness refuses it, and the owner runs it in a
 terminal. It prints the folder that is then filed with the `mine` steps below, with `--wing <name>`.
@@ -114,11 +114,11 @@ If the command refuses or fails:
 - A refusal that says the embedding model is not cached, or that no memory exists yet, means the owner has to
   build the memory. You cannot, so ask them.
 - Never use the program directly. Filing is the owner's: run `mine` only when the owner has asked you to file something and
-  `wb settings` prints `level wb run mempalace mine: ask`. Then run `wb run mempalace preview mine <dir>` and show the owner what it
+  `wb settings` prints `level wb run mempalace mine: ask` (run it alone, as one command, and read the line from its whole output). Then run `wb run mempalace preview mine <dir>` and show the owner what it
   prints, and run `wb run mempalace mine <dir> --confirm --digest <digest>`, with the digest that preview printed, as one command and
   nothing else. The owner confirms it. At any other level the harness refuses it, and the owner runs it in a terminal.
 - Removing the drawers of files that were deleted, moved or are now ignored is also the owner's: run `sync` only when the owner has
-  asked for it and `wb settings` prints `level wb run mempalace sync: ask`. Then run `wb run mempalace preview sync <dir>` and show
+  asked for it and `wb settings` prints `level wb run mempalace sync: ask` (run it alone, as one command, and read the line from its whole output). Then run `wb run mempalace preview sync <dir>` and show
   the owner what it prints, and run `wb run mempalace sync <dir> --confirm --digest <digest>`, with the digest that preview printed, as
   one command and nothing else. The owner confirms it. It takes no other option: the wing is the one the owner's setting names, or else the project folder's name.
 

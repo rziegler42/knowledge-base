@@ -18,7 +18,7 @@ recommendation. It does not approve anything.
    a reviewer reads can leave the machine.
 4. Ask for findings by location, each with the evidence read and a severity of blocking or not blocking,
    for any concrete security risk it can name, for what it could not check, and for one recommendation.
-5. Count the exchanges against the reviewer-exchange cap that `wb settings` prints. At the cap, stop and
+5. Count the exchanges against the reviewer-exchange cap that `wb settings` prints: run it alone, as one command, and read the line from its whole output. At the cap, stop and
    report what remains open.
 6. For an increment that `run-increment` carries on at `delegated`, the review engine of the module that provides
    `peer-review` is the second reviewer. It reads the reviewed list itself, one round per call, on the profile the owner

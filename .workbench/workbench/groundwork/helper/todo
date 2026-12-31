@@ -79,6 +79,10 @@ GIT_TIMEOUT = 60   # seconds for one git call
 GIT_OUTPUT = 64 * 1024 * 1024   # bytes of one git call's output; a longer one is not used
 LOG = "dropped.log"   # the drop log, in the list's folder; its name is reserved (an item file is ``<id>.md``)
 MAX_LOG = 262144   # bytes; a drop is refused while the log would pass this, and the owner trims the log by hand
+# macOS can answer "no such file" to a create of the drop log that another drop is making at the same moment, so that create is
+# tried again, as the action-review store does.
+CREATE_TRIES = 20
+CREATE_PAUSE = 0.005   # seconds
 LIST_SHOWN = 200  # at most this many lines of a list are printed; the rest is counted
 HEADER_KEYS = ("title", "added", "source", "step", "size", "owner", "about", "anchor", "confirmed")
 SIZES = ("quick", "sitting", "session", "large")
@@ -309,14 +313,16 @@ def read_item(folder, name):
 
 def shown(identifier):
     """`identifier` when it is safe to print and to offer as an ID, or ``None``: a file name made by hand may hold escape sequences, characters a
-    shell reads or credential-shaped text, and the name of an existing file is not the list's own text. Only ``[A-Za-z0-9._-]`` is offered."""
+    shell reads or credential-shaped text, and the name of an existing file is not the list's own text. Only ``[A-Za-z0-9._-]`` starting with a
+    letter or a digit is offered, so that a command never reads an ID as an option."""
     if not SAFE_ID.match(identifier) or len(identifier) > ID_LENGTH + 4 or credential_hits(identifier):
         return None
     return identifier
 
 
-# An ID or a reference the helper offers is copied into an agent's next command line, so it holds only characters a shell gives no meaning to.
-SAFE_ID = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+# An ID or a reference the helper offers is copied into an agent's next command line, so it holds only characters a shell gives no meaning to;
+# an ID also starts with a letter or a digit, so that a command never reads it as an option.
+SAFE_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 SAFE_PATH = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
 SAFE_ABOUT_WORD = re.compile(r"\A[A-Za-z0-9:#._/-]*\Z")
 
@@ -325,21 +331,132 @@ def item_names(folder):
     return sorted(name for name in os.listdir(folder) if name.endswith(".md") and not name.startswith("."))
 
 
-def hidden_leftovers(folder):
-    """The names of the files a batch drop left hidden, when it was stopped or a removal failed; only names of the form it makes."""
+# The hidden name of an item while a batch runs: `.dropping-<32 hex>.<id>`, or `.dropping-<32 hex>` as batches before the ID was in the name made it.
+HIDDEN = re.compile(r"\A\.dropping-[0-9a-f]{32}(?:\.([A-Za-z0-9][A-Za-z0-9._-]*))?\Z")
+OLD_ADVICE = "a hidden file whose title is in %s was dropped; move any other back to <id>.md" % LOG
+
+
+def log_drops(folder):
+    """``{id: [day, ...]}`` from the lines of the drop log: ``{}`` when there is no log, ``None`` when it cannot be read whole (a link, not a
+    regular file, a read that fails, more than ``MAX_LOG`` bytes, no newline at its end, or a line that is not a record). A record is three
+    fields split by tabs (a drop writes a title with its tabs escaped): a 10-character date, a non-empty ID and the title, so that a record a
+    cut write left, and the record appended onto it, make the log not whole rather than a wrong ID. It is opened without following a link."""
     try:
-        return sorted(name for name in os.listdir(folder) if re.fullmatch(r"\.dropping-[0-9a-f]{32}", name))
+        descriptor = os.open(LOG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        data = os.read(descriptor, MAX_LOG + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if len(data) > MAX_LOG:
+        return None
+    if data and not data.endswith(b"\n"):
+        return None
+    drops = {}
+    for line in data.decode("utf-8", "replace").split("\n")[:-1]:
+        parts = line.split("\t")
+        if len(parts) != 3 or len(parts[0]) != 10 or not parts[1]:
+            return None
+        try:
+            day = datetime.date.fromisoformat(parts[0])
+        except ValueError:
+            return None
+        drops.setdefault(parts[1], []).append(day)
+    return drops
+
+
+def same_file(folder, one, other):
+    """Whether the names `one` and `other` in `folder` are the same file (one a second link to the other); ``None`` when `one` is gone."""
+    try:
+        first = os.stat(one, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+    try:
+        second = os.stat(other, dir_fd=folder, follow_symlinks=False)
+    except OSError:
+        return False
+    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+
+def leftover_advice(folder, name, identifier, drops):
+    """What to do with the hidden file `name` of the item `identifier`, as a clause. A log line does not prove that a batch finished (an
+    interrupted write, or one not cut back, leaves lines for items that were kept), so removal is advised on the log alone never: only a
+    second link to the item back under its name is to be removed outright, and a file with another link elsewhere is to be copied back
+    first, so that the item stays in the list, or compared with the file under its name. A file whose ID has any line in the log is to be
+    removed only if that drop reported it dropped (no staging day is read from the file: a later change of its metadata moves its change
+    time); a log that cannot be read whole is to be checked first; any other file is to be moved back, or compared with an item that came
+    back under its name."""
+    item = identifier + ".md"
+    try:
+        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except OSError:
+        return "it could not be read"
+    try:
+        os.stat(item, dir_fd=folder, follow_symlinks=False)
+        exists = True
+    except OSError:
+        exists = False
+    if info.st_nlink > 1:
+        if same_file(folder, name, item):
+            return "a second link to %s: remove it" % item
+        if exists:
+            return "it has another link elsewhere, and %s exists again: compare the two and remove one" % item
+        return "it has another link elsewhere: copy it to %s, then remove this file" % item
+    if drops is None:
+        if exists:
+            return "the drop log could not be read whole: check it for %s, then compare the file with %s, which exists again, and remove one" % (
+                identifier, item)
+        return "the drop log could not be read whole: check it for %s before moving the file back to %s" % (identifier, item)
+    days = drops.get(identifier, ())
+    if days:
+        back = "compare it with %s, which exists again, and remove one" % item if exists else "move it back to %s" % item
+        return "the log shows %s dropped on %s: remove it only if that drop reported it dropped, else %s" % (identifier, max(days).isoformat(),
+                                                                                                           back)
+    if exists:
+        return "not dropped, and %s exists again: compare the two and remove one" % item
+    return "not dropped: move it back to %s" % item
+
+
+def hidden_leftovers(folder):
+    """``[(name, advice)]`` of the files a batch drop left hidden, when it was stopped or a removal failed, in name order; only names of the
+    forms it makes. `advice` is ``None`` for a name of the old form, which carries no ID."""
+    try:
+        names = sorted(name for name in os.listdir(folder) if HIDDEN.fullmatch(name))
     except OSError:
         return []
+    found, drops, read = [], None, False
+    for name in names:
+        identifier = HIDDEN.fullmatch(name).group(1)
+        if identifier is None:
+            found.append((name, None))
+        elif shown(identifier):   # a name with an ID that does not print safely is not one a batch made
+            if not read:
+                drops, read = log_drops(folder), True
+            found.append((name, leftover_advice(folder, name, identifier, drops)))
+    return found
 
 
-def leftovers_note(names):
-    """One line that names the hidden files (at most five), counts the rest and says what to do, or ``""``."""
-    if not names:
+def leftovers_note(found):
+    """One line that names the hidden files (at most five), each of the new form with what to do with it, counts the rest and, when a file of the
+    old form is among them, says what to do with those, or ``""``."""
+    if not found:
         return ""
-    more = " and %d more" % (len(names) - 5) if len(names) > 5 else ""
-    return "note: %s left hidden by an interrupted batch drop: %s%s; a hidden file whose title is in %s was dropped; move any other back to" \
-        " <id>.md\n" % ("1 item" if len(names) == 1 else "%d items" % len(names), " ".join(names[:5]), more, LOG)
+    shown_now = found[:5]
+    entries = [name if advice is None else "%s (%s)" % (name, advice) for name, advice in shown_now]
+    joined = (", " if any(advice is not None for _, advice in shown_now) else " ").join(entries)
+    more = " and %d more" % (len(found) - 5) if len(found) > 5 else ""
+    old = "; " + OLD_ADVICE if any(advice is None for _, advice in found) else ""
+    return "note: %s left hidden by an interrupted batch drop: %s%s%s\n" % ("1 item" if len(found) == 1 else "%d items" % len(found), joined,
+                                                                           more, old)
 
 
 # -- reading an item -------------------------------------------------------------------------------------------------------------------------
@@ -1210,8 +1327,9 @@ class Context:
         return False
 
     def state(self, reference, anchors, unplaced=False):
-        """``(word, printed)`` for the target of a group. `anchors` are the usable anchors of its items that lie in the walk, for a path;
-        `unplaced` says that an item has an anchor outside the walk, which is not used, so the state cannot be ``not-yet`` or ``absent``."""
+        """``(word, printed)`` for the target of a group. `anchors` are the usable anchors of its items, for a path: those in the walk or
+        older than it. `unplaced` says that an item has an anchor off HEAD or not placed by git, which is not used, so the state cannot be
+        ``not-yet`` or ``absent``."""
         self.repository.tracked()
         if not self.repository.ok or not self.repository.tracked_known:   # never "missing" or "absent" when git did not say what it tracks
             return "unknown", "unknown"
@@ -1239,7 +1357,7 @@ class Context:
         if any(existed):
             return "gone", "gone"
         if None in existed or unplaced or expired():
-            return "unknown", "unknown"   # git could not say, an anchor is outside the walk, or the time bound was passed
+            return "unknown", "unknown"   # git could not say, an anchor is off HEAD or not placed, or the time bound was passed
         return "not-yet", "not-yet"
 
     def printable_plan(self, stem):
@@ -1321,7 +1439,8 @@ class Entry:
 
     def find_start(self, context):
         """``(kind, count)``: the later of the anchor and the confirmed commit, as how many of the newest commits lie after it. `kind` is
-        ``exact``, ``at-least`` (a day before every commit of a cut walk) or ``unknown`` (a commit outside the walk, or no walk)."""
+        ``exact``, ``at-least`` (a day before every commit of a cut walk) or ``unknown`` (a commit not in the history of HEAD, one git could
+        not place, commit dates out of order, or no walk)."""
         if not context.known:
             self.reason = TIME_BOUND if expired() else "no history to read"
             return ("unknown", 0)
@@ -1330,7 +1449,9 @@ class Entry:
             if value is not None:
                 count = context.count_after(value)
                 if count is None:
-                    self.reason = TIME_BOUND if expired() else "its anchor or confirmed commit is not in the history of HEAD"
+                    self.reason = TIME_BOUND if expired() else (
+                        "its anchor or confirmed commit is not in the history of HEAD" if context.place(value) == "off"
+                        else "git could not place its anchor or confirmed commit")
                 found.append(("unknown", 0) if count is None else ("exact", count) if context.place(value) == "walk" else ("at-least", count))
         if self.confirmed_day is not None and self.confirmed_hash is None:
             found.append(self.day_start(context, self.confirmed_day.isoformat()))
@@ -1341,7 +1462,7 @@ class Entry:
                 self.notes[self.notes.index("anchor not used")] = "anchor not used; measured from after %s" % self.fields["added"]
             found.append(self.day_start(context, self.fields["added"]))
         if not found or any(start[0] == "unknown" for start in found):
-            return ("unknown", 0)   # a start that cannot be placed (a commit not in the history of HEAD) makes the whole start unknown
+            return ("unknown", 0)   # a start that cannot be placed (off HEAD, not placed by git, or dates out of order) makes it all unknown
         return min(found, key=lambda start: (start[1], start[0] == "exact"))   # the later start; at a tie, "at least"
 
     def day_start(self, context, day):
@@ -1576,7 +1697,9 @@ def review_run(args, out, cwd):
 
 
 def review_touched(out, plan, entries, context):
-    """The items, other than those about `plan` itself, whose files the plan's commits changed after the item's start."""
+    """The items, other than those about `plan` itself, whose files the plan's commits changed after the item's start. An item whose start
+    is unknown (an anchor or confirmed commit off HEAD or not placed by git, or commit dates out of order) is not listed as touched; when
+    the plan's commits changed its files at all, it is listed apart, under "start unknown, not checked"."""
     out.write("== items whose files %s changed, other than its own\n" % plan.text())
     if not context.known:
         out.write("there is no history to read here\n")
@@ -1789,11 +1912,19 @@ def drop_name(argument):
 
 def open_log(folder):
     """``(descriptor, size)`` of the drop log, opened for appending and made (mode 0600) when it is missing. A link, a file that is not a regular file and a
-    file with more than one link are refused."""
-    try:
-        descriptor = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
-    except OSError:
-        raise Refused("the drop log cannot be opened (it may be a link or not a file); nothing was dropped")
+    file with more than one link are refused. An open that fails with "no such file", as macOS can answer a create that another drop is making at the
+    same moment, is tried again up to ``CREATE_TRIES`` opens in all, ``CREATE_PAUSE`` apart; any other failure, and the last, refuses."""
+    import time
+    for attempt in range(CREATE_TRIES):
+        try:
+            descriptor = os.open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+            break
+        except FileNotFoundError:
+            if attempt + 1 == CREATE_TRIES:
+                raise Refused("the drop log cannot be opened (it may be a link or not a file); nothing was dropped")
+            time.sleep(CREATE_PAUSE)
+        except OSError:
+            raise Refused("the drop log cannot be opened (it may be a link or not a file); nothing was dropped")
     try:
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -1945,9 +2076,10 @@ STAGED = ".dropping-"   # the start of the hidden name an item of a batch has wh
 
 
 def stage_item(folder, name):
-    """Move the item file `name` to a fresh hidden name in `folder` and return that name. A name that exists is never used."""
+    """Move the item file `name` (``<id>.md``) to a fresh hidden name ``.dropping-<32 hex>.<id>`` in `folder` and return that name. A name that
+    exists is never used."""
     for _ in range(5):
-        hidden = STAGED + secrets.token_hex(16)
+        hidden = STAGED + secrets.token_hex(16) + "." + name[:-3]
         try:
             os.lstat(hidden, dir_fd=folder)
         except FileNotFoundError:
@@ -1958,25 +2090,61 @@ def stage_item(folder, name):
 
 def restore_items(folder, staged):
     """Put every staged item back under its name, by a new link and then the removal of the hidden name, so that a file that came back
-    under that name is never replaced. ``(left, doubled)``: ``[(id, hidden name)]`` of the items that could not be put back (the name exists
-    again, or the link failed), and of those that are back but whose hidden name could not be removed (a second link to the item)."""
-    left, doubled = [], []
+    under that name is never replaced. ``(left, doubled, lost)``: ``[(id, hidden name)]`` of the items that could not be put back (the name exists
+    again, or the link failed), of those that are back but whose hidden name could not be removed (a second link to the item), and of those
+    in neither place (the hidden file was removed by something else). An item that an earlier, stopped put-back already brought back is passed
+    over, or only its hidden name is removed. The link never follows a symbolic link: a name swapped for one before staging comes back as that
+    link, never as a hard link to its target."""
+    left, doubled, lost = [], [], []
     for identifier, hidden in staged:
-        try:
-            os.link(hidden, identifier + ".md", src_dir_fd=folder, dst_dir_fd=folder)
-        except OSError:   # FileExistsError among them: the name came back, and the new file is kept
-            left.append((identifier, hidden))
+        item = identifier + ".md"
+        state = same_file(folder, hidden, item)
+        if state is None:   # the hidden name is gone: the item is back already, or it was removed meanwhile
+            if not present(folder, item):
+                lost.append((identifier, hidden))
             continue
+        if not state:
+            try:
+                os.link(hidden, item, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+            except OSError:   # FileExistsError among them: the name came back, and the new file is kept
+                left.append((identifier, hidden))
+                continue
         try:
             os.unlink(hidden, dir_fd=folder)
         except OSError:
             doubled.append((identifier, hidden))
-    return left, doubled
+    return left, doubled, lost
 
 
-def restore_text(left, doubled):
+def present(folder, name):
+    try:
+        os.stat(name, dir_fd=folder, follow_symlinks=False)
+        return True
+    except OSError:
+        return False
+
+
+def restore_state(folder, staged):
+    """``(left, doubled, lost)`` as `restore_items` gives them, read from the folder for a put-back that was itself stopped: an item whose
+    hidden name is gone is back (or lost, when its name is missing too), one whose hidden name is a second link to its name is back with a
+    second link, and any other is left."""
+    left, doubled, lost = [], [], []
+    for identifier, hidden in staged:
+        state = same_file(folder, hidden, identifier + ".md")
+        if state is None:
+            if not present(folder, identifier + ".md"):
+                lost.append((identifier, hidden))
+        else:
+            (doubled if state else left).append((identifier, hidden))
+    return left, doubled, lost
+
+
+def restore_text(left, doubled, lost=()):
     """What the put-back left undone, as a clause, or ``""``."""
     parts = []
+    if lost:
+        parts.append("%s %s neither back nor hidden (%s hidden file was removed meanwhile)"
+                     % (", ".join(identifier for identifier, _ in lost), "is" if len(lost) == 1 else "are", "its" if len(lost) == 1 else "their"))
     if left:
         parts.append("%s could not be put back and %s still in the list's folder as %s; move %s back by hand"
                      % (", ".join(identifier for identifier, _ in left), "is" if len(left) == 1 else "are",
@@ -2067,13 +2235,20 @@ def drop_batch(arguments, digest, out, err, cwd):
             raise
         except BaseException:   # stopped (an interrupt among them) before the batch was logged whole: everything goes back as it was
             cut = not writing   # what an interrupted write put in the log is not known, so the log is never cut then
-            undone = restore_text(*restore_items(folder, staged))
+            again = None
+            try:
+                undone = restore_text(*restore_items(folder, staged))
+            except BaseException as stop:   # the put-back was stopped too: what is back is read from the folder
+                again = stop
+                undone = restore_text(*restore_state(folder, staged))
             try:
                 if undone or not cut:
                     err.write("note: the batch drop was stopped; nothing was dropped%s%s\n" % (", but " + undone if undone else "",
                                                                                              UNCUT if not cut else ""))
             except (OSError, ValueError, UnicodeError):
                 pass
+            if again is not None:
+                raise again
             raise
         # the log holds every line: the batch is done, and what follows only removes the hidden files
         for identifier, hidden in staged:

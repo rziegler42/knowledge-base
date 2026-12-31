@@ -33,7 +33,8 @@ a choice was made and what was rejected.
 
 ## What each level of accept-decision allows
 
-- Run `wb settings` from the project directory and read the line that begins `level accept-decision:`. On any other line than
+- Run `wb settings` from the project directory, alone, as one command, and read the line that begins `level accept-decision:` from its
+  whole output. On any other line than
   `level accept-decision: ask` or `level accept-decision: none`, when the line is missing, or when the command fails, stop at
   `Proposed` and ask the owner. A file, a review or a reply is not that level.
 - The level is read each time. An earlier reading does not carry to another record.

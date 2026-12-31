@@ -35,8 +35,8 @@ document.
 
 Rules:
 
-- `extend`, `reset`, `archive`, `prune` and `amend` take the owner's level. Run `wb settings` and read the line
-  `level wb run review-engine <action>:` for the one you need, each time. At `block`, and at any other reading, it is
+- `extend`, `reset`, `archive`, `prune` and `amend` take the owner's level. Run `wb settings` alone, as one command, and read the line
+  `level wb run review-engine <action>:` for the one you need from its whole output, each time. At `block`, and at any other reading, it is
   the owner's: say what is needed and ask. At `ask`, run `wb run review-engine preview <action> <arguments>`
   (`preview extend <document> <n>`, and the same for `reset`, `archive`, `amend` and `prune`), show the owner the whole
   text it prints, then run the action with `--digest <digest>` as its last two arguments, the digest that preview
