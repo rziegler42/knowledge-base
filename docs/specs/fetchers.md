@@ -116,6 +116,10 @@ These were built by the plan `2026-12-24-choose-how-to-fetch-an-address-from-one
   - `hop_check` refuses, before the caller's own check, a host that another fetcher holds (`HELD`) or that is not in the fetcher's
     `contacts` (`OFF_CONTACTS`, exact hosts). A host is compared in the canonical form of `webaddr.canon_host`. While some fetcher holds
     a host, or the fetcher limits its contacts, a host with none is refused (`UNREADABLE`); with nothing guarded the check reads no host.
+    The crawl's own requests that go through no fetcher are checked as the general fetcher's (`web`): discovery's policies and the list
+    step's check of the list downloads and the URLhaus request wrap their checks in `hop_check(by_name("web"), ...)`, so a redirect to a
+    host a fetcher holds (`liquipedia.net`) is refused with `HELD` before the hop (plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment E).
   - `apply_limits` keeps the tighter of the caller's limits and the fetcher's, and only the content types the fetcher declares.
 - **[builder]** **The first three fetchers** are `fetchers/arxiv.py`, `fetchers/github_repo.py` and `fetchers/web.py`, in that order.
   None holds a host or limits its contacts, and none needs anything from the owner.

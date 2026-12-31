@@ -866,5 +866,29 @@ class FinalHostExempt(Case):
         self.assertNotIn("secret path", line[0]["reason"])
 
 
+class HeldHosts(Case):
+    """A list download whose redirect leads to a host a fetcher holds is refused before the hop (Increment E of the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`)."""
+
+    def test_a_redirect_to_liquipedia_is_refused_with_the_fixed_reason_and_the_copy_stays(self):
+        from kb import fetchers
+        self.step()
+        self.now += datetime.timedelta(hours=13)
+        self.fetch.redirects[PHISH_URL] = "https://liquipedia.net/commons/list.txt"
+        self.fetch.replies["https://liquipedia.net/commons/list.txt"] = (200, {}, hosts("bad1.example", "bad2.example", "bad3.example", "bad4.example", "bad5.example"))
+        ctx = self.step()
+        got = ctx.lists_report["lists"]["phishing_domains"]
+        self.assertEqual(got["status"], "failed")
+        self.assertIn(fetchers.HELD, got["reason"])
+        self.assertIsNotNone(ctx.matcher.blocked("bad1.example"))
+        self.assertIsNone(ctx.matcher.blocked("bad5.example"))
+
+    def test_the_list_check_still_refuses_http_and_lets_an_ordinary_host_through(self):
+        self.step()
+        check = self.fetch.calls[0].policy.check
+        self.assertIsNone(check("https://cdn.example/list.txt"))
+        self.assertIn("https only", check("http://cdn.example/list.txt"))
+
+
 if __name__ == "__main__":
     unittest.main()

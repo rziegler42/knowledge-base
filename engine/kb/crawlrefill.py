@@ -31,6 +31,7 @@ from . import store as library_store
 from . import (KbError, agenttopics, config, crawlcopies, crawlfetch, crawlguard, crawljudge, crawllists, crawllog, crawlplan, crawlqueries, crawlrun, crawlstate, crawltitles, crawltopics, crawlworks, discover, keyfile, models,
                srcopenalex,
                topiccursor, topicdecay, topicloaded, textutil, webaddr, webclient)
+from . import fetchers
 
 CACHE_FILE = "query-cache.json"
 MAX_CACHE_BYTES = 1024 * 1024
@@ -459,7 +460,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
                                    weight=plan["agent_topics_weight"])
     weights, day_note, day_record = _day_weights(ctx, plan, now, topics, agent["topics"], open_store, agent["states"])
     suffixes = ctx.suffixes or None
-    policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=crawllists.address_hook(ctx.index_root, ctx.matcher),
+    discovery_check = fetchers.hop_check(fetchers.by_name("web"), crawllists.address_hook(ctx.index_root, ctx.matcher))   # a hop to a host another fetcher holds (Liquipedia's) is refused with its fixed reason
+    policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=discovery_check,
                               suffixes=suffixes, accept=ACCEPT, host_gaps=ARXIV_TURN)
 
     def make_get(use, key=None):

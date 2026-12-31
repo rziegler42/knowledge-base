@@ -517,3 +517,26 @@ Review: the reviewer agent, one exchange, no blocking finding. Applied: the jitt
 lookup (F4). Recorded and not changed: the shared turn is tested with two policies made in the test like the real ones, and the real ones by
 their fields (F2); `fetchers/__init__.py` (F3, above). Noted: the list and URLhaus policies give no `host_gaps` (they do not reach arXiv
 unless the owner names an arXiv list address), and `webaddr` keeps its own list of arXiv hosts beside `webclient.ARXIV_HOSTS`.
+
+### Increment E
+
+Built in the worktree `hardening` on D.
+
+- `crawlrefill._run`: the discovery policy's check is `fetchers.hop_check(fetchers.by_name("web"), crawllists.address_hook(...))`; the keyed,
+  LangSearch and GitHub policies take it by `policy.check`. `crawllists._run`: the list policy's hook, which also checks the URLhaus request,
+  is wrapped the same way. A hop to a host another fetcher holds (`liquipedia.net`) is refused with `fetchers.HELD` before the caller's
+  check; for any other host the check runs as before.
+- The general fetcher is named by `fetchers.by_name("web")`, as `__main__` names it, and not by a new helper in `fetchers/__init__.py`
+  (which the plan names as a place for one): the file is unchanged. Both modules import `fetchers` at the top; it loads its fetchers lazily,
+  so no import cycle (checked by importing `crawllists`, `crawlrefill`, `capture_any` and `__main__` alone).
+- Spec: a sentence after the `hop_check` bullet of `docs/specs/fetchers.md`; the module docstring of `crawllists`.
+
+Verification as run: both new tests failed first (the discovery check returned None where `HELD` was expected; the list's redirect was
+not refused). The plan's line, `PY engine.tests.test_crawlrefill engine.tests.test_crawllists engine.tests.test_fetchers engine.tests.test_crawlsoak
+engine.tests.test_crawlchain` from the worktree root: 365 tests, OK. After the review fixes, `test_crawllists` and `test_crawlrefill` again: OK.
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: the wrapped check got a name of its own, apart from the keys in use
+(F2); an assertion that could not fail was removed, since the fake records only the starting address and the other checks show the
+refusal (F3); the docstring (F5). Recorded: F1 (above); F4, the discovery test asks the policy's check directly, not through a redirect,
+which is what the client asks before every hop, the first included. Noted by the reviewer: an owner's list address on a held host would
+now be refused before the list exemptions, as goal 9 intends.

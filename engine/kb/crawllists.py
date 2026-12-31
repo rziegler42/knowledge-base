@@ -5,7 +5,8 @@
 1. builds the **matcher** (`weblists.Matcher`) from the owner's blacklist (read afresh every run: a bad line is a refusal that names its number and never its text), the allow file (the plan's, which a run has made
    the **approved copy**), the stored copies of the public lists and the pinned source hosts;
 2. refreshes the public lists that are due (`refresh_hours`) through the shared client under **one policy**: the honest generic user agent, the plan's gap and jitter, no credential, text types only, and an
-   address hook (`list_hook`) that refuses an address that is not https on every hop, looks at the stop file before each request and refuses an address the matcher blocks, except that the hosts of the list
+   address hook (`list_hook`), wrapped in the general fetcher's `fetchers.hop_check` so that a hop to a host another fetcher holds (`liquipedia.net`) is refused first
+   with `fetchers.HELD` (Increment E of the same plan), that refuses an address that is not https on every hop, looks at the stop file before each request and refuses an address the matcher blocks, except that the hosts of the list
    addresses (and URLhaus's, when it is on) are let through the public host lists for these downloads only, and for each list's own download the host its last accepted download
    came from when it was redirected, while its address is the plan's (`Matcher.final_hosts`; lists that share one address share it). With URLhaus on, its kept URLs are given to the matcher
    before the lists are refreshed, so a list download redirected to one is refused (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment C). A failed download or a list that is refused (too large, far smaller, changed too much, no valid entry) leaves the last
@@ -19,7 +20,7 @@
 This module makes no request of its own (the client is passed in), reads no environment variable of its own and changes no candidate row."""
 import os
 
-from . import KbError, config, crawlguard, crawlplan, crawlrun, keyfile, urlhaus, webclient, weblists
+from . import KbError, config, crawlguard, crawlplan, crawlrun, fetchers, keyfile, urlhaus, webclient, weblists
 
 LISTS_FOLDER = "lists"
 KEY_FILE = "urlhaus.key"
@@ -97,7 +98,7 @@ def _run(ctx, fetch, key_path):
     for name, _switch, key, _required in weblists.LISTS:
         names_by_url.setdefault(cfg[key], set()).add(name)
     current = set()                                                               # the recorded final host of the list being downloaded, let through for its own download only
-    hook = list_hook(ctx.index_root, matcher, exempt, extra=lambda: frozenset(current))
+    hook = fetchers.hop_check(fetchers.by_name("web"), list_hook(ctx.index_root, matcher, exempt, extra=lambda: frozenset(current)))   # a hop to a host another fetcher holds is refused first, with its fixed reason
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=plan["min_gap_s"], jitter=plan["jitter"], follow_redirects=True, types=LIST_TYPES, check=hook,
                               suffixes=matcher.suffixes() or None)
 

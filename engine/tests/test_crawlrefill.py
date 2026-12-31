@@ -579,6 +579,23 @@ class Client(Case):
         open(os.path.join(self.index, "crawl.stop"), "w").close()
         self.assertIn("stop file", str(policy.check("https://ok.example/z")))
 
+    def test_a_discovery_request_whose_hop_leads_to_a_host_a_fetcher_holds_is_refused_with_the_fixed_reason(self):
+        # plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment E
+        from kb import fetchers
+
+        class Asks(Source):
+            def search(inner, query, get, limit, *more):
+                get("https://ok.example/z")
+                return {"candidates": [], "rejected": []}
+
+        self.sources["openalex"] = Asks("openalex")
+        self.step()
+        policy = self.fetch.calls[-1].policy
+        for held in ("https://liquipedia.net/starcraft2/Main_Page", "https://LIQUIPEDIA.NET/x", "https://www.liquipedia.net/x"):
+            with self.subTest(held=held):
+                self.assertEqual(policy.check(held), fetchers.HELD)
+        self.assertIsNone(policy.check("https://ok.example/z"))          # an ordinary host passes as before
+
     def test_an_address_found_by_discovery_that_the_matcher_blocks_is_recorded_as_blocked_and_not_queued(self):
         self.sources["openalex"].rows = lambda q: [candidate("https://evil.example/a"), candidate("https://www.evil.example/b"), candidate("https://fine.example/c")]
         ctx = self.step()
