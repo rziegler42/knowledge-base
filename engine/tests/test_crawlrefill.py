@@ -1579,7 +1579,7 @@ class CursorFile(Case):
         later = [q for q, _ in self.sources["openalex"].searches][len(first):]
         self.assertTrue(first and later)
         self.assertNotEqual(first[0], later[0])
-        with sqlite3.connect(self.cursor_path()) as conn:
+        with contextlib.closing(sqlite3.connect(self.cursor_path())) as conn:
             keys = {k for (k,) in conn.execute("SELECT key FROM cursors")}
         self.assertTrue(keys)
         self.assertFalse(any(" " in k for k in keys))           # keys, never a topic's text

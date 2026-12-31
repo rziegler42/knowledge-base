@@ -1,6 +1,6 @@
 # Count the theme texts that wait from their hashes, so the weave gets its turn in the idle window
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-31
 Candidate: none (a correction that follows from a measured fault of the idle window, and a cleanup of two test files)
 Specs: population
@@ -306,3 +306,26 @@ Both are under their constants; the count's margin is thin. Single runs.
 Not changed: the names of the sixty-percent test and of two older batch tests, which now reach the look.
 A second exchange closed the findings and gave no blocking one. Its one new note was applied: the test of a count that runs past its
 seconds now checks that the count ran. The plan's line after it: 275 tests, OK, with no "unclosed database".
+
+### Increment B
+
+Made in main on b79af99.
+
+- Found with `PYTHONTRACEMALLOC=40` and `-W always::ResourceWarning`, grouped by the deepest test frame: all 36 unclosed connections came
+  from two helpers that used `with sqlite3.connect(...) as conn`, which commits but does not close. There were 35 at
+  `test_agentworks.py` line 287 (`rows`) and 1 at `test_crawlrefill.py` line 1582. No engine frame was among the openers.
+- Each is now `with contextlib.closing(sqlite3.connect(...)) as conn`. Both run a single `SELECT` and read it whole inside the block, so
+  dropping the context manager's commit changes nothing.
+
+Verification as run from the repository root, with an empty `KB_CONFIG_DIR`:
+- Before: 328 tests, OK, 36 "unclosed database".
+- After, the plan's line, `engine/.venv/bin/python -W always::ResourceWarning -m unittest engine.tests.test_agentworks
+  engine.tests.test_crawlrefill`: 328 tests, OK, 0 "unclosed database".
+
+Review: the reviewer agent, one exchange, no blocking finding. Not changed: two tests of `test_crawlrefill.py` (around lines 1500 and
+1513) close their connection with a plain `close()` after a write, which a failing test would skip. They warn nothing on a passing run.
+
+### The plan
+
+Both increments are done. Criteria 1 to 4 hold as recorded above. A's verification is not rerun for B, which changed only its two test
+files. The owner runs `crawl-approve` for A's change to the engine.

@@ -284,7 +284,7 @@ class OwnersLink(StoreCase):
         return agentworks.link(self.root, request=request, book=book, now=at(t), store=self.library)
 
     def rows(self):
-        with sqlite3.connect(agentworks.path_of(self.root)) as conn:
+        with contextlib.closing(sqlite3.connect(agentworks.path_of(self.root))) as conn:
             return conn.execute("SELECT id, ended_at, ended, book, removed FROM requests ORDER BY seq").fetchall()
 
     def refused(self, request, words, book=BOOK):
