@@ -871,7 +871,8 @@ class Capture(Net, StoreCase):
         self.assertEqual(version["label"], "r123")
         source = version["source"]
         self.assertEqual(set(source), {"address_asked", "address_final", "api_address", "api_query_address", "wiki", "page_id", "revision", "retrieved",
-                                       "headers", "decoded_bytes", "sha256", "bytes", "licence", "attribution", "fetcher"})
+                                       "headers", "decoded_bytes", "sha256", "bytes", "licence", "attribution", "fetcher", "title"})
+        self.assertEqual(source["title"], "Rush Defense")         # kept for a resume after a stop
         self.assertEqual((source["address_final"], source["wiki"], source["page_id"], source["revision"]), (LQ, "starcraft2", 7, 123))
         self.assertEqual((source["licence"], source["attribution"], source["fetcher"]), ("CC-BY-SA 3.0", "Liquipedia", "liquipedia-api"))
         self.assertEqual(source["api_address"], lq.parse_address("starcraft2", 123))
@@ -1007,6 +1008,81 @@ class Capture(Net, StoreCase):
         self.assertEqual(self.paths(), [q2])                                         # the query only: no parse is asked
         self.assertIn(OTHER, self.store.read_book(failed["book_id"])["identity_keys"]["url_alias"])
         self.assertEqual(self.ident.lookup("url", OTHER), failed["book_id"])
+
+    def filed_then_stopped(self, address=LQ):
+        """A capture of `address` that filed its page and stopped before anything after the filing was written. Returns the book."""
+        self.serve()
+        real = self.store.file_payload
+
+        def filed(*a, **k):
+            real(*a, **k)
+            raise OSError("stopped")
+        with mock.patch.object(self.store, "file_payload", side_effect=filed), self.assertRaises(OSError):
+            lq.capture(self.store, self.ident, address, lq.claim(address), policy=self.policy())
+        (book,) = self.store.list_books()
+        self.assertEqual(self.store.read_book(book)["title"], "")
+        return book
+
+    def finished(self, book, title):
+        root = self.store.read_book(book)
+        version = root["current_version"]
+        digest = self.store.read_version(book, version)["source"]["sha256"]
+        self.assertEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
+        self.assertEqual((root["kind"], root["title"]), ("web page", title))
+        self.assertIn(digest, root["identity_keys"].get("sha256", []))
+        self.assertEqual([e["event"] for e in self.store.read_events(book)].count("filed"), 1)
+
+    def set_source_title(self, book, value):
+        version = self.store.read_book(book)["current_version"]
+        source = dict(self.store.read_version(book, version)["source"])
+        if value is None:
+            source.pop("title", None)
+        else:
+            source["title"] = value
+        self.store.set_version_source(book, version, source)
+
+    def test_a_resumed_capture_gets_the_page_s_title(self):
+        # the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment B
+        book = self.filed_then_stopped()
+        out = lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+        self.assertEqual((out["status"], out["book_id"]), ("held", book))
+        self.finished(book, "Rush Defense")
+
+    def test_a_capture_of_another_address_that_resumes_the_page_gets_its_title(self):
+        book = self.filed_then_stopped()
+        self.set_source_title(book, None)                       # only the query of this capture can give it
+        self.serve(asked="Rush defense")
+        out = lq.capture(self.store, self.ident, OTHER, lq.claim(OTHER), policy=self.policy())
+        self.assertEqual((out["status"], out["book_id"]), ("held", book))
+        self.finished(book, "Rush Defense")
+
+    def left_empty(self, value):
+        book = self.filed_then_stopped()
+        self.set_source_title(book, value)
+        out = lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+        self.assertEqual((out["status"], out["book_id"]), ("held", book))
+        self.finished(book, "")
+
+    def test_a_source_with_no_title_leaves_the_title_empty(self):
+        self.left_empty(None)                                    # a page filed before the title was kept in its source
+
+    def test_a_source_title_that_is_not_text_leaves_the_title_empty_and_does_not_fail(self):
+        self.left_empty(5)
+
+    def test_a_source_title_that_is_a_list_leaves_the_title_empty_and_does_not_fail(self):
+        self.left_empty(["Rush Defense"])
+
+    def test_a_payload_that_fails_its_check_gets_no_title(self):
+        book = self.filed_then_stopped()
+        version = self.store.read_book(book)["current_version"]
+        path = self.store.payload_dir(book, version, "original")
+        os.chmod(path, 0o700)
+        os.chmod(os.path.join(path, "page.html"), 0o600)
+        with open(os.path.join(path, "page.html"), "wb") as f:
+            f.write(b"damaged")
+        out = lq.capture(self.store, self.ident, LQ, lq.claim(LQ), policy=self.policy())
+        self.assertEqual(out["status"], "failed")
+        self.assertEqual(self.store.read_book(book)["title"], "")
 
     def test_a_put_off_after_the_query_is_marked_as_sent_and_one_before_it_is_not(self):
         self.serve()

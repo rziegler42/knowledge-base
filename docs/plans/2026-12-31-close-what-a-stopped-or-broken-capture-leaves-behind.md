@@ -375,3 +375,32 @@ Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
   - no new test shows a followed redirect; the existing redirect tests pass.
 
 Not run: the whole suite.
+
+### Increment B
+
+Built in the same worktree on top of Increment A's commit.
+- `capture_url._resume` takes `page_title`. `_finish_adopted` sets it after a good adoption, only when it is text.
+- `fetchers/liquipedia.py`:
+  - the source keeps the cleaned `page.title` (`title`);
+  - the first call of `_resume` passes the source's title when it is text;
+  - the second passes `page.title`.
+- The docstrings of `_resume` and `_set_title` say so.
+- Tests: six in `test_fetcher_liquipedia.py` (`Capture`), and `title` among the pinned keys of a Liquipedia source.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new tests on the code before the change: the two title tests failed, with the title empty. The four others passed, as
+  the criterion expects.
+- A first run of the plan's line failed only on the pinned keys of a source, the planned change; `title` was added there.
+- The plan's line (`test_fetcher_liquipedia test_capture_url test_capture_arxiv test_crawlfetch`,
+  `-W error::ResourceWarning`): 549 tests, OK, 4 skipped, no warning lines.
+  - The count includes Increment C's one new test, which was in the tree, uncommitted, at the time.
+
+Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
+- Applied: `_set_title`'s docstring names a page's own title.
+- Not done here:
+  - `docs/specs/book.md`, which lists what a Liquipedia source adds, does not name `title`. The plan does not name that spec,
+    so the edit is on the owner's list.
+  - The test checks a first capture's keys through `sha256` only.
+  - `test_capture_url.py` needed no change, though the plan names it.
+
+Not run: the whole suite.

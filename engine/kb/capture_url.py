@@ -403,12 +403,12 @@ def _result(status, book_id, version_id, reason=None):
 
 
 def _set_title(store, book_id, title):
-    """Give a paper the title from discovery when it has none (`set_metadata` cleans it as every title is)."""
+    """Give a book a title when it has none: a paper the title from discovery, or a page its own title (Liquipedia, on a resume). `set_metadata` cleans it as every title is."""
     if title and textutil.title(title, store_module.TITLE_CHARS).strip() and not (store.read_book(book_id).get("title") or "").strip():
         store.set_metadata(book_id, title=title)
 
 
-def _resume(store, ident, book_id, version_id, title=None):
+def _resume(store, ident, book_id, version_id, title=None, page_title=None):
     """If an earlier capture filed its payload before it stopped, check and adopt it. Returns a result to hand back,
     or None when there is nothing filed and the page has to be fetched (or stored) now. An adopted PDF (its primary
     file is `paper.pdf`) gets `title` as a first try gives it; an adopted PDF or text file in a book of the kind `web page` (the kind
@@ -420,8 +420,11 @@ def _resume(store, ident, book_id, version_id, title=None):
     fetch that is not done, which the next capture resumes, or a book finished as far as this function goes. A repeat of the
     finishing work changes nothing. A payload that fails its check is left to `stages.reconcile`, which marks the stage failed; when
     the first adoption is refused for another reason and `reconcile`'s own succeeds, the finishing work follows it. A caller with work
-    of its own after this (the Liquipedia fetcher's title and aliases) is not covered: it gives no title, and a resumed page there
-    keeps none."""
+    of its own after this (the Liquipedia fetcher's aliases) is not covered.
+
+    `page_title`, when it is text, is the title of a page of any kind, set after a good adoption when the book has none: the
+    Liquipedia fetcher gives the title its first try set (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`,
+    Increment B). A payload that fails its check gets no title."""
     finished = False
     state = stages.read(store, book_id, version_id)
     if (state["stages"]["fetched"]["status"] != "done" and stages._needs_met(state, "fetched")    # as `reconcile` would adopt: a blocked stage is left as it is
@@ -431,12 +434,12 @@ def _resume(store, ident, book_id, version_id, title=None):
         except KbError:
             pass                                       # reconcile checks it again: a failed check marks the stage failed
         else:
-            _finish_adopted(store, ident, book_id, version_id, title)
+            _finish_adopted(store, ident, book_id, version_id, title, page_title)
             finished = True
     outcome = stages.reconcile(store, book_id, version_id, "fetched", "original")
     if outcome == "adopted":
         if not finished:                               # the first adoption was refused and this one was not
-            _finish_adopted(store, ident, book_id, version_id, title)
+            _finish_adopted(store, ident, book_id, version_id, title, page_title)
         return _result("held", book_id, version_id)
     if outcome == "invalid":
         reason = stages.read(store, book_id, version_id)["stages"]["fetched"]["reason"]
@@ -444,7 +447,7 @@ def _resume(store, ident, book_id, version_id, title=None):
     return None
 
 
-def _finish_adopted(store, ident, book_id, version_id, title):
+def _finish_adopted(store, ident, book_id, version_id, title, page_title=None):
     """What a capture does once a payload filed before a stop is adopted: the kind, the title, the keys and one `filed` event."""
     primary = store.read_version(book_id, version_id).get("primary")
     came = "paper" if primary == "paper.pdf" else "text" if primary in ("text.txt", "text.md") else None
@@ -452,6 +455,8 @@ def _finish_adopted(store, ident, book_id, version_id, title):
         store.set_metadata(book_id, kind=came)     # as a fresh capture sets it (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F)
     if primary == "paper.pdf":
         _set_title(store, book_id, title)
+    if isinstance(page_title, str):
+        _set_title(store, book_id, page_title)    # a page's own title (Liquipedia), only when the book has none
     _register_from_source(store, ident, book_id, version_id)
     source = store.read_version(book_id, version_id)["source"]
     if not any(e["event"] == "filed" and e.get("sha256") == source["sha256"] for e in store.read_events(book_id)):

@@ -680,7 +680,8 @@ def capture(store, ident, address, claim_, *, policy=None, auto_filed=False, max
         if _done(store, book):
             return capture_url._result("held", book, store.read_book(book)["current_version"])
         version = capture_url._current_version(store, book)
-        resumed = capture_url._resume(store, ident, book, version)
+        kept = (store.read_version(book, version).get("source") or {}).get("title")    # the title a first try kept in the source (Increment B of the plan below)
+        resumed = capture_url._resume(store, ident, book, version, page_title=kept if isinstance(kept, str) else None)
         if resumed:
             return resumed
     who = contact or read_contact(runner)
@@ -705,7 +706,7 @@ def capture(store, ident, address, claim_, *, policy=None, auto_filed=False, max
         if not book:
             book = other                       # an earlier fetch of the canonical address failed: it is filed into
             version = capture_url._current_version(store, book)
-            resumed = capture_url._resume(store, ident, book, version)     # a payload filed before a stop is adopted, and no parse is asked
+            resumed = capture_url._resume(store, ident, book, version, page_title=page.title)     # a payload filed before a stop is adopted, with the title just queried, and no parse is asked
             if resumed:
                 extra = [a for a in asked_forms if a != canonical]
                 if resumed.get("status") == "held" and extra:              # the asked address joins the adopted book, as it joins a held one
@@ -725,7 +726,7 @@ def capture(store, ident, address, claim_, *, policy=None, auto_filed=False, max
     source = {"address_asked": asked, "address_final": canonical, "api_address": parse_address(claimed.wiki, page.revision),
               "api_query_address": query_address(claimed.wiki, claimed.title), "wiki": claimed.wiki, "page_id": page_id, "revision": page.revision,
               "retrieved": retrieved, "headers": {k: textutil.clean(answer.result[1][k], 300) for k in capture_url.KEPT_HEADERS if k in answer.result[1]},
-              "decoded_bytes": len(body),
+              "decoded_bytes": len(body), "title": textutil.title(page.title, TITLE_CHARS),     # kept for a resume after a stop (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment B)
               "sha256": digest, "bytes": len(body), "licence": LICENCE, "attribution": ATTRIBUTION}
     if fetcher:
         source["fetcher"] = fetcher
