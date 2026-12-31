@@ -524,6 +524,7 @@ class Client(Case):
         policy = self.fetch.calls[0].policy
         self.assertEqual(policy.user_agent, webclient.GENERIC_USER_AGENT)
         self.assertEqual((policy.gap, policy.jitter), (0, 0))                       # each source keeps its own gap in discovery
+        self.assertEqual(policy.host_gaps, webclient.arxiv_host_gaps(0, 0))                   # but waits the turn a fetch left at arXiv's hosts (Increment D of the 2026-12-30 plan)
         self.assertTrue(policy.follow_redirects)
         self.assertFalse(policy.credential_headers)
         self.assertFalse(policy.allow_private)
@@ -1042,6 +1043,7 @@ class KeyedOpenAlex(Case):
         shared, = {id(c.policy): c.policy for c in self.calls_to("export.arxiv.org")}.values()
         self.assertFalse(keyed.follow_redirects)
         self.assertTrue(shared.follow_redirects)
+        self.assertEqual((keyed.host_gaps, shared.host_gaps), (webclient.arxiv_host_gaps(0, 0), webclient.arxiv_host_gaps(0, 0)))
         self.assertIsNone(keyed.credential_headers)
         self.assertEqual((keyed.types, keyed.accept, keyed.user_agent), (shared.types, shared.accept, shared.user_agent))
         self.assertIs(keyed.check is not None, True)
@@ -1224,6 +1226,7 @@ class KeyedLangSearch(Case):
         self.assertEqual(policy.credential_headers, {"Authorization": "Bearer " + LS_KEY})
         self.assertEqual(policy.credential_host, "api.langsearch.com")
         self.assertFalse(policy.follow_redirects)
+        self.assertEqual(policy.host_gaps, webclient.arxiv_host_gaps(0, 0))
         self.assertEqual(policy.types, ("application/json",))
         self.assertIsNotNone(policy.check)
         self.assertNotIn(LS_KEY, call.url + json.dumps(call.headers or {}))
@@ -2216,6 +2219,7 @@ class GitHubRefill(Case):
         self.assertFalse(policy.follow_redirects)
         self.assertEqual(policy.types, ("application/json",))
         self.assertEqual(policy.accept, "application/vnd.github+json")
+        self.assertEqual(policy.host_gaps, webclient.arxiv_host_gaps(0, 0))
         self.assertEqual(policy.user_agent, webclient.GENERIC_USER_AGENT)
         self.assertFalse(policy.credential_headers)
         self.assertIsNotNone(policy.check)
@@ -2266,6 +2270,7 @@ class KeyedGitHub(GitHubRefill):
         self.assertEqual(policy.credential_headers, {"Authorization": "Bearer " + GH_KEY})
         self.assertEqual(policy.credential_host, "api.github.com")
         self.assertFalse(policy.follow_redirects)
+        self.assertEqual(policy.host_gaps, webclient.arxiv_host_gaps(0, 0))
         self.assertEqual(call.headers, {})
         self.assertNotIn(GH_KEY, call.url)
         for other in self.fetch.calls:

@@ -40,6 +40,7 @@ CAPPED = ("skipped", "blocked", "rejected")
 SET_BY_POLICY = ("user-agent", "accept")
 DISCOVERY_TYPES = ("application/json", "application/atom+xml", "application/xml", "text/xml", "text/html")
 ACCEPT = "application/json, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, text/html;q=0.5"
+ARXIV_TURN = webclient.arxiv_host_gaps(0, 0)   # discovery adds no gap of its own, but its requests to arXiv's three hosts wait the turn a fetch left, under the one key `site:arxiv.org`
 OPENALEX_HOST = "api.openalex.org"
 GITHUB_ACCEPT = "application/vnd.github+json"   # the media type GitHub's REST documentation asks for (plan `2026-12-07-find-github-repositories-and-markdown-files-for-a-topic`, increment A)
 LANGSEARCH_HOST = "api.langsearch.com"
@@ -459,7 +460,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
     weights, day_note, day_record = _day_weights(ctx, plan, now, topics, agent["topics"], open_store, agent["states"])
     suffixes = ctx.suffixes or None
     policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=True, types=DISCOVERY_TYPES, check=crawllists.address_hook(ctx.index_root, ctx.matcher),
-                              suffixes=suffixes, accept=ACCEPT)
+                              suffixes=suffixes, accept=ACCEPT, host_gaps=ARXIV_TURN)
 
     def make_get(use, key=None):
         def get(url, headers=None, timeout=None):
@@ -509,7 +510,8 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
         else:
             log.add_secrets([key, quote(key, safe="")])
             held.append(key)
-            keyed = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=DISCOVERY_TYPES, check=policy.check, suffixes=suffixes, accept=ACCEPT)
+            keyed = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=DISCOVERY_TYPES, check=policy.check, suffixes=suffixes, accept=ACCEPT,
+                                     host_gaps=ARXIV_TURN)
             gets = {"openalex": make_get(keyed, key)}
     if plan["web_search"] and plan["web_search_engine"] == "langsearch":
         # LangSearch alone has this key, as `Authorization: Bearer` of a policy of its own (https to its host, no redirect), through a `post` that the adapter calls with a dictionary and
@@ -528,7 +530,7 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
             log.add_secrets([ls_key, quote(ls_key, safe="")])
             held.append(ls_key)
             ls_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check, suffixes=suffixes,
-                                         accept="application/json", credential_headers={"Authorization": "Bearer " + ls_key}, credential_host=LANGSEARCH_HOST)
+                                         accept="application/json", credential_headers={"Authorization": "Bearer " + ls_key}, credential_host=LANGSEARCH_HOST, host_gaps=ARXIV_TURN)
             send = post or webclient.post_json
 
             def ls_post(body):
@@ -570,13 +572,13 @@ def _run(ctx, fetch, sources, call, rss_reader=None, openalex_key_path=None, pos
             gets = dict(gets or {}, github=gh_refusing)
         elif gh_key is None:
             gh_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check,
-                                         suffixes=suffixes, accept=GITHUB_ACCEPT)
+                                         suffixes=suffixes, accept=GITHUB_ACCEPT, host_gaps=ARXIV_TURN)
             gets = dict(gets or {}, github=make_get(gh_policy))
         else:
             log.add_secrets([gh_key, quote(gh_key, safe="")])
             held.append(gh_key)
             gh_policy = webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=0, jitter=0, follow_redirects=False, types=("application/json",), check=policy.check,
-                                         suffixes=suffixes, accept=GITHUB_ACCEPT, credential_headers={"Authorization": "Bearer " + gh_key}, credential_host=GITHUB_HOST)
+                                         suffixes=suffixes, accept=GITHUB_ACCEPT, credential_headers={"Authorization": "Bearer " + gh_key}, credential_host=GITHUB_HOST, host_gaps=ARXIV_TURN)
             gh_plain = make_get(gh_policy)
 
             def gh_get(url, headers=None, timeout=None):

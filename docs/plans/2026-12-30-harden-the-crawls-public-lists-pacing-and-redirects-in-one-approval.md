@@ -486,3 +486,34 @@ failure is logged (F5); the exemption is set inside the `try` (F6). Recorded and
 sharing an address share the host (F4); one redirect in the fake, the intermediate hop shown by the code reading only the final address (F7).
 Security: the exposure the plan's Risks accept (a host learnt at run time from a download that passed every check); a writer of the record
 in the private folder gains nothing it lacks.
+
+### Increment D
+
+Built in the worktree `hardening` on C.
+
+- `webclient.Pacer` keeps each key's last end beside its turn. A request waits its keys' latest turn, as before; when that turn is shorter
+  than its own gap from their latest end, it waits its own gap and jitter from that end instead. So a short gap never shortens a long one's
+  wait, a long gap after a short one waits its own gap, and two requests of one gap wait as before (their jitters do not add up; the first
+  form of the rule, the later of the two always, made every jittered request wait a little longer, and was changed after the review).
+  Ends are pruned, when the table is over `MAX_PACER_ENTRIES`, once older than `MAX_PACER_WAIT_S` (7,200, the plan's highest gap plus
+  jitter; a test pins that).
+- `_hops` refuses a request whose gap plus jitter, for the gap this hop uses (by host, by site or the default), is not a number from 0 to
+  7,200, before the name is looked up.
+- `Policy.host_gaps` maps a host to `(gap, jitter, site)`, asked before `site_gaps`; `webclient.arxiv_host_gaps` gives the three arXiv
+  hosts under `site:arxiv.org`. `crawlfetch.build` and `capture_any._policy` give it with arXiv's gap, and discovery's five policies with 0
+  (`crawlrefill.ARXIV_TURN`). `fetchers.apply_limits` raises `host_gaps` as it raises `site_gaps` (a file the plan names only for E; without
+  it a fetcher's larger gap would not reach arXiv's hosts).
+- Spec: the pacing bullet of `docs/specs/population.md`.
+
+Verification as run: the new tests in test_webclient, test_crawlfetch, test_capture_any and test_fetchers failed first (4 failures, 9
+errors); the `host_gaps` assertions in five test_crawlrefill tests were added after the code and not seen failing; one test was rewritten
+for its own clock sequence; the jitter test uses a seed under which the first rule would fail. The plan's line, `PY engine.tests.test_webclient
+engine.tests.test_crawlfetch engine.tests.test_capture_any engine.tests.test_capture_arxiv engine.tests.test_capture_repo engine.tests.test_capture_policy
+engine.tests.test_fetchers engine.tests.test_fetcher_liquipedia engine.tests.test_crawllists engine.tests.test_urlhaus engine.tests.test_crawlrefill
+engine.tests.test_crawlchain engine.tests.test_crawldays engine.tests.test_crawlsoak` from the worktree root: 1125 tests OK (4 skipped); after the
+review fixes, 1126 tests, OK (4 skipped).
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: the jitters no longer add up (F1); the gap is checked before the
+lookup (F4). Recorded and not changed: the shared turn is tested with two policies made in the test like the real ones, and the real ones by
+their fields (F2); `fetchers/__init__.py` (F3, above). Noted: the list and URLhaus policies give no `host_gaps` (they do not reach arXiv
+unless the owner names an arXiv list address), and `webaddr` keeps its own list of arXiv hosts beside `webclient.ARXIV_HOSTS`.

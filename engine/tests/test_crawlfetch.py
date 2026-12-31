@@ -93,6 +93,11 @@ class Fields(Case):
         p = self.build(min_gap_s=7, min_gap_arxiv_s=0, jitter=0).policy
         self.assertEqual(p.site_gaps, {"arxiv.org": (0, 0)})
 
+    def test_the_policy_gives_the_three_arxiv_hosts_arxivs_gap_by_name(self):
+        # plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment D
+        p = self.build(min_gap_s=7, min_gap_arxiv_s=90, jitter=1.5).policy
+        self.assertEqual(p.host_gaps, webclient.arxiv_host_gaps(90, 1.5))
+
     def test_a_plan_made_without_the_key_of_arxiv_gets_the_plans_min_gap_s(self):
         plan = {k: v for k, v in dict(self.plan, min_gap_s=11, jitter=2).items() if k != "min_gap_arxiv_s"}
         p = crawlfetch.build(plan, self.matcher, SUFFIXES, self.index).policy

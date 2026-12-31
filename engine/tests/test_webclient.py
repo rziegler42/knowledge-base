@@ -1230,6 +1230,63 @@ class PacerUnit(unittest.TestCase):
         self.assertEqual(worst[0], 1)
 
 
+class PacerGaps(unittest.TestCase):
+    """Each request waits its own gap from the end of the last one, and a short gap does not shorten a long one's (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment D)."""
+
+    def setUp(self):
+        self.t = FakeClock()
+        self.pacer = webclient.Pacer(clock=self.t.clock, sleep=self.t.sleep, rng=random.Random(5))
+
+    def use(self, *keys, gap, jitter=0.0, took=0.0):
+        with self.pacer.slot(keys, gap, jitter):
+            self.t.now += took
+
+    def test_a_gap_of_zero_after_a_gap_of_ninety_waits_it_out_and_a_gap_of_ninety_after_it_waits_ninety_from_its_end(self):
+        self.use("site:arxiv.org", gap=90)
+        self.use("site:arxiv.org", gap=0, took=5)
+        self.assertEqual(self.t.slept, [90])
+        self.use("site:arxiv.org", gap=90)
+        self.assertEqual(self.t.slept, [90, 90])
+
+    def test_the_jitter_of_the_request_is_added_to_its_own_gap(self):
+        self.use("site:a.test", gap=0)
+        self.use("site:a.test", gap=10, jitter=2)
+        self.assertEqual(len(self.t.slept), 1)
+        self.assertTrue(10 <= self.t.slept[0] <= 12)
+
+    def test_two_requests_of_one_gap_and_jitter_wait_as_before_and_do_not_add_up_their_jitters(self):
+        rng = random.Random(1)                      # a seed whose second draw is the larger, so adding up the jitters would show
+        draws = [rng.uniform(0, 4.0) for _ in range(2)]
+        self.pacer = webclient.Pacer(clock=self.t.clock, sleep=self.t.sleep, rng=random.Random(1))
+        self.use("site:a.test", gap=10, jitter=4.0)
+        self.use("site:a.test", gap=10, jitter=4.0)
+        self.assertEqual(len(self.t.slept), 1)
+        self.assertAlmostEqual(self.t.slept[0], 10 + draws[0])          # the first request's turn, not the larger of the two draws
+
+    def test_time_that_has_passed_since_the_end_counts(self):
+        self.use("site:a.test", gap=0)
+        self.t.now += 30
+        self.use("site:a.test", gap=90)
+        self.assertEqual(self.t.slept, [60])
+
+    def test_an_end_younger_than_the_longest_wait_is_kept_when_the_table_is_full_and_an_older_one_is_dropped(self):
+        self.use("k", gap=0)
+        self.t.now += 100
+        for i in range(webclient.MAX_PACER_ENTRIES + 10):
+            self.use(f"other:{i}", gap=0)
+        self.use("k", gap=300)
+        self.assertEqual(self.t.slept, [200])
+        self.t.now += webclient.MAX_PACER_WAIT_S + 1
+        for i in range(webclient.MAX_PACER_ENTRIES + 10):
+            self.use(f"more:{i}", gap=0)
+        self.assertNotIn("k", self.pacer._ends)
+
+    def test_the_longest_wait_is_the_crawl_plans_highest_gap_plus_jitter(self):
+        from kb import crawlplan
+        self.assertEqual(webclient.MAX_PACER_WAIT_S, crawlplan.PLAN["min_gap_s"][4] + crawlplan.PLAN["jitter"][4])
+
+
 class Pacing(Net):
     def setUp(self):
         super().setUp()
@@ -1753,6 +1810,74 @@ class SecretValues(Net):
         got = self.get("http://a.test/p", self.policy(types=("application/json",)))
         self.assertIn(SECRET_MAIL.encode(), got[2])
         self.assertEqual(got[1]["etag"], SECRET_MAIL)
+
+
+class LongGapsAndArxivHosts(Net):
+    """A gap above the pacer's longest wait is refused, and arXiv's hosts share one key and one gap by name (Increment D of the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`)."""
+    SPLIT = None
+
+    def setUp(self):
+        super().setUp()
+        self.t = FakeClock()
+        self.pacer = webclient.Pacer(clock=self.t.clock, sleep=self.t.sleep, rng=random.Random(3))
+        self.srv.routes["/p"] = self.ok()
+        for i, host in enumerate(("arxiv.org", "www.arxiv.org", "export.arxiv.org", "other.arxiv.org", "xxx.lanl.gov", "u.test")):
+            self.dns[host] = [f"93.184.217.{10 + i}"]
+        from kb import webaddr
+        self.split = webaddr.parse_suffixes(b"org\narxiv.org\ngov\n")     # a suffix list under which each arXiv host is a site of its own
+
+    def paced(self, **kw):
+        kw.setdefault("pacer", self.pacer)
+        return self.policy(**kw)
+
+    def test_a_request_whose_gap_and_jitter_are_over_the_longest_wait_is_refused_before_it_is_sent(self):
+        cases = [dict(gap=webclient.MAX_PACER_WAIT_S, jitter=1.0), dict(gap=0.0, site_gaps={"a.test": (webclient.MAX_PACER_WAIT_S + 1, 0.0)}),
+                 dict(gap=0.0, host_gaps=webclient.arxiv_host_gaps(webclient.MAX_PACER_WAIT_S + 1, 0.0))]
+        for kw, url in zip(cases, ("http://a.test/p", "http://a.test/p", "http://arxiv.org/p")):
+            with self.subTest(kw=kw):
+                with self.assertRaises(webclient.Refused) as caught:
+                    self.get(url, self.paced(**kw))
+                self.assertIn("gap", str(caught.exception))
+        self.assertEqual(self.dials, [])
+        self.assertEqual(self.lookups, [])                    # refused before the name is looked up
+        policy = self.paced(gap=1.0)
+        policy.gap = webclient.MAX_PACER_WAIT_S + 5           # a gap changed after the policy was made is still refused
+        with self.assertRaises(webclient.Refused):
+            self.get("http://a.test/p", policy)
+        self.get("http://a.test/p", self.paced(gap=webclient.MAX_PACER_WAIT_S))      # at the limit is allowed
+
+    def test_the_three_arxiv_hosts_share_one_key_and_arxivs_gap_also_when_the_suffix_list_splits_them(self):
+        policy = self.paced(gap=1.0, suffixes=self.split, host_gaps=webclient.arxiv_host_gaps(8.0, 0.0))
+        for host in ("arxiv.org", "www.arxiv.org", "export.arxiv.org"):
+            self.get(f"http://{host}/p", policy)
+        self.assertEqual(self.t.slept, [8.0, 8.0])
+
+    def test_another_host_below_arxiv_lanl_and_an_unrelated_host_get_the_default_gap(self):
+        policy = self.paced(gap=1.0, suffixes=self.split, host_gaps=webclient.arxiv_host_gaps(8.0, 0.0))
+        self.get("http://arxiv.org/p", policy)
+        for host in ("other.arxiv.org", "xxx.lanl.gov", "u.test"):
+            self.get(f"http://{host}/p", policy)
+        self.assertEqual(self.t.slept, [])
+        self.t.now += 10
+        for host in ("other.arxiv.org", "xxx.lanl.gov", "u.test"):
+            before = len(self.t.slept)
+            self.get(f"http://{host}/p", policy)
+            self.get(f"http://{host}/p", policy)              # the second waits the default gap, not arXiv's
+            self.assertEqual(self.t.slept[before:], [1.0], host)
+
+    def test_a_discovery_request_with_a_gap_of_zero_waits_out_the_turn_a_fetch_left(self):
+        fetch = self.paced(gap=1.0, suffixes=self.split, host_gaps=webclient.arxiv_host_gaps(8.0, 0.0))
+        discovery = self.paced(gap=0.0, suffixes=self.split, host_gaps=webclient.arxiv_host_gaps(0.0, 0.0))
+        self.get("http://arxiv.org/p", fetch)
+        self.get("http://export.arxiv.org/p", discovery)
+        self.assertEqual(self.t.slept, [8.0])
+        self.get("http://arxiv.org/p", fetch)                 # and the fetch after it waits its gap from the discovery request's end
+        self.assertEqual(self.t.slept, [8.0, 8.0])
+
+    def test_the_arxiv_hosts_are_the_three_names(self):
+        self.assertEqual(set(webclient.arxiv_host_gaps(3.0, 1.0)), {"arxiv.org", "www.arxiv.org", "export.arxiv.org"})
+        self.assertEqual(set(webclient.arxiv_host_gaps(3.0, 1.0).values()), {(3.0, 1.0, "arxiv.org")})
 
 
 if __name__ == "__main__":

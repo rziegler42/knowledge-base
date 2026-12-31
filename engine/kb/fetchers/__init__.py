@@ -228,6 +228,7 @@ def apply_limits(fetcher, policy, kwargs):
     if own.gap is not None:
         policy.gap = max(policy.gap, own.gap)
         policy.site_gaps = {site: (max(gap, own.gap), jitter) for site, (gap, jitter) in policy.site_gaps.items()}
+        policy.host_gaps = {host: (max(gap, own.gap), jitter, site) for host, (gap, jitter, site) in getattr(policy, "host_gaps", {}).items()}   # asked before the site's, so raised too
     asked = kwargs.get("types")                     # the types the caller narrowed this capture to, which become the policy's (a PDF-only row's)
     policy.types = tuple(t for t in (policy.types if asked is None else asked) if t in declared)
     if "types" in kwargs:

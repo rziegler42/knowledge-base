@@ -22,6 +22,7 @@ Nothing here parses what it downloads, beyond undoing a gzip encoding."""
 import contextlib
 import http.client
 import ipaddress
+import math
 import random
 import re
 import socket
@@ -41,6 +42,13 @@ REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 MAX_ADDRESSES = 4            # the answers of a name that are used: an attacker's name can list as many as it likes
 MAX_PACER_LOCKS = 4096       # key locks kept; a lock nobody is using is dropped above this
 MAX_PACER_ENTRIES = 2048     # waiting turns kept before the ones that have passed are dropped
+MAX_PACER_WAIT_S = 7200      # the most gap plus jitter one request may ask (a crawl plan's highest `min_gap_s` plus its highest `jitter`); an end older than this is dropped
+ARXIV_HOSTS = ("arxiv.org", "www.arxiv.org", "export.arxiv.org")    # arXiv's own hosts, paced as one site whatever a suffix list makes of them
+
+
+def arxiv_host_gaps(gap, jitter):
+    """The `host_gaps` of a policy that paces arXiv's hosts by name under the one key `site:arxiv.org` with `(gap, jitter)`."""
+    return {host: (gap, jitter, "arxiv.org") for host in ARXIV_HOSTS}
 _SIIT = ipaddress.ip_network("::ffff:0:0:0/96")   # IPv4-translated: the last 32 bits are an IPv4 address
 _NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
 _V4_COMPATIBLE = ipaddress.ip_network("::/96")
@@ -95,13 +103,15 @@ class Result(tuple):
 
 class Policy:
     """How one kind of request is made. A plain object: unknown fields are an error. `gap` and `jitter` are the pause between two requests to one site; `site_gaps` maps a registrable domain to
-    its own `(gap, jitter)` (a site that is not in it has `gap` and `jitter`), so that one site can be paced more slowly than the rest."""
+    its own `(gap, jitter)` (a site that is not in it has `gap` and `jitter`), so that one site can be paced more slowly than the rest; `host_gaps` maps a canonical host to `(gap, jitter, site)`,
+    asked before `site_gaps`, so that named hosts are one site to the pacer whatever the suffix list says (`arxiv_host_gaps`)."""
 
     def __init__(self, *, user_agent=GENERIC_USER_AGENT, headers=None, gap=1.0, jitter=1.0, max_redirects=MAX_REDIRECTS, follow_redirects=True, types=PAGE_TYPES, check=None,
                  allow_private=False, credential_headers=None, credential_host=None, suffixes=None, pacer=None, accept=ACCEPT, site_gaps=None, accept_gzip=False, secret_values=(),
-                 secret_hosts=()):
+                 secret_hosts=(), host_gaps=None):
         self.user_agent, self.headers, self.gap, self.jitter = user_agent, headers, gap, jitter
         self.site_gaps = dict(site_gaps) if site_gaps else {}
+        self.host_gaps = dict(host_gaps) if host_gaps else {}
         self.max_redirects, self.follow_redirects, self.types, self.check = max_redirects, follow_redirects, tuple(types), check
         self.allow_private, self.credential_headers, self.credential_host = allow_private, credential_headers, credential_host
         self.suffixes, self.pacer, self.accept = suffixes, pacer, accept
@@ -135,16 +145,20 @@ def _secret_hosts(policy):
 
 
 class Pacer:
-    """One request at a time to a key (a registrable domain, a resolved address), and a gap plus a random jitter between one request and the next. The clock, the sleeper and the random source are injectable."""
+    """One request at a time to a key (a registrable domain, a resolved address), and a gap plus a random jitter between one request and the next. The clock, the sleeper and the random source are injectable.
+    **Each request waits until the later of its keys' latest turn (the end of the last request plus that request's gap and jitter) and their latest end plus its own gap and jitter**, so a
+    request with a short gap does not shorten the wait a long one left, and a long one waits its own gap after a short one (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment D)."""
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep, rng=None):
         self._clock, self._sleep, self._rng = clock, sleep, rng or random.Random()
         self._state = threading.Lock()
-        self._locks, self._next, self._users = {}, {}, {}
+        self._locks, self._next, self._users, self._ends = {}, {}, {}, {}
 
     def reset(self):
         with self._state:
             self._next.clear()
+            self._ends.clear()
 
     def _enter(self, keys):
         """The locks of the keys, which stay in the table while anyone uses them."""
@@ -162,15 +176,18 @@ class Pacer:
                     if len(self._locks) > MAX_PACER_LOCKS:
                         del self._locks[key]
 
-    def _record(self, keys, gap, jitter):
-        delay = gap + (self._rng.uniform(0, jitter) if jitter else 0)
+    def _record(self, keys, delay):
         with self._state:
             now = self._clock()
             for key in keys:
                 self._next[key] = now + delay
+                self._ends[key] = now
             if len(self._next) > MAX_PACER_ENTRIES:   # a turn that has passed is the same as no turn
                 for key in [k for k, v in self._next.items() if v <= now]:
                     del self._next[key]
+            if len(self._ends) > MAX_PACER_ENTRIES:   # an end older than the longest wait a request may ask can delay none
+                for key in [k for k, v in self._ends.items() if now - v > MAX_PACER_WAIT_S]:
+                    del self._ends[key]
 
     @contextlib.contextmanager
     def slot(self, keys, gap, jitter):
@@ -183,15 +200,19 @@ class Pacer:
             for lock in locks:
                 lock.acquire()
                 held.append(lock)
+            delay = gap + (self._rng.uniform(0, jitter) if jitter else 0)
             with self._state:
                 ready = max((self._next.get(key, 0.0) for key in keys), default=0.0)
+                ended = [self._ends[key] for key in keys if key in self._ends]
+                if ended and max(ended) + gap > ready:        # the stored turn is shorter than this request's own gap: it waits its gap and its jitter from the last end
+                    ready = max(ended) + delay                 # (otherwise the stored turn alone, as before, so two requests of one gap do not add up their jitters)
             wait = ready - self._clock()
             if wait > 0:
                 self._sleep(wait)
             try:
                 yield
             finally:
-                self._record(keys, gap, jitter)
+                self._record(keys, delay)
         finally:
             for lock in reversed(held):
                 lock.release()
@@ -593,6 +614,18 @@ def _hops(method, body, url, policy, headers, max_bytes, timeout, total_timeout,
         host = parts.hostname
         _ask(policy, address)
         port = webaddr.DEFAULT_PORT[parts.scheme]
+        fixed = getattr(policy, "host_gaps", {}).get(host)
+        if fixed is not None:
+            gap, jitter, site = fixed                       # a host paced by name (arXiv's), under its site's one key whatever the suffix list says
+        else:
+            site = webaddr.site_info(host, policy.suffixes)[0]
+            gap, jitter = policy.site_gaps.get(site, (policy.gap, policy.jitter))
+        try:
+            longest = float(gap) + float(jitter or 0)
+        except (TypeError, ValueError):
+            longest = math.inf
+        if not 0 <= longest <= MAX_PACER_WAIT_S:          # before the name is looked up (a gap can be changed after a policy is made, so it is checked here, for the gap this hop uses)
+            raise Refused(f"the gap and jitter of this request are not a number from 0 to {MAX_PACER_WAIT_S} seconds")
         try:
             addresses = _with_deadline(lambda: resolve_checked(host, port, policy.allow_private), total_timeout, message=LOOKUP_TIMED_OUT)
         except PrivateName as e:
@@ -611,9 +644,7 @@ def _hops(method, body, url, policy, headers, max_bytes, timeout, total_timeout,
             for name in [k for k in hop_headers if k.lower() == "content-type"]:
                 del hop_headers[name]   # whatever spelling a policy, a call or a credential gave
             hop_headers["Content-Type"] = "application/json"   # last, so that nothing the caller gave can change it
-        site = webaddr.site_info(host, policy.suffixes)[0]
         keys = [f"site:{site}", _ip_key(addresses[0])]   # the address tried first: a name cannot hold the addresses of other sites
-        gap, jitter = policy.site_gaps.get(site, (policy.gap, policy.jitter))
         with pacer.slot(keys, gap, jitter):
             rebuilt = None
             try:

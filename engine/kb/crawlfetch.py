@@ -176,7 +176,8 @@ def build(plan, matcher, suffixes, index_root, *, pacer=None, log=None, warn=Non
         suffixes = None
     policy = webclient.Policy(user_agent=agent, gap=gap, jitter=jitter, max_redirects=capture_url.MAX_REDIRECTS, follow_redirects=True, types=capture_url.PAGE_TYPES,
                               check=crawllists.address_hook(index_root, matcher), allow_private=False, suffixes=suffixes, pacer=pacer,
-                              site_gaps={"arxiv.org": (arxiv_gap, jitter)})                 # arXiv's API host and its PDF host are one site (`arxiv.org`) to the pacer
+                              site_gaps={"arxiv.org": (arxiv_gap, jitter)},                 # arXiv's API host and its PDF host are one site (`arxiv.org`) to the pacer
+                              host_gaps=webclient.arxiv_host_gaps(arxiv_gap, jitter))       # and its three hosts are, by name, whatever the suffix list says
     text_kb = plan.get("text_max_kb", 0)
     highest = crawlplan.PLAN["text_max_kb"][4]
     if type(text_kb) is not int or not 0 <= text_kb <= highest:

@@ -195,6 +195,15 @@ class ContactsAndLimitsTest(unittest.TestCase):
         fetchers.apply_limits(self.fetcher(gap=4.0), policy, kw)
         self.assertEqual(policy.site_gaps, {"arxiv.org": (4.0, 1.0)})
 
+    def test_a_fetchers_gap_raises_the_gaps_by_host_too(self):
+        # Increment D of the 2026-12-30 plan: a gap by host is asked before the gap by site, so it is raised as that one is
+        policy = webclient.Policy(gap=2.0, jitter=1.0, types=("text/html",), host_gaps=webclient.arxiv_host_gaps(3.0, 1.0))
+        shared = policy.host_gaps
+        fetchers.apply_limits(self.fetcher(gap=4.0), policy, {})
+        self.assertEqual(policy.host_gaps, webclient.arxiv_host_gaps(4.0, 1.0))
+        self.assertIsNot(policy.host_gaps, shared)
+        self.assertEqual(shared, webclient.arxiv_host_gaps(3.0, 1.0))               # replaced, not changed
+
     def test_a_caller_with_no_limit_takes_the_fetchers(self):
         kw = {"timeout": None}
         fetchers.apply_limits(self.fetcher(max_bytes=50, timeout=5.0), None, kw)

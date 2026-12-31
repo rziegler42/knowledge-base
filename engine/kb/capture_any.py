@@ -72,7 +72,8 @@ def _policy(fetcher, plan, limits, allow_private, matcher, index_root, registry,
     gap, jitter = plan["min_gap_s"], plan["jitter"]
     return webclient.Policy(user_agent=webclient.GENERIC_USER_AGENT, gap=gap, jitter=jitter, max_redirects=capture_url.MAX_REDIRECTS, follow_redirects=True, types=types,
                             check=fetchers.hop_check(fetcher, crawllists.address_hook(index_root, matcher), registry), allow_private=bool(allow_private),
-                            suffixes=matcher.suffixes() or None, pacer=pacer, site_gaps={ARXIV_SITE: (plan.get("min_gap_arxiv_s", gap), jitter)})
+                            suffixes=matcher.suffixes() or None, pacer=pacer, site_gaps={ARXIV_SITE: (plan.get("min_gap_arxiv_s", gap), jitter)},
+                            host_gaps=webclient.arxiv_host_gaps(plan.get("min_gap_arxiv_s", gap), jitter))
 
 
 def capture(store, ident, address, *, index_root, plan, limits, allow_private, matcher, registry=None, pacer=None):
