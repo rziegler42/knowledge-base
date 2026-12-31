@@ -668,6 +668,12 @@ class JournalFault(KbError):
     or a journal that cannot be saved. It is never taken for the failure of a call that is only an addition to the card."""
 
 
+class ReplayFault(JournalFault):
+    """A saved call of the journal does not replay: it is not the call being made, or its answer is not valid. Told apart from a fault in
+    saving a new call, so that a journal carried from another run can be put aside (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C)."""
+
+
 class Pause(Exception):
     """The next call of a card is for a model entry that the caller is not serving now. The calls made so far are in the journal, and the
     card can be taken up again from it. It is not a KbError, so nothing that catches a failed call catches it."""
@@ -727,13 +733,13 @@ def _recheck(job, values):
         if job.check is not None:
             job.check(checked)
     except (KbError, TypeError, ValueError, RecursionError):
-        raise JournalFault("the saved state of the card holds an answer that is not valid") from None
+        raise ReplayFault("the saved state of the card holds an answer that is not valid") from None
     if checked != values:
-        raise JournalFault("the saved state of the card holds an answer that is not in its clean form")
+        raise ReplayFault("the saved state of the card holds an answer that is not in its clean form")
     for field, spec in job.shape.items():   # a list of items is saved as two lists that a reply could not have given apart or unequal
         if spec["type"] == "items" and ((field in checked) != (f"{field}_support" in checked)
                                          or len(checked.get(field, ())) != len(checked.get(f"{field}_support", ()))):
-            raise JournalFault("the saved state of the card holds an answer whose items and supports do not go together")
+            raise ReplayFault("the saved state of the card holds an answer whose items and supports do not go together")
     return checked
 
 
@@ -798,7 +804,7 @@ def make_model_part(cfg, conversion, title, launcher=None, root=None, kind="book
         if journal is not None and n < len(journal.entries):  # a call already made: its answer, checked again
             saved = journal.entries[n]
             if saved["job"] != job.name or saved["entry"] != entry:
-                raise JournalFault("the saved state of the card is not the sequence of calls that is being made")
+                raise ReplayFault("the saved state of the card is not the sequence of calls that is being made")
             out = {"values": _recheck(job, saved["values"]), "record": saved["record"]}
         else:
             stopping()

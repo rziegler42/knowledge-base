@@ -288,6 +288,23 @@ class ManifestTest(Base):
         self.assertEqual(back.items, [ITEM, dict(ITEM, status="done", generation=2, had=1, attempts=1, reason="r")])
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.folder(), "manifest.json")).st_mode), 0o600)
 
+    def test_an_item_may_be_marked_as_carried_and_the_mark_is_checked(self):
+        # the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C
+        carried = dict(ITEM, carried="run-0", carried_calls=3)
+        cardstate.write_manifest(self.root, RUN, self.manifest(ITEM, carried))
+        self.assertEqual(cardstate.read_manifest(self.root, RUN).items, [ITEM, carried])     # an item with no mark is read as before
+        for bad in (dict(ITEM, carried="run-0"), dict(ITEM, carried_calls=3), dict(ITEM, carried="../x", carried_calls=3),
+                    dict(ITEM, carried="run-0", carried_calls=-1), dict(ITEM, carried="run-0", carried_calls=cardstate.MAX_ENTRIES + 1),
+                    dict(ITEM, carried=None, carried_calls=0)):
+            with self.subTest(item=bad), self.assertRaises(KbError):
+                cardstate.write_manifest(self.root, RUN, self.manifest(bad))
+
+    def test_the_digest_of_a_journal_is_the_same_for_every_copy(self):
+        one = cardstate.Journal({"a": 1, "b": [2]}, [{"job": "x"}])
+        self.assertEqual(cardstate.digest(one), cardstate.digest(cardstate.Journal({"b": [2], "a": 1}, [{"job": "x"}])))
+        self.assertNotEqual(cardstate.digest(one), cardstate.digest(cardstate.Journal({"a": 1, "b": [2]}, [{"job": "y"}])))
+        self.assertRegex(cardstate.digest(one), "^[0-9a-f]{64}$")
+
     def put(self, doc):
         os.makedirs(self.folder(), exist_ok=True)
         os.chmod(os.path.join(self.root, cardstate.FOLDER), 0o700)

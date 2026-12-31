@@ -53,18 +53,24 @@ def _stamp():
     return time.strftime("%Y%m%dt%H%M%Sz", time.gmtime()) + "-" + secrets.token_hex(3)
 
 
-def plan(store, cfg, book_ids=None, again=False, form="sentences"):
+def plan(store, cfg, book_ids=None, again=False, form="sentences", carry_from=None, carry_reject=None):
     """Plan a run: write the manifest and return a summary (the run's name, the number of books, what was left out, the order of the
     models by entry, and the calls that can be counted before the answers are known). Makes no call. A book that is not there, or a
     setting that is missing, is a refusal and nothing is written. `form` is the form of the card call the run makes (`cardmake.FORMS`);
-    it is kept in the manifest and used for every call of the run."""
+    it is kept in the manifest and used for every call of the run.
+
+    `carry_from`, a list of earlier runs newest first, carries over saved calls (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C): for each book of the
+    new run that the models card, the newest journal of that book and version in one of those runs whose manifest names it, whose digest
+    (`cardstate.digest`) is not in `carry_reject` and whose header is the one the card will be made with, is copied into the new run
+    before any call, and the item is marked `carried`. Nothing that goes wrong in a carry refuses the plan: that book has no journal."""
     cardmake.check_form(form)
     order = _sequence(cfg)
     if book_ids is not None:
         for book_id in book_ids:
             store.read_book(book_id)
     skipped = {"inactive": 0, "not_converted": 0, "has_card": 0}
-    items, notes_calls, model_items, seen = [], 0, 0, set()
+    items, notes_calls, model_items, seen, chosen_of = [], 0, 0, set(), {}
     limit = cardmake.pieces_limit(cfg)
     for book_id in (book_ids if book_ids is not None else store.list_books()):
         if book_id in seen:  # a book named twice is planned once
@@ -87,6 +93,7 @@ def plan(store, cfg, book_ids=None, again=False, form="sentences"):
         fingerprint = None
         if chosen[0] == "model":  # a card made with the models: it is for this conversion, and nothing else
             fingerprint = chosen[1][0]
+            chosen_of[book_id] = chosen
             notes_calls += min(len(cardmake.pieces(chosen[1][1])), limit)
             model_items += 1
         items.append({"book_id": book_id, "version_id": version_id, "fingerprint": fingerprint,
@@ -100,11 +107,45 @@ def plan(store, cfg, book_ids=None, again=False, form="sentences"):
             break
     else:
         raise KbError("no free name for the run was found")
+    carried = 0
+    for item in items if carry_from else ():
+        if item["book_id"] in chosen_of:
+            carried += _carry(cfg, index_root, run_id, item, chosen_of[item["book_id"]], form, carry_from, set(carry_reject or ()))
     cardstate.write_manifest(index_root, run_id, cardstate.Manifest(run_id, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), again, items, form=form))
-    return {"run": run_id, "books": len(items), "again": again, "form": form, "skipped": skipped, "order": order,
+    return {"run": run_id, "books": len(items), "again": again, "form": form, "skipped": skipped, "order": order, "carried": carried,
             "calls_known": {"notes": notes_calls, "card": model_items},
             "calls_note": "the checks and the second round depend on the answers; about two calls for the checks for each card; a call whose "
                           "answer is refused is asked once more, so any call can be made twice"}
+
+
+def _carry(cfg, index_root, run_id, item, chosen, form, runs, rejected):
+    """Copy into `run_id` the newest journal of the item's book and version among `runs` that may be carried (see `plan`), and mark the
+    item; 1 if one was carried, else 0."""
+    _, loaded, mechanical = chosen
+    try:
+        expected = cardmake.new_journal(cfg, loaded[1], mechanical["title"], item["book_id"], item["version_id"], fingerprint=loaded[0],
+                                        kind=mechanical["kind"], form=form).header
+    except KbError:
+        return 0
+    for run in runs:
+        try:
+            if run == run_id:
+                continue
+            earlier = cardstate.read_manifest(index_root, run)
+            if earlier is None or not any(i["book_id"] == item["book_id"] and i["version_id"] == item["version_id"] for i in earlier.items):
+                continue
+            journal = cardstate.read(index_root, run, item["book_id"], item["version_id"])
+            if journal is None or not journal.entries or cardstate.digest(journal) in rejected:
+                continue
+            journal.check_header(expected)
+            if set(journal.header) != set(expected):
+                continue
+            cardstate.write(index_root, run_id, item["book_id"], item["version_id"], journal)
+        except (KbError, OSError):           # any refusal of this run's copy: look at the next run
+            continue
+        item["carried"], item["carried_calls"] = run, len(journal.entries)
+        return 1
+    return 0
 
 
 def _counts(manifest):
@@ -146,11 +187,12 @@ def _fail(index_root, manifest, item, reason):
         _save(index_root, manifest)
 
 
-def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=None):
+def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=None, rejected=None):
     """Take one book as far as the models in `allow` go. Returns "paused" (it waits for another model), "blocked" (a call failed:
     leave it for the next pass), "stopped" (`stop` answered before a call that is not saved: the book waits, its calls kept) or "finished"
     (its card is filed, or it is dropped or failed). With `stop`, `seen` (a dict) is told the reason of a stop (`"reason"`) and, in
-    `"called"`, the books for which a model call was made, saved or not."""
+    `"called"`, the books for which a model call was made, saved or not. A carried journal that does not replay is removed from this run,
+    its digest added to `rejected`, and the card is made from nothing."""
     index_root = store.cfg["index_root"]
     book_id, version_id = item["book_id"], item["version_id"]
     try:
@@ -194,41 +236,53 @@ def _serve(store, cfg, manifest, item, allow, launcher, root, stop=None, seen=No
     except KbError as e:  # a journal that cannot be read: this book is dropped and the run goes on; it is left as it is, for the owner
         _finish(index_root, manifest, item, "dropped", f"the saved state of the card is not usable: {e}", keep_journal=True)
         return "finished"
-    try:
-        if journal is None:
-            journal = cardmake.new_journal(cfg, loaded[1], mechanical["title"], book_id, version_id, fingerprint=loaded[0],
-                                           kind=mechanical["kind"], save=save, form=manifest.form)
-        else:
-            journal.set_save(save)
-        before = len(journal.entries)
-        part = cardmake.make_model_part(cfg, loaded[1], mechanical["title"], launcher=launcher, root=root, kind=mechanical["kind"],
-                                        journal=journal, allow=allow, form=manifest.form,
-                                        on_refused=lambda refusal: cardmake.keep_aside(store, refusal, book_id, version_id),
-                                        identity={"book_id": book_id, "version_id": version_id, "conversion": loaded[0]}, stop=stop)
-        _note_calls(seen, book_id, journal, before)
-    except cardmake.Pause:
-        _note_calls(seen, book_id, journal, before)
-        return "paused"
-    except cardmake.Stopped as e:
-        _note_calls(seen, book_id, journal, before)
-        if seen is not None:
-            seen["reason"] = e.reason
-            if e.called:
-                seen["called"].add(book_id)
-        return "stopped"
-    except (cardstate.Stale, cardmake.JournalFault) as e:
-        _finish(index_root, manifest, item, "dropped", f"the saved state of the card is not usable: {e}")
-        return "finished"
-    except models.AnswerRefused as refusal:
-        kept = cardmake.keep_aside(store, refusal, book_id, version_id)
-        _fail(index_root, manifest, item, str(kept) + (f" ({kept.note})" if kept.note else ""))
-        return "blocked" if item["status"] == "waiting" else "finished"
-    except KbError as e:
-        _fail(index_root, manifest, item, str(e))
-        return "blocked" if item["status"] == "waiting" else "finished"
-    except Exception as e:  # whatever one book's data does to the program, the other books go on; only the kind of error is shown
-        _fail(index_root, manifest, item, f"an unexpected error ({type(e).__name__})")
-        return "blocked" if item["status"] == "waiting" else "finished"
+    carried = cardstate.digest(journal) if journal is not None and "carried" in item else None
+    while True:
+        try:
+            if journal is None:
+                journal = cardmake.new_journal(cfg, loaded[1], mechanical["title"], book_id, version_id, fingerprint=loaded[0],
+                                               kind=mechanical["kind"], save=save, form=manifest.form)
+            else:
+                journal.set_save(save)
+            before = len(journal.entries)
+            part = cardmake.make_model_part(cfg, loaded[1], mechanical["title"], launcher=launcher, root=root, kind=mechanical["kind"],
+                                            journal=journal, allow=allow, form=manifest.form,
+                                            on_refused=lambda refusal: cardmake.keep_aside(store, refusal, book_id, version_id),
+                                            identity={"book_id": book_id, "version_id": version_id, "conversion": loaded[0]}, stop=stop)
+            _note_calls(seen, book_id, journal, before)
+        except cardmake.Pause:
+            _note_calls(seen, book_id, journal, before)
+            return "paused"
+        except cardmake.Stopped as e:
+            _note_calls(seen, book_id, journal, before)
+            if seen is not None:
+                seen["reason"] = e.reason
+                if e.called:
+                    seen["called"].add(book_id)
+            return "stopped"
+        except (cardstate.Stale, cardmake.JournalFault) as e:
+            if carried is not None and isinstance(e, (cardstate.Stale, cardmake.ReplayFault)):
+                # a carried journal that does not replay: put it aside in this run only, and make the card from nothing, once
+                cardstate.remove(index_root, manifest.run, book_id, version_id)
+                del item["carried"], item["carried_calls"]
+                _save(index_root, manifest)
+                if rejected is not None:
+                    rejected.append(carried)
+                carried, journal = None, None
+                continue
+            _finish(index_root, manifest, item, "dropped", f"the saved state of the card is not usable: {e}")
+            return "finished"
+        except models.AnswerRefused as refusal:
+            kept = cardmake.keep_aside(store, refusal, book_id, version_id)
+            _fail(index_root, manifest, item, str(kept) + (f" ({kept.note})" if kept.note else ""))
+            return "blocked" if item["status"] == "waiting" else "finished"
+        except KbError as e:
+            _fail(index_root, manifest, item, str(e))
+            return "blocked" if item["status"] == "waiting" else "finished"
+        except Exception as e:  # whatever one book's data does to the program, the other books go on; only the kind of error is shown
+            _fail(index_root, manifest, item, f"an unexpected error ({type(e).__name__})")
+            return "blocked" if item["status"] == "waiting" else "finished"
+        break
     try:
         report = cardmake.file_model_card(store, book_id, version_id, part)
     except (KbError, OSError) as e:  # the card was made and cannot be filed: a failure of this book, not of the run
@@ -258,7 +312,7 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None
         raise KbError("there is no run with that name; make one with `cards-queue plan`")
     sequence = _sequence(cfg)
     turns = _turns(cfg, sequence)
-    made_now, made_passes, stopped, seen = 0, 0, None, {"reason": None, "called": set()}
+    made_now, made_passes, stopped, seen, rejected = 0, 0, None, {"reason": None, "called": set()}, []
     with cardstate.lock(index_root, run_id):
         manifest = cardstate.read_manifest(index_root, run_id)
         while stopped is None and made_passes < passes and any(i["status"] == "waiting" for i in manifest.items):
@@ -272,7 +326,8 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None
                         if stopped is not None:
                             break
                     try:
-                        outcome = _serve(store, cfg, manifest, item, allow, launcher, root, stop=stop, seen=seen if stop is not None else None)
+                        outcome = _serve(store, cfg, manifest, item, allow, launcher, root, stop=stop, seen=seen if stop is not None else None,
+                                         rejected=rejected)
                     except ManifestFault:
                         raise
                     except Exception as e:  # whatever one book's data does to the program, the other books go on; only the kind is shown
@@ -303,7 +358,7 @@ def run(store, cfg, run_id, passes=PASS_CAP, launcher=None, root=None, stop=None
         note = ("no card was made by this call, so the catalog was not rebuilt; if cards of this run were made before, run "
                 f"`{catalog.COMMAND}`")
     return {"run": run_id, "form": manifest.form, "passes": made_passes, "counts": _counts(manifest), "items": _items(manifest), "catalog": catalog_result,
-            "catalog_note": note, "stopped": stopped, "not_served": not_served}
+            "catalog_note": note, "stopped": stopped, "not_served": not_served, "rejected": rejected}
 
 
 def _note_calls(seen, book_id, journal, before):
@@ -314,7 +369,7 @@ def _note_calls(seen, book_id, journal, before):
 
 def _carried_calls(item):
     """The number of calls the book's journal was carried into this run with (none in a run whose journals were not carried)."""
-    return 0
+    return item.get("carried_calls", 0)
 
 
 def _no_call_saved(index_root, run_id, item):

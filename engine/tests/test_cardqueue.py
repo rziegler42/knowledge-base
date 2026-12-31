@@ -1031,5 +1031,130 @@ class StopTest(QueueCase):
         self.assertEqual(report["not_served"], [second])
 
 
+
+class CarryTest(QueueCase):
+    """Saved calls carried from an earlier run into a new one (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C)."""
+
+    def stopped_run(self, book, calls=1):
+        """A run of `book` stopped after `calls` model calls; returns its name."""
+        listed = self.plan(book_ids=[book])
+        self.run_queue(listed["run"], stop=lambda: "halt" if len(self.log()) >= calls else None)
+        return listed["run"]
+
+    def journal(self, run, book):
+        return cardstate.read(self.index_root, run, book, self.store.read_book(book)["current_version"])
+
+    def test_a_journal_is_carried_and_the_new_run_repeats_none_of_its_calls(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        listed = self.plan(book_ids=[book], carry_from=[first])
+        self.assertEqual(listed["carried"], 1)
+        (item,) = self.manifest(listed["run"]).items
+        self.assertEqual((item["carried"], item["carried_calls"]), (first, 1))
+        self.assertEqual(cardstate.digest(self.journal(listed["run"], book)), cardstate.digest(self.journal(first, book)))
+        report = self.run_queue(listed["run"], stop=lambda: "halt")         # stopped again before any new call: still named not served
+        self.assertEqual(report["not_served"], [book])
+        report = self.run_queue(listed["run"])
+        self.assertEqual(report["counts"]["done"], 1)
+        self.assertEqual(len(self.log()), 3)                                 # one call in the first run, two in the second
+
+    def test_the_newest_run_that_holds_the_book_is_carried_from_and_a_run_without_it_or_a_manifest_is_passed_over(self):
+        book, other = self.books(2)
+        old = self.stopped_run(book, calls=1)
+        newer = self.stopped_run(book, calls=2)       # one more call, in a run of its own
+        no_book = self.plan(book_ids=[other])["run"]
+        listed = self.plan(book_ids=[book], carry_from=[no_book, "run-with-no-manifest", newer, old])
+        self.assertEqual(self.manifest(listed["run"]).items[0]["carried"], newer)
+
+    def test_a_journal_made_with_another_model_entry_or_for_another_conversion_is_not_carried_and_the_book_starts_from_nothing(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        version = self.store.read_book(book)["current_version"]
+        source = self.journal(first, book)
+        cardstate.write(self.index_root, first, book, version,
+                        cardstate.Journal(dict(source.header, conversion=dict(source.header["conversion"], generation=99)), source.entries))
+        self.assertEqual(self.plan(book_ids=[book], carry_from=[first])["carried"], 0)
+        cardstate.write(self.index_root, first, book, version, source)
+        for change in ({"server": "srv-m"}, {"model": "another:latest"}):
+            with self.subTest(change=change):
+                cfg = self.loaded()
+                saved = dict(cfg["models"]["notes"])
+                cfg["models"]["notes"] = dict(saved, **change)
+                kbconfig.save(cfg)
+                self.assertEqual(self.plan(book_ids=[book], carry_from=[first])["carried"], 0)
+                cfg["models"]["notes"] = saved
+                kbconfig.save(cfg)
+        cfg = self.loaded()
+        cfg["models"]["notes2"] = dict(cfg["models"]["notes"])
+        cfg["tasks"]["card-notes"] = "notes2"                                 # the same server and model under another entry name
+        kbconfig.save(cfg)
+        self.assertEqual(self.plan(book_ids=[book], carry_from=[first])["carried"], 0)
+        cfg["tasks"]["card-notes"] = "notes"
+        kbconfig.save(cfg)
+        cfg = self.loaded()
+        cfg["models"]["notes"] = dict(cfg["models"]["notes"], model="another:latest")
+        kbconfig.save(cfg)
+        listed = self.plan(book_ids=[book], carry_from=[first])
+        self.assertEqual(listed["carried"], 0)
+        before = len(self.log())
+        report = self.run_queue(listed["run"])
+        self.assertEqual(self.states(report), {book: "done"})
+        self.assertEqual(report["items"][0]["attempts"], 0)
+        self.assertEqual(len(self.log()) - before, 3)                       # every call made, none failed
+
+    def test_a_rejected_digest_is_not_carried(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        rejected = {cardstate.digest(self.journal(first, book))}
+        listed = self.plan(book_ids=[book], carry_from=[first], carry_reject=rejected)
+        self.assertEqual(listed["carried"], 0)
+        self.assertNotIn("carried", self.manifest(listed["run"]).items[0])
+
+    def test_a_journal_that_cannot_be_read_is_not_carried_and_the_plan_goes_on(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        version = self.store.read_book(book)["current_version"]
+        path = os.path.join(self.index_root, cardstate.FOLDER, first, f"{book}-{version}.json")
+        with open(path, "w") as f:
+            f.write("{not json")
+        listed = self.plan(book_ids=[book], carry_from=[first])
+        self.assertEqual(listed["carried"], 0)
+        second = self.stopped_run(book, calls=2)
+        self.assertIsNotNone(self.journal(second, book))
+        with mock.patch.object(cardqueue.cardstate, "write", side_effect=KbError("no room")) as write:
+            listed = self.plan(book_ids=[book], carry_from=[second])
+        self.assertTrue(write.called)                                          # the copy was tried and refused
+        self.assertEqual(listed["carried"], 0)
+        self.assertNotIn("carried", self.manifest(listed["run"]).items[0])
+
+    def test_a_carried_journal_that_does_not_replay_is_put_aside_and_the_card_is_made_from_nothing(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        source = self.journal(first, book)
+        bad = cardstate.Journal(source.header, [dict(source.entries[0], job="card-check")])   # not the call the card makes first
+        version = self.store.read_book(book)["current_version"]
+        cardstate.write(self.index_root, first, book, version, bad)
+        listed = self.plan(book_ids=[book], carry_from=[first])
+        self.assertEqual(listed["carried"], 1)
+        before = len(self.log())
+        report = self.run_queue(listed["run"])
+        self.assertEqual(self.states(report), {book: "done"})
+        self.assertEqual(report["passes"], 1)                                # made from nothing in the same pass
+        self.assertEqual(len(self.log()) - before, 3)                       # every call made again
+        self.assertEqual(report["rejected"], [cardstate.digest(bad)])
+        self.assertNotIn("carried", self.manifest(listed["run"]).items[0])
+        self.assertEqual(cardstate.digest(self.journal(first, book)), cardstate.digest(bad))   # the source is left as it is
+
+    def test_a_fault_in_saving_a_new_call_of_a_carried_book_is_handled_as_before(self):
+        (book,) = self.books(1)
+        first = self.stopped_run(book)
+        listed = self.plan(book_ids=[book], carry_from=[first])
+        with mock.patch.object(cardqueue.cardstate, "write", side_effect=KbError("no room")):
+            report = self.run_queue(listed["run"])
+        self.assertEqual(self.states(report), {book: "dropped"})
+        self.assertEqual(report["rejected"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

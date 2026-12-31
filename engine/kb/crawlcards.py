@@ -17,6 +17,9 @@ What this step guards:
   (the queue's `stop`; the plan `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment B), and again when the queue returns, before any probe. A pass cut
   short is a quiet end too: one `skipped` line, no probe, no count toward the bound and no trip; a book whose call failed in that pass is not charged a try, and every other book is charged as it would be. The unit
   of `cards_per_day` of each book that no pass of the step served (no model call made, none saved) is given back (`crawlstate.release_card`) when the plan's day is still the day it was taken.
+- **A book stopped part way is taken up by a later step from its saved calls** (Increment C of that plan): the step keeps its last `MAX_RUNS` queue runs, and the journals that did not
+  replay with the run that found them, in `<index root>/crawl/card-run.json` (private; a file not exactly in its form is read as none), and plans with them (`cardqueue.plan`'s
+  `carry_from` and `carry_reject`). The file is written after the plan and, when a queue call reports rejected journals, again in the step's `finally`; a failure to write it is one `failed` line.
 - **The queue is run one pass at a time, up to its own bound** (`cardqueue.PASS_CAP`). A pass that ends with books still waiting after the last pass is a stage that hit a bound: the step trips the breaker as a
   `stage_bound` (`ctx.trip`) and the run ends.
 - **A book the queue cannot give a card is a failed try of that book** (`crawlbooks.fail_step`, step `card`, one try for the run however many times the queue asked), with a fixed reason; at the plan's `retries` such
@@ -38,7 +41,9 @@ One `card` line is written for each book that ends in this run (`ok`, `failed` f
 (`skipped`). The step is idempotent: a book that has its card is not planned again, and a run with nothing to do takes no unit, asks no model and writes one `skipped` line.
 
 The step is not attached to `crawl-run` here (Increment M assembles the steps). The module makes no request and reads no environment variable; the queue makes the calls through the configured entries."""
+import json
 import os
+import re
 
 from . import KbError, card, cardqueue, cardstate, crawlbooks, crawlguard, crawlplan, crawlrun, crawlstate, crawlsteps
 from . import index as index_stage
@@ -59,6 +64,11 @@ EMPTY_CARD = "the card has no sentence at all (no summary, problem, approach, ne
 SPENT = "the time budget of the run is spent"
 CARD_TASKS = ("card-embed", "card-notes", "card", "card-check", "card-more")           # the tasks whose entries a card calls, in the order they are asked
 SETTINGS = "the models for cards are not set up"
+HISTORY_FAILED = "the list of the step's card runs could not be written"
+HISTORY = "card-run.json"       # in `<index root>/crawl`: the step's own recent queue runs, and the journals that did not replay
+MAX_RUNS = 20
+MAX_HISTORY_BYTES = 8 * 1024 * 1024   # the runs and every rejection whose run is among them (a rejection is about 100 bytes)
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _waiting(library, scan, approved):
@@ -166,6 +176,39 @@ def judge_out_empty_cards(ctx, library, read_space, approved):
     return out
 
 
+def _read_history(index_root):
+    """The step's recent queue runs, newest first, and the rejected journals (`{digest: run}`), from `HISTORY` (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C). A file that is missing
+    or not exactly in its form is read as no runs and no rejections, so nothing is carried."""
+    try:
+        doc = crawlguard._json_object(crawlguard._read_small(os.path.join(index_root, "crawl", HISTORY), MAX_HISTORY_BYTES))
+    except crawlguard._Unreadable:
+        return [], {}
+    runs, rejected = doc.get("runs"), doc.get("rejected")
+    if set(doc) != {"runs", "rejected"} or not isinstance(runs, list) or not isinstance(rejected, list) or len(runs) > MAX_RUNS:
+        return [], {}
+    if not all(isinstance(r, str) and cardstate._RUN.fullmatch(r) for r in runs) or len(set(runs)) != len(runs):
+        return [], {}
+    out = {}
+    for x in rejected:
+        if not (isinstance(x, dict) and set(x) == {"digest", "run"} and isinstance(x["digest"], str) and _DIGEST.fullmatch(x["digest"])
+                and x["run"] in runs):
+            return [], {}
+        out[x["digest"]] = x["run"]
+    return runs, out
+
+
+def _write_history(ctx, runs, rejected):
+    """Write `HISTORY` whole (private): the runs, at most `MAX_RUNS`, and the rejections whose run is still among them. A failure is one
+    `failed` line and not a failure of the step."""
+    runs = runs[:MAX_RUNS]
+    doc = {"runs": runs, "rejected": [{"digest": d, "run": r} for d, r in sorted(rejected.items()) if r in runs]}
+    try:
+        crawlguard._atomic_write(crawlguard._crawl_dir(ctx.index_root), HISTORY, json.dumps(doc, sort_keys=True).encode("utf-8"))
+    except (KbError, OSError):
+        _say(ctx, "failed", HISTORY_FAILED)
+
+
 def _say(ctx, outcome, reason, book=None):
     ctx.log.write("card", outcome, book=book, reason=reason, now=ctx.clock())
 
@@ -211,14 +254,17 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
         if not chosen:
             _say(ctx, "skipped", limit or NOTHING)
             return
+        runs, rejected = _read_history(ctx.index_root)
         try:
-            summary = cardqueue.plan(library, ctx.cfg, book_ids=chosen)
+            summary = cardqueue.plan(library, ctx.cfg, book_ids=chosen, carry_from=runs, carry_reject=set(rejected))
         except KbError:
             raise crawlrun.StepRefused(SETTINGS) from None
+        runs = [summary["run"]] + [r for r in runs if r != summary["run"]]
+        _write_history(ctx, runs, rejected)
         planned = {item["book_id"] for item in cardstate.read_manifest(ctx.index_root, summary["run"]).items}
         left_out = [book for book in chosen if book not in planned and not _has_card(library, book)]
         report, down, stopped, bound, uncharged, answered = None, False, None, False, False, set()
-        never, spare = None, set()
+        never, spare, pending = None, set(), []
 
         def inside():                                    # the look inside a pass: the stop file and the time budget, never the disk
             if crawlguard.stop_requested(ctx.index_root):
@@ -232,6 +278,8 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
                     break
                 before = {i["book_id"]: i["status"] for i in (report or {"items": []})["items"]}
                 report = cardqueue.run(library, ctx.cfg, summary["run"], passes=1, launcher=launcher, root=root, stop=inside)
+                if report.get("rejected"):
+                    pending.extend(report["rejected"])
                 named = set(report.get("not_served") or ())
                 never = named if never is None else never & named
                 cut = report.get("stopped")
@@ -265,6 +313,8 @@ def make_step(open_store=None, statvfs=None, approved=None, probe=None, launcher
                 ctx.trip(*crawlguard.bound_trip("card", f"the queue still had books waiting after {cardqueue.PASS_CAP} passes"))
                 raise crawlrun.BreakerTripped()
         finally:
+            if pending:                                  # the journals that did not replay are kept as rejected, also when the step is cut or trips
+                _write_history(ctx, runs, {**rejected, **{d: summary["run"] for d in pending}})
             _close(ctx, library, report, left_out, down, stopped or limit, uncharged, spare)
 
     return step

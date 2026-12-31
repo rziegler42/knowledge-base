@@ -1,6 +1,6 @@
 # Stop the card step between model calls, and take up a stopped book where it left off
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-31
 Candidate: none (a correction of the stop file's reach in the card step, which the spec already asks for: the spec says the stop file is looked at between every model call)
 Specs: docs/specs/card.md, docs/specs/population.md
@@ -319,3 +319,63 @@ Review: the reviewer agent, two exchanges. Round 1 had one blocking finding: the
 reached the look after the queue returns (the queue's own look caught it first); it now makes the stop after the pass, for the stop file
 and the budget, and the between-passes test checks that no probe is made. Applied too: a book left out is charged in a cut pass; the
 fakes give the two new keys; the look after the queue returns runs after every call. Round 2 closed them and gave no blocking finding.
+
+### Increment C
+
+Built in the worktree `cardstop` on B.
+
+- `cardqueue.plan(carry_from=, carry_reject=)` copies, for each book the models card, the newest journal of that book and version from
+  the listed runs whose manifest names them, whose digest (`cardstate.digest`) is not rejected and whose header is the one the card will
+  be made with (every key, and the same keys). It marks the item and reports `"carried"`. Any refusal of a copy leaves that book with no journal.
+- `cardmake.ReplayFault` (a `JournalFault`) is raised at the four replay checks. In `cardqueue._serve`, a carried item whose journal
+  fails on replay, or is stale, has the copy removed from this run only. Its digest goes into the report's `"rejected"`, the mark is
+  cleared, the manifest is saved, and the card is made from nothing in the same call. Any other fault is handled as before.
+- `crawlcards` keeps `<index root>/crawl/card-run.json`: at most 20 run names, and the rejected digests, each with a run on that list;
+  anything else is read as none. It is written privately, through `crawlguard._crawl_dir`, after the plan and, when a queue call
+  reports rejections, in the step's `finally`. A failed write is one `failed` line.
+- The two specs (`card.md`, the run of the queue; `population.md`, the crawl runner's card sentence) and the `crawlcards` docstring.
+- Beyond the plan's text:
+  - The item holds `carried_calls` beside `carried`, optional as a pair. Increment A's not-served rule needs the number of calls a journal was carried with.
+  - `crawlguard._read_small` takes a size limit (default unchanged) and reads in a loop. That file is not in C's affected areas. The
+    16 KB cap would have refused the 200-plus rejections step 1 asks to keep.
+  - "Another version" was taken to mean the book's version. The source manifest must name the same version, and the journal's file
+    name and header hold it. A prompt version is covered only by the check of every header key.
+- Recorded, not changed:
+  - The book that a step in between leaves out is made by a patch of `_waiting`, not by the ceiling.
+  - A manifest from before the change is covered only by the reading test of an item with no mark, and by carrying from runs planned without a carry.
+  - The digest of a carried journal is taken on each serve, and the mark is kept after a clean replay; the review found no path where
+    that matters.
+  - Rejections are lost if `cardqueue.run` raises, and are written once in `finally` rather than after each call; a lost rejection
+    costs one more restart, never a wrong card.
+  - A list with one bad entry is read as none, and the next write keeps only the new run.
+
+Verification as run:
+- The new tests, against cb49c16 with the new test files: all 21 failed or errored, counting subtests.
+- The plan's line, `PY engine.tests.test_cardqueue engine.tests.test_cardstate engine.tests.test_crawlcards engine.tests.test_crawlsteps
+  engine.tests.test_crawlchain`, from the worktree root: 424 tests, OK. After the review fixes, with `engine.tests.test_crawlguard`
+  added for the change to it: 534, OK.
+- With `carry_reject` emptied in the step, both tests of a rejection fail.
+
+Review: the reviewer agent, two exchanges.
+- Round 1 had two blocking findings, both tests that passed without reaching their case:
+  - The test of a carry that could not be written made its source run inside the patch, so there was nothing to copy.
+  - The test of a fresh step reading a rejection could not tell a skipped carry from a carried one that restarted.
+- Both are fixed. Also applied:
+  - a test of a rejected copy passed on through a run that stopped before serving the book;
+  - a changed server, a changed model and another entry name;
+  - the same-pass check;
+  - the write through `_crawl_dir`;
+  - the spec sentence moved to the run of the queue.
+- Round 2 closed them and gave no blocking finding.
+
+### The copy into main
+
+A, B and C were copied into main from their worktree commits (d904368, cb49c16, 933988e), one at a time. Each copy waited for the crawl
+run lock and held it while the files were written. For each copy, the diff in main over the increment's paths was the same as the worktree commit's.
+
+Verification as rerun in main from the repository root, each before its commit:
+- A's line: 469 tests, OK; committed 3ae15c8.
+- B's line: 484 tests, OK; committed 148e009.
+- C's line with `engine.tests.test_crawlguard`: 534 tests, OK; committed with this Result.
+
+The engine changed, so the crawl approval must be renewed: the owner runs `crawl-approve`.

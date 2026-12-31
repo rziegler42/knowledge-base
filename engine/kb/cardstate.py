@@ -24,6 +24,7 @@ another user's, readable by others or larger than MAX_BYTES is refused, and a te
 below is refused."""
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -295,6 +296,12 @@ def _loads(data):
     return json.loads(data, object_pairs_hook=pairs, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
 
 
+def digest(journal):
+    """A digest of what a journal holds, its header and its calls: the same for every copy of it, in any run."""
+    text = json.dumps({"header": journal.header, "entries": journal.entries}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def read(index_root, run, book_id, version_id):
     """The journal in its file, or None if there is no file. Refuses a file that is not as the module describes."""
     run, name = _names(run, book_id, version_id)
@@ -320,6 +327,8 @@ LOCK = "queue.lock"
 MAX_ITEMS = 10000
 STATUSES = ("waiting", "done", "failed", "dropped")
 _ITEM = ("book_id", "version_id", "fingerprint", "had", "status", "attempts", "generation", "reason")
+_CARRIED = ("carried", "carried_calls")     # optional, together: the run a journal was carried from and its number of calls (the plan
+                                            # `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C)
 
 
 class Manifest:
@@ -340,7 +349,9 @@ def _form_ok(form):
 
 def _check_item(i):
     bad = KbError("the manifest of a run has an item that is not valid")
-    if not isinstance(i, dict) or set(i) != set(_ITEM):
+    if not isinstance(i, dict) or set(i) not in (set(_ITEM), set(_ITEM) | set(_CARRIED)):
+        raise bad
+    if "carried" in i and not (isinstance(i["carried"], str) and _RUN.fullmatch(i["carried"]) and _count(i["carried_calls"], MAX_ENTRIES)):
         raise bad
     ids.check_id(i["book_id"])
     if not isinstance(i["version_id"], str) or not _VERSION_ID.fullmatch(i["version_id"]):

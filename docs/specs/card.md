@@ -176,7 +176,11 @@ cover the themes inside a book, the threads between themes, shelf rules, or conv
   made. A call that fails, or a card that cannot be filed, is tried once more and then reported; a book whose conversion changed since
   the plan, whose saved state was made with other settings, or that is no longer active, is dropped and reported. A run can be stopped
   at any point and run again without a saved call being made twice; a caller that asks for it is stopped before the next call that is not
-  saved, and the run then says why and which books it did not serve, with no try counted against the book and the pass not counted, and only one run works at a time, whatever its name. The run starts
+  saved, and the run then says why and which books it did not serve, with no try counted against the book and the pass not counted, and only one run works at a time, whatever its name. A new run
+  can be planned to carry over, for each of its books, the newest journal of that book and version from a list of earlier runs, when its
+  header is the one the card will be made with, so that a book stopped part way is taken up by a later run of the crawl from its saved
+  calls; a carried journal whose saved calls do not replay is removed from the new run only and the card is made from nothing (plan
+  `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C). The run starts
   only when the owner starts it.
 - **[proposed]** A list of topics or key ideas that may have been cut off, or that lost most of its items, is offered one more
   round by a second model, named in the owner's config as the task `card-more`, which is optional. The round is offered when the

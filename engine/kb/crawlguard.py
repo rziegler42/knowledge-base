@@ -171,8 +171,8 @@ def stop_requested(index_root):
 
 # ---- small files of the guards
 
-def _read_small(path):
-    """The bytes of a plain file of ours that others cannot write, at most `MAX_FILE`; otherwise `_Unreadable`."""
+def _read_small(path, limit=MAX_FILE):
+    """The bytes of a plain file of ours that others cannot write, at most `limit` (`MAX_FILE`); otherwise `_Unreadable`."""
     try:
         info = os.lstat(path)
     except FileNotFoundError:
@@ -186,12 +186,17 @@ def _read_small(path):
         raise _Unreadable() from None
     try:
         _check_file(os.fstat(fd))
-        data = os.read(fd, MAX_FILE + 1)
+        data = b""
+        while len(data) <= limit:                      # one read may return less than a large file holds
+            part = os.read(fd, limit + 1 - len(data))
+            if not part:
+                break
+            data += part
     except (KbError, OSError):
         raise _Unreadable() from None
     finally:
         os.close(fd)
-    if len(data) > MAX_FILE:
+    if len(data) > limit:
         raise _Unreadable()
     return data
 

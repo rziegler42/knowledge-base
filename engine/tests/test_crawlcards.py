@@ -9,6 +9,7 @@ import copy
 import datetime
 import json
 import os
+import stat
 import types
 import unittest
 from unittest import mock
@@ -1280,6 +1281,142 @@ class StopInsideAPass(Case):
         self.run_step()
         self.assertTrue(all(self.carded(b) for b in books))
         self.assertEqual(self.cards_taken(), 2)
+
+
+class CarryAcrossSteps(Case):
+    """A later card step takes up a stopped book from its saved calls (the plan
+    `2026-12-31-stop-the-card-step-between-model-calls-and-take-up-a-stopped-book-where-it-left-off`, Increment C)."""
+
+    after_calls = StopInsideAPass.after_calls
+
+    def unstop(self):
+        os.remove(os.path.join(self.index_root, "crawl.stop"))
+
+    def history_path(self):
+        return os.path.join(self.index_root, "crawl", crawlcards.HISTORY)
+
+    def history(self):
+        with open(self.history_path()) as f:
+            return json.load(f)
+
+    def put_history(self, data):
+        os.makedirs(os.path.dirname(self.history_path()), exist_ok=True)
+        with open(self.history_path(), "wb") as f:
+            f.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+        os.chmod(self.history_path(), 0o600)
+
+    def stopped_step(self, calls=1):
+        with self.after_calls(calls, self.stop):
+            self.run_step()
+        self.unstop()
+
+    def test_a_step_stopped_after_a_call_is_taken_up_by_the_next_step_with_no_call_repeated(self):
+        (book,) = self.crawl_books(1)
+        self.stopped_step()
+        self.run_step()
+        self.assertTrue(self.carded(book))
+        self.assertEqual(len(self.log()), 3)                                   # one call in the first step, two in the second
+        self.assertEqual(len(self.history()["runs"]), 2)
+        self.assertEqual(stat.S_IMODE(os.stat(self.history_path()).st_mode), 0o600)
+
+    def test_a_stopped_book_that_a_step_in_between_leaves_out_is_taken_up_by_the_step_after(self):
+        book, other = self.crawl_books(2)
+        with self.after_calls(1, self.stop):
+            self.run_step()
+        self.unstop()
+        real = crawlcards._waiting
+        with mock.patch.object(crawlcards, "_waiting", lambda *a: [b for b in real(*a) if b != book]):
+            self.run_step()
+        self.assertTrue(self.carded(other) and not self.carded(book))
+        before = len(self.log())
+        self.run_step()
+        self.assertTrue(self.carded(book))
+        self.assertEqual(len(self.log()) - before, 2)
+        self.assertEqual(len(self.history()["runs"]), 3)
+
+    def test_a_carried_journal_that_does_not_replay_is_rejected_kept_in_the_file_and_not_carried_again(self):
+        (book,) = self.crawl_books(1)
+        self.stopped_step()
+        first = self.history()["runs"][0]
+        version = self.version(book)
+        source = cardstate.read(self.index_root, first, book, version)
+        bad = cardstate.Journal(source.header, [dict(source.entries[0], job="card-check")])
+        cardstate.write(self.index_root, first, book, version, bad)
+        with self.after_calls(1, self.stop):                                   # the book is made from nothing; stopped after its first call
+            self.run_step()
+        self.unstop()
+        doc = self.history()
+        second = doc["runs"][0]
+        self.assertEqual(doc["rejected"], [{"digest": cardstate.digest(bad), "run": second}])
+        self.assertEqual(cardstate.digest(cardstate.read(self.index_root, first, book, version)), cardstate.digest(bad))
+        cardstate.remove(self.index_root, second, book, version)               # only the rejected copy in the older run is left to carry
+        planned = []
+        real = cardqueue.plan
+        with mock.patch.object(cardqueue, "plan", lambda *a, **kw: planned.append(real(*a, **kw)) or planned[-1]):
+            self.run_step()                                                    # a fresh step reads the rejection from the file
+        self.assertEqual(planned[0]["carried"], 0)
+        self.assertTrue(self.carded(book))
+        self.assertEqual(self.history()["rejected"], [{"digest": cardstate.digest(bad), "run": second}])
+
+    def test_a_rejected_journal_copied_through_a_run_that_stopped_before_serving_it_is_not_carried_again(self):
+        (book,) = self.crawl_books(1)
+        self.stopped_step()
+        first = self.history()["runs"][0]
+        version = self.version(book)
+        source = cardstate.read(self.index_root, first, book, version)
+        bad = cardstate.Journal(source.header, [dict(source.entries[0], job="card-check")])
+        cardstate.write(self.index_root, first, book, version, bad)
+        real = cardqueue.run
+        with mock.patch.object(cardqueue, "run", lambda *a, **kw: (self.stop(), real(*a, **kw))[1]):
+            self.run_step()                                                    # plans and copies the bad journal, then stops before the book
+        self.unstop()
+        between = self.history()["runs"][0]
+        self.assertEqual(cardstate.digest(cardstate.read(self.index_root, between, book, version)), cardstate.digest(bad))
+        with self.after_calls(1, self.stop):
+            self.run_step()                                                    # carries the copy from the run in between, rejects it
+        self.unstop()
+        rejecting = self.history()["runs"][0]
+        self.assertEqual(self.history()["rejected"], [{"digest": cardstate.digest(bad), "run": rejecting}])
+        cardstate.remove(self.index_root, rejecting, book, version)
+        planned = []
+        real_plan = cardqueue.plan
+        with mock.patch.object(cardqueue, "plan", lambda *a, **kw: planned.append(real_plan(*a, **kw)) or planned[-1]):
+            self.run_step()
+        self.assertEqual(planned[0]["carried"], 0)                             # neither the copy in between nor the source is carried
+        self.assertTrue(self.carded(book))
+
+    def test_rejections_are_kept_while_their_run_is_on_the_list_and_dropped_when_it_leaves(self):
+        ctx = self.ctx()
+        many = {f"{n:064x}": "run-a" for n in range(250)}
+        crawlcards._write_history(ctx, ["run-a"], many)
+        self.assertEqual(crawlcards._read_history(self.index_root), (["run-a"], many))
+        runs = [f"run-{n}" for n in range(crawlcards.MAX_RUNS)]
+        crawlcards._write_history(ctx, runs + ["run-a"], many)
+        self.assertEqual(crawlcards._read_history(self.index_root), (runs, {}))
+
+    def test_a_list_that_is_missing_unreadable_too_long_or_holds_a_bad_name_is_read_as_none_and_the_step_plans_as_today(self):
+        for data in (b"{not json", {"runs": ["../x"], "rejected": []}, {"runs": [f"run-{n}" for n in range(21)], "rejected": []},
+                     {"runs": ["run-a"], "rejected": [{"digest": "0" * 64, "run": "run-b"}]}, {"runs": [], "rejected": [], "more": 1},
+                     {"runs": ["no-such-run"], "rejected": []}):
+            with self.subTest(data=data):
+                self.put_history(data)
+                if isinstance(data, dict) and data.get("runs") == ["no-such-run"]:
+                    self.assertEqual(crawlcards._read_history(self.index_root)[0], ["no-such-run"])
+                else:
+                    self.assertEqual(crawlcards._read_history(self.index_root), ([], {}))
+        (book,) = self.crawl_books(1)
+        self.run_step()
+        self.assertTrue(self.carded(book))
+        self.assertEqual(self.history()["runs"][1:], ["no-such-run"])
+        os.remove(self.history_path())
+        self.assertEqual(crawlcards._read_history(self.index_root), ([], {}))
+
+    def test_a_list_that_cannot_be_written_is_a_log_line_and_the_step_goes_on(self):
+        (book,) = self.crawl_books(1)
+        with mock.patch.object(crawlcards.crawlguard, "_atomic_write", side_effect=OSError("no room")):
+            self.run_step()
+        self.assertTrue(self.carded(book))
+        self.assertIn(("failed", crawlcards.HISTORY_FAILED), [(x["outcome"], x["reason"]) for x in self.lines()])
 
 
 if __name__ == "__main__":
