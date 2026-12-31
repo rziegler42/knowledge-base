@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Scope: capture_url finishing work; Completion criterion 1",
+      "problem": "The discovery title is passed to capture as an argument and is not saved in the version source. If the resumed capture stops before setting it, a later capture that does not receive the same discovery title cannot restore it, even though the plan promises that the next capture finishes the book.",
+      "severity": "major",
+      "suggestion": "Persist the discovery title before the vulnerable point, or otherwise define a durable source for it, and test recovery when the next capture is called without a title."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The recovery plan does not preserve the discovery title across a stop.",
+  "verdict": "changes_needed"
+}

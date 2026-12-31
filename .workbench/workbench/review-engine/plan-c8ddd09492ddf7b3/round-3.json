@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Scope — crawlworks.book_at_arxiv_page; Completion criterion 4",
+      "problem": "The ASCII substring filter can still miss stored addresses that webaddr.arxiv_paper accepts. Owner URL capture lowercases the hostname but preserves fullwidth letters. A stored hostname such as de.ａｒｘｉｖ.org contains neither search string, but webaddr.arxiv_paper normalizes it to de.arxiv.org before matching.",
+      "severity": "major",
+      "suggestion": "Make the fallback include stored addresses with non-ASCII hostnames, then let webaddr.arxiv_paper decide whether each address matches. Add a regression test with a stored hostname that normalizes to an arXiv mirror."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Risks and sensitive actions — Increment B",
+      "problem": "The risk section says the new text search binds the checked paper ID. The fallback described in Scope binds hostname fragments and compares the parsed paper ID afterward.",
+      "severity": "minor",
+      "suggestion": "Describe the bound hostname fragments and the subsequent paper-ID comparison separately."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The mirror lookup still misses some stored addresses that the paper parser accepts. No additional drift from the fetchers spec was found, and the plan names no roadmap candidate.",
+  "verdict": "changes_needed"
+}

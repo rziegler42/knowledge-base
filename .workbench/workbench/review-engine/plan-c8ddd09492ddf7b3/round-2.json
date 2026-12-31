@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope: crawlworks.book_at_arxiv_page",
+      "problem": "The proposed substring search can miss addresses that webaddr.arxiv_paper accepts after canonicalization. For example, an owner capture can retain /%61bs/ in its URL identity, while arxiv_paper normalizes it to /abs/; the proposed search never passes that value to the parser.",
+      "severity": "major",
+      "suggestion": "Include noncanonical stored URL identities in the search, and test an encoded path or identifier accepted by arxiv_paper."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Goal and Scope: capture_arxiv._resume",
+      "problem": "The plan promises that a done fetch has a finished book, but leaves _finish after reconciliation. A stop immediately after the done mark can therefore leave the current version and its title, authors, or year unfinished until another capture repairs them.",
+      "severity": "major",
+      "suggestion": "Either arrange for current-version selection and metadata to be finished before the done mark, with a stop-point test, or narrow the stated guarantee to acknowledge the repair on a later capture."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan has gaps in mirror address discovery and in its finished-book guarantee for resumed arXiv captures.",
+  "verdict": "changes_needed"
+}
