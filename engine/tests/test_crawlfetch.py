@@ -355,7 +355,7 @@ class Shared(Case):
 
         holder = Holder()
         holder.setUp()
-        self.addCleanup(holder.tearDown)
+        self.addCleanup(lambda: self.assertTrue(holder.doCleanups()))   # the helper case's own cleanups (its folder, the environment it set); one that fails is seen
         ident = identity.Identity(holder.index)
         fp = self.build()
         with self.assertRaises(webclient.Refused):

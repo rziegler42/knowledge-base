@@ -1252,6 +1252,37 @@ class TextTest(CaptureCase):
         self.assertEqual(self.store.read_version(page["book_id"], page["version_id"])["primary"], "page.html")
 
 
+class RefusedRedirectTest(unittest.TestCase):
+    """A redirect the handler refuses closes the 3xx answer it was handed: urllib closes it only after `redirect_request` returns
+    (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment A)."""
+
+    class Answer:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    def refused(self, newurl, why, allow_private=True, hop_check=None):
+        handler = capture_url.make_redirect_handler(allow_private, 5, hop_check)
+        answer = self.Answer()
+        req = urllib.request.Request("http://a.test/start")
+        with self.assertRaisesRegex(capture_url.FetchError, why):          # this very refusal, not some other failure
+            handler.redirect_request(req, answer, 302, "Found", {}, newurl)
+        return answer
+
+    def test_each_refusal_closes_the_answer(self):
+        cases = {"a scheme other than http": dict(newurl="ftp://b.test/x", why="a ftp address"),
+                 "a relative address": dict(newurl="/x", why="a relative address"),
+                 "a user name": dict(newurl="http://u:p@b.test/x", why="user name or password"),
+                 "a host in percent escapes": dict(newurl="http://b%2etest/x", why="percent escapes"),
+                 "a held host": dict(newurl="http://held.test/x", why="held by another fetcher", hop_check=lambda a: "held by another fetcher"),
+                 "a private address": dict(newurl="http://127.0.0.1/x", why=".", allow_private=False)}
+        for name, kw in cases.items():
+            with self.subTest(name):
+                self.assertTrue(self.refused(**kw).closed)
+
+
 class CommandLineTest(CaptureCase):
     def run_kb(self, *args):
         return subprocess.run([sys.executable, "-m", "kb", *args], cwd=ENGINE_DIR,

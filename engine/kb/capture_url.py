@@ -209,6 +209,20 @@ def make_redirect_handler(allow_private, max_redirects, hop_check=None):
         max_redirections = max_redirects
 
         def redirect_request(self, req, fp, code, msg, headers, newurl):
+            """The next request of a redirect that may be followed. A refusal closes `fp`, the 3xx answer: urllib reads and
+            closes it only after this returns, so a refusal raised from here would leave it, and its socket, open (the plan
+            `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment A)."""
+            try:
+                return self._checked(req, fp, code, msg, headers, newurl)
+            except BaseException:
+                if fp is not None:
+                    try:
+                        fp.close()
+                    except Exception:
+                        pass                           # the refusal is what is reported, not a failure to close
+                raise
+
+        def _checked(self, req, fp, code, msg, headers, newurl):
             parts = urlsplit(newurl)
             scheme = parts.scheme.lower()
             if scheme not in ("http", "https") or not parts.hostname:

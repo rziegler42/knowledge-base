@@ -345,4 +345,33 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in a git worktree on top of 7644d8f.
+- `capture_url.make_redirect_handler`: `redirect_request` now wraps the old body, moved to `_checked`. On any refusal it
+  closes `fp` and re-raises the refusal.
+  - When `fp` is `None`, as four existing tests hand it, there is nothing to close.
+  - A failure to close is passed over, so the refusal is what is reported.
+- `test_crawlfetch.py`: the helper case's cleanups run (`doCleanups`), and a failing one fails the test.
+- Test: `RefusedRedirectTest` in `test_capture_url.py`, one subtest for each refusal in `redirect_request`, each pinned to its
+  `FetchError` and reason.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new test on the code before the change: all six subtests failed, because the answer was not closed.
+- A first form of the fix closed `fp` always. Four existing tests that hand `None` then raised `AttributeError`, so the close
+  became conditional.
+- The plan's line (`test_capture_url test_capture_arxiv test_fetcher_liquipedia test_crawlfetch test_fetchers`,
+  `-W error::ResourceWarning`): 580 tests, OK, 4 skipped.
+  - No line about an unclosed socket, an ignored exception or an implicitly cleaned folder.
+  - The same modules printed five such lines before the change.
+
+Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
+- Applied:
+  - each subtest asserts the refusal's type and reason, not any exception;
+  - a failure of the helper case's cleanups is no longer silent.
+- Noted:
+  - an `HTTPError` from urllib's own `redirect_request` cannot be reached from `_fetch`, which sends a GET to a redirect code;
+    if it were, the answer would be closed twice, which is harmless;
+  - no new test shows a followed redirect; the existing redirect tests pass.
+
+Not run: the whole suite.
