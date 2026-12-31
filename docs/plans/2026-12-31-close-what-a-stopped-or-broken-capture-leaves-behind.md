@@ -1,6 +1,6 @@
 # Close what a stopped or broken capture leaves behind
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-31
 Candidate: none (five small faults of the captures, found by reviews and test runs; no direction is needed)
 Specs: pipeline, fetchers
@@ -471,5 +471,60 @@ Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
   - the refusal names no book;
   - an `OSError` from listing the library is the command's exit 1, as for other commands;
   - no test covers a state that is set but does not read back `weeded`.
+
+Not run: the whole suite.
+
+### Increment E
+
+Built in the same worktree on top of Increment D's commit.
+- `capture_file._holds` tells the same bytes, other bytes and a payload that cannot be read apart.
+- `_file`'s order for a holder with an earlier payload is now `_holds`, the `filed` event, `reconcile`, the source write,
+  then the mark. The source is written only when `reconcile` has adopted the payload. `_file` returns `WRONG` for other
+  bytes or a failed check.
+- `capture` reads `_of_ours` before `_file`. A book of the command's whose payload is wrong is set aside with `_set_aside`,
+  which reads its state back, and the file is filed as a new book. A book that cannot be set aside refuses the file, and
+  nothing new is made. Any other unfinished holder is refused as before, with the same reason.
+- The module docstring, `_file`'s docstring and the spec's `capture-file` paragraph say so.
+- Tests in `test_capture_file.py` (`Filing`): six. The old test of a holder with other bytes being refused is replaced,
+  since E reverses it, as the Risks say; its checks of the stage and the payload are kept in the new test.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new tests on the code before the change:
+  - failed as planned: other bytes, a failed check, the refusal when the state cannot be set, and the source of another
+    holder, at both attempts;
+  - passed as guards: another source, and two versions.
+- The plan's line (`test_capture_file test_capture_file_command`, `-W error::ResourceWarning`): 72 tests, OK, after the
+  review fixes.
+
+Review: the reviewer agent, 2 exchanges of a cap of 6.
+- First exchange, one blocking finding: the test of a payload that cannot be read failed every open, so the input file was
+  refused before the payload was reached. Fixed: only the payload's open fails, and the test checks that it was reached.
+- Also applied:
+  - the source is not written when `reconcile` is blocked;
+  - the other-bytes test checks the stage and the payload;
+  - the module docstring;
+  - the next step of the refusal test runs through `load`.
+- Second exchange: all closed, no new finding.
+- Left: no test covers `reconcile`'s `blocked` outcome here.
+
+The edit to `capture_file.py` was first refused by the command gate as an inline script. A run of the same script from a
+scratch file was then stopped by the harness, and the owner allowed that one run.
+
+Not run: the whole suite.
+
+### The plan as a whole
+
+Each increment was copied into main in turn, its diff compared with the worktree commit's (the same each time), and its
+verification line rerun in main, with the engine's venv and an empty `KB_CONFIG_DIR`:
+- A, 580 tests OK with no warning lines.
+- B, 548 tests OK. The first run had 7 errors, all `BlockingIOError` (`Errno 35`) where a test starts a child process,
+  while the machine could start no new process; the rerun passed.
+- C, 295 tests OK.
+- D, 176 tests OK.
+- E, 72 tests OK.
+
+B's line ran `test_capture_url` after both A and B. E's line ran after D and E, the two increments that change
+`capture_file`. Every recorded verification stands, and nothing was invalidated by a later increment. The crawl approval is
+voided by the engine changes; the owner runs `crawl-approve`.
 
 Not run: the whole suite.

@@ -118,17 +118,98 @@ class Filing(FileCase):
                 self.assertEqual(self.store.read_version(book, version)["source"], {"address_asked": "http://a.test/x", "note": "keep me"})
                 self.assertEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "pending")
 
-    def test_a_payload_filed_by_an_earlier_try_with_other_bytes_is_refused_and_not_marked_done(self):
+    def half_filed(self, data=PDF2, source=None, damage=False):
+        """A book of `capture-file`'s that an earlier try left with a payload filed and the stage not done (the plan
+        `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment E). `damage` breaks the payload's hash list."""
         book = self.store.create_book(title="odd", kind="paper", identity_keys={"sha256": [self.digest()]})
-        version = self.store.add_version(book, source={"file_name": "odd"})
-        self.store.file_payload(book, version, "original", {"paper.pdf": PDF2}, primary="paper.pdf", tool="x")       # a payload that is not the bytes of the hash
+        version = self.store.add_version(book, source=source if source is not None else {"file_name": "odd"})
+        self.store.file_payload(book, version, "original", {"paper.pdf": data}, primary="paper.pdf", tool="x")
+        if damage:
+            listing = os.path.join(self.store.payload_path(book, version, "original"), "payload.json")
+            os.chmod(listing, 0o600)
+            with open(listing) as f:
+                manifest = json.load(f)
+            manifest["files"]["paper.pdf"]["sha256"] = "0" * 64
+            with open(listing, "w") as f:
+                json.dump(manifest, f)
         self.ident.reassign("sha256", self.digest(), book)
-        out = self.capture(self.write("a.pdf"))
-        self.assertEqual(out["status"], "refused")
-        self.assertEqual(self.store.list_books(), [book])
-        self.assertNotEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
+        return book, version
+
+    def set_aside_and_filed_anew(self, book, version, out, source):
+        self.assertEqual(out["status"], "filed")
+        self.assertNotEqual(out["book_id"], book)
+        self.assertEqual((self.store.read_book(book)["state"], self.active()), ("weeded", [out["book_id"]]))
+        self.assertEqual([e["event"] for e in self.store.read_events(book)].count("capture_failed"), 1)
+        self.assertEqual(self.ident.lookup("sha256", self.digest()), out["book_id"])
+        self.assertEqual(self.store.read_version(book, version)["source"], source)          # the weeded book keeps its source and its files
+        self.assertIsNotNone(self.store.payload_dir(book, version, "original"))
+        self.assertEqual(self.capture(self.write("again.pdf"))["status"], "duplicate")
+
+    def test_a_book_of_this_command_whose_earlier_payload_holds_other_bytes_is_set_aside_and_the_file_filed_as_a_new_book(self):
+        book, version = self.half_filed()
+        self.set_aside_and_filed_anew(book, version, self.capture(self.write("a.pdf")), {"file_name": "odd"})
         self.assertEqual([e["event"] for e in self.store.read_events(book)].count("filed"), 0)
-        self.assertEqual(self.store.read_version(book, version)["source"], {"file_name": "odd"})                    # the source is not overwritten with this file's hash
+        self.assertNotEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
+        with open(os.path.join(self.store.payload_path(book, version, "original"), "paper.pdf"), "rb") as f:
+            self.assertEqual(f.read(), PDF2)                                                # its payload is left as it was
+
+    def test_a_book_of_this_command_whose_earlier_payload_fails_its_check_is_set_aside_and_the_file_filed_as_a_new_book(self):
+        book, version = self.half_filed(PDF1, damage=True)
+        self.set_aside_and_filed_anew(book, version, self.capture(self.write("a.pdf")), {"file_name": "odd"})
+        self.assertEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "failed")
+
+    def test_a_book_that_cannot_be_set_aside_refuses_the_file_and_the_next_load_sets_it_aside(self):
+        book, version = self.half_filed()
+        with mock.patch.object(type(self.store), "set_state", side_effect=KbError("disk gone")):
+            out = self.capture(self.write("a.pdf"))
+        self.assertEqual((out["status"], out["reason"]), ("refused", capture_file.WRONG_NOT_SET_ASIDE))
+        self.assertEqual(self.store.list_books(), [book])                                    # nothing new was made
+        (row,) = capture_file.load(self.store, self.ident, [self.write("b.pdf")])          # the next load, with the store working
+        self.set_aside_and_filed_anew(book, version, row, {"file_name": "odd"})
+
+    def test_a_payload_that_cannot_be_read_or_a_holder_of_another_source_is_refused_as_before(self):
+        book, version = self.half_filed()
+        filed = os.path.join(self.store.payload_path(book, version, "original"), "paper.pdf")
+        real_open, opened = os.open, []
+
+        def payload_denied(path, *a, **k):
+            if os.fspath(path) == filed:
+                opened.append(1)
+                raise PermissionError(errno.EACCES, "denied")
+            return real_open(path, *a, **k)
+        with mock.patch.object(capture_file.os, "open", side_effect=payload_denied):
+            out = self.capture(self.write("a.pdf"))
+        self.assertEqual(opened, [1])                                                       # the payload was reached, not only the input file
+        self.assertEqual((out["status"], out["reason"]), ("refused", capture_file.WRONG_REASON))
+        self.assertEqual((self.store.read_book(book)["state"], self.store.list_books()), ("active", [book]))
+        self.assertTrue(os.path.exists(filed))
+        other = {"address_asked": "http://a.test/x", "file_name": "x"}
+        for name, source in (("asked", other), ("no file name", {"note": "keep me"})):
+            with self.subTest(name):
+                self.store.set_state(book, "weeded")
+                held, held_version = self.half_filed(source=dict(source))
+                out = self.capture(self.write(name + ".pdf"))
+                self.assertEqual(out["status"], "refused")
+                self.assertEqual(self.store.read_book(held)["state"], "active")
+                self.assertEqual(self.store.read_version(held, held_version)["source"], source)
+                book = held
+
+    def test_a_book_with_two_versions_is_not_taken_for_one_of_this_command_and_is_refused(self):
+        book, version = self.half_filed()
+        self.store.add_version(book, source={"file_name": "second"})
+        self.store.set_current_version(book, version)
+        self.assertEqual(self.capture(self.write("a.pdf"))["status"], "refused")
+        self.assertEqual(self.store.read_book(book)["state"], "active")
+
+    def test_a_holder_of_another_source_whose_payload_fails_its_check_keeps_its_source_and_is_refused_twice(self):
+        source = {"address_asked": "http://a.test/x", "note": "keep me"}
+        book, version = self.half_filed(PDF1, source=dict(source), damage=True)
+        for attempt in ("first", "second"):
+            with self.subTest(attempt):
+                out = self.capture(self.write(attempt + ".pdf"))
+                self.assertEqual(out["status"], "refused")
+                self.assertEqual(self.store.read_version(book, version)["source"], source)     # not taken for this command's at a later load
+                self.assertEqual((self.store.read_book(book)["state"], self.store.list_books()), ("active", [book]))
 
     def test_a_stop_between_the_event_and_the_stage_of_an_adopted_payload_loses_nothing(self):
         book = self.store.create_book(title="half", kind="paper", identity_keys={"sha256": [self.digest()]})

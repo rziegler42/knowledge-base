@@ -6,7 +6,8 @@ holds the bytes already: the book is named) or `refused` (a fixed reason; nothin
 the folder of the file and the raw name are stored and returned nowhere.
 
 **A duplicate is told by an atomic claim of the hash in the identity index** (`Identity.register` keeps the first holder). The order for one file: look up the hash (a holder that exists and is `active` and finished is a
-duplicate, with nothing written; one of the owner's that is not finished is finished with this file; anything else, an entry for a book that does not exist or is not active, is stale); make the book (so that it is live when it can
+duplicate, with nothing written; one of the owner's that is not finished is finished with this file, unless it is a book of this command's whose filed payload holds other bytes or fails its check: that one is set
+aside, its state read back, and the file is filed as a new book (Increment E of the plan below); anything else, an entry for a book that does not exist or is not active, is stale); make the book (so that it is live when it can
 be found); claim the hash for it; read the holder again (a claim made in between by another wins, and this book is weeded with a `capture_failed` event); file the payload. An error of any kind, a stop included, after the book is
 made weeds it before it leaves. `lock(index_root)` keeps two runs of the command apart (an exclusive, non-blocking `flock`); `locks(index_root)`, which the command holds, takes it and then the crawl's run lock, so
 that no capture of the crawl runs during a load, and refuses while a crawl run holds the run lock. A load first sets aside an empty book of its own that a hard kill left before the hash was claimed (`_take_up_empty`; the plan
@@ -33,6 +34,9 @@ RUN_LOCK_HELD = "a crawl run holds the run lock: write the stop file, wait for t
 EMPTY_NOT_SET_ASIDE = "an empty book that an earlier run left cannot be set aside, so nothing was loaded"
 EMPTY_REASON = "an earlier run stopped before the book was filed"
 INDEX_NOT_READ = "the identity index cannot be read, so nothing was loaded"
+WRONG_REASON = "an earlier filing of the book does not validate"
+WRONG_NOT_SET_ASIDE = "an earlier filing of the book does not validate, and the book cannot be set aside"
+WRONG = "wrong"                                       # `_file`: the earlier payload holds other bytes or fails its check
 
 
 @contextlib.contextmanager
@@ -201,15 +205,19 @@ def _weed(store, book_id, reason):
 
 
 def _holds(store, book_id, version, digest, size):
-    """True if the filed `paper.pdf` of the version is a regular file of `size` bytes with the hash `digest`. It is opened without following a link and without blocking, and read to `size` bytes at most."""
+    """`same` if the filed `paper.pdf` of the version is a regular file of `size` bytes with the hash `digest`, `other` if it is a regular file
+    with other bytes, and `unreadable` for anything else (it cannot be opened or read, or is not a regular file). It is opened without
+    following a link and without blocking, and read to `size` bytes at most."""
     try:
         fd = os.open(os.path.join(store.payload_path(book_id, version, "original"), "paper.pdf"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
     except OSError:
-        return False
+        return "unreadable"
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
-            return False
+        if not stat.S_ISREG(info.st_mode):
+            return "unreadable"
+        if info.st_size != size:
+            return "other"
         h, total = hashlib.sha256(), 0
         while total <= size:
             chunk = os.read(fd, min(1 << 20, size + 1 - total))
@@ -217,11 +225,24 @@ def _holds(store, book_id, version, digest, size):
                 break
             h.update(chunk)
             total += len(chunk)
-        return total == size and h.hexdigest() == digest
+        return "same" if total == size and h.hexdigest() == digest else "other"
     except OSError:
-        return False
+        return "unreadable"
     finally:
         os.close(fd)
+
+
+def _of_ours(store, book_id):
+    """True for a book this command made: one version, whose source has a `file_name` and no `address_asked`. False for any other,
+    and for one that cannot be read."""
+    try:
+        versions = store.version_ids(book_id)
+        if len(versions) != 1:
+            return False
+        source = store.read_version(book_id, versions[0]).get("source")
+    except (KbError, OSError):
+        return False
+    return isinstance(source, dict) and "file_name" in source and "address_asked" not in source
 
 
 def _note_filed(store, book_id, digest, name, retrieved):
@@ -232,7 +253,11 @@ def _note_filed(store, book_id, digest, name, retrieved):
 
 def _file(store, book_id, data, digest, name):
     """File the payload of a book that holds the hash and has none done: adopt a payload that an earlier try filed (it must be these very bytes, and is looked at before anything is written: `reconcile` marks the stage done when it
-    adopts), or file this one; then the event and the stage. For an adopted payload the event is written before `reconcile` marks the stage, so that a stop between the two cannot leave a finished book with no event."""
+    adopts), or file this one; then the event and the stage. Returns the version, `WRONG` when an earlier payload holds other bytes or fails `reconcile`'s check, or None (it cannot be read, or the filing does not validate).
+
+    For an earlier payload the order is `_holds`, the `filed` event, `reconcile`, the source write, the mark (the plan `2026-12-31-close-what-a-stopped-or-broken-capture-leaves-behind`, Increment E): the event comes before
+    `reconcile` marks the stage, so that a stop between the two cannot leave a finished book with no event, and the source is written only once the payload is adopted, so that a payload that fails its check leaves the
+    version's source as it was and a book of another capture is never taken for one of this command's at a later load."""
     root = store.read_book(book_id)
     source = {"file_name": name, "sha256": digest, "bytes": len(data), "retrieved": now()}
     version = root.get("current_version")
@@ -241,16 +266,17 @@ def _file(store, book_id, data, digest, name):
         version = store.add_version(book_id, source=source)
     earlier = store.payload_dir(book_id, version, "original") is not None
     if earlier:
-        if not _holds(store, book_id, version, digest, len(data)):
-            return None
-        if not fresh:
-            store.set_version_source(book_id, version, source)
+        held = _holds(store, book_id, version, digest, len(data))
+        if held != "same":
+            return WRONG if held == "other" else None
         _note_filed(store, book_id, digest, name, source["retrieved"])
     elif not fresh:
         store.set_version_source(book_id, version, source)
     outcome = stages.reconcile(store, book_id, version, "fetched", "original")
     if outcome == "invalid":
-        return None
+        return WRONG if earlier else None
+    if outcome == "adopted" and not fresh:
+        store.set_version_source(book_id, version, source)     # only once the payload is taken, never when `reconcile` is blocked
     if outcome == "run":
         store.file_payload(book_id, version, "original", {"paper.pdf": data}, primary="paper.pdf", tool=TOOL)
     elif outcome == "blocked":
@@ -282,10 +308,18 @@ def capture(store, ident, path, max_bytes=MAX_BYTES, step_hook=None):
     if state == "finished":
         return _result("duplicate", name, holder, store.read_book(holder).get("current_version"))
     if state == "unfinished":
+        ours = _of_ours(store, holder)                                     # read before `_file` writes a source
         version = _file(store, holder, data, digest, name)
-        if version is None:
-            return _result("refused", name, holder, reason="an earlier filing of the book does not validate")
-        return _result("filed", name, holder, version)
+        if version == WRONG and ours:
+            try:
+                _set_aside(store, holder, WRONG_REASON, WRONG_NOT_SET_ASIDE)
+            except KbError as e:
+                return _result("refused", name, holder, reason=str(e))
+            # set aside: the file is filed as a new book below, as for a stale holder
+        elif version is None or version == WRONG:
+            return _result("refused", name, holder, reason=WRONG_REASON)
+        else:
+            return _result("filed", name, holder, version)
 
     book_id = ids.new_book_id()
     store.create_book(title=name, kind="paper", identity_keys={"sha256": [digest]}, book_id=book_id)
@@ -303,7 +337,7 @@ def capture(store, ident, path, max_bytes=MAX_BYTES, step_hook=None):
             ident.reassign("sha256", digest, book_id)
         hook("claimed")
         version = _file(store, book_id, data, digest, name)
-        if version is None:
+        if version is None or version == WRONG:
             _weed(store, book_id, "the filing does not validate")
             return _result("refused", name, reason="the filing does not validate")
         return _result("filed", name, book_id, version)
