@@ -255,6 +255,7 @@ class ListsAndPacing(Case):
         for policy in seen:
             self.assertEqual((policy.gap, policy.jitter, policy.site_gaps), (3, 0, {"arxiv.org": (7, 0)}))
             self.assertEqual(policy.host_gaps, webclient.arxiv_host_gaps(7, 0))           # Increment D of the 2026-12-30 plan
+            self.assertEqual(set(policy.type_caps), set(capture_any.capture_url.TEXT_TYPES) if policy.type_caps else set())   # Increment F: the text types are held to the text limit
             self.assertEqual(policy.user_agent, webclient.GENERIC_USER_AGENT)
 
 

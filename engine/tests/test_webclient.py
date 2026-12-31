@@ -1880,5 +1880,57 @@ class LongGapsAndArxivHosts(Net):
         self.assertEqual(set(webclient.arxiv_host_gaps(3.0, 1.0).values()), {(3.0, 1.0, "arxiv.org")})
 
 
+class PublicAddressCheck(Net):
+    """The crawl's client still refuses what `is_public` now refuses itself (Increment F)."""
+
+    def test_the_translated_and_platform_addresses_are_still_refused(self):
+        for url in ("http://[::ffff:0:a00:1]/", "http://168.63.129.16/", "http://[::ffff:0:a83f:8110]/"):
+            with self.subTest(url=url):
+                with self.assertRaises(webclient.Refused):
+                    self.get(url)
+        self.assertEqual(self.dials, [])
+
+
+class TypeCaps(Net):
+    """A cap by type of answer: a text type is held to its own, smaller cap, on its declared length and once decoded (Increment F of the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`)."""
+    TYPES = ("text/html", "text/plain", "text/markdown")
+
+    def capped(self, **kw):
+        return self.policy(types=self.TYPES, type_caps={"text/plain": 100, "text/markdown": 100}, **kw)
+
+    def test_a_text_whose_declared_length_is_over_its_cap_is_refused_before_its_body_is_read(self):
+        head = b"HTTP/1.1 200 X\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n"
+        self.srv.routes["/t"] = head + b"only a little"                 # the body is far shorter than it says: a read would end early, not refuse for the size
+        with self.assertRaises(webclient.FetchError) as caught:
+            self.get("http://a.test/t", self.capped())
+        self.assertIn("larger than 100 bytes (it says 1000000)", str(caught.exception))
+
+    def test_a_text_with_no_declared_length_is_refused_once_its_body_passes_the_cap(self):
+        self.srv.routes["/t"] = reply(200, body=b"w" * 101, ctype="text/plain", length=False)
+        with self.assertRaises(webclient.FetchError) as caught:
+            self.get("http://a.test/t", self.capped())
+        self.assertIn("larger than 100 bytes", str(caught.exception))
+        self.srv.routes["/ok"] = reply(200, body=b"w" * 100, ctype="text/plain", length=False)
+        self.assertEqual(len(self.get("http://a.test/ok", self.capped())[2]), 100)
+
+    def test_a_gzip_text_is_refused_once_its_decoded_body_passes_the_cap(self):
+        packed = gz(b"w" * 5000)
+        self.assertLess(len(packed), 100)                              # its declared length is the compressed size, under the cap
+        self.srv.routes["/g"] = reply(200, [("Content-Encoding", "gzip")], packed, ctype="text/markdown")
+        with self.assertRaises(webclient.FetchError) as caught:
+            self.get("http://a.test/g", self.capped(accept_gzip=True))
+        self.assertIn("larger than 100 bytes once decoded", str(caught.exception))
+
+    def test_a_page_keeps_the_page_cap(self):
+        self.srv.routes["/p"] = reply(200, body=b"<html>" + b"x" * 5000 + b"</html>", ctype="text/html")
+        self.assertEqual(len(self.get("http://a.test/p", self.capped())[2]), 5013)
+
+    def test_a_cap_above_the_calls_cap_does_not_raise_it(self):
+        self.srv.routes["/t"] = reply(200, body=b"w" * 300, ctype="text/plain")
+        with self.assertRaises(webclient.FetchError):
+            self.get("http://a.test/t", self.policy(types=self.TYPES, type_caps={"text/plain": 10_000_000}), max_bytes=200)
+
+
 if __name__ == "__main__":
     unittest.main()

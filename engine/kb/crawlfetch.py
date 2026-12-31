@@ -185,6 +185,7 @@ def build(plan, matcher, suffixes, index_root, *, pacer=None, log=None, warn=Non
     text_bytes = min(text_kb * 1024, PAGE_MAX_BYTES) or None             # never above the cap of a page's request (the plan's bound keeps it under; this holds when the cap is lowered)
     if text_bytes:
         policy.types = policy.types + capture_url.TEXT_TYPES
+        policy.type_caps = {t: text_bytes for t in capture_url.TEXT_TYPES}   # a text is refused at its own cap by the client, on its declared length or once decoded
     if pdf_bytes:
         policy.types = policy.types + ("application/pdf",)
     return FetchPolicy(policy, max(PAGE_MAX_BYTES, pdf_bytes) if pdf_bytes else PAGE_MAX_BYTES, min(capture_url.TIMEOUT, total), total, pdf_bytes, text_bytes, repo_bytes)

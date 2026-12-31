@@ -250,7 +250,10 @@ def _entries(cfg, plan, state, log, clock, entry_probe, index_root):
             log.write("breaker", "skipped", reason=f"the model entry {entry} is not named in the config any more: its clock is dropped", now=clock())
             continue
         since = state["entries_down"][entry]
-        answered = bool((entry_probe or crawlguard.probe_entry)(cfg, task))
+        try:
+            answered = bool((entry_probe or crawlguard.probe_entry)(cfg, task))
+        except Exception:               # a probe that raises is an entry that did not answer; what it raised is not kept (the plan
+            answered = False            # `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment F)
         trip = crawlguard.note_entry(state, entry, answered, clock(), plan)
         if answered:
             log.write("breaker", "ok", reason=f"the model entry {entry} answers again", now=clock())

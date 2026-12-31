@@ -1322,6 +1322,19 @@ class ModelEntries(Case):
         self.assertEqual((self.entry_calls, self.clocks()), (["card-notes"], {}))
         self.assertIn(("ok", "the model entry notes answers again"), self.lines_of("breaker"))
 
+    def test_an_entry_probe_that_raises_is_an_entry_that_did_not_answer_and_the_run_goes_on(self):
+        # plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment F
+        self.down(notes="2026-11-16T11:50:00Z")
+
+        def raising(cfg, task):
+            self.entry_calls.append(task)
+            raise RuntimeError("CANARY the bridge broke")
+        self.entry_probe = raising
+        self.assertEqual(self.run_with(), 0)
+        self.assertEqual(self.clocks(), {"notes": "2026-11-16T11:50:00Z"})
+        self.assertIn(("failed", "the model entry notes has not answered since 2026-11-16T11:50:00Z"), self.lines_of("breaker"))
+        self.assertNotIn("CANARY", json.dumps(self.log_lines()))
+
     def test_an_entry_that_still_does_not_answer_keeps_the_first_time_and_the_run_goes_on_within_the_limit(self):
         self.down(notes="2026-11-16T11:50:00Z")
         self.answers["card-notes"] = False

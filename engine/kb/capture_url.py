@@ -102,20 +102,27 @@ _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 _SIXTOFOUR = ipaddress.ip_network("2002::/16")       # 6to4: bits 16 to 48 are an IPv4 address
 _TEREDO = ipaddress.ip_network("2001::/32")
 _SITE_LOCAL = ipaddress.ip_network("fec0::/10")
+_SIIT = ipaddress.ip_network("::ffff:0:0:0/96")       # IPv4-translated (SIIT): the last 32 bits are an IPv4 address
+_PLATFORM = ipaddress.ip_network("168.63.129.16/32")  # a cloud platform's service address, which looks global
 
 
 def is_public(ip):
-    """Whether an address is an ordinary public one. An IPv6 address that carries an IPv4 one (mapped, compatible, NAT64,
-    6to4) is judged by the IPv4 address it carries; Teredo, site-local and NAT64-local ranges are never public."""
+    """Whether an address is an ordinary public one. An IPv6 address that carries an IPv4 one (mapped, translated, compatible, NAT64,
+    6to4) is judged by the IPv4 address it carries; Teredo, site-local and NAT64-local ranges are never public, and nor is a cloud platform's
+    service address, however it is written (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment F)."""
     if ip.version == 6:
         if ip.ipv4_mapped is not None:
             return is_public(ip.ipv4_mapped)
+        if ip in _SIIT:
+            return is_public(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
         if ip in _TEREDO or ip in _SITE_LOCAL or ip in _NAT64_LOCAL:
             return False
         if ip in _NAT64 or (ip in _V4_IN_V6 and int(ip) > 1):
             return is_public(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
         if ip in _SIXTOFOUR:
             return is_public(ipaddress.IPv4Address((int(ip) >> 80) & 0xFFFFFFFF))
+    if ip.version == 4 and ip in _PLATFORM:
+        return False
     return ip.is_global and not ip.is_multicast
 
 

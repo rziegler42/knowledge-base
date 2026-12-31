@@ -108,10 +108,11 @@ class Policy:
 
     def __init__(self, *, user_agent=GENERIC_USER_AGENT, headers=None, gap=1.0, jitter=1.0, max_redirects=MAX_REDIRECTS, follow_redirects=True, types=PAGE_TYPES, check=None,
                  allow_private=False, credential_headers=None, credential_host=None, suffixes=None, pacer=None, accept=ACCEPT, site_gaps=None, accept_gzip=False, secret_values=(),
-                 secret_hosts=(), host_gaps=None):
+                 secret_hosts=(), host_gaps=None, type_caps=None):
         self.user_agent, self.headers, self.gap, self.jitter = user_agent, headers, gap, jitter
         self.site_gaps = dict(site_gaps) if site_gaps else {}
         self.host_gaps = dict(host_gaps) if host_gaps else {}
+        self.type_caps = dict(type_caps) if type_caps else {}      # a content type to its own cap in bytes, never above the call's (`_read_response`)
         self.max_redirects, self.follow_redirects, self.types, self.check = max_redirects, follow_redirects, tuple(types), check
         self.allow_private, self.credential_headers, self.credential_host = allow_private, credential_headers, credential_host
         self.suffixes, self.pacer, self.accept = suffixes, pacer, accept
@@ -274,7 +275,8 @@ def _embedded_v4(ip):
 
 
 def _acceptable(address):
-    """The ranges `capture_url.is_public` lets through that the crawl still refuses: an IPv6 address that carries an IPv4 one in any form (mapped, translated, compatible, NAT64, 6to4) is judged by that IPv4
+    """A second check, kept beside `capture_url.is_public` (which refuses these forms itself since Increment F of the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`): an IPv6 address that carries an IPv4 one in any form (mapped, translated, compatible, NAT64, 6to4) is judged by that IPv4
     address, and a platform service address is never fetched, however it is written."""
     ip = ipaddress.ip_address(address)
     inner = _embedded_v4(ip)
@@ -419,6 +421,9 @@ def _read_response(response, policy, address, deadline, max_bytes, secrets=(), e
         raise Refused("the response has no Content-Type")
     if ctype not in policy.types:
         raise Refused(f"not an expected type: its content type is {shown(ctype, 80)}")
+    own = (getattr(policy, "type_caps", None) or {}).get(ctype)
+    if type(own) is int and 0 <= own < max_bytes:
+        max_bytes = own                       # a type with a smaller cap of its own (a text's): refused on its declared length and once decoded, as the call's cap is
     codings = _encodings(response)
     headers_sent = len(response.msg.get_all("Content-Encoding") or [])
     if codings and not policy.accept_gzip:

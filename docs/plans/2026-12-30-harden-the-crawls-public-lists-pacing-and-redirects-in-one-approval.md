@@ -1,6 +1,6 @@
 # Harden the crawl's public lists, pacing and redirects in one approval
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-30
 Candidate: none (small corrections at the crawl's fetch boundary that follow from findings of earlier reviews, checked against the code on 2026-12-30, with the owner's decisions of the same day)
 Specs: population.md, fetchers.md
@@ -540,3 +540,51 @@ Review: the reviewer agent, one exchange, no blocking finding. Applied: the wrap
 refusal (F3); the docstring (F5). Recorded: F1 (above); F4, the discovery test asks the policy's check directly, not through a redirect,
 which is what the client asks before every hop, the first included. Noted by the reviewer: an owner's list address on a held host would
 now be refused before the list exemptions, as goal 9 intends.
+
+### Increment F
+
+Steps 1 to 4, built in the worktree `hardening` on E.
+
+- `webclient.Policy(type_caps=...)`: a content type to its own cap in bytes. `_read_response` lowers the call's cap to it, never raises it,
+  after the type check and before the encoding and length checks, so a text over its cap is refused on its declared `Content-Length` before
+  its body is read, and a gzip text once its decoded bytes pass the cap. `crawlfetch.build` and `capture_any._policy` set it for
+  `capture_url.TEXT_TYPES` from the text limit. The message is the client's size message, which `crawlfetch` already maps to `TOO_LARGE`,
+  rejected.
+- `capture_url.is_public` judges an IPv4-translated address (`::ffff:0:0:0/96`) by the IPv4 address it carries, and never takes the
+  platform service address (`168.63.129.16`) in any form, so `agentworks` refuses them. The client's own second check (`_acceptable`) is
+  kept, with its docstring corrected.
+- `crawlrun._entries`: an entry probe that raises is an entry that did not answer; what it raised is not kept.
+- Spec: three sentences of `docs/specs/population.md`.
+
+Verification as run: the new tests failed first (5 failures, 8 errors, among 595 tests of the modules concerned). The crawlfetch test of a
+declared length failed first only on an assertion that no book was made; that assertion was dropped, because a rejected text leaves a
+`web page` book with and without the cap (`capture_url` files a book for a failed fetch whatever its type; a defect that predates this
+plan, recorded for later); as it now stands it would pass without the change, and the failing-first evidence of goal 10 is the client's
+`TypeCaps` tests and the policy test. The plan's line, `PY engine.tests.test_webclient engine.tests.test_crawlfetch engine.tests.test_capture_url
+engine.tests.test_capture_any engine.tests.test_capture_policy engine.tests.test_capture_repo engine.tests.test_agentworks engine.tests.test_crawlrun
+engine.tests.test_crawlcopies engine.tests.test_crawlrefetch engine.tests.test_crawlchain engine.tests.test_fetcher_liquipedia engine.tests.test_crawllists
+engine.tests.test_urlhaus engine.tests.test_crawlrefill engine.tests.test_capture_arxiv engine.tests.test_crawlsoak engine.tests.test_crawldays` from the
+worktree root: 1531 tests, OK (4 skipped). After the review fixes (a docstring, and a lookup that takes a `type_caps` of None),
+`test_webclient` again: OK. One earlier partial run printed `AttributeError`s from `pathlib` with every test passing; they did not recur.
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: the `_acceptable` docstring (F3); the lookup (F7). Recorded: the
+probe catch counts a programming error in a probe as no answer and keeps no type (F6, as goal 12 and the spec say); `agentworks` takes a
+host written as a non-canonical IPv4 spelling for a name, which the fetch's own resolution check still refuses (F5, before this plan).
+
+### The copy to main (Increment F, steps 5 and 6)
+
+Each increment was copied from its worktree commit into main under the crawl run lock: the files replaced from the commit, main's HEAD
+and the increment's paths checked first, and main's diff over those paths compared with the worktree commit's diff (the same each time).
+Each increment's verification line was run again in main, from the repository root, before its commit through the helper:
+
+- A: 365 tests, OK; committed `fbcc671`.
+- B: 854 tests, OK; committed `3226f60`.
+- C: 818 tests, OK; committed `4f3f701`.
+- D: 1126 tests, OK; committed `5e9488e`.
+- E: 365 tests, OK; committed `9291d48`.
+- F: 1531 tests, OK; committed with this Result.
+
+Changes in main to `.workbench/` and `AGENTS.md` that were not this plan's were left out of every commit.
+
+`python3 -m kb crawl-status`, from `engine/` in main after F's copy: the plan approved, its code not covered ("the engine's code or its
+model settings have changed since the plan was approved: approve again"), the crawl idle and no stop file. The owner runs `crawl-approve`.

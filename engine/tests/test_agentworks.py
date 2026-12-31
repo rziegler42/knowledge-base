@@ -929,7 +929,8 @@ class AddressesRefused(AddressCase):
 
     def test_a_private_address_or_a_name_that_cannot_be_public(self):
         for value in ("http://127.0.0.1/a", "http://10.1.2.3/a", "http://[::1]/a", "http://169.254.1.1/a", "http://localhost/a", "http://intranet/a",
-                      "http://printer.local/a", "http://app.localhost/a", "http://db.internal/a", "http://[::ffff:10.0.0.1]/a"):
+                      "http://printer.local/a", "http://app.localhost/a", "http://db.internal/a", "http://[::ffff:10.0.0.1]/a",
+                      "http://168.63.129.16/a", "http://[::ffff:0:a00:1]/a"):       # (the last two: Increment F of the 2026-12-30 plan)
             with self.subTest(value):
                 self.refused_address(value, "private")
         self.assertEqual(self.listed(), [])

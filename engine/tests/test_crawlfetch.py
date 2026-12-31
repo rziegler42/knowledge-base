@@ -1164,6 +1164,21 @@ class Texts(StepCase):
         self.assertEqual((self.row(a)["status"], self.row(a)["reason"]), ("rejected", "not text"))
         self.assertEqual((self.row(b)["status"], self.row(b)["reason"]), ("rejected", "over the size limit"))
 
+    def test_a_text_refused_on_its_declared_length_ends_as_one_refused_after_its_body(self):
+        # plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment F
+        self.plan["text_max_kb"] = 1
+        self.srv.routes["/declared"] = reply(200, body=b"words " * 400, ctype="text/plain")
+        self.srv.routes["/undeclared"] = reply(200, body=b"words " * 400, ctype="text/plain", length=False)
+        a, b = self.add("/declared"), self.add("/undeclared")
+        self.run_step()
+        for ident in (a, b):
+            self.assertEqual((self.row(ident)["status"], self.row(ident)["reason"]), ("rejected", "over the size limit"))
+
+    def test_the_policy_caps_the_text_types_at_the_text_limit(self):
+        p = self.build(text_max_kb=4).policy
+        self.assertEqual(p.type_caps, {t: 4096 for t in capture_url.TEXT_TYPES})
+        self.assertEqual(self.build(text_max_kb=0).policy.type_caps, {})
+
     def test_with_text_max_kb_at_0_a_text_response_is_rejected_as_not_a_web_page_and_makes_no_book(self):
         self.plan["text_max_kb"] = 0
         self.srv.routes["/notes"] = reply(200, body=b"notes\n", ctype="text/plain")

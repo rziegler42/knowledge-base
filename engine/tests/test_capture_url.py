@@ -122,7 +122,10 @@ class HostGuardTest(unittest.TestCase):
         cases = {"::ffff:7f00:1": False, "::ffff:a00:1": False, "::ffff:808:808": True, "64:ff9b::808:808": True,
                  "64:ff9b::7f00:1": False, "2002:808:808::1": True, "2002:7f00:1::1": False, "::7f00:1": False,
                  "2001::1": False, "fec0::1": False, "2606:4700:4700::1111": True, "8.8.8.8": True, "127.0.0.1": False,
-                 "224.0.0.1": False, "100.64.0.1": False, "169.254.169.254": False}
+                 "224.0.0.1": False, "100.64.0.1": False, "169.254.169.254": False,
+                 # Increment F of the 2026-12-30 plan: IPv4-translated (SIIT) and the platform service address in any form
+                 "::ffff:0:7f00:1": False, "::ffff:0:a00:1": False, "::ffff:0:808:808": True, "168.63.129.16": False, "::ffff:168.63.129.16": False,
+                 "::ffff:0:a83f:8110": False, "64:ff9b::a83f:8110": False, "2002:a83f:8110::": False, "::a83f:8110": False}
         for text, expected in cases.items():
             self.assertEqual(capture_url.is_public(ipaddress.ip_address(text)), expected, text)
 
