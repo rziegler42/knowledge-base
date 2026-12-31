@@ -397,4 +397,35 @@ in main before its commit there. Nothing wider is run: each increment names the 
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in the worktree `hardening` from dc47462.
+
+- `weblists`: a copy is compared with the previous one (`list_min_share`, `list_max_change`) only when the record's `source` is the address
+  asked; a copy from a changed address is held to the floors alone. A download that failed or was refused writes `<list>.attempt.json`
+  (address, time, outcome, reason, `in_row`), written and read as the record is; within `RETRY_AFTER_FAILURE` (one hour) of it the list
+  is `not-due` with the reason "waiting an hour after a download that failed: ...", at any address, whatever `refresh_hours` is. A usable
+  download removes the record, and so does a fresh copy of an address other than the record's; a damaged record reads as none and goes
+  at the next usable download. A request the run did not make (`weblists.NotAsked`, raised by the list step when the hook refused a hop
+  and the stop file is present) and a copy or record that could not be stored on disk start no wait. The sweep covers the attempt
+  record's temporary files. `list_hosts` folds with `_fold`. `SHARED_HOSTS` (one constant; a leading dot names the hosts below) and
+  `shared_list_hosts`.
+- `crawlapprove`: the preview says a failed or refused list is asked again after an hour, and warns of a list address on a shared host,
+  naming it.
+- `crawllists`: the stop-file refusal is passed on as `NotAsked`.
+- Spec: the public lists bullet of `docs/specs/population.md`.
+- Tests: new classes `ChangedAddressAndFailedDownloads` (test_weblists) and `SharedListHosts` (test_crawlapprove), two new tests in
+  test_crawllists. Older tests that failed a list and asked it again at once now start each case from an empty folder or move the clock
+  past the hour (test_weblists `Updates` and `SecurityFixes`, one test_crawllists test, one test_crawlchain `Refusals` test); their
+  assertions are unchanged.
+
+Verification as run: the new tests failed first (16 in test_weblists, 2 in test_crawlapprove). The plan's line,
+`PY engine.tests.test_weblists engine.tests.test_crawllists engine.tests.test_crawlapprove engine.tests.test_crawlsoak engine.tests.test_crawlchain`
+from the worktree root: first 360 tests with 1 failure (the test_crawlchain retry, fitted as above); after the review fixes, 365 tests, OK.
+Not run: other test modules (the reviewer read the other callers of `Matcher.update` and found each stocks the lists once).
+
+Review: the reviewer agent, one exchange of 6, no blocking finding. Applied: a stop-file refusal and a local storage failure start no
+wait (F1); every usable outcome removes the record, and a record of an address no longer asked goes (F2); the unused public `attempt()`
+was dropped, so Increment B adds its reader with the folder check (F3); the shared hosts are one constant, with regional S3, bucket
+Google storage, CloudFront, DigitalOcean Spaces and gitlab.com added (F4); tests of a failure at a changed address and of a downloader
+error (F5).

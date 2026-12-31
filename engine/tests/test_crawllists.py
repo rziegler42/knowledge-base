@@ -217,6 +217,7 @@ class Refresh(Case):
     def test_a_list_address_that_is_loopback_or_resolves_to_a_private_address_is_refused_by_the_real_client_and_the_step_refuses(self):
         for address in ("https://127.0.0.1/list.txt", "https://localhost/list.txt", "https://[::1]/list.txt", "https://169.254.169.254/latest/list.txt"):
             with self.subTest(address=address):
+                self.now += weblists.RETRY_AFTER_FAILURE                          # past the hour that the last case's failure waits
                 plan = dict(self.plan, phishing_domains_url=address)
                 with self.assertRaises(crawlrun.StepRefused) as caught:
                     self.step(self.ctx(plan), fetch=webclient.get)                # the real client: nothing is sent, because the address is not fetched
@@ -250,6 +251,42 @@ class Refresh(Case):
         failed = [l for l in self.lines() if l["step"] == "list_update" and l["outcome"] == "failed"]
         self.assertEqual(len(failed), 2)
         self.assertIn("reset", failed[0]["reason"] + failed[1]["reason"])
+
+    def test_a_run_within_the_hour_after_a_failed_download_asks_nothing_and_logs_that_the_list_waits(self):
+        self.step()
+        self.now = NOW + datetime.timedelta(hours=13)
+        self.fetch.replies[PHISH_URL] = (500, {}, b"")
+        self.step()
+        self.fetch.calls.clear()
+        self.now += datetime.timedelta(minutes=50)
+        ctx = self.step()
+        self.assertNotIn(PHISH_URL, self.fetch.urls())
+        self.assertIsNotNone(ctx.matcher.blocked("bad1.example"))
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "not-due")
+        last = [l for l in self.lines() if l["step"] == "list_update" and "phishing_domains" in l["reason"]][-1]
+        self.assertEqual((last["outcome"], last["reason"]), ("skipped", "phishing_domains: waiting an hour after a download that failed: HTTP 500"))
+        self.now += datetime.timedelta(minutes=10)
+        self.fetch.replies[PHISH_URL] = (200, {}, hosts("bad1.example", "bad2.example", "bad3.example", "bad4.example", "bad5.example"))
+        ctx = self.step()
+        self.assertIn(PHISH_URL, self.fetch.urls())
+        self.assertIsNotNone(ctx.matcher.blocked("bad5.example"))
+
+    def test_a_list_not_asked_because_of_the_stop_file_is_asked_at_the_next_run_after_the_file_is_gone(self):
+        self.step()
+        self.now = NOW + datetime.timedelta(hours=13)
+        stop = os.path.join(self.index, "crawl.stop")
+        with open(stop, "w"):
+            pass
+        self.fetch.calls.clear()
+        ctx = self.step()
+        self.assertTrue(self.fetch.calls and all(c.verdict for c in self.fetch.calls))          # each was refused by the hook, none answered
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertFalse(os.path.exists(os.path.join(self.index, "crawl", "lists", "phishing_domains.attempt.json")))
+        os.remove(stop)
+        self.fetch.calls.clear()
+        self.now += datetime.timedelta(minutes=5)
+        self.step()
+        self.assertIn(PHISH_URL, self.fetch.urls())
 
     def test_a_required_list_with_no_copy_ends_the_step_with_a_refusal_naming_the_list(self):
         self.fetch.replies[PHISH_URL] = (500, {}, b"")

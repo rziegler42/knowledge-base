@@ -1284,7 +1284,7 @@ class Refusals(Chain):
         self.assertEqual([l["outcome"] for l in self.lines() if l["step"] == "refuse"], ["refused"])
         self.assertEqual(self.rows()[0]["status"], "queued")
         self.lists.replies[PHISH_URL] = (200, {}, hosts("bad1.example", "bad2.example"))
-        self.assertEqual(self.go(), 0)                                                  # the next run tries again: nothing was tripped
+        self.assertEqual(self.go(now=self.later(hours=1)), 0)                           # the next run after the failed list's hour tries again: nothing was tripped
         self.assertEqual(self.requests(), ["/p1"])
 
     def test_a_run_holds_the_lock_while_it_goes_and_lets_it_go_at_its_end_so_that_the_next_run_can_take_it(self):

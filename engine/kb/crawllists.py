@@ -89,7 +89,12 @@ def _run(ctx, fetch, key_path):
                               suffixes=matcher.suffixes() or None)
 
     def list_get(url, headers, max_bytes):
-        return fetch(url, policy=policy, headers=headers, max_bytes=max_bytes)
+        try:
+            return fetch(url, policy=policy, headers=headers, max_bytes=max_bytes)
+        except webclient.Refused as e:
+            if crawlguard.stop_requested(ctx.index_root):          # the hook refused a hop for the stop file: the run stopped it, so the list starts no hour's wait
+                raise weblists.NotAsked(str(e)) from None
+            raise
 
     try:
         report = matcher.update(list_get, now, lists_plan)

@@ -16,7 +16,8 @@ check is made on canonical forms (`webaddr`), so `evil.com`, `evil.com.`, `EVIL.
 `Matcher.update(get, now, lists_plan)` downloads the lists the plan names, each at most once in `refresh_hours`, through `get(url, headers, max_bytes) -> (status, headers, body)` (the runner passes the shared web
 client under its list policy, so a list address that resolves to a private address is refused there; **this module makes no request of its own**). A list is **data**: only valid hostnames and addresses are taken. A
 list is refused, and the last good copy stays in use, when it is over `list_max_mb`, has no valid entry, is smaller than `list_min_share` of the copy it replaces, or changes more than `list_max_change` of it in one
-refresh; a failed download or a 304 changes nothing. Each copy is stored in the lists folder (mode 700, files 600) with its retrieval time, hash and validators, written to a temporary file and renamed into place, and
+refresh (the last two only against a copy of the same address); a failed download or a 304 changes no copy. A download that failed or was refused is not asked again within `RETRY_AFTER_FAILURE`, by the
+list's name (its attempt record, `<list>.attempt.json`). Each copy is stored in the lists folder (mode 700, files 600) with its retrieval time, hash and validators, written to a temporary file and renamed into place, and
 is read back only if it is a regular file and its hash matches. The report says which list did what; it carries no list text. A **required** list with no copy at all makes the report say `stop`.
 
 The Public Suffix List is kept the same way (`public_suffix`, optional): `suffixes()` is what `webaddr.site_of` takes."""
@@ -40,6 +41,12 @@ MAX_STORED_BYTES = 256 * 1024 * 1024
 MAX_META_BYTES = 64 * 1024
 MIN_ENTRIES = {"phishing_domains": 100_000, "public_suffix": 5_000}   # a copy with fewer is refused, first or not (and a stored one is not used): the real lists had 391,548 hosts and 10,453 rules on 2026-11-16
 STALE_TEMP_SECONDS = 3600     # a temporary file older than this belongs to a writer that is gone
+class NotAsked(Exception):
+    """Raised by a downloader that did not make the request for a reason of the run's own (the stop file): the list is failed for this run, and starts no hour's wait."""
+
+
+RETRY_AFTER_FAILURE = datetime.timedelta(hours=1)   # a list whose download failed or was refused is asked again after this, at any address and whatever `refresh_hours` is
+FAILED = ("failed", "refused")
 ZERO = {"owner": frozenset(), "allow": frozenset(), "pinned": frozenset()}
 
 DEFAULTS = {
@@ -278,8 +285,26 @@ def check_plan(lists_plan):
 
 
 def list_hosts(cfg):
-    """The hosts of the two list addresses of a checked lists plan (`check_plan`): the list step lets them through the public host lists for its own downloads only."""
-    return frozenset(h for h in (urlsplit(cfg[key]).hostname for key in ("phishing_domains_url", "public_suffix_url")) if h)
+    """The hosts of the two list addresses of a checked lists plan (`check_plan`): the list step lets them through the public host lists for its own downloads only. Each is in the form
+    `blocked` compares (`_fold`), so an IPv6 literal that carries an IPv4 address is that address."""
+    return frozenset(_fold(h) for h in (urlsplit(cfg[key]).hostname for key in ("phishing_domains_url", "public_suffix_url")) if h)
+
+
+SHARED_HOSTS = frozenset({
+    # hosts that serve the files of many owners: a name is that host; a name with a leading dot is every host below it
+    "raw.githubusercontent.com", "gist.githubusercontent.com", "objects.githubusercontent.com", "github.com", "gitlab.com", "bitbucket.org", "codeberg.org",
+    "dl.dropboxusercontent.com", "pastebin.com", "storage.googleapis.com", "s3.amazonaws.com",
+    ".github.io", ".gitlab.io", ".pages.dev", ".netlify.app", ".vercel.app", ".amazonaws.com", ".storage.googleapis.com", ".blob.core.windows.net", ".r2.dev",
+    ".cloudfront.net", ".digitaloceanspaces.com",
+})
+
+
+def shared_list_hosts(cfg):
+    """The hosts of the list addresses that serve the files of many owners (`SHARED_HOSTS`): a list address on one lets every file there through the public host lists for the list
+    downloads, which the approval preview warns of (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment A)."""
+    names = frozenset(s for s in SHARED_HOSTS if not s.startswith("."))
+    suffixes = tuple(s for s in SHARED_HOSTS if s.startswith("."))
+    return frozenset(h for h in list_hosts(cfg) if h in names or h.endswith(suffixes))
 
 
 def _iso(moment):
@@ -517,6 +542,63 @@ class Matcher:
         return value if isinstance(value, str) and value and len(value) <= 300 and all(32 <= ord(c) < 127 for c in value) else None
 
     def _refresh(self, name, url, cfg, get, now):
+        """One list's refresh: not asked within `RETRY_AFTER_FAILURE` of a download that failed or was refused (by the list's name, at whatever address, the result carrying the reason of
+        that attempt), else `_download`. A failed or refused outcome is written to the list's attempt record (`<name>.attempt.json`: the address, the time, the outcome, its reason, and the
+        failed or refused attempts in a row, which restart at a new address); a usable one removes it (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`,
+        Increment A)."""
+        last = self._read_attempt(name)
+        if last is not None and datetime.timedelta(0) <= now - _from_iso(last["tried"]) < RETRY_AFTER_FAILURE:
+            return {"status": "not-due", "reason": f"waiting an hour after a download that {'was refused' if last['status'] == 'refused' else 'failed'}: {last['reason']}"}
+        result = self._download(name, url, cfg, get, now)
+        local = result.pop("local", False)
+        if result["status"] in FAILED and not local:
+            in_row = (last["in_row"] + 1) if last is not None and last["source"] == url else 1
+            self._write_attempt(name, {"source": url, "tried": _iso(now), "status": result["status"], "reason": textutil.clean(str(result.get("reason") or result["status"]), 300),
+                                       "in_row": in_row})
+        elif result["status"] in ("updated", "unchanged") or (result["status"] == "not-due" and last is not None and last["source"] != url):
+            self._drop_attempt(name)          # a usable copy, or a record of an address no longer asked: a damaged record, read as none, goes too
+        return result
+
+    def _attempt_path(self, name):
+        return os.path.join(self._dir, f"{name}.attempt.json")
+
+    def _read_attempt(self, name):
+        """The attempt record of a list, checked field by field, or None (none, a link, not a regular file, too large, or not in the form)."""
+        try:
+            raw = _open_regular(self._attempt_path(name), MAX_META_BYTES, "the list's attempt record")
+        except ListError:
+            return None
+        if raw is None:
+            return None
+        try:
+            info = json.loads(raw.decode("utf-8"))
+            if not isinstance(info, dict):
+                return None
+            source, status, reason, in_row = info.get("source"), info.get("status"), info.get("reason"), info.get("in_row")
+            _from_iso(info["tried"])
+            if not (isinstance(source, str) and status in FAILED and isinstance(reason, str) and type(in_row) is int and in_row >= 1):
+                return None
+            return {"source": source, "tried": info["tried"], "status": status, "reason": textutil.clean(reason, 300), "in_row": in_row}
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError, UnicodeDecodeError):
+            return None
+
+    def _write_attempt(self, name, record):
+        """Written as a list's record is: a private temporary file renamed into place. A record that cannot be written is said in `problems`, and the list is asked again at the next run, as before."""
+        tmp = self._temp(f"{name}.attempt.json")
+        try:
+            self._write_file(tmp, json.dumps(record, sort_keys=True).encode("utf-8"))
+            os.replace(tmp, self._attempt_path(name))
+        except OSError as e:
+            self._remove(tmp)
+            self.problems.append(f"{name}: its attempt record could not be written ({e.strerror})")
+
+    def _drop_attempt(self, name):
+        try:
+            self._remove(self._attempt_path(name))
+        except OSError as e:
+            self.problems.append(f"{name}: its attempt record could not be removed ({e.strerror})")
+
+    def _download(self, name, url, cfg, get, now):
         meta = self._meta.get(name)
         same = meta is not None and meta.get("source") == url    # a copy from another address (the plan's address changed) is due at once, and its validators are not sent
         if same and datetime.timedelta(0) <= now - _from_iso(meta["checked"]) < datetime.timedelta(hours=cfg["refresh_hours"]):
@@ -537,6 +619,8 @@ class Matcher:
         try:
             answer = get(url, headers, limit)
             status, reply, body = answer
+        except NotAsked as e:    # the run itself stopped the request before it was made (the stop file): a failure, but not the list's, so it starts no wait
+            return {"status": "failed", "reason": textutil.clean(str(e) or type(e).__name__, 300), "local": True}
         except Exception as e:   # a refusal, a failed connection, a timeout, anything the downloader raises
             return {"status": "failed", "reason": textutil.clean(str(e) or type(e).__name__, 300)}
         final = getattr(answer, "final", None)       # the address that answered, when the downloader's answer says it (`.final`); a plain tuple says nothing, and is read as the address asked
@@ -555,7 +639,7 @@ class Matcher:
             try:
                 self._install(name, {**meta, "checked": _iso(now)})
             except OSError as e:
-                return {"status": "failed", "reason": f"the record could not be written ({e.strerror})"}
+                return {"status": "failed", "reason": f"the record could not be written ({e.strerror})", "local": True}
             self._meta[name] = {**meta, "checked": _iso(now)}
             return {"status": "unchanged"}
         if status != 200:
@@ -568,7 +652,7 @@ class Matcher:
         try:
             return self._accept(name, body, reply if isinstance(reply, dict) and not moved else {}, url, cfg, now)   # validators that another address gave are not kept, so they are never sent back
         except OSError as e:
-            return {"status": "failed", "reason": f"the copy could not be stored ({e.strerror})"}
+            return {"status": "failed", "reason": f"the copy could not be stored ({e.strerror})", "local": True}
         except Exception as e:   # a list that makes the reader raise is a failed list, not a crash of the run
             return {"status": "failed", "reason": textutil.clean(f"the list could not be read ({type(e).__name__})", 300)}
 
@@ -577,6 +661,8 @@ class Matcher:
 
     def _accept(self, name, body, reply, url, cfg, now):
         previous = self._s.suffixes if name == "public_suffix" else self._s.public.get(name)
+        if (self._meta.get(name) or {}).get("source") != url:
+            previous = None      # a copy from another address (the plan's address changed) is judged by the floors alone, not by how much it differs from the old address's copy
         if name == "public_suffix":
             try:
                 entries = webaddr.parse_suffixes(body)
@@ -635,7 +721,7 @@ class Matcher:
         except (ListError, ValueError, AttributeError, RecursionError, UnicodeDecodeError):
             pass
         data = re.compile(rf"{re.escape(name)}\.[0-9a-f]{{16}}\.{EXTENSIONS[name]}")
-        temp = re.compile(rf"\.{re.escape(name)}\.(?:data|meta\.json)\.[0-9a-f]{{12}}\.new")
+        temp = re.compile(rf"\.{re.escape(name)}\.(?:data|meta\.json|attempt\.json)\.[0-9a-f]{{12}}\.new")
         try:
             names = os.listdir(self._dir)
         except OSError:

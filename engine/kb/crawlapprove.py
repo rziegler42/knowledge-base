@@ -208,6 +208,14 @@ def _list_hosts(plan):
     return hosts
 
 
+def _shared_list_hosts(plan):
+    """The hosts of the list addresses that serve the files of many owners (`weblists.shared_list_hosts`); none for a lists block the step would refuse."""
+    try:
+        return weblists.shared_list_hosts(weblists.check_plan(crawlplan.lists_plan(plan)))
+    except KbError:
+        return frozenset()
+
+
 def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
     """The plain summary the owner reads before approving, without the digest line."""
     sections = {}
@@ -297,11 +305,15 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
             if notes.get(name):
                 lines.append(f"  {name}: {notes[name]}")
     lines += [
-        f"Public lists: phishing_domains: {_switch(plan['phishing_domains'])}; urlhaus_recent: {_switch(plan['urlhaus_recent'])}; refreshed at most every {plan['refresh_hours']} hours; "
+        f"Public lists: phishing_domains: {_switch(plan['phishing_domains'])}; urlhaus_recent: {_switch(plan['urlhaus_recent'])}; refreshed at most every {plan['refresh_hours']} hours, "
+        f"and a download that failed or was refused is asked again after an hour; "
         f"pinned sites never blocked by a public list: {', '.join(plan['pinned_hosts'])}.",
         f"  Hosts no public host list blocks, matched exactly (your blacklist and the URL lists still apply): {', '.join(sorted(weblists.FIXED_HOSTS))}. "
         f"For the list downloads only: {', '.join(sorted(_list_hosts(plan)))}.",
     ]
+    shared = _shared_list_hosts(plan)
+    if shared:
+        lines.append(f"  Warning: a list address is on a host that serves the files of many owners ({', '.join(sorted(shared))}): every file there is let through the public host lists for the list downloads.")
     if plan["urlhaus_recent"]:
         lines.append("  URLhaus (abuse.ch) is used with your key, for non-profit use under fair-use limits: its terms are for you to have read.")
     lines += [

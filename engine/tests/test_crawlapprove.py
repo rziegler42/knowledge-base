@@ -1388,5 +1388,25 @@ class FetchersLine(unittest.TestCase):
             self.assertNotIn("site.example", off)
 
 
+class SharedListHosts(unittest.TestCase):
+    """The summary warns of a list address on a host that serves the files of many owners, and says how soon a failed list is asked again (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment A)."""
+
+    def text(self, **plan):
+        return crawlapprove.render_summary(dict(crawlplan.defaults(), **plan), [], set(), "0" * 64, "2026-12-30")
+
+    def test_a_list_address_on_a_shared_host_is_warned_of_by_its_host(self):
+        text = self.text(phishing_domains_url="https://raw.githubusercontent.com/someone/list/main/domains.txt")
+        warning = [l for l in text.splitlines() if "files of many owners" in l]
+        self.assertEqual(len(warning), 1, text)
+        self.assertIn("raw.githubusercontent.com", warning[0])
+
+    def test_the_default_addresses_bring_no_warning(self):
+        self.assertNotIn("files of many owners", self.text())
+
+    def test_it_says_a_failed_list_is_asked_again_after_an_hour(self):
+        self.assertIn("a download that failed or was refused is asked again after an hour", self.text())
+
+
 if __name__ == "__main__":
     unittest.main()

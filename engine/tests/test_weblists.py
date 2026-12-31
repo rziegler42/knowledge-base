@@ -420,6 +420,7 @@ class Updates(Files):
         for answer in (webclient.FetchError("timed out"), webclient.Refused("refused: private address"), OSError("boom"), (500, {}, b""), (503, {}, b"<html>down</html>"), (404, {}, b""),
                        (302, {"location": "http://x.example/"}, b"")):
             with self.subTest(repr(answer)[:40]):
+                shutil.rmtree(self.lists, ignore_errors=True)      # a failure leaves its attempt record (the hour's wait): each case starts afresh
                 m = self.stocked()
                 report = m.update(Fake({PHISH_URL: answer, PSL_URL: (304, {}, b"")}), later, plan())
                 self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
@@ -434,7 +435,7 @@ class Updates(Files):
         self.assertIn("phishing_domains", report["stop_reason"])
         self.assertEqual(report["lists"]["public_suffix"]["status"], "failed")
         self.assertEqual(m.suffixes(), frozenset())
-        m2 = self.matcher()
+        m2 = weblists.Matcher(self.black, self.allow, os.path.join(self.dir, "lists2"), [])     # a folder of its own: the first one holds the failures' hour
         report = m2.update(Fake({PHISH_URL: ok(SAMPLE), PSL_URL: (500, {}, b"")}), T0, plan())
         self.assertFalse(report["stop"])                 # the suffix list is optional
         self.assertEqual(report["lists"]["public_suffix"]["status"], "failed")
@@ -471,7 +472,7 @@ class Updates(Files):
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "refused")
         self.assertIn("smaller", report["lists"]["phishing_domains"]["reason"])
         self.assertIsNotNone(m.blocked("h99.example"))
-        report = m.update(Fake({PHISH_URL: ok(hosts(50), etag='"v2"'), PSL_URL: (304, {}, b"")}), later, plan(list_min_share=0.5, list_max_change=1.0))
+        report = m.update(Fake({PHISH_URL: ok(hosts(50), etag='"v2"'), PSL_URL: (304, {}, b"")}), later + weblists.RETRY_AFTER_FAILURE, plan(list_min_share=0.5, list_max_change=1.0))
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
 
     def test_a_list_that_changes_too_much_in_one_refresh_is_refused(self):
@@ -486,7 +487,7 @@ class Updates(Files):
         self.assertIsNone(m.blocked("z5.example"))
         # 100 entries, 30 removed and none added is a change of 0.30: allowed; 31 is not
         small = hosts(70)
-        report = m.update(Fake({PHISH_URL: ok(small, etag='"v3"'), PSL_URL: (304, {}, b"")}), later, plan(list_min_share=0.1))
+        report = m.update(Fake({PHISH_URL: ok(small, etag='"v3"'), PSL_URL: (304, {}, b"")}), later + weblists.RETRY_AFTER_FAILURE, plan(list_min_share=0.1))
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
         m3 = weblists.Matcher(self.black, self.allow, os.path.join(self.dir, "lists3"), [])
         m3.update(Fake({PHISH_URL: ok(hosts(100)), PSL_URL: ok(PSL)}), T0, plan())
@@ -581,6 +582,7 @@ class Updates(Files):
         report = m.update(Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")}), T0, plan())
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
         self.assertTrue(report["stop"])
+        shutil.rmtree(self.lists, ignore_errors=True)          # the failure's hour would hold the next download
         m = self.stocked()
         m.update(Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=12), plan())
         fake = Fake()
@@ -607,7 +609,7 @@ class Updates(Files):
         report = m.update(Fake({PHISH_URL: ok(hosts(150), etag='"v2"'), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "refused")
         self.assertIn("changed", report["lists"]["phishing_domains"]["reason"])
-        report = m.update(Fake({PHISH_URL: ok(hosts(130), etag='"v3"'), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        report = m.update(Fake({PHISH_URL: ok(hosts(130), etag='"v3"'), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=14), plan())
         self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
 
     def test_a_stored_copy_with_a_missing_data_file_or_a_bad_record_is_not_used(self):
@@ -1258,6 +1260,7 @@ class SecurityFixes(Files):
 
         for status in (Odd(), None, "200", True, 200.0):
             with self.subTest(repr(status)[:20]):
+                shutil.rmtree(self.lists, ignore_errors=True)
                 report = self.matcher().update(Fake({PHISH_URL: (status, {}, SAMPLE), PSL_URL: ok(PSL)}), T0, plan())
                 self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
 
@@ -1295,6 +1298,220 @@ class StoredLists(Files):
     def test_a_stored_copy_is_named_by_a_new_matcher_and_the_suffix_list_is_not(self):
         self.stocked()
         self.assertEqual(self.matcher().stored_lists(), ("phishing_domains",))
+
+
+class ChangedAddressAndFailedDownloads(Files):
+    """A list from a changed address, the hour's wait after a failed or refused download, and the folded list hosts (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment A)."""
+    NEW_URL = "https://lists2.example/phishing-domains-ACTIVE.txt"
+
+    def attempt(self, name="phishing_domains"):
+        path = os.path.join(self.lists, f"{name}.attempt.json")
+        if not os.path.exists(path):
+            return None
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def phish_calls(self, fake, url=PHISH_URL):
+        return [c for c in fake.calls if c[0] == url]
+
+    # --- a changed address is judged by the floors alone ---
+
+    def test_a_copy_from_a_changed_address_is_not_held_to_the_change_limits_of_the_old_copy(self):
+        m = self.stocked()
+        small = hosts(10, "moved")          # far smaller than half of the old copy, and almost wholly different
+        report = m.update(Fake({self.NEW_URL: ok(small), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=1), plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated", report)
+        self.assertIsNotNone(m.blocked("moved3.example"))
+        self.assertIsNone(m.blocked("bad.example"))
+
+    def test_the_same_address_is_still_held_to_the_change_limits(self):
+        m = self.stocked()
+        report = m.update(Fake({PHISH_URL: ok(hosts(10, "moved")), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "refused")
+        self.assertRegex(report["lists"]["phishing_domains"]["reason"], "smaller than|changed by")
+
+    def test_a_copy_from_a_changed_address_is_still_held_to_the_floors(self):
+        cases = [
+            (b"not a host\n_under_score\n%20\n", None, "no valid entry"),
+            (hosts(10, "moved"), 1000, "fewer than 1000"),
+            (b"_a\n_b\n_c\n" + hosts(1, "moved"), None, "most lines are not hostnames"),
+        ]
+        for body, floor, expected in cases:
+            with self.subTest(expected=expected):
+                shutil.rmtree(self.lists, ignore_errors=True)
+                m = self.stocked()
+                with mock.patch.dict(weblists.MIN_ENTRIES, {"phishing_domains": floor or 1}):
+                    report = m.update(Fake({self.NEW_URL: ok(body), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=1), plan(phishing_domains_url=self.NEW_URL))
+                self.assertEqual(report["lists"]["phishing_domains"]["status"], "refused")
+                self.assertIn(expected, report["lists"]["phishing_domains"]["reason"])
+                self.assertIsNotNone(m.blocked("bad.example"))      # the old copy stays in use
+
+    # --- a failed or refused download waits an hour ---
+
+    def test_a_failed_download_is_not_asked_again_within_the_hour_and_is_asked_after_it(self):
+        m = self.stocked()
+        failed_at = T0 + datetime.timedelta(hours=13)
+        report = m.update(Fake({PHISH_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), failed_at, plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, failed_at + datetime.timedelta(minutes=59), plan())
+        self.assertEqual(self.phish_calls(fake), [])
+        self.assertEqual(report["lists"]["phishing_domains"], {"status": "not-due", "reason": "waiting an hour after a download that failed: HTTP 500"})
+        report = m.update(fake, failed_at + datetime.timedelta(hours=1), plan())
+        self.assertEqual(len(self.phish_calls(fake)), 1)
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "unchanged")
+
+    def test_a_refused_download_waits_the_hour_too(self):
+        m = self.stocked()
+        failed_at = T0 + datetime.timedelta(hours=13)
+        report = m.update(Fake({PHISH_URL: ok(hosts(10, "moved")), PSL_URL: (304, {}, b"")}), failed_at, plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "refused")
+        fake = Fake({PHISH_URL: ok(SAMPLE), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, failed_at + datetime.timedelta(minutes=30), plan())
+        self.assertEqual(self.phish_calls(fake), [])
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "not-due")
+        self.assertRegex(report["lists"]["phishing_domains"]["reason"], "smaller than|changed by")
+
+    def test_a_failure_at_the_old_address_is_waited_out_before_the_new_address_is_asked(self):
+        m = self.stocked()
+        failed_at = T0 + datetime.timedelta(hours=13)
+        m.update(Fake({PHISH_URL: (503, {}, b""), PSL_URL: (304, {}, b"")}), failed_at, plan())
+        fake = Fake({self.NEW_URL: ok(SAMPLE), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, failed_at + datetime.timedelta(minutes=20), plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(self.phish_calls(fake, self.NEW_URL), [])
+        self.assertEqual(report["lists"]["phishing_domains"], {"status": "not-due", "reason": "waiting an hour after a download that failed: HTTP 503"})
+        report = m.update(fake, failed_at + datetime.timedelta(hours=1), plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(len(self.phish_calls(fake, self.NEW_URL)), 1)
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
+
+    def test_a_failure_at_a_changed_address_waits_the_hour_too(self):
+        m = self.stocked()
+        failed_at = T0 + datetime.timedelta(hours=1)
+        report = m.update(Fake({self.NEW_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), failed_at, plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+        fake = Fake({self.NEW_URL: ok(SAMPLE), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, failed_at + datetime.timedelta(minutes=59), plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(self.phish_calls(fake, self.NEW_URL), [])
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "not-due")
+        self.assertIsNotNone(m.blocked("bad.example"))              # the old copy stays in use meanwhile
+
+    def test_a_downloader_error_waits_the_hour(self):
+        m = self.stocked()
+        failed_at = T0 + datetime.timedelta(hours=13)
+        m.update(Fake({PHISH_URL: webclient.FetchError("timed out"), PSL_URL: (304, {}, b"")}), failed_at, plan())
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        report = m.update(fake, failed_at + datetime.timedelta(minutes=30), plan())
+        self.assertEqual(self.phish_calls(fake), [])
+        self.assertIn("timed out", report["lists"]["phishing_domains"]["reason"])
+
+    def test_a_request_the_run_did_not_make_and_a_copy_that_could_not_be_stored_start_no_wait(self):
+        m = self.stocked()
+        at = T0 + datetime.timedelta(hours=13)
+        report = m.update(Fake({PHISH_URL: weblists.NotAsked("the stop file is present"), PSL_URL: (304, {}, b"")}), at, plan())
+        self.assertEqual(report["lists"]["phishing_domains"], {"status": "failed", "reason": "the stop file is present"})
+        self.assertIsNone(self.attempt())
+        with mock.patch.object(weblists.Matcher, "_install", side_effect=OSError(28, "No space left on device")):
+            report = m.update(Fake({PHISH_URL: ok(SAMPLE + b"fresh.example\n", etag='"v2"'), PSL_URL: (304, {}, b"")}), at, plan())
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertIsNone(self.attempt())
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        m.update(fake, at + datetime.timedelta(minutes=5), plan())
+        self.assertEqual(len(self.phish_calls(fake)), 1)
+
+    def test_a_damaged_record_and_one_of_an_address_no_longer_asked_are_removed(self):
+        m = self.stocked()
+        path = os.path.join(self.lists, "phishing_domains.attempt.json")
+        self.write(path, "not json")
+        m.update(Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        self.assertFalse(os.path.exists(path))
+        m.update(Fake({self.NEW_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=14), plan(phishing_domains_url=self.NEW_URL))
+        self.assertEqual(self.attempt()["source"], self.NEW_URL)
+        fake = Fake({PSL_URL: (304, {}, b"")})
+        report = m.update(fake, T0 + datetime.timedelta(hours=15), plan())     # back to the old address, whose copy is still fresh
+        self.assertEqual(report["lists"]["phishing_domains"], {"status": "not-due"})
+        self.assertIsNone(self.attempt())
+
+    def test_a_failure_is_asked_again_after_an_hour_even_when_the_refresh_hours_are_longer(self):
+        m = self.stocked()
+        due = T0 + datetime.timedelta(hours=24)
+        report = m.update(Fake({PHISH_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), due, plan(refresh_hours=24))
+        self.assertEqual(report["lists"]["phishing_domains"]["status"], "failed")
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        m.update(fake, due + datetime.timedelta(hours=1), plan(refresh_hours=24))
+        self.assertEqual(len(self.phish_calls(fake)), 1)
+
+    def test_a_required_list_with_no_copy_stops_with_the_reason_of_its_last_attempt_while_it_waits(self):
+        m = self.matcher()
+        report = m.update(Fake({PSL_URL: ok(PSL)}), T0, plan())
+        self.assertTrue(report["stop"])
+        self.assertIn("HTTP 404", report["stop_reason"])
+        fake = Fake({PHISH_URL: ok(SAMPLE), PSL_URL: ok(PSL)})
+        report = m.update(fake, T0 + datetime.timedelta(minutes=10), plan())
+        self.assertEqual(self.phish_calls(fake), [])
+        self.assertTrue(report["stop"])
+        self.assertIn("HTTP 404", report["stop_reason"])
+        self.assertNotIn("not-due", report["stop_reason"])
+
+    def test_the_attempt_record_counts_the_failures_in_a_row_restarts_at_a_new_address_and_clears_on_success(self):
+        m = self.stocked()
+        at = T0 + datetime.timedelta(hours=13)
+        for n in range(3):
+            m.update(Fake({PHISH_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), at + datetime.timedelta(hours=n), plan())
+        record = self.attempt()
+        self.assertEqual((record["in_row"], record["status"], record["reason"], record["source"]), (3, "failed", "HTTP 500", PHISH_URL))
+        m.update(Fake({self.NEW_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), at + datetime.timedelta(hours=3), plan(phishing_domains_url=self.NEW_URL))
+        record = self.attempt()
+        self.assertEqual((record["in_row"], record["source"]), (1, self.NEW_URL))
+        m.update(Fake({self.NEW_URL: ok(SAMPLE), PSL_URL: (304, {}, b"")}), at + datetime.timedelta(hours=4), plan(phishing_domains_url=self.NEW_URL))
+        self.assertIsNone(self.attempt())
+
+    def test_the_attempt_record_is_a_private_file(self):
+        m = self.stocked()
+        m.update(Fake({PHISH_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.lists, "phishing_domains.attempt.json")).st_mode), 0o600)
+
+    def test_a_damaged_attempt_record_is_read_as_none(self):
+        for damaged in ("not json", json.dumps({"tried": "yesterday", "status": "failed"}), json.dumps([1, 2])):
+            with self.subTest(damaged=damaged):
+                shutil.rmtree(self.lists, ignore_errors=True)
+                m = self.stocked()
+                m.update(Fake({PHISH_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+                self.write(os.path.join(self.lists, "phishing_domains.attempt.json"), damaged)
+                fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+                m.update(fake, T0 + datetime.timedelta(hours=13, minutes=5), plan())
+                self.assertEqual(len(self.phish_calls(fake)), 1)
+
+    def test_an_attempt_record_that_is_a_link_is_not_followed(self):
+        m = self.stocked()
+        target = os.path.join(self.dir, "elsewhere.json")
+        self.write(target, json.dumps({"source": PHISH_URL, "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1}))
+        os.symlink(target, os.path.join(self.lists, "phishing_domains.attempt.json"))
+        fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+        m.update(fake, T0 + datetime.timedelta(hours=13, minutes=5), plan())
+        self.assertEqual(len(self.phish_calls(fake)), 1)              # read as no record: the list is asked
+
+    # --- the hosts of the list addresses, folded ---
+
+    def test_list_hosts_fold_an_ipv6_literal_that_carries_an_ipv4_address(self):
+        cfg = weblists.check_plan(plan(phishing_domains_url="https://[::ffff:192.0.2.7]/list.txt", public_suffix_url="https://[64:ff9b::c000:208]/psl.dat"))
+        self.assertEqual(weblists.list_hosts(cfg), frozenset({"192.0.2.7", "192.0.2.8"}))
+
+    def test_list_hosts_keep_a_plain_ipv6_literal_as_it_is(self):
+        cfg = weblists.check_plan(plan(phishing_domains_url="https://[2001:db8::1]/list.txt"))
+        self.assertIn("2001:db8::1", weblists.list_hosts(cfg))
+
+    # --- hosts that serve the files of many owners ---
+
+    def test_shared_hosts_are_named_for_a_list_address_on_them_and_not_for_the_defaults(self):
+        for address in ("https://raw.githubusercontent.com/someone/list/main/domains.txt", "https://gist.githubusercontent.com/a/b/raw/list.txt",
+                        "https://someone.github.io/list.txt", "https://group.gitlab.io/list.txt", "https://bucket.s3.amazonaws.com/list.txt",
+                        "https://storage.googleapis.com/bucket/list.txt", "https://bucket.s3.eu-west-1.amazonaws.com/list.txt", "https://bucket.storage.googleapis.com/list.txt",
+                        "https://d111111abcdef8.cloudfront.net/list.txt", "https://gitlab.com/someone/list/-/raw/main/list.txt"):
+            with self.subTest(address=address):
+                cfg = weblists.check_plan(plan(phishing_domains_url=address))
+                self.assertEqual(len(weblists.shared_list_hosts(cfg)), 1)
+        self.assertEqual(weblists.shared_list_hosts(weblists.check_plan({})), frozenset())
 
 
 if __name__ == "__main__":
