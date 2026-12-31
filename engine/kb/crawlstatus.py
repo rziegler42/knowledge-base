@@ -31,7 +31,7 @@ from collections import namedtuple
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import KbError, crawlqueue, placereview
+from . import KbError, crawlqueue, placereview, weblists
 
 MAX_SMALL = 64 * 1024             # the default size of a small file (a record, a breaker file, a lock's line)
 MAX_LOG_BYTES = 32 * 1024 * 1024  # the most of one day's log that is read
@@ -977,7 +977,7 @@ def counters_report(conn, plan_day, utc_day, values):
         if not isinstance(key, str) or type(n) is not int or n < 0:
             bad += 1
             continue
-        if key == "refill_stalled_at":   # a time, not a count (`crawlstate.STALLED_AT`; this module imports no writer)
+        if key == "refill_stalled_at":   # a time, not a count (`crawlstate.STALLED_AT`; this module calls no writer)
             continue
         if key in DECAY_COUNTERS:        # by the UTC day, as discovery keeps them; a row of another day is not today's
             if day == utc_day and n > 0:
@@ -1345,13 +1345,10 @@ def failing_lists(index_root, values=None):
         if name != "public_suffix" and isinstance(values, dict) and values.get(name) is False:
             continue
         read = read_small(folder / f"{name}.attempt.json", MAX_META_BYTES)
-        info = _object(read.data) if read.status == "ok" else None
-        if info is None:
+        info = weblists.attempt_record(read.data) if read.status == "ok" else None     # the list step's own rule (plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment A)
+        if info is None or info["in_row"] < LIST_ALERT_IN_ROW:
             continue
-        in_row, status, tried = info.get("in_row"), info.get("status"), info.get("tried")
-        if type(in_row) is not int or in_row < LIST_ALERT_IN_ROW or status not in ("failed", "refused") or _parse_ts(tried) is None:
-            continue
-        out.append({"name": name, "in_row": in_row, "status": status, "tried": tried, "reason": clean(info.get("reason"), 300) or None})
+        out.append({"name": name, "in_row": info["in_row"], "status": info["status"], "tried": info["tried"], "reason": clean(info["reason"], 300) or None})
     return out
 
 

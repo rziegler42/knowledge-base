@@ -170,4 +170,23 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+
+### Increment A
+
+Built in the worktree `lowfix` from 581e23e.
+
+- `weblists.attempt_record(data)` is the one rule: a JSON object with no repeated key and no non-finite number (neither a constant nor a
+  literal that overflows, such as `1e999`), `source` and `reason` texts, `status` a failed outcome, `tried` written exactly
+  `YYYY-MM-DDTHH:MM:SSZ`, and `in_row` from 1 to `MAX_IN_ROW` (1,000,000). `_read_attempt` reads through it and cleans the reason;
+  `_refresh` writes at most `MAX_IN_ROW`. `crawlstatus.failing_lists` reads through it too, opening the file by its own read.
+- Spec: the attempt sentence and the alert bullet of `docs/specs/population.md`.
+
+Verification as run: the four new tests errored first (the huge-count test with the `ValueError` of integer string conversion, as the
+security review found). The overflowing-number case, added after the review, was checked to be accepted without its new hook. The plan's
+line, `PY engine.tests.test_weblists engine.tests.test_crawllists engine.tests.test_crawlstatus engine.tests.test_crawlreport
+engine.tests.test_crawlchain` from the worktree root (with `-W error::ResourceWarning` and a made-up `KB_CONFIG_DIR`): 820 tests, OK;
+after the review fixes, 820 tests, OK.
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: an overflowing number is refused (F1); the cases of completion
+criterion 3 in both readers' tests (F3); a comment (F4). Recorded: the two readers open the file differently, the status also refusing a
+file not the owner's, which only root could place in the owner's private folder (F2, as step 2 allows).

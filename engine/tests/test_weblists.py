@@ -1482,6 +1482,49 @@ class ChangedAddressAndFailedDownloads(Files):
                 m.update(fake, T0 + datetime.timedelta(hours=13, minutes=5), plan())
                 self.assertEqual(len(self.phish_calls(fake)), 1)
 
+    # --- one rule for the record, and a bounded count (the plan
+    # `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment A) ---
+
+    BAD_RECORDS = {
+        "a loose time": '{"source": "%s", "tried": "2026-11-17T1:0:0Z", "status": "failed", "reason": "HTTP 500", "in_row": 1}' % PHISH_URL,
+        "a repeated key": '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1, "in_row": 1}' % PHISH_URL,
+        "a non-finite number": '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1, "x": NaN}' % PHISH_URL,
+        "an overflowing number": '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1, "x": 1e999}' % PHISH_URL,
+        "no source": '{"tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1}',
+        "a source that is not a text": '{"source": 7, "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1}',
+        "no reason": '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "in_row": 1}' % PHISH_URL,
+        "a reason that is not a text": '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": 5, "in_row": 1}' % PHISH_URL,
+        "a count with 4300 digits": '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": %s}' % (PHISH_URL, "9" * 4300),
+    }
+
+    def test_a_record_that_breaks_the_one_rule_is_read_as_none_and_the_list_is_asked(self):
+        good = '{"source": "%s", "tried": "2026-11-17T01:00:00Z", "status": "failed", "reason": "HTTP 500", "in_row": 1}' % PHISH_URL
+        self.assertIsNotNone(weblists.attempt_record(good.encode()))
+        for label, body in self.BAD_RECORDS.items():
+            with self.subTest(label):
+                self.assertIsNone(weblists.attempt_record(body.encode()))
+                shutil.rmtree(self.lists, ignore_errors=True)
+                m = self.stocked()
+                self.write(os.path.join(self.lists, "phishing_domains.attempt.json"), body)
+                fake = Fake({PHISH_URL: (304, {}, b""), PSL_URL: (304, {}, b"")})
+                m.update(fake, T0 + datetime.timedelta(hours=13, minutes=5), plan())     # within the hour of its time: a record read as one would hold the list
+                self.assertEqual(len(self.phish_calls(fake)), 1)
+
+    def test_a_huge_count_does_not_stop_the_step_and_the_next_record_counts_one(self):
+        m = self.stocked()
+        self.write(os.path.join(self.lists, "phishing_domains.attempt.json"),
+                   '{"source": "%s", "tried": "2026-11-16T20:00:00Z", "status": "failed", "reason": "HTTP 503", "in_row": %s}' % (PHISH_URL, "9" * 4300))
+        report = m.update(Fake({PHISH_URL: (503, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        self.assertFalse(report["stop"], report)
+        self.assertEqual(self.attempt()["in_row"], 1)
+
+    def test_the_count_stops_at_its_bound(self):
+        m = self.stocked()
+        self.write(os.path.join(self.lists, "phishing_domains.attempt.json"),
+                   '{"source": "%s", "tried": "2026-11-16T20:00:00Z", "status": "failed", "reason": "HTTP 503", "in_row": %d}' % (PHISH_URL, weblists.MAX_IN_ROW))
+        m.update(Fake({PHISH_URL: (503, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        self.assertEqual(self.attempt()["in_row"], weblists.MAX_IN_ROW)
+
     def test_an_attempt_record_that_is_a_link_is_not_followed(self):
         m = self.stocked()
         target = os.path.join(self.dir, "elsewhere.json")

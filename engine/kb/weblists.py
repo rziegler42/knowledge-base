@@ -45,6 +45,8 @@ class NotAsked(Exception):
     """Raised by a downloader that did not make the request for a reason of the run's own (the stop file): the list is failed for this run, and starts no hour's wait."""
 
 
+MAX_IN_ROW = 1_000_000   # the most attempts in a row an attempt record counts, read or written (the plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment A)
+_ATTEMPT_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 RETRY_AFTER_FAILURE = datetime.timedelta(hours=1)   # a list whose download failed or was refused is asked again after this, at any address and whatever `refresh_hours` is
 FAILED = ("failed", "refused")
 ZERO = {"owner": frozenset(), "allow": frozenset(), "pinned": frozenset()}
@@ -313,6 +315,50 @@ def _iso(moment):
 
 def _from_iso(text):
     return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+
+
+class _Refused(Exception):
+    pass
+
+
+def _no_repeat(pairs):
+    found = {}
+    for key, value in pairs:
+        if key in found:
+            raise _Refused
+        found[key] = value
+    return found
+
+
+def _no_constant(_name):
+    raise _Refused
+
+
+def _finite(text):
+    value = float(text)
+    if value != value or value in (float("inf"), float("-inf")):      # a literal that overflows, such as 1e999, is read as inf without the constant hook
+        raise _Refused
+    return value
+
+
+def attempt_record(data):
+    """A list's attempt record from its bytes, or None: the one rule by which the list step and `crawl-status` read it. A JSON object with no
+    repeated key and no non-finite number, whose `source` and `reason` are texts, `status` a failed outcome, `tried` a time written exactly
+    `YYYY-MM-DDTHH:MM:SSZ`, and `in_row` a whole number from 1 to `MAX_IN_ROW` (the plan
+    `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment A). The reason is given as it is written:
+    each reader cleans it by its own rule."""
+    try:
+        info = json.loads(data.decode("utf-8"), object_pairs_hook=_no_repeat, parse_constant=_no_constant, parse_float=_finite)
+        if type(info) is not dict:
+            return None
+        source, tried, status, reason, in_row = (info.get(k) for k in ("source", "tried", "status", "reason", "in_row"))
+        if not (isinstance(source, str) and isinstance(reason, str) and status in FAILED and isinstance(tried, str) and _ATTEMPT_TIME.fullmatch(tried)
+                and type(in_row) is int and 1 <= in_row <= MAX_IN_ROW):
+            return None
+        _from_iso(tried)
+        return {"source": source, "tried": tried, "status": status, "reason": reason, "in_row": in_row}
+    except (_Refused, ValueError, TypeError, RecursionError, UnicodeDecodeError, AttributeError):
+        return None
 
 
 def ensure_private_dir(path):
@@ -604,7 +650,7 @@ class Matcher:
         result = self._download(name, url, cfg, get, now)
         local = result.pop("local", False)
         if result["status"] in FAILED and not local:
-            in_row = (last["in_row"] + 1) if last is not None and last["source"] == url else 1
+            in_row = min(last["in_row"] + 1, MAX_IN_ROW) if last is not None and last["source"] == url else 1
             self._write_attempt(name, {"source": url, "tried": _iso(now), "status": result["status"], "reason": textutil.clean(str(result.get("reason") or result["status"]), 300),
                                        "in_row": in_row})
         elif result["status"] in ("updated", "unchanged") or (result["status"] == "not-due" and last is not None and last["source"] != url):
@@ -620,19 +666,8 @@ class Matcher:
             raw = _open_regular(self._attempt_path(name), MAX_META_BYTES, "the list's attempt record")
         except ListError:
             return None
-        if raw is None:
-            return None
-        try:
-            info = json.loads(raw.decode("utf-8"))
-            if not isinstance(info, dict):
-                return None
-            source, status, reason, in_row = info.get("source"), info.get("status"), info.get("reason"), info.get("in_row")
-            _from_iso(info["tried"])
-            if not (isinstance(source, str) and status in FAILED and isinstance(reason, str) and type(in_row) is int and in_row >= 1):
-                return None
-            return {"source": source, "tried": info["tried"], "status": status, "reason": textutil.clean(reason, 300), "in_row": in_row}
-        except (ValueError, KeyError, TypeError, AttributeError, RecursionError, UnicodeDecodeError):
-            return None
+        record = attempt_record(raw) if raw is not None else None
+        return None if record is None else dict(record, reason=textutil.clean(record["reason"], 300))
 
     def _write_attempt(self, name, record):
         """Written as a list's record is: a private temporary file renamed into place. A record that cannot be written is said in `problems`, and the list is asked again at the next run, as before."""

@@ -30,7 +30,7 @@ from engine.tests import ENGINE_DIR
 from engine.tests import test_crawlapprove as crawlapprove_tests
 from engine.tests.test_store import StoreCase
 
-from kb import KbError, agenttopics, crawlapprove, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlstate, crawlstatus as cs, crawltopics, textutil
+from kb import KbError, agenttopics, crawlapprove, crawlbooks, crawlguard, crawllog, crawlplan, crawlqueue, crawlstate, crawlstatus as cs, crawltopics, textutil, weblists
 
 REPO = Path(ENGINE_DIR).parent
 SPEC = REPO / "docs" / "specs" / "population.md"
@@ -2595,6 +2595,25 @@ class FailingListsTest(ListsBase):
         target.write_text(json.dumps({"source": "s", "tried": "2026-11-16T11:00:00Z", "status": "failed", "reason": "r", "in_row": 9}))
         os.symlink(target, self.lists_dir() / "phishing_domains.attempt.json")
         self.assertEqual(cs.failing_lists(self.tmp), [])
+
+    def test_a_record_that_breaks_the_list_steps_rule_is_no_alert(self):
+        # the plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment A: one rule for both readers
+        good = '"tried": "2026-11-16T11:00:00Z", "status": "failed", "reason": "HTTP 503"'
+        for label, body in {"no source": '{%s, "in_row": 3}' % good,
+                            "a source that is not a text": '{"source": 7, %s, "in_row": 3}' % good,
+                            "a reason that is not a text": '{"source": "s", "tried": "2026-11-16T11:00:00Z", "status": "failed", "reason": 5, "in_row": 3}',
+                            "no reason": '{"source": "s", "tried": "2026-11-16T11:00:00Z", "status": "failed", "in_row": 3}',
+                            "a count with 4300 digits": '{"source": "s", %s, "in_row": %s}' % (good, "9" * 4300),
+                            "a count over the bound": '{"source": "s", %s, "in_row": %d}' % (good, weblists.MAX_IN_ROW + 1),
+                            "a loose time": '{"source": "s", "tried": "2026-11-16T1:0:0Z", "status": "failed", "reason": "r", "in_row": 3}',
+                            "a repeated key": '{"source": "s", %s, "in_row": 3, "in_row": 3}' % good,
+                            "a non-finite number": '{"source": "s", %s, "in_row": 3, "x": NaN}' % good,
+                            "an overflowing number": '{"source": "s", %s, "in_row": 3, "x": 1e999}' % good}.items():
+            with self.subTest(label):
+                (self.lists_dir() / "phishing_domains.attempt.json").write_text(body)
+                self.assertEqual(cs.failing_lists(self.tmp), [])
+        (self.lists_dir() / "phishing_domains.attempt.json").write_text('{"source": "s", %s, "in_row": %d}' % (good, weblists.MAX_IN_ROW))
+        self.assertEqual(cs.failing_lists(self.tmp)[0]["in_row"], weblists.MAX_IN_ROW)
 
     def test_a_lists_folder_that_is_a_link_is_not_read(self):
         real = self.tmp / "real"
