@@ -334,6 +334,27 @@ class VersionsTest(ArxivCase):
         self.assertEqual([e["event"] for e in events], ["filed"])
         self.assertTrue(events[0]["resumed"])
 
+    def test_a_resume_stopped_right_after_the_done_mark_has_its_keys_and_one_filed_event(self):
+        # the plan `2026-12-31-finish-a-resumed-capture-after-a-stop-and-find-a-paper-filed-from-an-arxiv-mirror-page`, Increment A
+        self.serve()
+        with mock.patch.object(capture_arxiv, "_register", side_effect=OSError("stopped")), self.assertRaises(OSError):
+            self.capture(f"{ID}v1")                                            # the file is stored, nothing after it is written
+        (book,) = self.store.list_books()
+        real = capture_arxiv.stages.reconcile
+
+        def reconcile(*a, **kw):
+            real(*a, **kw)
+            raise OSError("stopped")
+        with mock.patch.object(capture_arxiv.stages, "reconcile", reconcile), self.assertRaises(OSError):
+            self.capture(f"{ID}v1")
+        version = self.store.read_book(book)["current_version"]
+        digest = self.store.read_version(book, version)["source"]["sha256"]
+        self.assertIn(digest, self.store.read_book(book)["identity_keys"].get("sha256", []))
+        self.assertEqual(self.ident.lookup("sha256", digest), book)
+        self.assertEqual([e["event"] for e in self.store.read_events(book)], ["filed"])
+        self.capture(f"{ID}v1")
+        self.assertEqual([e["event"] for e in self.store.read_events(book)], ["filed"])
+
     def test_a_stop_before_the_title_is_updated_is_repaired_by_the_next_call(self):
         self.serve(version=1, pdf=PDF1, title="Old title")
         first = self.capture(f"{ID}v1")

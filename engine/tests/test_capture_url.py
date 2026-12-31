@@ -1115,6 +1115,76 @@ class TextTest(CaptureCase):
                 self.assertEqual((again["status"], again["book_id"]), ("held", book))
                 self.assertEqual(self.store.read_book(book)["kind"], kind)
 
+    def stopped_after_reconcile(self):
+        """A stand-in of `stages.reconcile` that calls the real one and then stops the capture, as a kill right after the done mark would."""
+        real = capture_url.stages.reconcile
+
+        def reconcile(*a, **kw):
+            real(*a, **kw)
+            raise OSError("stopped")
+        return mock.patch.object(capture_url.stages, "reconcile", reconcile)
+
+    def assertFinished(self, book, kind, title):
+        root = self.store.read_book(book)
+        version = root["current_version"]
+        digest = self.store.read_version(book, version)["source"]["sha256"]
+        self.assertEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")
+        self.assertEqual((root["kind"], root["title"]), (kind, title))
+        self.assertIn(digest, root["identity_keys"].get("sha256", []))
+        self.assertEqual(self.ident.lookup("sha256", digest), book)
+        self.assertEqual(len([e for e in self.store.read_events(book) if e["event"] == "filed" and e.get("sha256") == digest]), 1)
+
+    def test_a_resume_stopped_right_after_the_done_mark_leaves_a_finished_book(self):
+        # the plan `2026-12-31-finish-a-resumed-capture-after-a-stop-and-find-a-paper-filed-from-an-arxiv-mirror-page`, Increment A
+        for n, (body, ctype, kw, kind, title) in enumerate(((PDF, "application/pdf", {"types": ("text/html", "application/pdf"), "pdf_max_bytes": 10_000, "title": "A Paper"}, "paper", "A Paper"),
+                                                            (NOTES, "text/plain; charset=utf-8", {"types": TEXTS, "text_max_bytes": 10_000, "title": "A Paper"}, "text", ""))):
+            with self.subTest(kind=kind):
+                book = self.retried_and_stopped(f"/d{n}", body, ctype, **kw)
+                with self.stopped_after_reconcile(), self.assertRaises(OSError):
+                    self.capture(f"/d{n}", **kw)
+                self.assertFinished(book, kind, title)
+                again = self.capture(f"/d{n}", **kw)
+                self.assertEqual((again["status"], again["book_id"]), ("held", book))
+                self.assertFinished(book, kind, title)
+
+    def test_a_resume_given_no_title_finishes_the_book_and_leaves_its_title_empty(self):
+        kw = {"types": ("text/html", "application/pdf"), "pdf_max_bytes": 10_000}
+        book = self.retried_and_stopped("/nt", PDF, "application/pdf", **kw)
+        again = self.capture("/nt", **kw)
+        self.assertEqual((again["status"], again["book_id"]), ("held", book))
+        self.assertFinished(book, "paper", "")
+
+    def test_a_resume_stopped_after_its_finishing_work_and_before_the_done_mark_is_finished_once_by_the_next(self):
+        kw = {"types": ("text/html", "application/pdf"), "pdf_max_bytes": 10_000, "title": "A Paper"}
+        book = self.retried_and_stopped("/fw", PDF, "application/pdf", **kw)
+        with mock.patch.object(capture_url.stages, "reconcile", side_effect=OSError("stopped")), self.assertRaises(OSError):
+            self.capture("/fw", **kw)
+        version = self.store.read_book(book)["current_version"]
+        self.assertNotEqual(stages.read(self.store, book, version)["stages"]["fetched"]["status"], "done")   # stopped before the done mark
+        self.assertEqual((self.store.read_book(book)["kind"], self.store.read_book(book)["title"]), ("paper", "A Paper"))   # its finishing work done
+        self.assertEqual([e["event"] for e in self.store.read_events(book)].count("filed"), 1)
+        before = {k: v for k, v in self.store.read_book(book).items() if k not in ("updated", "modified")}
+        again = self.capture("/fw", **kw)
+        self.assertEqual((again["status"], again["book_id"]), ("held", book))
+        self.assertFinished(book, "paper", "A Paper")
+        self.assertEqual(self.store.list_books(), [book])
+        self.assertEqual({k: v for k, v in self.store.read_book(book).items() if k not in ("updated", "modified")}, before)   # the repeat changed nothing
+
+    def test_a_first_adoption_refused_for_another_reason_is_finished_after_the_one_that_succeeds(self):
+        kw = {"types": ("text/html", "application/pdf"), "pdf_max_bytes": 10_000, "title": "A Paper"}
+        book = self.retried_and_stopped("/rf", PDF, "application/pdf", **kw)
+        real, calls = self.store.adopt_payload, []
+
+        def adopt(*a, **k):
+            calls.append(1)
+            if len(calls) == 1:
+                raise KbError("the library is not reachable for a moment")
+            return real(*a, **k)
+        with mock.patch.object(self.store, "adopt_payload", adopt):
+            again = self.capture("/rf", **kw)
+        self.assertEqual((again["status"], len(calls)), ("held", 2))
+        self.assertFinished(book, "paper", "A Paper")
+
     def test_a_resumed_capture_leaves_any_other_kind_as_it_is(self):
         book = self.retried_and_stopped("/o", NOTES, "text/plain; charset=utf-8", types=TEXTS, text_max_bytes=10_000)
         self.store.set_metadata(book, kind="article")

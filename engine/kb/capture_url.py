@@ -398,26 +398,52 @@ def _resume(store, ident, book_id, version_id, title=None):
     """If an earlier capture filed its payload before it stopped, check and adopt it. Returns a result to hand back,
     or None when there is nothing filed and the page has to be fetched (or stored) now. An adopted PDF (its primary
     file is `paper.pdf`) gets `title` as a first try gives it; an adopted PDF or text file in a book of the kind `web page` (the kind
-    a failed fetch gives) gets the kind `paper` or `text`, and any other kind is left as it is."""
+    a failed fetch gives) gets the kind `paper` or `text`, and any other kind is left as it is.
+
+    The finishing work (the kind, the title, the keys and the `filed` event) is done **before** `stages.reconcile` marks the stage
+    done (the plan `2026-12-31-finish-a-resumed-capture-after-a-stop-and-find-a-paper-filed-from-an-arxiv-mirror-page`, Increment A):
+    the payload is adopted first with `store.adopt_payload`, which checks it and is safe to repeat, so a stop at any point leaves a
+    fetch that is not done, which the next capture resumes, or a book finished as far as this function goes. A repeat of the
+    finishing work changes nothing. A payload that fails its check is left to `stages.reconcile`, which marks the stage failed; when
+    the first adoption is refused for another reason and `reconcile`'s own succeeds, the finishing work follows it. A caller with work
+    of its own after this (the Liquipedia fetcher's title and aliases) is not covered: it gives no title, and a resumed page there
+    keeps none."""
+    finished = False
+    state = stages.read(store, book_id, version_id)
+    if (state["stages"]["fetched"]["status"] != "done" and stages._needs_met(state, "fetched")    # as `reconcile` would adopt: a blocked stage is left as it is
+            and store.payload_dir(book_id, version_id, "original") is not None):
+        try:
+            store.adopt_payload(book_id, version_id, "original")
+        except KbError:
+            pass                                       # reconcile checks it again: a failed check marks the stage failed
+        else:
+            _finish_adopted(store, ident, book_id, version_id, title)
+            finished = True
     outcome = stages.reconcile(store, book_id, version_id, "fetched", "original")
     if outcome == "adopted":
-        primary = store.read_version(book_id, version_id).get("primary")
-        came = "paper" if primary == "paper.pdf" else "text" if primary in ("text.txt", "text.md") else None
-        if came and store.read_book(book_id).get("kind") == "web page":
-            store.set_metadata(book_id, kind=came)     # as a fresh capture sets it (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F)
-        if primary == "paper.pdf":
-            _set_title(store, book_id, title)
-        _register_from_source(store, ident, book_id, version_id)
-        source = store.read_version(book_id, version_id)["source"]
-        if not any(e["event"] == "filed" and e.get("sha256") == source["sha256"] for e in store.read_events(book_id)):
-            store.append_event(book_id, "filed", address_asked=source["address_asked"],
-                               address_final=source["address_final"], sha256=source["sha256"],
-                               retrieved=source["retrieved"], resumed=True)
+        if not finished:                               # the first adoption was refused and this one was not
+            _finish_adopted(store, ident, book_id, version_id, title)
         return _result("held", book_id, version_id)
     if outcome == "invalid":
         reason = stages.read(store, book_id, version_id)["stages"]["fetched"]["reason"]
         return _result("failed", book_id, version_id, reason)
     return None
+
+
+def _finish_adopted(store, ident, book_id, version_id, title):
+    """What a capture does once a payload filed before a stop is adopted: the kind, the title, the keys and one `filed` event."""
+    primary = store.read_version(book_id, version_id).get("primary")
+    came = "paper" if primary == "paper.pdf" else "text" if primary in ("text.txt", "text.md") else None
+    if came and store.read_book(book_id).get("kind") == "web page":
+        store.set_metadata(book_id, kind=came)     # as a fresh capture sets it (the plan `2026-12-30-fix-the-crawls-handling-of-requests-in-one-approval`, increment F)
+    if primary == "paper.pdf":
+        _set_title(store, book_id, title)
+    _register_from_source(store, ident, book_id, version_id)
+    source = store.read_version(book_id, version_id)["source"]
+    if not any(e["event"] == "filed" and e.get("sha256") == source["sha256"] for e in store.read_events(book_id)):
+        store.append_event(book_id, "filed", address_asked=source["address_asked"],
+                           address_final=source["address_final"], sha256=source["sha256"],
+                           retrieved=source["retrieved"], resumed=True)
 
 
 def require_allowed(address, allow_private, total_timeout=TOTAL_TIMEOUT):

@@ -210,4 +210,41 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in a git worktree on top of edd73f7.
+- `capture_url._resume` adopts a filed payload with `store.adopt_payload`, then does the finishing work in the new
+  `_finish_adopted` (the kind, the title, the keys, one `filed` event), then calls `stages.reconcile`.
+- `capture_arxiv._resume` does the same for its keys and event (the new `_keys_and_event`); `_finish` still follows the done
+  mark.
+- Two guards beyond the Scope's words, both following what `reconcile` does:
+  - The finishing work runs only when `stages._needs_met` allows the adoption, so a blocked stage is left as it is.
+  - When the first adoption raises a `KbError` that is not a failed check (an unreachable library) and `reconcile`'s own
+    adoption then succeeds, the finishing work runs after it.
+- Tests: in `test_capture_url.py`, four tests in `TextTest`, for criteria 1 and 2 and the refused first adoption. In
+  `test_capture_arxiv.py`, one test, for criterion 3.
+
+Verification, run from the worktree root with the engine's venv and an empty `KB_CONFIG_DIR`:
+- The new tests on the code before the change:
+  - The PDF and text cases of criterion 1 failed (kind `web page`, no title).
+  - The test of criterion 3 failed (no sha256 key).
+  - The test given no title and the test of criterion 2 passed, as the criteria expect.
+  - The test of the refused first adoption failed on a scratch copy with only its branch removed.
+- The plan's line (`test_capture_url test_capture_arxiv test_fetcher_liquipedia test_crawlfetch`, `-W error::ResourceWarning`):
+  541 tests, OK, 4 skipped.
+  - The output holds five lines about an unclosed socket. The same line on a scratch copy of edd73f7 printed the same five,
+    so they are older than this change.
+
+Review: the reviewer agent, 1 exchange of a cap of 6, gave no blocking finding.
+- Applied:
+  - The test of criterion 2 checks the state the stop leaves (the finishing work done, the fetch not done) and that the
+    repeat changes nothing in the book's root.
+  - A refused first adoption is finished after the one that succeeds, with a test.
+  - The guard calls `stages._needs_met` instead of copying its rule.
+  - A small wording fix in a test helper.
+- Narrowed: the docstring of `_resume` no longer promises a finished book to a caller with work of its own after it. A
+  resumed Liquipedia page keeps no title. This is older than the plan, and is on the owner's list.
+- Noted: a failure inside the finishing work would now recur on each capture, because the stage stays not done. No path
+  was found that files a payload without the source fields that work reads.
+
+Not run: the whole suite.

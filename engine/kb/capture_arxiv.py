@@ -174,15 +174,37 @@ def _finish(store, book_id, version_id):
                            metadata_source=version_id)
 
 
+def _keys_and_event(store, ident, book_id, version_id):
+    """The keys of an adopted version and its one `filed` event (safe to repeat)."""
+    _register(store, ident, book_id, version_id)
+    source = store.read_version(book_id, version_id)["source"]
+    if not any(e["event"] == "filed" and e.get("sha256") == source["sha256"] for e in store.read_events(book_id)):
+        store.append_event(book_id, "filed", arxiv_id=source["arxiv_id"], label=source["label"],
+                           sha256=source["sha256"], retrieved=source["retrieved"], resumed=True)
+
+
 def _resume(store, ident, book_id, version_id):
-    """Check and adopt a file stored before an earlier capture stopped. A result to hand back, or None."""
+    """Check and adopt a file stored before an earlier capture stopped. A result to hand back, or None.
+
+    The keys and the `filed` event are written **before** `stages.reconcile` marks the stage done (the plan
+    `2026-12-31-finish-a-resumed-capture-after-a-stop-and-find-a-paper-filed-from-an-arxiv-mirror-page`, Increment A): the file is
+    adopted first with `store.adopt_payload`, which checks it and is safe to repeat. `_finish` (the current version, and the title,
+    authors and year) still follows the done mark; a stop between them is repaired by the next call, which finishes a done fetch."""
+    finished = False
+    state = stages.read(store, book_id, version_id)
+    if (state["stages"]["fetched"]["status"] != "done" and stages._needs_met(state, "fetched")    # as `reconcile` would adopt: a blocked stage is left as it is
+            and store.payload_dir(book_id, version_id, "original") is not None):
+        try:
+            store.adopt_payload(book_id, version_id, "original")
+        except KbError:
+            pass                                       # reconcile checks it again: a failed check marks the stage failed
+        else:
+            _keys_and_event(store, ident, book_id, version_id)
+            finished = True
     outcome = stages.reconcile(store, book_id, version_id, "fetched", "original")
     if outcome == "adopted":
-        _register(store, ident, book_id, version_id)
-        source = store.read_version(book_id, version_id)["source"]
-        if not any(e["event"] == "filed" and e.get("sha256") == source["sha256"] for e in store.read_events(book_id)):
-            store.append_event(book_id, "filed", arxiv_id=source["arxiv_id"], label=source["label"],
-                               sha256=source["sha256"], retrieved=source["retrieved"], resumed=True)
+        if not finished:                               # the first adoption was refused and this one was not
+            _keys_and_event(store, ident, book_id, version_id)
         _finish(store, book_id, version_id)
         return _result("held", book_id, version_id)
     if outcome == "invalid":
