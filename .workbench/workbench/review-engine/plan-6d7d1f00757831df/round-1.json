@@ -1,0 +1,29 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, steps 1–3; completion criterion 1",
+      "problem": "The plan requires the same count as before for damaged files but also says a damaged vector counts as present. Previously, a damaged vector was excluded from the count of usable vectors. If all hashes are present but one vector is damaged, the new count can be zero, so the idle window skips the build and the promised repair may never happen. This also conflicts with the population spec’s requirement to make theme vectors that are missing.",
+      "severity": "major",
+      "suggestion": "Define and test a reliable way to detect and repair damaged vectors, including when no other texts wait, and reconcile the count criterion with that behavior and the spec."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Goal; Increment A, steps 4–5 and verification",
+      "problem": "Measuring the count alone does not establish that the weave gets its turn. When texts wait and a batch fits, the window invokes the unchanged build, which reads the library and validates all stored vectors again. The plan’s own measurements put those reads at about 77 seconds, while the batch calculation reserves only a small build overhead; that work can consume the weave’s 45-second reserve.",
+      "severity": "major",
+      "suggestion": "Account for the build’s measured overhead in the window behavior and add an end-to-end verification with waiting texts that demonstrates the weave retains its turn."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment A, step 1",
+      "problem": "Patching vector unpacking alone cannot prove that the vector column is not read: a query could still fetch every vector without unpacking it, preserving the expensive I/O.",
+      "severity": "minor",
+      "suggestion": "Require a test that observes or rejects reads of the vector column itself."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs changes to address damaged vectors and demonstrate that the full window preserves time for the weave.",
+  "verdict": "changes_needed"
+}

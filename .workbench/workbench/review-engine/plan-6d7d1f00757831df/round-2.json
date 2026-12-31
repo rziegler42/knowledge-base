@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, step 3; completion criterion 2",
+      "problem": "The batch calculation reserves 80 seconds for the build’s read, but the unchanged build also reconstructs and writes the entire vector database after embedding. The plan measures neither that work nor its cost on the 3.9 GB file, while the existing five-second overhead was measured on a smaller workload. A build can therefore consume the weave’s reserve even when the read fits its constant.",
+      "severity": "major",
+      "suggestion": "Measure the build’s remaining non-model work on a representative copy, allow for it in the batch calculation, and test that the reserve remains available."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Increment A, steps 2–3; damaged-file assumption",
+      "problem": "The new count can undercount right-length invalid vectors, but the existing caller passes no batch limit when the count fits. If one ordinary text waits alongside many invalid vectors, the build finds all of them and can embed more than the calculated batch, consuming the weave’s reserve.",
+      "severity": "major",
+      "suggestion": "Bound the build even when the reported backlog fits, and add a test with both an ordinary waiting text and additional right-length invalid vectors."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan leaves two paths by which a theme-vector build can overrun the time reserved for the weave.",
+  "verdict": "changes_needed"
+}

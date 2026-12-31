@@ -1,0 +1,179 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2026-12-31T18:18:58Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "The count now reads the length of each stored vector so a wrong length still waits; the one case that changes, a right length that is not finite, is named in the assumptions, the spec step and the risks."
+    },
+    {
+      "at": "2026-12-31T18:18:59Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F2",
+      "reason": "Added a look at the time before the count, measured constants for the count and for the build own read, and a batch that allows that read; a criterion and a test show the weave is looked at."
+    },
+    {
+      "at": "2026-12-31T18:18:59Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F3",
+      "reason": "The test now traces the SQL the count runs and allows the vector column only inside a length call."
+    },
+    {
+      "at": "2026-12-31T18:20:35Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "One build constant of 150 seconds now covers the read and the write, from 61 logged builds, and step 5 measures the write on a scratch copy with a stop if it is over."
+    },
+    {
+      "at": "2026-12-31T18:20:35Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "The batch is passed to the build as its bound in every case, with a test of one ordinary text beside invalid vectors of the right length."
+    },
+    {
+      "at": "2026-12-31T18:22:11Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "The count now also requires a blob type, with a test of a text value of the right length."
+    },
+    {
+      "at": "2026-12-31T18:22:11Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F2",
+      "reason": "Step 5 now names a scratch copy, a bounded build and a fake launcher that sends nothing to a model, timing the whole path through the publish."
+    },
+    {
+      "at": "2026-12-31T18:22:12Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F3",
+      "reason": "Step 4 now also edits acceptance item 20 of the spec for the skip before the count."
+    }
+  ],
+  "format": 1,
+  "generation": 12,
+  "kind": "plan",
+  "path": "docs/plans/2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn.md",
+  "rounds": [
+    {
+      "at": "2026-12-31T18:13:49Z",
+      "bridge": "ask-codex",
+      "document_sha256": "4d7d0d509aec42de5182cbfe75c0114687007e2b8b3703d82caf395cc01c12cd",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R1-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "fa39f5ec678183cb6211412e7492d26c5fff1a886942e32f901fd05d73503d24",
+      "usage": {
+        "input_tokens": 224894,
+        "output_tokens": 1180,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-31T18:19:34Z",
+      "bridge": "ask-codex",
+      "document_sha256": "368f958a2d04da351c5b644aea13bf6b21cbd2f90cc7f77c57159918fa17fd7a",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "e9d0283bbc8b868c3252484ef57739184ce5b0fcc0174d39e27bf51b367f6b09",
+      "usage": {
+        "input_tokens": 195941,
+        "output_tokens": 874,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2026-12-31T18:21:08Z",
+      "bridge": "ask-codex",
+      "document_sha256": "5638aed30b00d8e26581d6057d7e6943d36f96f03cc842f48e4011d1a6b0465e",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F2",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F3",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.2-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.2-sol",
+        "options": {}
+      },
+      "sha256": "e269aebea31ad1b168ea9b06b86d56fe1eff1ef5d911eac3f44f861730b52dff",
+      "usage": {
+        "input_tokens": 154264,
+        "output_tokens": 787,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "480a437f6ecd9737f6e61fce9d9d698420762e394c1f714457e35ee23ee2be97",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
