@@ -309,7 +309,8 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"and a download that failed or was refused is asked again after an hour; "
         f"pinned sites never blocked by a public list: {', '.join(plan['pinned_hosts'])}.",
         f"  Hosts no public host list blocks, matched exactly (your blacklist and the URL lists still apply): {', '.join(sorted(weblists.FIXED_HOSTS))}. "
-        f"For the list downloads only: {', '.join(sorted(_list_hosts(plan)))}.",
+        f"For the list downloads only: {', '.join(sorted(_list_hosts(plan)))}, and for each list's own downloads the host each list's last accepted download came from "
+        f"when it was redirected, while the list's address is unchanged (shown in crawl-status).",
     ]
     shared = _shared_list_hosts(plan)
     if shared:

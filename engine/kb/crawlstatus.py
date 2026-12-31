@@ -1318,7 +1318,15 @@ def _data_state(path, size):
 
 def _list_entry(name, required, on):
     return {"name": name, "on": on, "required": required, "status": None, "reason": None, "checked": None, "retrieved": None, "age_hours": None,
-            "retrieved_age_hours": None, "entries": None, "bytes": None, "sha256_12": None, "data": None, "failing": None}
+            "retrieved_age_hours": None, "entries": None, "bytes": None, "sha256_12": None, "data": None, "failing": None, "final_host": None, "final_host_in_use": None}
+
+
+_FINAL_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|\[?[0-9a-f:.]+\]?")
+
+
+def _final_host(value):
+    """A recorded final host as the list step would let it through, or None: lower-case letters, digits, dots and hyphens (or an address), at most 253 characters."""
+    return value if isinstance(value, str) and len(value) <= 253 and _FINAL_HOST.fullmatch(value) else None
 
 
 LIST_ALERT_IN_ROW = 3     # a list whose download failed or was refused at this many refreshes in a row is an alert
@@ -1383,7 +1391,10 @@ def public_lists(index_root, values, now):
         size = _count(info.get("bytes"))
         entry.update(checked=info["checked"], retrieved=retrieved, age_hours=_age_hours(info["checked"], now),
                      retrieved_age_hours=_age_hours(retrieved, now), entries=_count(info.get("entries")), bytes=size, sha256_12=sha[:12],
-                     data=_data_state(folder / info["file"], size))
+                     data=_data_state(folder / info["file"], size), final_host=_final_host(info.get("final_host")))   # let through for this list's own downloads while its address is the plan's
+        planned_url = values.get(f"{name}_url") if isinstance(values, dict) else None
+        if entry["final_host"] is not None and isinstance(planned_url, str):
+            entry["final_host_in_use"] = info.get("source") == planned_url    # False: the plan names another address now, so the host is not let through
         entry["status"] = "ok" if entry["data"] == "ok" else "bad_data"
         if entry["status"] == "bad_data":
             entry["reason"] = f"the data file is not usable ({entry['data']})"

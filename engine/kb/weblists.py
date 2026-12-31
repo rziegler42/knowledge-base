@@ -474,6 +474,23 @@ class Matcher:
     def _data_name(name, sha256):
         return f"{name}.{sha256[:16]}.{EXTENSIONS[name]}"
 
+    def _host_of(self, address):
+        """The folded, canonical host of an address, or None."""
+        target = self._target(address) if isinstance(address, str) else None
+        return target[0] if target else None
+
+    def final_hosts(self, cfg):
+        """`{list name: host}`: the host each list's last accepted download came from when it was redirected, for the lists whose record is of the address
+        `cfg` (a checked lists plan) names now. The list step lets it through the public host lists for that list's own downloads only (the plan
+        `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment C); a recorded host that is not in canonical form is not given."""
+        out = {}
+        for name, _switch, key, _required in LISTS:
+            meta = self._meta.get(name) or {}
+            host = meta.get("final_host")
+            if meta.get("source") == cfg.get(key) and isinstance(host, str) and len(host) <= 253 and self._host_of(host) == host:
+                out[name] = host
+        return out
+
     def stored_lists(self):
         """The names of the public block lists whose stored copy is in use (the Public Suffix List is not one), sorted; empty when none was read."""
         return tuple(sorted(self._s.public))
@@ -685,7 +702,7 @@ class Matcher:
         if len(body) > limit:
             return {"status": "refused", "reason": f"over the size limit ({cfg['list_max_mb']} MB)"}
         try:
-            return self._accept(name, body, reply if isinstance(reply, dict) and not moved else {}, url, cfg, now)   # validators that another address gave are not kept, so they are never sent back
+            return self._accept(name, body, reply if isinstance(reply, dict) and not moved else {}, url, cfg, now, final if moved else None)   # validators that another address gave are not kept, so they are never sent back
         except OSError as e:
             return {"status": "failed", "reason": f"the copy could not be stored ({e.strerror})", "local": True}
         except Exception as e:   # a list that makes the reader raise is a failed list, not a crash of the run
@@ -694,7 +711,7 @@ class Matcher:
     def _temp(self, label):
         return os.path.join(self._dir, f".{label}.{os.urandom(6).hex()}.new")
 
-    def _accept(self, name, body, reply, url, cfg, now):
+    def _accept(self, name, body, reply, url, cfg, now, final=None):
         previous = self._s.suffixes if name == "public_suffix" else self._s.public.get(name)
         if (self._meta.get(name) or {}).get("source") != url:
             previous = None      # a copy from another address (the plan's address changed) is judged by the floors alone, not by how much it differs from the old address's copy
@@ -727,7 +744,8 @@ class Matcher:
             if changed > cfg["list_max_change"]:
                 return {"status": "refused", "reason": f"the list changed by {changed:.0%} of the last copy in one refresh (more than {cfg['list_max_change']:.0%})"}
         meta = {"source": url, "retrieved": _iso(now), "checked": _iso(now), "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body), "entries": len(entries),
-                "etag": self._plain(self._header(reply, "etag")), "last_modified": self._plain(self._header(reply, "last-modified"))}
+                "etag": self._plain(self._header(reply, "etag")), "last_modified": self._plain(self._header(reply, "last-modified")),
+                "final_host": self._host_of(final)}      # the host a redirected answer came from (only the last one: a host passed through on the way is not kept)
         meta["file"] = self._data_name(name, meta["sha256"])
         tmp_data = self._temp(f"{name}.data")
         try:

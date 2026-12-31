@@ -1575,5 +1575,60 @@ class ResetOne(Files):
         self.assertTrue(os.path.exists(target))
 
 
+class FinalHost(Files):
+    """The host an accepted download came from when it was redirected (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment C)."""
+    NEW_URL = "https://lists2.example/phishing-domains-ACTIVE.txt"
+
+    def meta(self, name="phishing_domains"):
+        with open(os.path.join(self.lists, f"{name}.meta.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def redirected(self, body=SAMPLE, final="https://CDN.Example/lists/phishing.txt", status=200):
+        return lambda: webclient.Result(status, {}, body, final)
+
+    def test_an_accepted_redirected_download_records_its_final_host_folded_and_canonical(self):
+        m = self.matcher()
+        for final, host in (("https://CDN.Example/lists/phishing.txt", "cdn.example"), ("https://[::ffff:192.0.2.9]/l.txt", "192.0.2.9")):
+            with self.subTest(final=final):
+                shutil.rmtree(self.lists, ignore_errors=True)
+                m = self.matcher()
+                report = m.update(Fake({PHISH_URL: self.redirected(final=final), PSL_URL: ok(PSL)}), T0, plan())
+                self.assertEqual(report["lists"]["phishing_domains"]["status"], "updated")
+                self.assertEqual(self.meta()["final_host"], host)
+                self.assertEqual(m.final_hosts(weblists.check_plan(plan())), {"phishing_domains": host})
+                self.assertEqual(self.matcher().final_hosts(weblists.check_plan(plan())), {"phishing_domains": host})    # a new process reads it back
+
+    def test_a_download_that_was_not_redirected_records_none(self):
+        m = self.stocked()
+        self.assertIsNone(self.meta()["final_host"])
+        self.assertEqual(m.final_hosts(weblists.check_plan(plan())), {})
+
+    def test_a_refused_a_failed_or_a_304_answer_records_no_final_host(self):
+        m = self.stocked()
+        before = self.meta()
+        later = T0 + datetime.timedelta(hours=13)
+        for answer in (self.redirected(body=hosts(2, "few")), self.redirected(status=500), self.redirected(status=304, body=b"")):
+            with self.subTest():
+                m.update(Fake({PHISH_URL: answer, PSL_URL: (304, {}, b"")}), later, plan())
+                self.assertEqual(self.meta(), before)
+                later += weblists.RETRY_AFTER_FAILURE
+        self.assertEqual(m.final_hosts(weblists.check_plan(plan())), {})
+
+    def test_the_final_host_is_given_only_while_the_record_is_of_the_address_asked(self):
+        m = self.matcher()
+        m.update(Fake({PHISH_URL: self.redirected(), PSL_URL: ok(PSL)}), T0, plan())
+        self.assertEqual(m.final_hosts(weblists.check_plan(plan(phishing_domains_url=self.NEW_URL))), {})
+
+    def test_a_damaged_final_host_in_a_record_is_not_given(self):
+        self.matcher().update(Fake({PHISH_URL: self.redirected(), PSL_URL: ok(PSL)}), T0, plan())
+        path = os.path.join(self.lists, "phishing_domains.meta.json")
+        for bad in (5, "not a host!", "a" * 300, ["cdn.example"]):
+            with self.subTest(bad=bad):
+                info = self.meta()
+                info["final_host"] = bad
+                self.write(path, json.dumps(info))
+                self.assertEqual(self.matcher().final_hosts(weblists.check_plan(plan())), {})
+
+
 if __name__ == "__main__":
     unittest.main()

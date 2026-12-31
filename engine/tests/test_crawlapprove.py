@@ -1404,6 +1404,12 @@ class SharedListHosts(unittest.TestCase):
     def test_the_default_addresses_bring_no_warning(self):
         self.assertNotIn("files of many owners", self.text())
 
+    def test_it_says_the_final_host_of_each_lists_last_download_is_let_through_and_shown_in_the_status(self):
+        # Increment C
+        line = [l for l in self.text().splitlines() if "For the list downloads only" in l][0]
+        self.assertIn("the host each list's last accepted download came from", line)
+        self.assertIn("crawl-status", line)
+
     def test_it_says_a_failed_list_is_asked_again_after_an_hour(self):
         self.assertIn("a download that failed or was refused is asked again after an hour", self.text())
 

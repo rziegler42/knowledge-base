@@ -2611,6 +2611,26 @@ class FailingListsTest(ListsBase):
         self.assertNotIn("abc", reason)
 
 
+class FinalHostShown(ListsBase):
+    """`crawl-status` shows the host a list's last accepted download came from (Increment C of the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`)."""
+
+    def entry(self):
+        return {e["name"]: e for e in cs.public_lists(self.tmp, self.ON, self.NOW)["lists"]}["phishing_domains"]
+
+    def test_the_recorded_host_is_shown_and_a_bad_one_is_not(self):
+        self.put_list(final_host="cdn.example")
+        self.assertEqual(self.entry()["final_host"], "cdn.example")
+        got = {e["name"]: e for e in cs.public_lists(self.tmp, dict(self.ON, phishing_domains_url="https://example.org/list.txt"), self.NOW)["lists"]}["phishing_domains"]
+        self.assertTrue(got["final_host_in_use"])
+        got = {e["name"]: e for e in cs.public_lists(self.tmp, dict(self.ON, phishing_domains_url="https://elsewhere.example/l.txt"), self.NOW)["lists"]}["phishing_domains"]
+        self.assertFalse(got["final_host_in_use"])                   # the plan names another address: the host is shown, and said not to be let through
+        for bad in (None, 5, "not a host!", "a" * 300, "evil\x1b[31m.example"):
+            with self.subTest(bad=bad):
+                self.put_list(final_host=bad)
+                self.assertIsNone(self.entry()["final_host"])
+
+
 class PublicListsTest(ListsBase):
     def report(self, values=None):
         return cs.public_lists(self.tmp, self.ON if values is None else values, self.NOW)
@@ -2629,7 +2649,8 @@ class PublicListsTest(ListsBase):
         got = self.by_name(self.report())["phishing_domains"]
         self.assertEqual(got, {"name": "phishing_domains", "on": True, "required": True, "status": "ok", "reason": None,
                                "checked": "2026-11-16T09:00:00Z", "retrieved": "2026-11-16T06:00:00Z", "age_hours": 3.0, "retrieved_age_hours": 6.0,
-                               "entries": 3, "bytes": len(self.DATA), "sha256_12": meta["sha256"][:12], "data": "ok", "failing": None})
+                               "entries": 3, "bytes": len(self.DATA), "sha256_12": meta["sha256"][:12], "data": "ok", "failing": None, "final_host": None,
+                               "final_host_in_use": None})
 
     def test_both_lists_are_given_in_order_and_the_suffix_list_is_always_on(self):
         self.put_list("public_suffix", "dat")

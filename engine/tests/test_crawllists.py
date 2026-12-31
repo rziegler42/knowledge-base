@@ -36,13 +36,18 @@ class Fetch:
     """A fake `webclient.get`: it records each call, runs the policy's address hook as the real client does, and answers from a table (`replies`: a url to `(status, headers, body)`, an exception, or a function of the call number)."""
 
     def __init__(self):
-        self.calls, self.replies = [], {}
+        self.calls, self.replies, self.redirects = [], {}, {}
 
     def __call__(self, url, *, policy, headers=None, max_bytes=None, timeout=None, total_timeout=None):
         verdict = policy.check(url) if policy.check is not None else None
         self.calls.append(types.SimpleNamespace(url=url, policy=policy, headers=dict(headers or {}), max_bytes=max_bytes, verdict=verdict))
         if verdict:
             raise webclient.Refused("refused: " + str(getattr(verdict, "reason", verdict)))
+        if url in self.redirects:                   # one hop, asked of the policy's check as the real client asks it before each hop
+            url = self.redirects[url]
+            verdict = policy.check(url) if policy.check is not None else None
+            if verdict:
+                raise webclient.Refused("refused: " + str(getattr(verdict, "reason", verdict)))
         reply = self.replies.get(url)
         if callable(reply):
             reply = reply(len(self.calls))
@@ -790,6 +795,75 @@ class Wiring(Case):
                 built(ctx)
         self.assertIsNotNone(ctx.matcher)
         self.assertTrue(self.fetch.calls)
+
+
+class FinalHostExempt(Case):
+    """A list's recorded final host is let through the public host lists for that list's own downloads only (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment C)."""
+    CDN = "https://cdn.example/phishing.txt"
+
+    def setUp(self):
+        super().setUp()
+        self.fetch.redirects[PHISH_URL] = self.CDN
+        self.fetch.replies[self.CDN] = (200, {}, hosts(*[f"bad{i}.example" for i in range(1, 10)], "cdn.example"))       # the list names its own final host
+
+    def test_a_list_whose_final_host_is_on_its_own_copy_is_still_refreshed_and_other_downloads_and_steps_do_not_get_it(self):
+        ctx = self.step()
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "updated")
+        self.assertEqual(ctx.matcher.blocked("cdn.example").reason, "list:phishing_domains")
+        self.now += datetime.timedelta(hours=13)
+        self.fetch.replies[self.CDN] = (200, {}, hosts(*[f"bad{i}.example" for i in range(1, 11)], "cdn.example"))
+        self.fetch.redirects[PSL_URL] = "https://cdn.example/psl.dat"
+        self.fetch.replies["https://cdn.example/psl.dat"] = (200, {}, PSL_BODY)
+        ctx = self.step()
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "updated")
+        self.assertIsNotNone(ctx.matcher.blocked("bad10.example"))
+        psl = ctx.lists_report["lists"]["public_suffix"]
+        self.assertEqual(psl["status"], "failed")                       # the other list's download is not given the host
+        self.assertIn("list:phishing_domains", psl["reason"])
+        self.assertEqual(crawllists.address_hook(self.index, ctx.matcher)("https://cdn.example/x").reason, "list:phishing_domains")   # nor another step
+
+    def test_the_host_is_not_let_through_once_the_plan_asks_another_address(self):
+        self.step()
+        self.now += datetime.timedelta(hours=1)
+        other = "https://lists2.example/phishing.txt"
+        self.fetch.redirects[other] = self.CDN
+        ctx = self.step(self.ctx(dict(self.plan, phishing_domains_url=other)))
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertIn("list:phishing_domains", ctx.lists_report["lists"]["phishing_domains"]["reason"])
+
+    def test_the_owners_blacklist_still_blocks_a_recorded_final_host(self):
+        self.step()
+        self.put("black.txt", "cdn.example\n")
+        self.now += datetime.timedelta(hours=13)
+        ctx = self.step()
+        self.assertEqual(ctx.lists_report["lists"]["phishing_domains"]["status"], "failed")
+        self.assertIn("owner", ctx.lists_report["lists"]["phishing_domains"]["reason"])
+
+    def test_with_urlhaus_on_a_list_that_redirects_to_a_url_urlhaus_keeps_is_refused_and_the_copy_stays(self):
+        self.urlhaus_on()
+        self.key()
+        self.fetch.redirects.clear()
+        self.fetch.replies[urlhaus.RECENT_URL] = UrlHaus.reply(None, [self.CDN])
+        self.step()
+        self.now += datetime.timedelta(hours=13)
+        self.fetch.redirects[PHISH_URL] = self.CDN
+        with mock.patch.object(keyfile, "read_key", wraps=keyfile.read_key) as read:
+            ctx = self.step()
+        got = ctx.lists_report["lists"]["phishing_domains"]
+        self.assertEqual(got["status"], "failed")
+        self.assertIn("list:urlhaus_recent", got["reason"])
+        self.assertIsNotNone(ctx.matcher.blocked("bad1.example"))
+        self.assertTrue(read.called)                                     # the key is still read, after the lists
+
+    def test_kept_urls_that_cannot_be_given_before_the_lists_are_logged_by_type(self):
+        self.urlhaus_on()
+        with mock.patch.object(urlhaus.Source, "load_into", side_effect=OSError("secret path /x")):
+            self.step()
+        line = [l for l in self.lines() if l["step"] == "list_update" and "before the lists" in l["reason"]]
+        self.assertEqual(len(line), 1)
+        self.assertIn("OSError", line[0]["reason"])
+        self.assertNotIn("secret path", line[0]["reason"])
 
 
 if __name__ == "__main__":

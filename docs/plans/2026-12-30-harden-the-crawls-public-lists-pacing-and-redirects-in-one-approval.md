@@ -455,3 +455,34 @@ from the worktree root: 853 tests OK; after the review fixes, 854 tests, OK.
 Review: the reviewer agent, one exchange, no blocking finding. Applied: the log is written before the files are removed, with a test
 that a log that cannot be written removes nothing (F2); the spec bullet (F3); the report's Alert line says it is as of the report's making
 (F4). Recorded here and not changed: the reset's lock and interlocks are in `crawlguard` (F1), and the alert's address (F5).
+
+### Increment C
+
+Built in the worktree `hardening` on B.
+
+- `weblists`: an accepted download whose answer came from another address records `final_host` (the folded, canonical host of the final
+  address only) in the record; a refused, failed or 304 answer writes no record, so it records none. `Matcher.final_hosts(cfg)` gives each
+  list's recorded host only while the record's `source` is the plan's address now, and only in canonical form.
+- `crawllists`: the step lets the recorded final host of the list it is downloading through the public host lists for that call only (an
+  `extra` of `list_hook`, set and cleared inside `list_get`'s `try`); lists that share one address share it. The static set (the hosts of
+  the two list addresses, and URLhaus's when it is on) is kept for every list download and the URLhaus request, as before; the plan's "the
+  URLhaus request keeps the exemption of its own host, as now" was read as leaving that set unchanged. The owner's blacklist and the URL lists
+  still apply to a recorded host. With URLhaus on, its kept URLs are loaded into the matcher before the lists (`Source.load_into`, which reads
+  no key); a failure there is logged by its type only and the lists are refreshed without them. The key is still read after the lists.
+- `crawlstatus`: each list shows `final_host` and `final_host_in_use` (false when the plan now names another address). The approval
+  preview says the host is let through for each list's own downloads while its address is unchanged, and shown in `crawl-status`.
+- Spec: the public lists bullet of `docs/specs/population.md`; the module text of `crawllists`.
+- The tests' `Fetch` fake follows one redirect (`redirects`), asking the policy's check before the hop; test_crawlrefill, test_crawlrun and
+  test_crawlsoak import it and are run in D's and F's lines.
+
+Verification as run: the new tests failed first (10 errors, 3 failures); two crawllists tests (an address change, the owner's blacklist)
+passed before the code too, as guards; the main exemption test, which first failed on its own data, failed again with
+`Matcher.final_hosts` patched to give nothing. The plan's line,
+`PY engine.tests.test_weblists engine.tests.test_crawllists engine.tests.test_urlhaus engine.tests.test_crawlstatus engine.tests.test_crawlapprove engine.tests.test_crawlchain`
+from the worktree root: 817 tests OK; after the review fixes, with D's started files set aside, 818 tests, OK.
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: the module text (F2); `final_host_in_use` (F3); the kept-URL load
+failure is logged (F5); the exemption is set inside the `try` (F6). Recorded and not changed: the static exemption set (F1, above); lists
+sharing an address share the host (F4); one redirect in the fake, the intermediate hop shown by the code reading only the final address (F7).
+Security: the exposure the plan's Risks accept (a host learnt at run time from a download that passed every check); a writer of the record
+in the private folder gains nothing it lacks.
