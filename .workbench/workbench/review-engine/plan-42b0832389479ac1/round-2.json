@@ -1,0 +1,7 @@
+{
+  "findings": [],
+  "format": 1,
+  "round": 2,
+  "summary": "No new actionable findings. The plan’s named spec was checked, and the document hash matches the supplied SHA-256.",
+  "verdict": "no_meaningful_changes"
+}

@@ -558,8 +558,8 @@ Steps 1 to 4, built in the worktree `hardening` on E.
 
 Verification as run: the new tests failed first (5 failures, 8 errors, among 595 tests of the modules concerned). The crawlfetch test of a
 declared length failed first only on an assertion that no book was made; that assertion was dropped, because a rejected text leaves a
-`web page` book with and without the cap (`capture_url` files a book for a failed fetch whatever its type; a defect that predates this
-plan, recorded for later); as it now stands it would pass without the change, and the failing-first evidence of goal 10 is the client's
+`web page` book with and without the cap (`capture_url` files a book for a failed fetch whatever its type; corrected on 2026-12-31: the
+book is `weeded`, as the spec requires of a failed capture, so it is no defect); as it now stands it would pass without the change, and the failing-first evidence of goal 10 is the client's
 `TypeCaps` tests and the policy test. The plan's line, `PY engine.tests.test_webclient engine.tests.test_crawlfetch engine.tests.test_capture_url
 engine.tests.test_capture_any engine.tests.test_capture_policy engine.tests.test_capture_repo engine.tests.test_agentworks engine.tests.test_crawlrun
 engine.tests.test_crawlcopies engine.tests.test_crawlrefetch engine.tests.test_crawlchain engine.tests.test_fetcher_liquipedia engine.tests.test_crawllists

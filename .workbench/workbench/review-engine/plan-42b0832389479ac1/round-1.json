@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, step 2",
+      "problem": "The proposed changes do not make both readers reject the same records. The list reader requires string-valued `source` and `reason`, while `failing_lists` currently accepts records without them. Adding only the count bound to `failing_lists` leaves an alert possible for a record the list reader refuses.",
+      "severity": "major",
+      "suggestion": "Give both readers the same field validation, preferably through a shared validator, and test missing or wrongly typed `source` and `reason` in both readers."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Scope and Increment C",
+      "problem": "The scope promises to correct the earlier plan’s Result, but no increment lists that plan as an affected path or includes a step to make the correction. The stated copy and commit process uses each increment’s exact paths, so the correction can be omitted.",
+      "severity": "minor",
+      "suggestion": "Assign the correction to an increment, include the earlier plan in its affected paths, and add an explicit step to make it."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan leaves a gap in its shared attempt-record validation and does not assign a promised documentation correction to an increment.",
+  "verdict": "changes_needed"
+}
