@@ -331,6 +331,34 @@ def clear(index_root, yes, is_tty=None, now=None, run=None):
     return _write_breaker(index_root, False, "", "", "", now=now)
 
 
+def reset_list(index_root, name, yes, is_tty=None, now=None, run=None):
+    """`crawl-list-reset <name>`: with `yes` and at a terminal, and while no run holds the run lock, remove the stored copy of one public list, its record
+    and its attempt record (`weblists.reset_stored`), so the next run downloads it afresh with no comparison and no wait, and log it. It changes nothing
+    otherwise, and the refusal says why. Returns the names removed (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`,
+    Increment B)."""
+    from . import crawllists, weblists       # (crawllists imports this module)
+    lists = [n for n, _k, _u, _r in weblists.LISTS]
+    if not isinstance(name, str) or name not in lists:
+        raise KbError(f"there is no such list: the lists are {', '.join(lists)}")
+    if not yes:
+        raise KbError(f"crawl-list-reset changes nothing without --yes: run it as `crawl-list-reset {name} --yes` in your own terminal")
+    if not (is_tty or is_terminal)():
+        raise KbError("crawl-list-reset --yes takes the owner's word from a terminal and this is not one: run it in your own terminal (it is an interlock, not proof that a person typed)")
+    problem = index_root_problem(os.fspath(index_root))
+    if problem:
+        raise KbError(problem)
+    now = now if now is not None else _utc_now()
+    lock = acquire_run_lock(index_root, now=now)
+    if lock is None:
+        raise KbError("a run of the crawl holds the run lock: try again when it has ended (write the stop file to end it sooner)")
+    try:
+        crawllog.Log(index_root, run if run is not None else crawllog.new_run_id(now)).write("list_update", "ok", reason=f"{name}: reset by the owner", now=now)
+        removed = weblists.reset_stored(crawllists.lists_folder(index_root), name)     # the log is written first, as crawl-clear's is: a log that cannot be written removes nothing
+    finally:
+        lock.release()
+    return removed
+
+
 # ---- the rules that trip it
 
 def fresh_state():

@@ -1318,7 +1318,33 @@ def _data_state(path, size):
 
 def _list_entry(name, required, on):
     return {"name": name, "on": on, "required": required, "status": None, "reason": None, "checked": None, "retrieved": None, "age_hours": None,
-            "retrieved_age_hours": None, "entries": None, "bytes": None, "sha256_12": None, "data": None}
+            "retrieved_age_hours": None, "entries": None, "bytes": None, "sha256_12": None, "data": None, "failing": None}
+
+
+LIST_ALERT_IN_ROW = 3     # a list whose download failed or was refused at this many refreshes in a row is an alert
+
+
+def failing_lists(index_root, values=None):
+    """The public lists whose attempt record (`<name>.attempt.json`, which `weblists` writes after a download that failed or was refused and removes after
+    a usable one) counts at least `LIST_ALERT_IN_ROW` in a row: `[{"name", "in_row", "status", "tried", "reason"}]`, in the order of the lists. A folder
+    that is not a plain one of the owner's, and a record that is missing, a link, not the owner's or not in the form, give nothing (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B). A list that `values` (the plan's) has off is not read."""
+    folder, problem = _lists_folder(index_root)
+    if folder is None or problem:
+        return []
+    out = []
+    for name, _extension, _required in PUBLIC_LISTS:
+        if name != "public_suffix" and isinstance(values, dict) and values.get(name) is False:
+            continue
+        read = read_small(folder / f"{name}.attempt.json", MAX_META_BYTES)
+        info = _object(read.data) if read.status == "ok" else None
+        if info is None:
+            continue
+        in_row, status, tried = info.get("in_row"), info.get("status"), info.get("tried")
+        if type(in_row) is not int or in_row < LIST_ALERT_IN_ROW or status not in ("failed", "refused") or _parse_ts(tried) is None:
+            continue
+        out.append({"name": name, "in_row": in_row, "status": status, "tried": tried, "reason": clean(info.get("reason"), 300) or None})
+    return out
 
 
 def public_lists(index_root, values, now):
@@ -1361,6 +1387,10 @@ def public_lists(index_root, values, now):
         entry["status"] = "ok" if entry["data"] == "ok" else "bad_data"
         if entry["status"] == "bad_data":
             entry["reason"] = f"the data file is not usable ({entry['data']})"
+    failing = {f["name"]: f for f in failing_lists(index_root, values)} if not problem else {}
+    for entry in out:
+        if entry["on"] is not False:
+            entry["failing"] = failing.get(entry["name"])
     return {"lists": out, "problem": problem}
 
 
@@ -1572,6 +1602,9 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs, 
     code = _part(approval_code, index_root, getattr(store, "cfg", None), kb_root)
     if code.get("covered") is False:
         notes.append(CODE_CHANGED)
+    failing = _part(lambda root: {"lists": failing_lists(root, effective)}, index_root)
+    notes += [f"alert: the list {f['name']} failed or was refused at {f['in_row']} refreshes in a row; the last reason: {f['reason'] or '(none)'}"
+              for f in failing.get("lists", [])]
     books = _part(crawl_books, store)
     if "error" not in books:
         books["filed"] = _against(books["filed_total"], _limit(values, "filed_total"))

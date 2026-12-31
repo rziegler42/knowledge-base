@@ -258,6 +258,10 @@ def main(argv=None):
     ca.add_argument("--digest", metavar="DIGEST", help="the digest on the last line of the summary you read; it stores the approval and needs a terminal")
     cc = sub.add_parser("crawl-clear", help="clear the circuit breaker of the unattended crawl; it changes nothing without --yes and without a terminal, and it does not remove the stop file")
     cc.add_argument("--yes", action="store_true", help="clear it (in your own terminal)")
+    clr = sub.add_parser("crawl-list-reset", help="remove the stored copy of one public list, its record and its attempt record, so the next run downloads it afresh, with no comparison with the old copy and no wait; "
+                                                  "it changes nothing without --yes, without a terminal or while a run holds the run lock")
+    clr.add_argument("name", help="the list: phishing_domains or public_suffix")
+    clr.add_argument("--yes", action="store_true", help="remove it (in your own terminal)")
     cr = sub.add_parser("crawl-run", help="one run of the unattended crawl: the checks in the spec's order, then the steps (the stalled rows, the lists, the earlier work, the refill and the fetch, each new book through scan, convert, judge, cards and move); exit 0 done or another run is going, 3 refused, 4 the breaker is tripped")
     cr.add_argument("--dry-run", action="store_true", help="show each check and what a run would do; it takes no lock, writes nothing and makes no request")
     ts = sub.add_parser("topic-sample", help="list books that agent topics brought in, kept and rejected, from the nearest to their topic to the farthest, each with its closeness to its topic, the judge's own verdict and a short "
@@ -626,6 +630,10 @@ def main(argv=None):
         if args.command == "crawl-clear":
             crawlguard.clear(config.load()["index_root"], yes=args.yes)
             print("the circuit breaker is cleared; the stop file and any site stopped for the day are as they were")
+            return 0
+        if args.command == "crawl-list-reset":
+            removed = crawlguard.reset_list(config.load()["index_root"], args.name, yes=args.yes)
+            print(f"{args.name}: removed {', '.join(removed)}; the next run downloads the list afresh" if removed else f"{args.name}: nothing was stored; the next run downloads the list")
             return 0
         if args.command == "crawl-schedule-text":
             wb_dir = args.path

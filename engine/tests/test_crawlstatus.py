@@ -2563,6 +2563,54 @@ class ListsBase(StateBase):
         return meta, fname
 
 
+class FailingListsTest(ListsBase):
+    """A list whose download failed or was refused at three refreshes in a row is an alert (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B)."""
+
+    def attempt(self, name="phishing_domains", in_row=3, reason="HTTP 503", status="failed"):
+        (self.lists_dir() / f"{name}.attempt.json").write_text(json.dumps({"source": "https://example.org/list.txt", "tried": "2026-11-16T11:00:00Z",
+                                                                           "status": status, "reason": reason, "in_row": in_row}))
+
+    def test_three_in_a_row_is_an_alert_with_the_last_reason_and_two_is_not(self):
+        self.put_list()
+        self.attempt(in_row=2)
+        self.assertEqual(cs.failing_lists(self.tmp), [])
+        self.assertIsNone({e["name"]: e for e in cs.public_lists(self.tmp, self.ON, self.NOW)["lists"]}["phishing_domains"]["failing"])
+        self.attempt(in_row=3, status="refused", reason="the list is far smaller than the last copy")
+        self.assertEqual(cs.failing_lists(self.tmp), [{"name": "phishing_domains", "in_row": 3, "status": "refused", "tried": "2026-11-16T11:00:00Z",
+                                                      "reason": "the list is far smaller than the last copy"}])
+        entry = {e["name"]: e for e in cs.public_lists(self.tmp, self.ON, self.NOW)["lists"]}["phishing_domains"]
+        self.assertEqual(entry["failing"]["in_row"], 3)
+
+    def test_no_record_a_damaged_one_or_a_link_is_no_alert(self):
+        self.assertEqual(cs.failing_lists(self.tmp), [])
+        self.lists_dir()
+        for body in ("not json", json.dumps({"in_row": "3"}), json.dumps({"in_row": True, "status": "failed", "reason": "x", "tried": "2026-11-16T11:00:00Z"}),
+                     json.dumps({"in_row": 5, "status": "unchanged", "reason": "x", "tried": "2026-11-16T11:00:00Z"})):
+            with self.subTest(body=body):
+                (self.lists_dir() / "phishing_domains.attempt.json").write_text(body)
+                self.assertEqual(cs.failing_lists(self.tmp), [])
+        (self.lists_dir() / "phishing_domains.attempt.json").unlink()
+        target = self.tmp / "elsewhere.json"
+        target.write_text(json.dumps({"source": "s", "tried": "2026-11-16T11:00:00Z", "status": "failed", "reason": "r", "in_row": 9}))
+        os.symlink(target, self.lists_dir() / "phishing_domains.attempt.json")
+        self.assertEqual(cs.failing_lists(self.tmp), [])
+
+    def test_a_lists_folder_that_is_a_link_is_not_read(self):
+        real = self.tmp / "real"
+        real.mkdir(mode=0o700)
+        (real / "phishing_domains.attempt.json").write_text(json.dumps({"source": "s", "tried": "2026-11-16T11:00:00Z", "status": "failed", "reason": "r", "in_row": 9}))
+        (self.tmp / "crawl").mkdir(mode=0o700, exist_ok=True)
+        os.symlink(real, self.tmp / "crawl" / "lists")
+        self.assertEqual(cs.failing_lists(self.tmp), [])
+
+    def test_the_reason_is_cleaned(self):
+        self.attempt(reason="refused: https://user:secret@lists.example/x Authorization: Bearer abc")
+        reason = cs.failing_lists(self.tmp)[0]["reason"]
+        self.assertNotIn("secret", reason)
+        self.assertNotIn("abc", reason)
+
+
 class PublicListsTest(ListsBase):
     def report(self, values=None):
         return cs.public_lists(self.tmp, self.ON if values is None else values, self.NOW)
@@ -2581,7 +2629,7 @@ class PublicListsTest(ListsBase):
         got = self.by_name(self.report())["phishing_domains"]
         self.assertEqual(got, {"name": "phishing_domains", "on": True, "required": True, "status": "ok", "reason": None,
                                "checked": "2026-11-16T09:00:00Z", "retrieved": "2026-11-16T06:00:00Z", "age_hours": 3.0, "retrieved_age_hours": 6.0,
-                               "entries": 3, "bytes": len(self.DATA), "sha256_12": meta["sha256"][:12], "data": "ok"})
+                               "entries": 3, "bytes": len(self.DATA), "sha256_12": meta["sha256"][:12], "data": "ok", "failing": None})
 
     def test_both_lists_are_given_in_order_and_the_suffix_list_is_always_on(self):
         self.put_list("public_suffix", "dat")
@@ -3158,6 +3206,21 @@ class StatusTest(StoreCase):
         self.assertEqual([(r["id"], r["asked"], r["project"], r["state"], r["why"]) for r in got["open"]], [(waiting, "2101.00001", "sc2bot", "waiting", "its turn")])
         self.assertEqual([(r["asked"], r["state"], r["why"], r["book"]) for r in got["ended"]], [("2101.00003", "available", None, "b1"), ("2101.00002", "ended", "no open copy", None)])
         self.assertEqual((got["open_total"], got["ended_total"]), (1, 2))
+
+    def test_a_list_failing_three_refreshes_in_a_row_is_a_note_with_its_reason_and_a_success_clears_it(self):
+        # plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B
+        self.approve()
+        self.breaker_ok()
+        folder = Path(self.index) / "crawl" / "lists"
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+        record = folder / "phishing_domains.attempt.json"
+        record.write_text(json.dumps({"source": "https://example.org/l.txt", "tried": "2026-11-16T11:00:00Z", "status": "failed", "reason": "HTTP 503", "in_row": 3}))
+        notes = self.status()["notes"]
+        alert = [n for n in notes if "phishing_domains" in n]
+        self.assertEqual(alert, ["alert: the list phishing_domains failed or was refused at 3 refreshes in a row; the last reason: HTTP 503"])
+        record.unlink()                         # what a usable download does
+        self.assertFalse([n for n in self.status()["notes"] if "phishing_domains" in n])
 
     def test_the_status_says_whether_a_github_key_file_is_there_without_opening_it(self):
         # plan `2026-12-22-fix-small-faults-of-the-crawl-in-one-approval`, increment F: by the name and what the file system says of it, never its text

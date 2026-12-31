@@ -454,7 +454,7 @@ class TheCommand(StoreCase):
 
 
 class TheReadme(unittest.TestCase):
-    NAMED = ("crawl-approve", "crawl-run", "crawl-status", "crawl-report", "crawl-clear", "crawl-schedule-text")
+    NAMED = ("crawl-approve", "crawl-run", "crawl-status", "crawl-report", "crawl-clear", "crawl-list-reset", "crawl-schedule-text")
 
     @classmethod
     def setUpClass(cls):
@@ -483,7 +483,7 @@ class TheReadme(unittest.TestCase):
         self.assertNotEqual(raised.exception.code, 0)
 
     def test_it_names_the_steps_of_the_supervised_run_in_order(self):
-        order = [self.section.index(x) for x in ("crawl-approve", "crawl-run --dry-run", "small ceiling", "crawl-status", "crawl-report", "crawl-clear", "crawl.stop", "crawl-schedule-text", "launchctl bootout")]
+        order = [self.section.index(x) for x in ("crawl-approve", "crawl-run --dry-run", "small ceiling", "crawl-status", "crawl-report", "crawl-clear", "crawl-list-reset", "crawl.stop", "crawl-schedule-text", "launchctl bootout")]
         self.assertEqual(order, sorted(order))
         for phrase in ("terminal", "small ceiling", "stop file", "launchctl"):
             self.assertIn(phrase, self.section)

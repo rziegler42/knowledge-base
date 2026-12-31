@@ -564,6 +564,23 @@ class BuildTest(ReportBase):
         got = self.build()["lists_failed"]
         self.assertEqual([(g["list"], g["outcome"]) for g in got], [("lists.example", "skipped"), ("y.example", "refused")])
 
+    def test_a_list_failing_three_refreshes_in_a_row_is_an_alert_and_none_once_it_succeeds(self):
+        # plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B
+        self.full_day()
+        self.assertEqual(self.build()["lists_alert"], [])
+        folder = self.tmp / "crawl" / "lists"
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+        record = folder / "phishing_domains.attempt.json"
+        record.write_text(json.dumps({"source": "https://example.org/l.txt", "tried": "2026-11-18T07:00:00Z", "status": "refused", "reason": "over the size limit", "in_row": 4}))
+        data = self.build()
+        self.assertEqual([(a["name"], a["in_row"], a["reason"]) for a in data["lists_alert"]], [("phishing_domains", 4, "over the size limit")])
+        text = cr.render(data)
+        section = text.split("## Lists that could not be refreshed")[1].split("\n## ")[0]
+        self.assertIn("- Alert: `phishing_domains` failed or was refused at 4 refreshes in a row; the last reason: `over the size limit` (as the lists folder says when this report was made)", section)
+        record.unlink()
+        self.assertNotIn("Alert:", cr.render(self.build()))
+
     def test_the_failures_by_reason_commonest_first_from_the_log_and_from_the_queue(self):
         self.full_day()
         got = self.build()["failures_by_reason"]

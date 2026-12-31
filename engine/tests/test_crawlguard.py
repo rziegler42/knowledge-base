@@ -1250,5 +1250,92 @@ class Wiring(Case):
         self.assertEqual(Path(self.crawl("breaker.json")).read_bytes(), before)
 
 
+class ListReset(Case):
+    """`crawl-list-reset <name>`: the owner's reset of one stored public list (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B)."""
+
+    def setUp(self):
+        super().setUp()
+        self.lists = self.crawl("lists")
+        os.makedirs(self.lists, mode=0o700)
+        os.chmod(self.crawl(), 0o700)
+        for name in ("phishing_domains.meta.json", "phishing_domains.0123456789abcdef.txt", "phishing_domains.attempt.json", "public_suffix.meta.json"):
+            Path(self.lists, name).write_text("x")
+
+    def names(self):
+        return sorted(os.listdir(self.lists))
+
+    def test_without_yes_or_without_a_terminal_nothing_changes(self):
+        before = self.names()
+        for kwargs, word in (({"yes": False, "is_tty": lambda: True}, "--yes"), ({"yes": True, "is_tty": lambda: False}, "terminal")):
+            with self.subTest(word=word):
+                with self.assertRaises(KbError) as caught:
+                    crawlguard.reset_list(self.index, "phishing_domains", now=NOW, **kwargs)
+                self.assertIn(word, str(caught.exception))
+        self.assertEqual(self.names(), before)
+        self.assertEqual(self.log_lines(), [])
+
+    def test_with_yes_at_a_terminal_it_removes_the_lists_files_says_which_and_logs_it(self):
+        removed = crawlguard.reset_list(self.index, "phishing_domains", yes=True, is_tty=lambda: True, now=NOW, run="run-reset")
+        self.assertEqual(removed, ["phishing_domains.0123456789abcdef.txt", "phishing_domains.attempt.json", "phishing_domains.meta.json"])
+        self.assertEqual(self.names(), ["public_suffix.meta.json"])
+        self.assertEqual([(l["step"], l["outcome"], l["reason"], l["run"]) for l in self.log_lines()],
+                         [("list_update", "ok", "phishing_domains: reset by the owner", "run-reset")])
+
+    def test_a_log_that_cannot_be_written_removes_nothing(self):
+        with mock.patch.object(crawllog.Log, "write", side_effect=KbError("the log cannot be written")):
+            with self.assertRaises(KbError):
+                crawlguard.reset_list(self.index, "phishing_domains", yes=True, is_tty=lambda: True, now=NOW)
+        self.assertEqual(len(self.names()), 4)
+
+    def test_it_is_refused_while_a_run_holds_the_lock_and_works_once_it_is_let_go(self):
+        lock = crawlguard.acquire_run_lock(self.index, now=NOW)
+        try:
+            with self.assertRaises(KbError) as caught:
+                crawlguard.reset_list(self.index, "phishing_domains", yes=True, is_tty=lambda: True, now=NOW)
+            self.assertIn("run", str(caught.exception))
+            self.assertIn("phishing_domains.meta.json", self.names())
+        finally:
+            lock.release()
+        crawlguard.reset_list(self.index, "phishing_domains", yes=True, is_tty=lambda: True, now=NOW)
+        self.assertEqual(self.names(), ["public_suffix.meta.json"])
+        again = crawlguard.acquire_run_lock(self.index, now=NOW)                         # it let the lock go
+        self.assertIsNotNone(again)
+        again.release()
+
+    def main(self, *argv, tty=True):
+        import contextlib
+        import io
+        from kb import __main__ as kb_main
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("kb.config.load", return_value={"index_root": self.index}), mock.patch.object(crawlguard, "is_terminal", return_value=tty), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = kb_main.main(["crawl-list-reset", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_command_changes_nothing_without_yes_or_a_terminal_and_says_what_it_removed(self):
+        before = self.names()
+        code, out, err = self.main("phishing_domains")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--yes", err)
+        code, out, err = self.main("phishing_domains", "--yes", tty=False)
+        self.assertNotEqual(code, 0)
+        self.assertIn("terminal", err)
+        self.assertEqual(self.names(), before)
+        code, out, err = self.main("phishing_domains", "--yes")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("phishing_domains.meta.json", out)
+        self.assertIn("afresh", out)
+        self.assertEqual(self.names(), ["public_suffix.meta.json"])
+
+    def test_a_name_that_is_not_a_list_is_refused_before_anything_is_taken(self):
+        for name in ("urlhaus_recent", "../x", "nope"):
+            with self.subTest(name=name):
+                with self.assertRaises(KbError) as caught:
+                    crawlguard.reset_list(self.index, name, yes=True, is_tty=lambda: True, now=NOW)
+                self.assertIn("phishing_domains", str(caught.exception))       # it names the lists there are
+        self.assertEqual(len(self.names()), 4)
+        self.assertEqual(self.log_lines(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

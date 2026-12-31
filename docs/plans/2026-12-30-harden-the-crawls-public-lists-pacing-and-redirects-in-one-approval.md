@@ -429,3 +429,29 @@ wait (F1); every usable outcome removes the record, and a record of an address n
 was dropped, so Increment B adds its reader with the folder check (F3); the shared hosts are one constant, with regional S3, bucket
 Google storage, CloudFront, DigitalOcean Spaces and gitlab.com added (F4); tests of a failure at a changed address and of a downloader
 error (F5).
+
+### Increment B
+
+Built in the worktree `hardening` on A.
+
+- `weblists.reset_stored(lists_dir, name)`: removes `<name>.meta.json`, `<name>.attempt.json` and every `<name>.<16 hex>.<extension>`, nothing
+  else, from a folder opened without following a link that must be ours and private (mode with nothing for group or others); a name not in
+  `LISTS` is refused; each file is removed by name in the folder, so a link is removed as a link.
+- `crawlguard.reset_list` (beside `crawl-clear`, in a module the plan did not name; its tests are in `test_crawlguard`, on B's line): needs
+  `--yes` and a terminal, refuses an index root that is not ours or loose and refuses while a run holds the run lock; it takes the lock, logs
+  a `list_update` line ("reset by the owner") first, as `crawl-clear` logs first, then removes. The command `crawl-list-reset <name> [--yes]`
+  prints what it removed.
+- `crawlstatus.failing_lists` (`LIST_ALERT_IN_ROW` = 3) reads the attempt records through the checked lists folder; `public_lists` gives each
+  list's `failing`, and `status` adds a note per failing list with its last reason. The report has `lists_alert` and an Alert line under the
+  lists that could not be refreshed, as the lists folder says when the report is made (so a report of an earlier day shows today's); a list
+  the plan has off is not read. The alert does not compare the record's address with the plan's: after an address change the old alert stays
+  until the new address is tried, at most an hour.
+- The root README (step 5 of the crawl section) and the spec (a bullet after the report's) describe both.
+
+Verification as run: the new tests failed first, except the command-line test of `ListReset`, written after the command. The plan's line,
+`PY engine.tests.test_weblists engine.tests.test_crawlstatus engine.tests.test_crawlreport engine.tests.test_crawlguard engine.tests.test_crawlschedule`
+from the worktree root: 853 tests OK; after the review fixes, 854 tests, OK.
+
+Review: the reviewer agent, one exchange, no blocking finding. Applied: the log is written before the files are removed, with a test
+that a log that cannot be written removes nothing (F2); the spec bullet (F3); the report's Alert line says it is as of the report's making
+(F4). Recorded here and not changed: the reset's lock and interlocks are in `crawlguard` (F1), and the alert's address (F5).

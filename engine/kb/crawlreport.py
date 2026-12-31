@@ -433,6 +433,7 @@ def build(index_root, day, zone, now, store=None):
     data["idle"] = from_lines(cs.count_idle, found)
     data["breaker"] = {"pauses": from_lines(_pauses, lines), "now": cs.guarded(_breaker_now, index_root)}
     data["lists_failed"] = from_lines(_lists_failed, lines)
+    data["lists_alert"] = cs.guarded(cs.failing_lists, index_root)      # as the attempt records say now, not the log of the day
     data["discovery"] = from_lines(_discovery, lines)
     log_reasons = from_lines(_log_reasons, lines)
     opened = cs.guarded(cs.open_queue, index_root)
@@ -614,6 +615,12 @@ def render(data):
         out.append(f"- The breaker file now: {code(now['state'])}{extra}")
     lists = data["lists_failed"]
     out += ["", "## Lists that could not be refreshed", ""]
+    alert = data.get("lists_alert")
+    if _broken(alert):
+        out.append(_unreadable(alert))
+    else:
+        out += [f"- Alert: {code(a['name'], 100)} failed or was refused at {number(a['in_row'])} refreshes in a row; the last reason: {code(a['reason'] or '(none)', 300)} (as the lists folder says when this report was made)"
+                for a in alert or ()]
     if _broken(lists):
         out.append(_unreadable(lists))
     elif not lists:
@@ -754,6 +761,8 @@ def make_report(index_root, *, read_plan, now, day=None, store=None):
     _check_day(day, today)
     data = build(index_root, day, zone, now, store)
     data["zone_problem"] = zone_problem
+    if plan["status"] == "approved" and isinstance(plan.get("values"), dict):
+        data["lists_alert"] = cs.guarded(cs.failing_lists, index_root, plan["values"])    # a list the plan has off is no alert
     if plan["status"] != "approved":
         data["notes"].append(("no approved plan" if plan["status"] == "none" else "the approved plan cannot be read") + ": the time zone is the machine's")
     elif isinstance(full, dict) and type(full.get("pdf_max_mb")) is int and full["pdf_max_mb"] == 0:

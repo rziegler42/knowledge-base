@@ -1514,5 +1514,66 @@ class ChangedAddressAndFailedDownloads(Files):
         self.assertEqual(weblists.shared_list_hosts(weblists.check_plan({})), frozenset())
 
 
+class ResetOne(Files):
+    """`reset_stored`: the owner's reset of one stored list (the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B)."""
+
+    def test_it_removes_the_lists_record_data_files_and_attempt_record_and_nothing_else(self):
+        m = self.stocked()
+        m.update(Fake({PHISH_URL: (500, {}, b""), PSL_URL: (304, {}, b"")}), T0 + datetime.timedelta(hours=13), plan())
+        stray = os.path.join(self.lists, "phishing_domains." + "0" * 16 + ".txt")      # an older data file left behind
+        self.write(stray, "old.example\n")
+        self.write(os.path.join(self.lists, "notes.txt"), "the owner's")
+        data = os.path.basename(self.data("phishing_domains"))
+        before = set(os.listdir(self.lists))
+        removed = weblists.reset_stored(self.lists, "phishing_domains")
+        self.assertEqual(removed, sorted(["phishing_domains.meta.json", data, os.path.basename(stray), "phishing_domains.attempt.json"]))
+        self.assertEqual(set(os.listdir(self.lists)), before - set(removed))
+        self.assertIn("public_suffix.meta.json", os.listdir(self.lists))
+        self.assertIsNone(self.matcher().blocked("bad.example"))
+
+    def test_the_suffix_list_is_reset_by_its_name(self):
+        self.stocked()
+        removed = weblists.reset_stored(self.lists, "public_suffix")
+        self.assertIn("public_suffix.meta.json", removed)
+        self.assertIn("phishing_domains.meta.json", os.listdir(self.lists))
+
+    def test_nothing_stored_removes_nothing(self):
+        self.assertEqual(weblists.reset_stored(self.lists, "phishing_domains"), [])
+
+    def test_a_name_that_is_not_a_list_is_refused(self):
+        self.stocked()
+        before = sorted(os.listdir(self.lists))
+        for name in ("urlhaus_recent", "../phishing_domains", "phishing_domains/..", "", "PHISHING_DOMAINS", None):
+            with self.subTest(name=name):
+                with self.assertRaises(weblists.ListError):
+                    weblists.reset_stored(self.lists, name)
+        self.assertEqual(sorted(os.listdir(self.lists)), before)
+
+    def test_a_folder_that_is_not_the_private_one_is_refused(self):
+        self.stocked()
+        link = os.path.join(self.dir, "link")
+        os.symlink(self.lists, link)
+        with self.assertRaises(weblists.ListError):
+            weblists.reset_stored(link, "phishing_domains")
+        os.chmod(self.lists, 0o755)
+        with self.assertRaises(weblists.ListError):
+            weblists.reset_stored(self.lists, "phishing_domains")
+        os.chmod(self.lists, 0o700)
+        self.assertIn("phishing_domains.meta.json", os.listdir(self.lists))
+        plain = os.path.join(self.dir, "plainfile")
+        self.write(plain, "x")
+        with self.assertRaises(weblists.ListError):
+            weblists.reset_stored(plain, "phishing_domains")
+
+    def test_a_link_in_the_folder_is_removed_as_a_link_and_its_target_is_kept(self):
+        self.stocked()
+        target = os.path.join(self.dir, "elsewhere.json")
+        self.write(target, "{}")
+        os.symlink(target, os.path.join(self.lists, "phishing_domains.attempt.json"))
+        removed = weblists.reset_stored(self.lists, "phishing_domains")
+        self.assertIn("phishing_domains.attempt.json", removed)
+        self.assertTrue(os.path.exists(target))
+
+
 if __name__ == "__main__":
     unittest.main()

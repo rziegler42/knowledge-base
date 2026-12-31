@@ -337,6 +337,41 @@ def ensure_private_dir(path):
         raise ListError(f"the lists folder cannot be made ready ({e.strerror})") from None
 
 
+def reset_stored(lists_dir, name):
+    """The owner's reset of one stored list (`crawl-list-reset`): remove its record, its data files (`<name>.<16 hex>.<extension>`, the one in use and any
+    left behind) and its attempt record from the lists folder, and nothing else. The folder must be a plain folder of ours that group and others cannot use,
+    opened without following a link; each file is removed by its name in that folder, so a link there is removed as a link. A name that is not one of
+    `LISTS` is refused. Returns the names removed, sorted. The caller holds the crawl's run lock (the plan
+    `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`, Increment B)."""
+    names = [n for n, _k, _u, _r in LISTS]
+    if not isinstance(name, str) or name not in names:
+        raise ListError(f"there is no such list: the lists are {', '.join(names)}")
+    try:
+        fd = os.open(lists_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise ListError(f"the lists folder is not a plain folder ({e.strerror})") from None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+            raise ListError("the lists folder is not the private one (a folder of ours that only we can use): nothing is removed")
+        own = re.compile(rf"{re.escape(name)}\.(?:meta\.json|attempt\.json|[0-9a-f]{{16}}\.{re.escape(EXTENSIONS[name])})")
+        removed = []
+        for entry in sorted(os.listdir(fd)):
+            if own.fullmatch(entry):
+                try:
+                    os.unlink(entry, dir_fd=fd)
+                except FileNotFoundError:
+                    continue
+                except OSError as e:
+                    raise ListError(f"{entry} could not be removed ({e.strerror}); removed before it: {', '.join(removed) or 'nothing'}") from None
+                removed.append(entry)
+        return removed
+    finally:
+        os.close(fd)
+
+
 class Matcher:
     """See the module's text. `Matcher(owner_blacklist_path, allow_path, lists_dir, pinned_hosts)`; the stored copies are read at once."""
 
