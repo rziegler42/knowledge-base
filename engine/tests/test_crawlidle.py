@@ -547,9 +547,9 @@ class VectorsTest(IdleCase):
         self.crawl_plan["themes_window_s"] = 300
         self.idle(self.distinct(6), per_call=30)                          # a book takes 60 seconds: the third ends at 180, the share of the themes
         self.assertEqual(len(self.lines("themes")), 3)
-        self.assertEqual(self.vector_lines(), [("ok", None, 18)])         # the vectors of the three, after the themes
+        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])   # 120 seconds left hold no build of the theme vectors
         end = self.ended()
-        self.assertEqual((end["reason"], end["n"], end["seconds"]), ("deadline", 3, 185))     # 180 seconds of themes and one call of 5 seconds
+        self.assertEqual((end["reason"], end["n"]), ("deadline", 3))
         self.assertEqual(len(self.run_records()[0]["items"]), 6)          # all six were planned; the share ended the run
 
     def test_the_themes_use_the_whole_window_when_there_is_nothing_for_the_rest_to_do_with_the_books_that_are_left_to_make(self):
@@ -561,7 +561,8 @@ class VectorsTest(IdleCase):
     def test_a_batch_that_the_time_left_limits_takes_whole_themes_and_the_next_window_goes_on(self):
         self.books(3)
         self.crawl_plan["themes_window_s"] = 300
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=1, WEAVE_RESERVE_S=0.0):
+        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=1, WEAVE_RESERVE_S=0.0,
+                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
             self.idle(self.distinct(3), per_call=30)                            # the themes end at 180; 120 seconds are left, so 12 texts
             self.assertEqual(self.vector_lines(), [("ok", None, 12)])
             self.assertEqual(self.embedded, [12])
@@ -574,19 +575,32 @@ class VectorsTest(IdleCase):
     def test_a_batch_that_the_time_limits_to_fewer_than_the_least_while_more_wait_is_not_begun(self):
         self.books(3)
         self.crawl_plan["themes_window_s"] = 200
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0):
+        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0,
+                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
             self.idle(self.distinct(3), per_call=30)                      # the themes end at 120 with two books made: 80 seconds are left, 8 texts of the 12 that wait
         self.assertEqual(self.embedded, [])
         self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])
         self.assertEqual(self.waiting(), 12)
 
-    def test_a_final_backlog_of_fewer_than_the_least_is_embedded_whole_in_a_long_window(self):
+    def test_a_final_backlog_of_fewer_than_the_least_is_embedded_whole_in_a_window_that_holds_a_least_batch(self):
         self.books(1)
-        self.crawl_plan["themes_window_s"] = 100
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=4.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0):
-            self.idle(GOOD, per_call=30)                                  # the theme ends at 60; 40 seconds are left: 10 texts, and 6 wait
+        self.crawl_plan["themes_window_s"] = 140
+        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=4.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0,
+                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
+            self.idle(GOOD, per_call=30)                                  # the theme ends at 60; 80 seconds are left: 20 texts, and 6 wait
         self.assertEqual(self.embedded, [6])
         self.assertEqual(self.waiting(), 0)
+
+    def test_a_final_backlog_of_fewer_than_the_least_waits_in_a_window_that_holds_no_least_batch(self):
+        # the plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`: the time is looked at before the count
+        self.books(1)
+        self.crawl_plan["themes_window_s"] = 100
+        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=4.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0,
+                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
+            self.idle(GOOD, per_call=30)                                  # the theme ends at 60; 40 seconds are left: 10 texts, fewer than the least
+        self.assertEqual(self.embedded, [])
+        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])
+        self.assertEqual(self.waiting(), 6)
 
     def test_a_backlog_that_would_need_more_than_the_time_left_but_is_below_the_least_waits_for_a_longer_window(self):
         self.books(1)
@@ -676,6 +690,75 @@ class VectorsTest(IdleCase):
         self.idle()
         self.assertEqual(self.vector_lines(), [("skipped", "nothing waits", None)])
         self.assertEqual(self.embedded, [])
+
+
+class TimeBeforeTheCountTest(IdleCase):
+    """The time is looked at before the count of the theme texts that wait, and the build is held to a batch that leaves its own time and the
+    reserve of the weave (plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`, Increment A)."""
+
+    def bounds(self):
+        """A patch of `themevectors.build` that notes the `max_texts` of each build."""
+        real, seen = themevectors.build, []
+
+        def build(*a, **kw):
+            seen.append(kw.get("max_texts"))
+            return real(*a, **kw)
+        return mock.patch.object(themevectors, "build", build), seen
+
+    def test_a_window_with_no_time_for_a_build_counts_nothing_and_the_weave_has_its_turn(self):
+        self.books(6)
+        self.crawl_plan["themes_window_s"] = 300
+        weave, calls = WeaveTest.weave_with(self, WeaveTest.state(self), {"themes_added": 7, "generation": 3})
+        with mock.patch.object(themevectors, "waiting_texts", side_effect=AssertionError("no count")):
+            self.idle(self.distinct(6), per_call=30, weave=weave)          # the themes end at 180: 120 seconds left, less than a build needs
+        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines("theme_vectors")], [("skipped", "waits for a longer window")])
+        self.assertEqual(calls["repair"], [False])
+        self.assertEqual([(x["outcome"], x["n"]) for x in self.lines("weave")], [("ok", 7)])
+
+    def test_a_batch_leaves_the_builds_own_time_and_the_reserve_and_bounds_the_build(self):
+        self.books(3)
+        self.crawl_plan["themes_window_s"] = 600
+        patch, seen = self.bounds()
+        with patch, mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, MIN_BATCH=1):
+            self.idle(self.distinct(3), per_call=30, embed_per_call=0)     # the themes end at 180: 420 seconds left, 18 texts wait
+            fit = crawlidle._fit(420 - crawlidle.WEAVE_RESERVE_S - crawlidle.THEME_BUILD_S)
+        self.assertLess(fit, 18)
+        self.assertEqual(seen, [fit])
+        self.assertLessEqual(sum(self.embedded), fit)
+
+    def test_the_look_before_the_count_allows_for_the_count_itself(self):
+        self.books(3)
+        self.crawl_plan["themes_window_s"] = 600
+        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=1.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20,
+                                 WEAVE_RESERVE_S=45.0, THEME_COUNT_S=210.0, THEME_BUILD_S=150.0), \
+                mock.patch.object(themevectors, "waiting_texts", side_effect=AssertionError("no count")):
+            self.idle(self.distinct(3), per_call=30)                       # 420 seconds left: 225 after the reserve and the build, 15 after the count
+        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines("theme_vectors")], [("skipped", "waits for a longer window")])
+
+    def test_a_count_that_runs_past_its_seconds_leaves_a_batch_below_the_least_waiting(self):
+        self.books(3)
+        self.crawl_plan["themes_window_s"] = 600
+        real, counted = themevectors.waiting_texts, []
+
+        def slow(*a, **kw):
+            counted.append(1)
+            self.now += datetime.timedelta(seconds=210)                    # the count takes far more than THEME_COUNT_S
+            return real(*a, **kw)
+        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=1.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20,
+                                 WEAVE_RESERVE_S=45.0, THEME_COUNT_S=30.0, THEME_BUILD_S=150.0), \
+                mock.patch.object(themevectors, "waiting_texts", slow):
+            self.idle(self.distinct(3), per_call=30)                       # after the count 210 seconds are left: 15 texts after the reserve and the build, and 18 wait
+        self.assertEqual(counted, [1])                                     # the count ran: the skip is the one after it
+        self.assertEqual(self.embedded, [])
+        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines("theme_vectors")], [("skipped", "waits for a longer window")])
+
+    def test_the_build_is_bounded_also_when_the_whole_backlog_fits(self):
+        self.books(1)
+        self.crawl_plan["themes_window_s"] = 1000
+        patch, seen = self.bounds()
+        with patch:
+            self.idle(GOOD, per_call=30, embed_per_call=0)
+        self.assertEqual(seen, [6])                                        # the six texts that wait, passed as the bound
 
 
 class WeaveTest(IdleCase):

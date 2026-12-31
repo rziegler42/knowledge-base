@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import random
 import sqlite3
 import stat
@@ -433,6 +434,97 @@ class BatchTest(VectorsCase):
         self.themed(rows_of(1))
         self.build()
         self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg, again=True), 6)
+
+    # ---- the count reads the hashes and not the vectors (plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`, Increment A)
+
+    def set_vector(self, value):
+        """Put `value` in place of the first stored vector."""
+        with closing(sqlite3.connect(self.path())) as conn:
+            first = conn.execute("SELECT rowid FROM vectors ORDER BY rowid LIMIT 1").fetchone()[0]
+            conn.execute("UPDATE vectors SET vector = ? WHERE rowid = ?", (value, first))
+            conn.commit()
+
+    def counted_sql(self):
+        """The count, with the SQL every connection it opens runs; returns (count, statements)."""
+        statements, real = [], themevectors.connect
+
+        def traced(*a, **kw):
+            conn = real(*a, **kw)
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        with unittest.mock.patch.object(themevectors, "connect", traced):
+            n = themevectors.waiting_texts(self.store, self.mcfg)
+        return n, statements
+
+    def test_the_count_reads_no_vector_and_names_the_column_only_inside_its_type_and_length(self):
+        self.themed(rows_of(2))
+        self.build()
+        self.themed(other_rows(1))
+        n, statements = self.counted_sql()
+        self.assertEqual(n, 6)
+        self.assertTrue([s for s in statements if "text_sha256" in s and "FROM vectors" in s])   # the count's own read is among those traced
+        for sql in statements:
+            bare = re.sub(r"(length|typeof)\(vector\)", "", sql)
+            self.assertNotRegex(bare, r"\bvector\b", sql)
+
+    def test_a_vector_of_the_right_length_that_is_not_finite_is_counted_as_present(self):
+        self.themed(rows_of(1))
+        self.build()
+        dimension = self.mcfg["models"]["emb"]["dimension"]
+        for numbers in ([float("nan")] * dimension, [0.0] * dimension):
+            with self.subTest(numbers=numbers[0]):
+                self.set_vector(struct.pack(f"<{dimension}f", *numbers))
+                self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg), 0)
+
+    def test_a_stored_value_that_is_text_or_of_another_length_is_counted_as_waiting(self):
+        self.themed(rows_of(1))
+        dimension = self.mcfg["models"]["emb"]["dimension"]
+        for value in ("x" * (4 * dimension), b"\x00\x00\x80\x3f" * (dimension - 1)):
+            with self.subTest(value=type(value).__name__):
+                self.build()
+                self.set_vector(value)
+                self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg), 1)
+
+    def test_the_count_for_a_missing_file_a_refused_file_another_model_or_a_database_error_is_every_text(self):
+        self.themed(rows_of(1))
+        self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg), 6)                       # no file
+        self.build()
+        self.assertEqual(themevectors.waiting_texts(self.store, with_embedding(model="other-model:1")), 6)
+        self.assertEqual(themevectors.waiting_texts(self.store, with_embedding(dimension=5)), 6)
+        real = themevectors.connect
+
+        def failing(*a, **kw):
+            conn = real(*a, **kw)
+            wrapped = unittest.mock.MagicMock(wraps=conn)
+            wrapped.execute.side_effect = lambda sql, *args: (_ for _ in ()).throw(sqlite3.DatabaseError("disk image is malformed")) \
+                if "vectors" in sql else conn.execute(sql, *args)
+            wrapped.close = conn.close
+            return wrapped
+
+        with unittest.mock.patch.object(themevectors, "connect", failing):
+            self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg), 6)
+        put(self.path(), b"not a database at all", "wb")
+        self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg), 6)
+
+    def test_a_build_bounded_by_the_count_makes_no_more_than_it_when_vectors_of_the_right_length_are_not_finite(self):
+        self.themed(rows_of(1))
+        self.build()
+        dimension = self.mcfg["models"]["emb"]["dimension"]
+        with closing(sqlite3.connect(self.path())) as conn:              # every stored vector of the first theme made not finite
+            conn.execute("UPDATE vectors SET vector = ?", (struct.pack(f"<{dimension}f", *([float("nan")] * dimension)),))
+            conn.commit()
+        self.themed(other_rows(1))
+        waiting = themevectors.waiting_texts(self.store, self.mcfg)
+        self.assertEqual(waiting, 6)                                      # the ordinary theme only: the count does not see the others
+        got = self.build(max_texts=waiting)
+        self.assertLessEqual(got["texts_sent"], waiting)
+
+    def test_an_unmounted_library_is_still_a_refusal_of_the_count(self):
+        self.themed(rows_of(1))
+        with unittest.mock.patch.object(self.store, "_guard", side_effect=KbError("the library is not mounted")):
+            with self.assertRaises(KbError):
+                themevectors.waiting_texts(self.store, self.mcfg)
 
     # ---- whole themes, a batch at a time
 

@@ -414,11 +414,42 @@ def _plan_build(store, cfg, again):
             "todo": todo, "keeps": keeps}
 
 
+def _stored_hashes(path, entry):
+    """The hashes of the texts that have a stored vector of the right type and length in the file at `path`, read from the hashes and the
+    type and length of each vector and never from its bytes (the plan
+    `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`, Increment A). The file is checked as
+    `_old_vectors` checks it; a file that is missing, refused or of another model, dimension or prefix, and a database error, give none. A
+    vector of the right length whose numbers are not finite or are all zero is among them: the build finds it and makes it again."""
+    if not os.path.lexists(path):
+        return set()
+    try:
+        with closing(connect(path, readonly=True)) as conn:
+            check_entry(conn, entry)
+            size = 4 * entry["dimension"]
+            return {sha for (sha,) in conn.execute(
+                "SELECT text_sha256 FROM vectors WHERE typeof(vector) = 'blob' AND length(vector) = ?", (size,))}
+    except (KbError, sqlite3.Error):
+        return set()
+
+
 def waiting_texts(store, cfg, again=False):
-    """How many texts have no vector in the file (each text once): the work a build would do. Reads the library and the file and sends nothing."""
+    """How many texts have no usable vector in the file (each text once): the work a build would do. Reads the library and the hashes of
+    the file, not its vectors (`_stored_hashes`), and sends nothing."""
     if type(again) is not bool:
         raise KbError("again is true or false")
-    return len(_plan_build(store, cfg, again)["todo"])
+    name, _ = models.choose(cfg, "card-embed")
+    entry = models.registry(cfg)[name]
+    store._guard()  # the library's marker and device: an unmounted drive must not give an empty count
+    books, _ = _library(store)
+    stored = set() if again else _stored_hashes(path_of(store.cfg["index_root"]), entry)
+    waiting = set()
+    for book in books:
+        for _, texts in book["themes"]:
+            for text in texts.values():
+                sha = sha256(text)
+                if sha not in stored:
+                    waiting.add(sha)
+    return len(waiting)
 
 
 def _batch(books, old, max_texts):

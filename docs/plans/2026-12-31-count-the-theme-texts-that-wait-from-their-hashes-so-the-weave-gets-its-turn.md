@@ -251,4 +251,58 @@ None yet.
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in the worktree `themecount` on 46765b8.
+
+- `themevectors._stored_hashes` reads `text_sha256` of the stored vectors whose `typeof` is a blob and whose `length` is four times the
+  dimension. It checks the file as `_old_vectors` does, and gives none for a file that is missing, refused or of another entry, and for a
+  database error.
+- `waiting_texts` keeps `models.choose`, the registry, `store._guard()` and `_library`. It counts the library's texts whose hash is not
+  among those, each once, and every text with `again`. `_plan_build` is unchanged.
+- `crawlidle._vectors`:
+  - `THEME_COUNT_S = 30` and `THEME_BUILD_S = 150`, with their measurement in the comments.
+  - The look before the count, and the batch after it from the time left less the reserve and the build.
+  - `max_texts=batch` in every case. The card vectors' part is unchanged.
+- The idle window paragraph and acceptance item 20 of `docs/specs/population.md`.
+- Beyond the plan's list of changed tests: the test of a final backlog of fewer than the least was given a 140-second window, and a
+  short-window twin shows such a backlog waits.
+- Two tests reach the skip after the count and pin the count's seconds in the look:
+  - a count that runs past its seconds;
+  - the look allowing for the count.
+- Step 5 replaced `models.embed` with a stand-in that answers at once, not the launcher, so the bridge's subprocess is left out of the
+  build's time.
+
+**Measurement (step 5).** On 2026-12-31, at 46765b8 with A applied in the worktree, Python 3.15.0 and sqlite 3.54.1, with the crawl loop
+running and nothing sent to any model:
+- The count on the owner's library, read only: 4,781 texts wait, 28.2 seconds, against `THEME_COUNT_S = 30`.
+- A build of the theme vectors with `max_texts=40` against the owner's library, with a scratch index root holding a copy of the 3.9 GB file:
+  - the copy took 2.7 seconds;
+  - 40 texts were sent, 99.4 seconds in all, 0.00 seconds in the stand-in;
+  - so 99.4 seconds apart from the calls, against `THEME_BUILD_S = 150`.
+
+  The scratch copy and the file it built were removed.
+
+Both are under their constants; the count's margin is thin. Single runs.
+
+**Verification as run.**
+- The new and changed tests against 46765b8's code failed or errored: 6 failures and 5 errors. The errors are tests that patch constants
+  not there yet.
+- The plan's line, `KB_CONFIG_DIR=<empty folder> engine/.venv/bin/python -W error::ResourceWarning -m unittest
+  engine.tests.test_themevectors engine.tests.test_crawlidle`, from the worktree root:
+  - 273 tests, OK;
+  - after the review's fixes, 275, OK;
+  - "unclosed database" 0 times, as on the code before A.
+- With the count's seconds dropped from the look, the test of the look fails.
+
+**Review.** The reviewer agent gave no blocking finding. Applied:
+- the spec names the theme a bounded build can leave out until a later build;
+- tests of the skip after the count and of the count's seconds in the look;
+- the SQL test asserts the count's own read is traced;
+- an all-zero vector;
+- the spec's sentence on the 5 seconds;
+- the measurements in the comments.
+
+Not changed: the names of the sixty-percent test and of two older batch tests, which now reach the look.
+A second exchange closed the findings and gave no blocking one. Its one new note was applied: the test of a count that runs past its
+seconds now checks that the count ran. The plan's line after it: 275 tests, OK, with no "unclosed database".

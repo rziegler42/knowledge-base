@@ -45,7 +45,9 @@ EMBED_TASKS = ("card-embed",)                 # the task whose entry the vectors
 THEMES_SHARE = 0.6                            # the part of the window that the themes may use while more books wait for them; the rest is for the vectors and the weave
 CARD_VECTORS_SHARE = 0.5                      # the part of what is left, after the themes, that the vectors of the cards may use; the vectors of the themes and the weave have the rest
 EMBED_GROUP = 40                              # texts in one call to the embedding entry: about 19 seconds, so that a stop is looked at about that often (a call may hold 3,906)
-SECONDS_A_TEXT, SECONDS_A_CALL, BUILD_OVERHEAD_S = 0.35, 5.0, 5.0   # measured on 2026-11-18: an embedding call of 5, 30 and 110 texts took 6.8, 20.9 and 44.4 seconds; the build reads and writes for about 5
+SECONDS_A_TEXT, SECONDS_A_CALL, BUILD_OVERHEAD_S = 0.35, 5.0, 5.0   # measured on 2026-11-18: an embedding call of 5, 30 and 110 texts took 6.8, 20.9 and 44.4 seconds; the build of the card vectors reads and writes for about 5 (the build of the theme vectors takes far longer: `THEME_BUILD_S`)
+THEME_COUNT_S = 30                            # the count of the theme texts that wait (`themevectors.waiting_texts`): the library's themes and the stored hashes, 21.1 and 4.8 seconds on 2026-12-31 at 298,864 texts, and the whole count 28.2 seconds with the crawl loop running (plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`)
+THEME_BUILD_S = 150                           # the build of the theme vectors apart from its calls: it reads the library and every stored vector (21.1 and 55.8 seconds on 2026-12-31) and writes the whole file again: a build of 40 texts took 99.4 seconds apart from its calls on a scratch copy of the 3.9 GB file on 2026-12-31, the crawl loop running (same plan, its Result)
 MARGIN = 0.75                                 # the part of the time left that an estimate may use
 MIN_BATCH = 20                                # fewer texts than this are not begun, when the time left is what limits the batch and more are waiting
 LOCK_LOOK_S, LOCK_WRITE_S = 0.0, 5.0              # seconds to wait for the lock of the vector file: none to look at it, a few at the write (the catalog's wait is two minutes, in which no stop is looked at)
@@ -339,13 +341,21 @@ def _card_vectors(ctx, library, stop, why, end, say, probe, launcher, root):
 
 def _vectors(ctx, library, stop, why, end, say, probe, launcher, root):
     """The `theme_vectors` part of the window: the vectors of the themes that have none, in a batch that fits the time left. Returns None when it went well or had nothing to do,
-    `"limited"` when the time left held back a batch, or the reason that ends the window (`STOPPED`, `DISK`, `DEADLINE` from the stop, or `FAILED`). A build that is cut writes nothing."""
+    `"limited"` when the time left held back a batch, or the reason that ends the window (`STOPPED`, `DISK`, `DEADLINE` from the stop, or `FAILED`). A build that is cut writes nothing.
+
+    The time is looked at **before the count** (plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`): when what is left, less the reserve
+    of the weave, the count (`THEME_COUNT_S`) and the build's own read and write (`THEME_BUILD_S`), holds fewer than `MIN_BATCH` texts, no build can be begun, so nothing is counted
+    and the part is skipped as `"limited"`, which leaves the weave its turn. A small backlog then waits for a longer window too, since it is not known. The batch after the count
+    allows for the build's own time, and is passed to the build as its bound in every case."""
     since = ctx.clock()
     try:
         crawlguard.entry_of(ctx.cfg, "card-embed")
     except KbError:
         say("theme_vectors", "skipped", SETTINGS)
         return None
+    if _fit((end - ctx.clock()).total_seconds() - WEAVE_RESERVE_S - THEME_COUNT_S - THEME_BUILD_S) < MIN_BATCH:
+        say("theme_vectors", "skipped", "waits for a longer window", since=since)
+        return "limited"
     try:
         waiting = themevectors.waiting_texts(library, ctx.cfg)
     except KbError:
@@ -354,7 +364,7 @@ def _vectors(ctx, library, stop, why, end, say, probe, launcher, root):
     if waiting == 0:
         say("theme_vectors", "skipped", "nothing waits", since=since)
         return None
-    fit = _fit((end - ctx.clock()).total_seconds() - WEAVE_RESERVE_S)
+    fit = _fit((end - ctx.clock()).total_seconds() - WEAVE_RESERVE_S - THEME_BUILD_S)
     batch = min(waiting, fit)
     if batch < min(MIN_BATCH, waiting):                                # the time limits the batch below the least, and more are waiting: a longer window will do it
         say("theme_vectors", "skipped", "waits for a longer window", since=since)
@@ -369,7 +379,7 @@ def _vectors(ctx, library, stop, why, end, say, probe, launcher, root):
         say("theme_vectors", "failed", "the lock of the vectors could not be opened", since=since)
         return FAILED
     try:
-        built = themevectors.build(library, ctx.cfg, launcher=launcher, root=root, stop=stop, max_texts=(batch if batch < waiting else None), group=EMBED_GROUP, lock_wait=LOCK_WRITE_S)
+        built = themevectors.build(library, ctx.cfg, launcher=launcher, root=root, stop=stop, max_texts=batch, group=EMBED_GROUP, lock_wait=LOCK_WRITE_S)
     except themeextract.Cut:
         say("theme_vectors", "skipped", why[0] if why else STOPPED, since=since)
         return why[0] if why else STOPPED
