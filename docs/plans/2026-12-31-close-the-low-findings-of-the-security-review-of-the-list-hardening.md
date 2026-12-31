@@ -1,6 +1,6 @@
 # Close the Low findings of the security review of the list hardening
 
-Status: Proposed
+Status: Completed
 Created: 2026-12-31
 Candidate: none (corrections that follow from the findings of a security review of the plan `2026-12-30-harden-the-crawls-public-lists-pacing-and-redirects-in-one-approval`)
 Specs: population
@@ -208,3 +208,41 @@ engine.tests.test_crawllists` from the worktree root: 323 tests, OK; after the r
 
 Review: the reviewer agent, one exchange, no blocking finding. Applied: the case match is ASCII only, so a dotless i or a long s cannot
 make another name the list's (F1); the order test also shows the attempt record outlasting a data file that cannot be removed (F2).
+
+### Increment C
+
+Steps 1 to 3, built in the worktree `lowfix` on B.
+
+- `crawlstatus._planned_list_urls` gives the list addresses `weblists.check_plan` makes of a plan's list settings (its defaults filled in,
+  its canonical forms), or nothing when they cannot be checked. `_list_settings` takes those settings from the whole approved plan that
+  `status` reads, and `public_lists` takes them as `lists` and judges `final_host_in_use` by them; `values`, which holds only the plan
+  values the status uses and no list address, is the fallback.
+- Spec: the status sentence in the list bullet of `docs/specs/population.md`.
+
+Verification as run: before the code, three of the new direct tests failed (the canonical form, the default address, an http address);
+two cases of the cannot-be-checked test passed before it, because their plans name no address. The test through `cs.status`, added
+after the review, was seen failing with the list settings not passed. The plan's line, `PY engine.tests.test_crawlstatus
+engine.tests.test_crawlreport engine.tests.test_weblists` from the worktree root: 700 tests, OK; after the review fix, 701 tests, OK;
+after the docstring, `test_crawlstatus` again: OK.
+
+Review: the reviewer agent, two exchanges. Round 1 had one blocking finding: `status` passed `public_lists` only the plan values it uses,
+which hold no list address, so the command always compared with the default address and the direct tests used a dict the command never
+builds (F1, applied as above, and closed in the second exchange). Applied: the docstring (N2). Recorded: the direct tests of an unchecked
+plan reach a path the command does not, since an approved plan's list settings are checked when it is parsed (F2); with an approved plan
+that cannot be read, the status judges by the default addresses while the run refuses, which the status's own note says (N1); the
+report and the approval preview do not show this field (F4).
+
+### The copy to main (Increment C, steps 4 and 5)
+
+Each increment was copied from its worktree commit into main under the crawl run lock, main's HEAD and the increment's paths checked
+first and main's diff over those paths compared with the worktree commit's (the same each time). The first copy waited for a run of the
+card step that held the lock for 82 minutes; the owner allowed the stop file, and the run ended at it. Each increment's verification line
+was run again in main before its commit through the helper:
+
+- A: 820 tests, OK; committed `4e0ffa6`.
+- B: 323 tests, OK; committed `ee8c461`.
+- C: 701 tests, OK; committed with this Result.
+
+The owner ran `crawl-approve` while B and C were being copied. `python3 -m kb crawl-status`, from `engine/` in main after C's copy: the
+code not covered ("the engine's code or its model settings have changed since the plan was approved: approve again"). The owner runs
+`crawl-approve` again.

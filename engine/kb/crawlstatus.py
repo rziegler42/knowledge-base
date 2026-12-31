@@ -1352,15 +1352,37 @@ def failing_lists(index_root, values=None):
     return out
 
 
-def public_lists(index_root, values, now):
+def _list_settings(whole):
+    """The list settings of the approved plan (`whole["full"]`, which `status` reads), or None with no approved plan."""
+    full = whole.get("full") if whole.get("status") == "approved" else None
+    return {key: full[key] for key in weblists.DEFAULTS if key in full} if isinstance(full, dict) else None
+
+
+def _planned_list_urls(values):
+    """The list addresses the list step uses for these plan values: `weblists.check_plan` of their list settings, with its defaults and its
+    canonical forms; `{}` when the settings cannot be checked (the plan
+    `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment C)."""
+    if not isinstance(values, dict):
+        return {}
+    try:
+        checked = weblists.check_plan({key: values[key] for key in weblists.DEFAULTS if key in values})
+    except (KbError, TypeError, ValueError):
+        return {}
+    return {key: checked[key] for key in ("phishing_domains_url", "public_suffix_url")}
+
+
+def public_lists(index_root, values, now, lists=None):
     """The two public lists (the Phishing.Database list and the Public Suffix List) as their stored records say: whether the plan has each on, the
     record's times and their ages in hours, the entries and bytes it names, the first 12 characters of its hash, and whether the data file it names is
     there as a plain file of the size the record gives. **Only the small record is read, never the list: no entry and no host of a list is read or
     printed, and the hash is not recomputed** (the matcher does that when it uses a copy). `status`: `ok`, `off`, `no_copy` (a required list with none
     says that the runner would stop), `bad_record`, `bad_data` or `bad_folder`. **`ok` means the record is in the form the matcher reads and its data
     file is there, a plain file of the owner's, of the size the record gives and within the size the matcher reads back; it does not say the matcher
-    will accept the copy** (the hash is its to check, and a record with no size is not compared). `{"lists": [...], "problem": text or None}`."""
+    will accept the copy** (the hash is its to check, and a record with no size is not compared). `lists` is the approved plan's list settings (`status`
+    gives them; `values` holds only the plan values the status uses), by which `final_host_in_use` is judged; with none, `values` is used.
+    `{"lists": [...], "problem": text or None}`."""
     folder, problem = _lists_folder(index_root)
+    planned_urls = _planned_list_urls(values if lists is None else lists)      # `lists`: the approved plan's list settings, which `values` does not hold
     out = []
     for name, extension, required in PUBLIC_LISTS:
         planned = values.get(name) if isinstance(values, dict) else None
@@ -1389,7 +1411,7 @@ def public_lists(index_root, values, now):
         entry.update(checked=info["checked"], retrieved=retrieved, age_hours=_age_hours(info["checked"], now),
                      retrieved_age_hours=_age_hours(retrieved, now), entries=_count(info.get("entries")), bytes=size, sha256_12=sha[:12],
                      data=_data_state(folder / info["file"], size), final_host=_final_host(info.get("final_host")))   # let through for this list's own downloads while its address is the plan's
-        planned_url = values.get(f"{name}_url") if isinstance(values, dict) else None
+        planned_url = planned_urls.get(f"{name}_url")
         if entry["final_host"] is not None and isinstance(planned_url, str):
             entry["final_host_in_use"] = info.get("source") == planned_url    # False: the plan names another address now, so the host is not let through
         entry["status"] = "ok" if entry["data"] == "ok" else "bad_data"
@@ -1636,7 +1658,7 @@ def status(index_root, bulk_root, *, read_plan, store, now, statvfs=os.statvfs, 
         "holding": _part(holding_part, books, now),
         "shelves_today": _part(shelf_counts, index_root, today, zone),
         "disk": _part(disk, bulk_root, index_root, {k: effective.get(k) for k in ("bulk_floor_gb", "index_floor_gb")}, statvfs),
-        "lists": {"public": _part(public_lists, index_root, effective, now), "urlhaus": _part(urlhaus_state, index_root, effective, now)},
+        "lists": {"public": _part(public_lists, index_root, effective, now, _list_settings(whole)), "urlhaus": _part(urlhaus_state, index_root, effective, now)},
         "holds": holds,
         "github_key": _part(github_key_file),
         "topics": topics,

@@ -2650,6 +2650,32 @@ class FinalHostShown(ListsBase):
                 self.assertIsNone(self.entry()["final_host"])
 
 
+    # --- the plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment C ---
+
+    def in_use(self, values):
+        return {e["name"]: e for e in cs.public_lists(self.tmp, values, self.NOW)["lists"]}["phishing_domains"]["final_host_in_use"]
+
+    def test_in_use_is_judged_by_the_address_the_list_step_uses(self):
+        self.put_list(final_host="cdn.example")
+        for written in ("https://EXAMPLE.org/list.txt", "https://example.org:443/list.txt", "https://example.org/list.txt#top"):
+            with self.subTest(written=written):
+                self.assertTrue(self.in_use(dict(self.ON, phishing_domains_url=written)))
+        self.assertFalse(self.in_use(dict(self.ON, phishing_domains_url="https://example.org/other.txt")))
+
+    def test_with_no_address_in_the_plan_the_default_is_the_one_in_use(self):
+        self.put_list(final_host="cdn.example", source=weblists.DEFAULTS["phishing_domains_url"])
+        self.assertTrue(self.in_use(dict(self.ON)))
+        self.assertTrue(self.in_use(dict(self.ON, fetches_per_day=275)))           # the plan's other values are not the lists'
+        self.put_list(final_host="cdn.example")
+        self.assertFalse(self.in_use(dict(self.ON)))
+
+    def test_list_settings_that_cannot_be_checked_say_nothing(self):
+        self.put_list(final_host="cdn.example")
+        for bad in ({"phishing_domains_url": "http://example.org/list.txt"}, {"list_max_mb": "a lot"}, {"phishing_domains": "yes"}):
+            with self.subTest(bad=bad):
+                self.assertIsNone(self.in_use(dict(self.ON, **bad)))
+
+
 class PublicListsTest(ListsBase):
     def report(self, values=None):
         return cs.public_lists(self.tmp, self.ON if values is None else values, self.NOW)
@@ -3212,6 +3238,32 @@ class StatusTest(StoreCase):
     def status(self, read_plan=None, **kw):
         return cs.status(self.index, self.bulk, read_plan=read_plan or self.reader(), store=self.store, now=kw.pop("now", self.NOW),
                          statvfs=kw.pop("statvfs", self.vfs), **kw)
+
+    def test_the_status_judges_a_redirect_host_by_the_approved_plans_own_list_address(self):
+        # the plan `2026-12-31-close-the-low-findings-of-the-security-review-of-the-list-hardening`, Increment C, through the command
+        self.approve()
+        folder = self.root / "crawl" / "lists"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)
+        data = b"a.example\nb.example\n"
+        sha = hashlib.sha256(data).hexdigest()
+        (folder / f"phishing_domains.{sha[:16]}.txt").write_bytes(data)
+
+        def record(source):
+            (folder / "phishing_domains.meta.json").write_text(json.dumps({
+                "source": source, "retrieved": "2026-11-16T06:00:00Z", "checked": "2026-11-16T09:00:00Z", "sha256": sha, "bytes": len(data),
+                "entries": 2, "etag": None, "last_modified": None, "file": f"phishing_domains.{sha[:16]}.txt", "final_host": "cdn.example"}))
+
+        def in_use(plan):
+            got = self.status(read_plan=self.reader(plan))["lists"]["public"]["lists"]
+            return {e["name"]: e for e in got}["phishing_domains"]["final_host_in_use"]
+        own = dict(self.VALUES, phishing_domains_url="https://Lists2.example:443/p.txt")
+        record("https://lists2.example/p.txt")
+        self.assertTrue(in_use(own))
+        self.assertFalse(in_use(dict(self.VALUES)))                  # the plan names no address: the default is the one in use
+        record(weblists.DEFAULTS["phishing_domains_url"])
+        self.assertFalse(in_use(own))
+        self.assertTrue(in_use(dict(self.VALUES)))
 
     def strings(self, obj):
         if isinstance(obj, str):
