@@ -235,8 +235,9 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"{plan['cards_per_day']}; queued rows {plan['queued_total']} ({plan['queued_per_domain']} per site); tries {plan['retries']}; one fetch may take {plan['fetch_timeout_s']} seconds; the day is the day in {plan['timezone']}.",
         f"Refill: discovery asks the sources for new candidates when fewer than {plan['queue_low']} rows are queued, and when fewer than {plan['queue_low']} rows can be taken now "
         f"(a site stopped for the day does not count, and a site counts at most the rows it may still give today), until {plan['queue_high']} rows are queued each time. "
-        f"The refills of the second kind run at most every {plan['stalled_refill_gap_min']} minutes and {plan['stalled_refills_per_day']} times a day, and after the first of a day they search only your topics and agent topics that are no longer outstanding. "
-        f"A search for your topics or for agent topics that are no longer outstanding, and a citation walk, add none at a site that is stopped for the day or already has {plan['site_backlog']} rows queued.",
+        f"The refills of the second kind run at most every {plan['stalled_refill_gap_min']} minutes and {plan['stalled_refills_per_day']} times a day, and each searches the outstanding agent topics as the first does, its searches counted in the day's share. "
+        f"A refill that reaches its rows before any search for an outstanding agent topic, when its next search is not owed to your topics, makes one such search, which adds at most {plan['queue_high']} rows more. "
+        f"A topic search, your topics' or an agent topic's, and a citation walk, add none at a site that is stopped for the day or already has {plan['site_backlog']} rows queued.",
         f"Pacing: at least {plan['min_gap_s']} seconds between requests to one site and one address, and up to {plan['jitter']} more at random"
         + ("" if plan["min_gap_arxiv_s"] == plan["min_gap_s"] else f"; at least {plan['min_gap_arxiv_s']} seconds between requests to arXiv (arxiv.org and its API host)")
         + f"; the page user agent is {plan['user_agent']}.",
@@ -255,13 +256,14 @@ def render_summary(plan, topics, allow_hosts, fingerprint_hex, date):
         f"Requests: a topic an agent adds is a request, and is searched first, at the next refill, and its rows fetched first, at most "
         f"{plan['max_outstanding']} new-topic searches a day outside the refill. The seed side keeps at least {plan['seed_share']} of a day's topic "
         f"searches and fetches; it holds the seed topics and the agent topics that have finished, and the seed topics have no floor of their own there. The queue is kept small: a refill runs when fewer than {plan['queue_low']} rows are queued "
-        f"and stops at {plan['queue_high']} rows; a topic's search asks its next query or, after the last, its next page, up to {plan['max_pages']} pages. "
+        f"and stops at {plan['queue_high']} rows, but for the one agent search past them under Refill; a topic's search asks its next query or, after the last, its next page, up to {plan['max_pages']} pages. "
         f"An add is refused when a project's own outstanding topics would take more than {plan['backlog_days']} days to serve, at the rate topics were finished "
         f"over the last {plan['rate_window_days']} days ({plan['start_rate']} a day until there is one); other projects' topics do not count against it. "
         f"It is also refused past {plan['max_outstanding']} outstanding over all projects "
         f"or {plan['max_per_project']} from one project; the crawl reads at most {plan['max_live']} live agent topics. A topic is loaded when each of its "
         f"{plan['test_questions']} test questions is answered by a card at closeness {plan['loaded_closeness']} or more, and unserved after "
-        f"{plan['unserved_after']} searches in a row that queued nothing new. (The keys: queue_low, queue_high, max_pages in [limits]; "
+        f"{plan['unserved_after']} searches in a row that queued nothing new; a search that queued nothing and held a new row at a stuck site "
+        "leaves that count as it was. (The keys: queue_low, queue_high, max_pages in [limits]; "
         "seed_share, backlog_days, start_rate, rate_window_days, max_outstanding, max_per_project, max_live, test_questions, loaded_closeness, "
         "unserved_after in [agents].)",
         f"Requests for a work: agents in your project sessions may ask for one specific work without asking you, naming it by its arXiv id, its DOI or its title, or for one source by its address. "

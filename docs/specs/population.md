@@ -69,11 +69,11 @@ filed_total = 200           # books the crawl may file in all
 per_domain_per_day = 3      # fetches per registrable domain per day (a candidate's redirect visit to another site is counted apart, once for each site the candidate visits however many requests it makes there, with the same limit, so that a redirect cannot use up the fetches of that site's own candidates: a site can see up to twice that many candidates in a day)
 batch = 8                   # candidates fetched per run
 cards_per_day = 30          # books given a card per day
-site_backlog = 40           # a seed search or a citation walk queues no new row at a site with this many rows queued, or at a site stopped for the day
+site_backlog = 40           # a topic search or a citation walk queues no new row at a site with this many rows queued, or at a site stopped for the day
 stalled_refill_gap_min = 60 # minutes between refills made because too few queued rows can be taken now
 stalled_refills_per_day = 12 # and the most of them in a day
 queue_low = 10              # discovery refills the queue when fewer rows than this are queued, or when fewer than this can be taken now
-queue_high = 30             # a refill stops when this many rows are queued (crawl-topics.md, "Serving a request")
+queue_high = 30             # a refill stops when this many rows are queued; one agent search past them may add this many more (crawl-topics.md, "Serving a request")
 max_pages = 5               # pages of each query before a topic's cursor starts again
 queries_per_topic = 3       # queries made from a topic (cached by prompt version)
 queued_total = 20000        # rows with status queued
@@ -164,7 +164,7 @@ max_per_project = 15             # outstanding agent topics from one project
 max_live = 120                   # live agent topics, outstanding or finished, that the crawl reads
 test_questions = 5               # test questions written for each agent topic
 loaded_closeness = 0.7           # a test question is answered by a card at least this close
-unserved_after = 3               # searches in a row that queued nothing new before a topic is unserved
+unserved_after = 3               # searches in a row that queued nothing new before a topic is unserved (one that held a new row at a stuck site does not count)
 [shelves]
 shelf_group_min = 3              # books of one topic, close to one another, on `holding` that make a shelf (a starting value)
 shelf_wait_days = 30             # days a book waits on `holding` before it gets a shelf of its own (a starting value)
@@ -231,7 +231,7 @@ candidates(
 counters(day TEXT, key TEXT, n INTEGER, PRIMARY KEY(day, key))   -- fetches started, by day and by domain
 ```
 
-- **[builder]** **A site that is stuck gets no more rows from the seed side** (plan `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`). A search for a seed topic or for an agent topic that is not outstanding, and a citation walk, queue no row at a site that is stopped for the day or that already holds `site_backlog` queued rows or more. The row is not recorded, so a later search can find it again, and a kept work with such a row is walked again. Rows of an outstanding agent topic and rows of an open-copy lookup are not held back. On 2026-12-16 348 of 373 queued rows were at one site that gave a few pages a day.
+- **[builder]** **A site that is stuck gets no more rows from a topic search** (plan `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`; outstanding agent topics too since the plan `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A). A search for a seed topic or for an agent topic, outstanding or not, and a citation walk, queue no row at a site that is stopped for the day or that already holds `site_backlog` queued rows or more. The row is not recorded, so a later search can find it again (the topic's cursor moves on, so it comes back when the cursor has gone round), and a kept work with such a row is walked again. A search that queued no row and held at least one new row leaves its topic's streak towards unserved as it was (`crawl-topics.md`, "What counts as a search"). Rows of an open-copy lookup and of a requested work are not held back. On 2026-12-16 348 of 373 queued rows were at one site that gave a few pages a day.
 - **[proposed]** **Who writes what.** Discovery inserts `queued` rows, `blocked` rows for an address it finds on the blacklist or a list, and `rejected` rows with the reason `type` for a work whose only full text it already knows to be a type the first version does not take (a PDF on another host). The runner changes the status of every other row. **Status transitions:** `queued` → `fetching` (the runner, in the same transaction that reserves one unit of the ceilings in `counters`) → `kept` (a book exists; its `book_id` is set; the later steps are followed from the book, not from this row), `rejected` (final: the judgement said no, or a type, size or duplicate rule said no) or `failed` (a network or capture error; back to `queued` at `next_try` after 1 hour, then 6, then 24, and `rejected: failed 3 times` when `tries` reaches the plan's `retries`; **a hop that is put off because the site a redirect leads to is stopped or at its limit for the day waits 24 hours from the try, as a refusal does, counts its try and charges no site**, plan `2026-11-17-make-a-put-off-redirect-hop-wait-a-day`; **[builder]** a row a fetcher puts off for no fault of its own, the Liquipedia fetcher's busy or unusable pacing file, goes back to `queued` with its try given back and waits, 10 minutes for a busy lock and a day for an unusable file, and the units of the day's fetches its reserve took are given back in the same transaction when no request was sent for it (a put-off after the query was sent counts its try and keeps them), plan `2026-12-25-take-liquipedia-pages-through-a-site-fetcher`, Increment E). A `fetching` row older than 30 minutes returns to `queued` and **counts as a try**, so that a page that kills the converter does not loop. A refusal (403, 429) is a `failed` with a long delay and also counts toward the domain's refusals; for a paper of OpenAlex another open copy is looked for (below). A candidate that the capture reports as already held or a duplicate becomes `rejected: already held` with the book's id.
 - **[proposed]** **The order of work.** For each run the batch is filled by round-robin over the topics in proportion to their weights, oldest `added` first within a topic, with `wander_share` of the batch taken from wandered candidates. **As built:** the next row comes from the topic whose fetches so far (rows taken at least once, over the whole life of the queue) divided by its weight are the smallest, ties to the higher weight, then the oldest row; so over time a topic's share of the fetches is its weight's share, except that the rows of outstanding agent
 topics come first (below). **The wandered share is not built:** candidates found by following citations come after every topic's candidates.
@@ -239,13 +239,15 @@ topics come first (below). **The wandered share is not built:** candidates found
   `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days`, accepted 2026-12-05; `crawl-topics.md`, "Serving a request"). The queue is
   kept between `queue_low` and `queue_high` (both counts of queued rows), and a refill runs at any run that finds fewer than
   `queue_low` rows queued, with no limit of once a day. **[builder]** The refill of a stalled queue (fewer than `queue_low` rows that can
-  be taken now) is made at most every `stalled_refill_gap_min` minutes (60) and `stalled_refills_per_day` times (12) in a crawl day, and
-  after the day's first it searches the seed side only, so that an outstanding agent topic spends no more tries on it (plan
-  `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`). A refill also runs, whatever the queue holds, when an outstanding agent topic
+  be taken now) is made at most every `stalled_refill_gap_min` minutes (60) and `stalled_refills_per_day` times (12) in a crawl day
+  (plan `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`); each, the later ones as the day's first,
+  serves the outstanding agent topics, whose rows at a stuck site are held back (plan
+  `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`). A refill also runs, whatever the queue holds, when an outstanding agent topic
   has never been searched, and makes one search for each such topic only, at most `max_outstanding` such searches a UTC day, counted in
   `candidates.sqlite` so that a reset cursor file cannot force more (the security review of 2026-12-05). Each topic keeps a cursor of its searches in a file of
   its own (`crawl/topic-cursor.sqlite`), so that refills during a day ask new queries and pages; the cursors do not change `candidates.sqlite`'s shape (format 2, which added the column `title`, is migrated by the queue's own writer: "The queue and the seen list"). A refill searches only enough topics to reach `queue_high`, outstanding agent topics
-  first, and the rows of an outstanding agent topic are fetched before the rows of other topics, within every cap; the seed side keeps
+  first, and when its rows are reached before any counted search of an outstanding topic while its next search is not the seed
+  side's, one search of one, which adds at most `queue_high` rows more (`crawl-topics.md`, "At each refill"); and the rows of an outstanding agent topic are fetched before the rows of other topics, within every cap; the seed side keeps
   `seed_share` of the searches and fetches. Rows already queued when the change is made stay queued and are fetched in turn; nothing is
   deleted from the seen list. The crawl keeps its own files beside the queue in `crawl/` of the index root, each private (mode 600) and
   outside what the approval covers: `agent-topics.sqlite` (the agent topics), `topic-cursor.sqlite` (the cursors), `topic-decay.json`

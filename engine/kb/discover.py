@@ -49,10 +49,10 @@ _WORDLIST, _DOMAINS = "words", "domains"     # a list of plain words (apart by s
 PLAN = {
     "queued_total": ("limits", _INT, 20000, 1, 10**6),
     "queued_per_domain": ("limits", _INT, 50, 1, 10**5),
-    "site_backlog": ("limits", _INT, 40, 1, 10**5),         # the seed side queues no new row at a site that already holds this many queued rows
+    "site_backlog": ("limits", _INT, 40, 1, 10**5),         # a topic search or a citation walk queues no new row at a site that already holds this many queued rows
     "queue_low": ("limits", _INT, 10, 0, 10**6),
     # the small queue (`docs/specs/crawl-topics.md`, "Serving a request"; plan `2026-12-05-serve-agent-topics-first-from-a-small-queue`, increment A)
-    "queue_high": ("limits", _INT, 30, 1, 2000),            # a refill stops when this many rows are queued
+    "queue_high": ("limits", _INT, 30, 1, 2000),            # a refill stops when this many rows are queued (one agent search past them may add this many more)
     "max_pages": ("limits", _INT, 5, 1, 100),               # pages of each query before a topic's cursor starts again
     "seed_share": ("agents", _SHARE, 0.2, 0, 1),           # the seed topics' least share of a day's topic searches and fetches
     "queries_per_topic": ("limits", _INT, 3, 1, 10),
@@ -387,18 +387,25 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     - for the queue: when fewer than `queue_low` rows were queued at the start, up to `queue_high` queued; or, when `stalled()` says
       the rows queued cannot be taken (a function of no arguments that the caller gives, asked only when the queue holds `queue_low`
       rows or more, as asking claims a refill: it says `"again"` for a refill after the day's first, any other true value for a first,
-      and nothing for none, see `crawlstate.claim_stalled_refill`), `queue_high` rows more. A refill that is `"again"` searches the seed
-      side only, so that an outstanding agent topic gets no more searches from it and spends no more of its tries. A `queue_low` of nothing means the queue is never refilled. It
-      makes at most `ceil(rows / PAGE)` searches (at most `MAX_PICKS`): each is the seed side's while the UTC day's seed searches
+      and nothing for none, see `crawlstate.claim_stalled_refill`), `queue_high` rows more. A refill that is `"again"` serves the
+      outstanding agent topics as the day's first does, and its searches count in the day's split; it walks citations only when it has
+      a seed side (plan `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B, which replaced the
+      seed-only rule of the plan `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`). A `queue_low` of nothing means the queue is never refilled. It
+      makes at most `ceil(rows / PAGE)` searches (at most `MAX_PICKS`), and the rows end it, except that a refill that has made no counted
+      search of an outstanding topic (its new-topic searches included), whose next search is not the seed side's, makes one more for an
+      outstanding topic, which stores at most `queue_high` rows past them, and no search after it; a pick that asks no source leaves
+      that for the next slot. Each search is the seed side's while the UTC day's seed searches
       would be under `seed_share` of its topic searches, and with no agent topic outstanding, and otherwise the outstanding agent
       topics' (the least searched first, ties to the oldest added). The seed side is the seed topics and the agent topics that are
       not outstanding, the fewest searches for their weight first (the day's decayed weights `quota_weights` when given; a row keeps
       its topic's own weight). Exploring by citation takes `wander_share` of the seed side's part of the rows, from the citation links
       of kept works (at most `wander_part // wander_per_work` kept works, never one twice).
 
-    A search for the seed side, and a citation walk, queue no row at a site that already holds `site_backlog` queued rows, or for which
-    `site_stopped(domain)` says the site is stopped for the day (a function the caller gives, as it reads the plan's day). Such a row is
-    not recorded, so it can be found again, and a kept work with such a row is walked again. An outstanding agent topic's rows are not held back.
+    A topic search, for the seed side or for an outstanding agent topic, and a citation walk, queue no row at a site that already holds
+    `site_backlog` queued rows, or for which `site_stopped(domain)` says the site is stopped for the day (a function the caller gives, as
+    it reads the plan's day). Such a row is not recorded, so it can be found again, and a kept work with such a row is walked again. A
+    search that queued no row and held at least one leaves its topic's streak towards unserved as it was (plan
+    `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A).
 
     A search asks a topic's next query, on its next page, by the topic's cursor (`cursor`, as `topiccursor` keeps it; in memory for
     this refill when none is given), of each source that is on in the order OpenAlex, arXiv, Wikipedia, and a web engine only on a
@@ -492,7 +499,8 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
     low = queued < plan["queue_low"]
     claim = stalled() if not low and plan["queue_low"] > 0 and stalled is not None else None
     stalled_now = bool(claim)
-    served = [] if claim == "again" else out      # the outstanding topics this refill's queue part may search
+    served = out      # the outstanding topics this refill's queue part may search: every refill's, a later stalled one's too (plan
+    #                   `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B)
     if not (fresh or low or stalled_now):
         note("discover", "skipped", reason="the queue holds enough")
         return result
@@ -530,7 +538,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
                 result["skipped"] += 1
                 note("enqueue", "skipped", candidate=address, reason=code)
             return True
-        code = crawlqueue.enqueue(conn, row, limits=limits, hold=None if row.get("topic") in outstanding else held_back, **pass_through)
+        code = crawlqueue.enqueue(conn, row, limits=limits, hold=held_back, **pass_through)
         state["held"] = code == "held"
         if code == "held":
             result["skipped"] += 1
@@ -649,7 +657,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             note("discover", "skipped", reason="a query with no letter or digit")
             cursor.skip(key, pages=pages, queries=made)
             return
-        before, answered = state["topic"], False
+        before, held_before, answered = state["topic"], state.get("held_rows", 0), False
         state["skipped_query"] = False
         for name in live:
             if name in off or (page > 1 and name not in PAGED):
@@ -670,10 +678,13 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             return
         if not answered or result["capped"]:
             return
-        cursor.advance(key, new_rows=state["topic"] > before, pages=pages, queries=made)
+        # a search that queued no row and held a new one at a stuck site leaves the streak towards unserved as it was (plan
+        # `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A): a held row is always a new one
+        new_rows = True if state["topic"] > before else (topiccursor.HELD if state.get("held_rows", 0) > held_before else False)
+        cursor.advance(key, new_rows=new_rows, pages=pages, queries=made)
         result["searches"] += 1
-        if state.get("extra"):   # a stalled refill after the day's first: it is on top of the day's searches, and must not shift their split
-            return
+        if not seed_side:
+            state["agent_searches"] = state.get("agent_searches", 0) + 1     # a counted search of an outstanding topic in this refill
         _bump(conn, key_day, TOPIC_SEARCHES)
         state["searched"] += 1
         if seed_side:
@@ -698,7 +709,7 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             if sum(result["requests"].values()) > before and not result["capped"]:   # one ended by `queued_total` counts for nothing
                 _bump(conn, key_day, NEW_TOPIC_SEARCHES)
 
-    state["extra"] = claim == "again"      # set here: the searches for new topics above are the day's own
+    later = claim == "again"      # a stalled refill after the day's first: it walks citations only with a seed side
     wander_part = 0
     if (low or stalled_now) and not result["capped"]:
         rows = _rows_wanted(plan, crawlqueue.counts(conn)["queued"] - not_own(), stalled_now)
@@ -709,20 +720,30 @@ def fill(conn, plan, topics, *, now, get, gets=None, chat=None, sources=None, lo
             topic_rows, start = rows - wander_part, state["topic"]
             stop = lambda: state["topic"] - start >= topic_rows   # noqa: E731
             for _ in range(slots):
-                if not every or result["capped"] or stop() or not any(name not in off for name in asking):
+                if not every or result["capped"] or not any(name not in off for name in asking):
                     break
                 if not served and not side:
                     break
                 seed_side = (_seed_turn(plan, state["searched"], state["seed"], served) and bool(side)) or not served
+                if stop():
+                    # the rows do not end a refill that has made no counted search of an outstanding topic (new-topic searches
+                    # included) while the next search is not the seed side's: it makes one, which stores at most `queue_high` rows
+                    # more, and no search starts after it; a pick that asks no source leaves this unmet for the next slot (plan
+                    # `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B)
+                    if seed_side or state.get("agent_searches", 0) or not topic_rows:   # no topic rows: the walk has them all, as before
+                        break
+                    past, more = state["topic"], plan["queue_high"]
+                    search(_next(served, searches_of), False, lambda: state["topic"] - past >= more)
+                    continue
                 if seed_side:
                     search(_next(side, searches_of, weight_of), True, stop)
                 else:
                     search(_next(served, searches_of), False, stop)
 
     walk_off = _counter(conn, key_day, WALK_OFF)
-    if wander_part and (side or not state["extra"]) and plan["openalex"] and "openalex" not in off and not result["capped"] and walk_off:
+    if wander_part and (side or not later) and plan["openalex"] and "openalex" not in off and not result["capped"] and walk_off:
         note("discover", "skipped", source="openalex", reason="the walk is off for the day")
-    elif wander_part and (side or not state["extra"]) and plan["openalex"] and "openalex" not in off and not result["capped"]:
+    elif wander_part and (side or not later) and plan["openalex"] and "openalex" not in off and not result["capped"]:
         kept = crawlqueue.kept_sources(conn, "openalex", plan["wander_depth"])
         fresh, listed = [], set()
         for work in kept:  # a work is listed once, and only if its citations have not been walked
@@ -788,7 +809,12 @@ def _check_order(plan, topics, agent_topics, outstanding, made=None):
     """The searches of a run from an empty queue, every cursor fresh and the day's counters at nothing, as `fill` would order them if
     every search counted: `[(index, query index, page), ...]`, the indexes into the seed topics followed by the agent topics. `made`
     gives the number of queries a topic has, by its index, when it is known (no model is called): the cursor goes round those and then
-    to the next page, as `fill` does; when it is None, the plan's `queries_per_topic` stands for it."""
+    to the next page, as `fill` does; when it is None, the plan's `queries_per_topic` stands for it.
+
+    It takes every slot, as a run whose searches each stay under the refill's rows would. `fill`'s one agent search past the rows
+    (plan `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B) changes nothing here: it is made in
+    a slot of the refill, and only when the refill has made no search of an outstanding topic, while from a fresh cursor every
+    outstanding topic is new and searched first."""
     every = list(topics) + list(agent_topics)
     cursor = topiccursor.Memory(queries_per_topic=plan["queries_per_topic"], max_pages=plan["max_pages"])
     keys = [cursor_key(t[0]) for t in every]

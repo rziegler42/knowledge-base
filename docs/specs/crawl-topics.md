@@ -192,10 +192,12 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
 - **[builder]** **When a refill runs.** A refill runs at a run that finds fewer than `queue_low` rows queued, and stops when `queue_high`
   rows are queued; both counts are of queued rows. The case of rows queued but not takeable now (sites at their limit of the day,
   stopped or waiting) has a refill of its own, when fewer than `queue_low` rows can be taken now: at most every `stalled_refill_gap_min` minutes
-  and `stalled_refills_per_day` times a crawl day, and after the day's first for the seed side only
-  (`crawlrefill._stalled`, `crawlstate.claim_stalled_refill`). So a queue held at sites that cannot be taken does not start a refill
-  at every run. A stalled refill adds at most `queue_high` rows, whatever is queued; it is not stopped by the rows already queued,
-  which are the ones that cannot be taken.
+  and `stalled_refills_per_day` times a crawl day (`crawlrefill._stalled`, `crawlstate.claim_stalled_refill`). Each, the day's first and
+  the later ones alike, serves the outstanding agent topics and counts its searches in the day's split (plan
+  `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B; before it the later ones searched the seed
+  side only). So a queue held at sites that cannot be taken does not start a refill at every run. A stalled refill's rows are
+  `queue_high`, whatever is queued; it is not stopped by the rows already queued, which are the ones that cannot be taken. It adds at
+  most its rows, and `queue_high` more when it makes the agent search past them (below).
 - **[builder]** A refill also runs, whatever the queue holds, at any run that finds an outstanding agent topic never searched. That
   refill makes one search for each such topic, and nothing else; its rows may take the queue past `queue_high`. Without it, a queue
   that holds many rows (1,189 on 2026-12-05, from before the change) would hold a new topic back until it drained. At most
@@ -209,7 +211,13 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   2. then, with at least what the day still owes the seed under `seed_share` (a floor reserved before the agents' searches, counted
      over the UTC day), and whatever room the agents leave, to the seed topics and the loaded, unserved or fulfilled agent topics, by their
      decayed weights, the topic with the fewest searches for its weight first (as the fetch order already works);
-  3. and the refill stops when `queue_high` rows are queued (`population.md`).
+  3. and the refill stops when its rows are queued (`queue_high` in all, `population.md`; for a stalled refill, `queue_high` more),
+     except that a refill that has made no counted search of an outstanding topic (its new-topic searches included), and whose next
+     search is not the seed side's, makes one, which stores at most `queue_high` rows past its rows, and starts no search after it. A
+     search that asks no source (a query skipped, or a later page no source takes) does not count for this, and the next slot is tried.
+     Within a search, rows stop being stored at the refill's rows, as before. So the seed's turn and floor are as they were, and an
+     outstanding topic is not left unsearched by a seed search that fills the refill (plan
+     `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B).
 
   The floor of `seed_share` is the seed side's: the seed topics and the agent topics that have finished. The seed topics have no
   floor of their own within it, so many finished agent topics take a larger part of it (the security review of 2026-12-05; the
@@ -232,7 +240,9 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   for the order of picks (its code is removed); the decayed weights still set each topic's share.
 - **[builder]** **What counts as a search** of a topic: a query that was asked of at least one source. A query skipped (no letter or
   digit), sources all off for the day, or a refill ended by `queued_total` or by a stop, count for nothing, and do not move a topic
-  towards unserved.
+  towards unserved. A search that counted, queued no row and held at least one new row at a stuck site ("A site that is stuck",
+  `population.md`) counts as a search and leaves the topic's streak towards unserved as it was (plan
+  `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A).
 - **[owner]** At fetching, a queue row of an outstanding agent topic is taken before a row of any other topic, within every cap as
   today (the day's fetches, the site's, the disk floors, the total of books), except that the seed rows keep `seed_share` of the day's
   fetches when there are any to take. **[builder]** The day of the fetch share is the plan's day (`timezone`), as for the fetch
@@ -303,7 +313,8 @@ decision `2026-12-05-serve-agent-topics-first-within-a-backlog-of-days` says.
   understated. Evidence: `engine/tools/loaded_sample.py`, `sample` and `report`, Python 3.15.0, `qwen3-embedding:4b` vectors of
   3,155 books, at commit `b3378f9`.
 - **[owner]** A topic the crawl cannot serve is kept, and its priority decays. **[builder]** A topic is **unserved** after
-  `unserved_after` (3) searches in a row that queued nothing new for it (with the cursor, each a different query or page), or after
+  `unserved_after` (3) searches in a row that queued nothing new for it (with the cursor, each a different query or page; a search
+  that queued nothing and held a new row at a stuck site neither adds to the streak nor clears it), or after
   its queued rows were all taken and none was kept. An unserved topic stops being outstanding, is marked so for the owner and the agents, keeps getting searches among the seed
   topics, and its weight falls to the floor (`decay_floor`).
 - **[builder]** A loaded topic stops being outstanding and is searched among the seed topics at its own weight, with the same decay,
@@ -318,7 +329,7 @@ The keys and their defaults (all in the crawl plan, all under its approval):
 |---|---|---|---|
 | `queue_low`, `queue_high` | `[limits]` | 10, 30 | **[owner]** 5 and 30 proposed; **[builder]** 10, two runs of fetches |
 | `stalled_refill_gap_min`, `stalled_refills_per_day` | `[limits]` | 60, 12 | **[builder]** how often a queue whose rows cannot be taken is refilled |
-| `site_backlog` | `[limits]` | 40 | **[builder]** rows queued at one site past which the seed side adds none there (`population.md`) |
+| `site_backlog` | `[limits]` | 40 | **[builder]** rows queued at one site past which a topic search, seed or agent, adds none there (`population.md`) |
 | `seed_share` | `[agents]` | 0.2 | **[owner]** a small share; **[builder]** the value |
 | `backlog_days` | `[agents]` | 3 | **[owner]** |
 | `start_rate` | `[agents]` | 5 | **[builder]** a guess |
@@ -619,8 +630,9 @@ The decision `2026-12-06-keep-agent-topic-books-by-their-topic-and-make-shelves-
    new topic may search agent topics only) and of each day's fetches when they have rows to take. With none outstanding, the seed gets every search, as before.
 4. An agent topic whose test questions are each answered by an available book at `loaded_closeness` or more, or whose novelty has
    fallen to `decay_floor` or under over a full window, is loaded and no longer outstanding. A held book does not count.
-5. An agent topic searched `unserved_after` times with nothing new queued is unserved, no longer outstanding, and still searched among
-   the seed topics at a falling weight.
+5. An agent topic whose searches that queued nothing new reach `unserved_after` in a row, a search that queued nothing and held a new
+   row at a stuck site neither counting nor breaking the run, is unserved, no longer outstanding, and still searched among the seed
+   topics at a falling weight.
 6. A plan that names `agent_topics_per_period`, `agent_topics_period_days`, `agent_topics_share` or `discover_target` is refused with
    the names of their successors, and so is a plan whose `queue_low` is over its `queue_high`.
 7. A topic text that is too long, holds an address, path, e-mail or line break, or repeats a topic, is refused by the command. An

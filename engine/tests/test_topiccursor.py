@@ -60,6 +60,20 @@ class Moves(Case):
             cursors.advance("k", new_rows=new, pages=5)
         self.assertEqual((cursors.get("k")["streak"], cursors.get("k")["searches"]), (1, 4))
 
+    def test_a_search_whose_new_rows_were_all_held_counts_and_leaves_the_streak(self):
+        cursors = self.open()
+        cursors.advance("k", new_rows=False, pages=5)
+        cursors.advance("k", new_rows="held", pages=5)
+        self.assertEqual((cursors.get("k")["streak"], cursors.get("k")["searches"], cursors.get("k")["query"]), (1, 2, 2))
+
+    def test_new_rows_is_true_false_or_held_and_nothing_else(self):
+        cursors = self.open()
+        for bad in (1, 0, None, "yes", "", [], "HELD"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(KbError):
+                    cursors.advance("k", new_rows=bad, pages=5)
+        self.assertEqual(cursors.get("k"), FRESH)
+
     def test_a_skip_moves_on_without_counting(self):
         cursors = self.open()
         cursors.skip("k", pages=5)

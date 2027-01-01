@@ -2035,8 +2035,9 @@ class QuotaWeightsTest(Case):
 
 
 class SiteBacklogTest(Case):
-    """The seed side queues no row at a site that is stopped for the day or already holds `site_backlog` queued rows (plan
-    `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`, increment A)."""
+    """A topic search, seed or outstanding agent, queues no row at a site that is stopped for the day or already holds `site_backlog`
+    queued rows (plan `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`, increment A; outstanding agent
+    topics since the plan `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A)."""
 
     SEED = [("Control theory", 10, "core")]
     AGENT = [("Opponent modelling", 5, "agent")]
@@ -2078,11 +2079,57 @@ class SiteBacklogTest(Case):
         self.fill(self.PLAN, topics=[], agent_topics=self.AGENT, sources=self.found(), site_stopped=lambda d: d == "stuck.org")
         self.assertEqual(self.addresses(), {"https://other.org/new"})
 
-    def test_an_outstanding_agent_topic_is_not_held_back(self):
+    # an outstanding agent topic is held back too (plan `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`,
+    # increment A)
+
+    def agent_fill(self, sources, cursor=None, plan=None, **kw):
+        return self.fill(dict(self.PLAN, **(plan or {})), topics=self.SEED, agent_topics=self.AGENT, outstanding=["Opponent modelling"],
+                         since={"Opponent modelling": 1}, sources=sources, cursor=cursor, **kw)
+
+    def test_an_outstanding_agent_topic_queues_nothing_at_a_stopped_site_and_queues_the_rest(self):
+        self.agent_fill(self.found(), site_stopped=lambda d: d == "stuck.org")
+        self.assertEqual(self.addresses(), {"https://other.org/new"})
+        self.assertIn("site held back", [f.get("reason") for f in self.log.of("discover", "ok")])
+
+    def test_an_outstanding_agent_topic_gets_no_new_row_at_a_site_at_its_backlog(self):
         self.waiting(3)
-        self.fill(self.PLAN, topics=self.SEED, agent_topics=self.AGENT, outstanding=["Opponent modelling"], since={"Opponent modelling": 1},
-                  sources=self.found(), site_stopped=lambda d: d == "stuck.org")
-        self.assertIn("https://stuck.org/new", self.addresses())
+        self.agent_fill(self.found())
+        self.assertNotIn("https://stuck.org/new", self.addresses())
+        self.assertIn("https://other.org/new", self.addresses())
+        self.assertIn("site held back", [f.get("reason") for f in self.log.of("discover", "ok")])
+
+    def streak_after(self, rows, streak=1):
+        """The streak of the outstanding topic after one search whose one source finds `rows`, from a cursor that held `streak`
+        after one search (so that the search is the refill's, not the one for a topic never searched)."""
+        cursor = topiccursor.Memory(queries_per_topic=3, max_pages=5)
+        key = agenttopics.key_of("Opponent modelling")
+        cursor.restart(key, since=1)     # the time the topic became outstanding, as `since` gives it, so the refill does not start it again
+        for _ in range(streak):
+            cursor.advance(key, new_rows=False, pages=5)
+        if not streak:
+            cursor.advance(key, new_rows=True, pages=5)
+        before = cursor.get(key)["searches"]
+        sources = {"openalex": Source("openalex", lambda q: [candidate(a) for a in rows]), "arxiv": Source("arxiv"),
+                   "wikipedia": Source("wikipedia")}
+        # one search, the agent's: a refill of one slot, with no seed share
+        self.agent_fill(sources, cursor=cursor, plan={"queue_high": 10, "seed_share": 0}, site_stopped=lambda d: d == "stuck.org")
+        got = cursor.get(key)
+        self.assertEqual(got["searches"], before + 1)
+        return got["streak"]
+
+    def test_a_search_whose_only_new_rows_were_held_leaves_the_streak(self):
+        self.assertEqual(self.streak_after(["https://stuck.org/a", "https://stuck.org/b"]), 1)
+
+    def test_a_search_with_a_held_row_and_a_row_already_seen_and_none_queued_leaves_the_streak(self):
+        crawlqueue.enqueue(self.conn, candidate("https://other.org/seen"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)
+        self.assertEqual(self.streak_after(["https://stuck.org/a", "https://other.org/seen"]), 1)
+
+    def test_a_search_that_queued_a_row_clears_the_streak(self):
+        self.assertEqual(self.streak_after(["https://stuck.org/a", "https://other.org/new"]), 0)
+
+    def test_a_search_with_nothing_new_and_nothing_held_raises_the_streak(self):
+        crawlqueue.enqueue(self.conn, candidate("https://other.org/seen"), limits={"queued_total": 100, "queued_per_domain": 100}, now=NOW, **KW)
+        self.assertEqual(self.streak_after(["https://other.org/seen"]), 2)
 
     def test_a_held_back_row_is_logged_with_a_fixed_reason_and_not_recorded(self):
         self.fill(self.PLAN, topics=self.SEED, sources=self.found(), site_stopped=lambda d: d == "stuck.org")
@@ -2207,27 +2254,134 @@ class SmallQueueTest(Case):
         self.run_fill({"seed_share": 0}, outstanding=["Card games"], stalled=lambda: "first")
         self.assertGreater(self.searches("Card games"), before)
 
-    def test_a_later_stalled_refill_searches_the_seed_side_only(self):
-        self.run_fill(outstanding=["Card games"], stalled=lambda: False)
-        before = self.searches("Card games")
+    # a later stalled refill serves the outstanding topics as the day's first does (plan
+    # `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment B; it replaces the seed-only rule of the
+    # plan `2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`)
+
+    def searched_before(self, *texts, times=1):
+        """Cursors of outstanding topics already searched `times`, at the time the refill gives them (no restart, not new)."""
+        for text in texts:
+            key = discover.cursor_key(text)
+            self.cursor.restart(key, since=1)
+            for _ in range(times):
+                self.cursor.advance(key, new_rows=True, pages=5)
+
+    def test_a_later_stalled_refill_searches_an_outstanding_topic(self):
+        self.searched_before("Card games")
         self.fill_by_writer(40)
         got = self.run_fill({"seed_share": 0}, outstanding=["Card games"], stalled=lambda: "again")
         self.assertGreater(got["added"], 0)
-        self.assertEqual(self.searches("Card games"), before)
+        self.assertEqual(self.searches("Card games"), 2)
 
-    def test_a_later_stalled_refill_with_no_seed_side_asks_nothing(self):
-        self.run_fill(topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: False)
+    def test_a_later_stalled_refill_with_no_seed_side_searches_the_outstanding_topic(self):
+        self.searched_before("Card games")
         self.fill_by_writer(40)
-        asked = len(self.srcs["openalex"].searches)
         got = self.run_fill(topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: "again")
-        self.assertEqual((got["added"], len(self.srcs["openalex"].searches)), (0, asked))
+        self.assertGreater(got["added"], 0)
+        self.assertEqual(self.searches("Card games"), 2)
 
-    def test_a_later_stalled_refill_does_not_count_in_the_days_split_between_seed_and_agent_searches(self):
+    def test_a_later_stalled_refill_counts_in_the_days_split_between_seed_and_agent_searches(self):
+        self.searched_before("Card games")
         self.fill_by_writer(40)
-        before = self.day()
-        got = self.run_fill(stalled=lambda: "again")
-        self.assertGreater(got["searches"], 0)
-        self.assertEqual(self.day(), before)
+        got = self.run_fill(outstanding=["Card games"], stalled=lambda: "again")
+        self.assertEqual(got["searches"], 2)
+        self.assertEqual(self.day(), (2, 1))
+
+    # one agent search in every refill that searches for the queue, the seed's rule unchanged
+
+    def test_a_refill_whose_seed_search_reached_its_rows_goes_on_to_one_agent_search_and_ends(self):
+        self.searched_before("Card games")
+        self.fill_by_writer(40)
+        got = self.run_fill(outstanding=["Card games"], stalled=lambda: "first")
+        self.assertEqual(self.asked(), ["Control theory", "Card games"])
+        self.assertEqual((got["searches"], got["added"]), (2, 60))
+        self.assertEqual(self.day(), (2, 1))
+
+    def test_the_agent_search_past_the_rows_adds_at_most_queue_high_rows(self):
+        self.searched_before("Card games")
+        for s in self.srcs.values():
+            s.n = 15                                   # 45 rows a search, over the refill's 30
+        got = self.run_fill(outstanding=["Card games"])
+        self.assertEqual(self.asked(), ["Control theory", "Card games"])
+        self.assertEqual(got["added"], 60)             # 30 of the seed search, at the target, and 30 of the agent's
+
+    def test_a_refill_whose_agent_search_reached_its_rows_ends_there(self):
+        self.searched_before("Card games")
+        self.run_fill(outstanding=["Card games"])      # the day's seed search and an agent search: the seed is owed nothing now
+        self.drain()
+        self.srcs["openalex"].pages.clear()
+        got = self.run_fill(outstanding=["Card games"])
+        self.assertEqual(self.asked(), ["Card games"])
+        self.assertEqual(got["searches"], 1)
+
+    def test_a_refill_whose_next_search_is_the_seeds_ends_at_its_rows(self):
+        self.searched_before("Card games")
+        got = self.run_fill({"seed_share": 0.6}, outstanding=["Card games"])   # after one seed search the seed is still owed the next
+        self.assertEqual(self.asked(), ["Control theory"])
+        self.assertEqual(got["searches"], 1)
+
+    def test_at_a_seed_share_of_one_no_agent_topic_is_searched_for_the_queue(self):
+        self.searched_before("Card games")
+        for _ in range(3):
+            self.drain()
+            self.run_fill({"seed_share": 1}, outstanding=["Card games"])
+        self.assertNotIn("Card games", self.asked())
+        self.assertEqual(self.searches("Card games"), 1)
+
+    def test_at_a_seed_share_of_one_with_no_seed_topic_the_outstanding_topic_is_searched(self):
+        self.searched_before("Card games")
+        self.run_fill({"seed_share": 1}, topics=[], agents=PAIR[1:], outstanding=["Card games"])
+        self.assertEqual(self.searches("Card games"), 2)
+
+    def test_a_refill_that_searched_a_new_topic_makes_no_agent_search_past_its_rows(self):
+        self.fill_by_writer(40)
+        got = self.run_fill(outstanding=["Card games"], stalled=lambda: "first")   # Card games is new: searched before the queue's part
+        self.assertEqual(self.asked(), ["Card games", "Control theory"])
+        self.assertEqual(got["searches"], 2)
+
+    def test_an_agent_pick_that_asks_no_source_leaves_the_condition_unmet_and_the_next_slot_is_tried(self):
+        agents = [("★★★", 5, "agent")]
+        self.cursor = topiccursor.Memory(queries_per_topic=1, max_pages=5)
+        self.searched_before("★★★")
+        got = self.run_fill({"queries_per_topic": 1}, agents=agents, outstanding=["★★★"])
+        place = self.cursor.get(discover.cursor_key("★★★"))
+        self.assertEqual((got["searches"], place["searches"]), (1, 1))     # the seed's search only: the agent's picks asked nothing
+        self.assertEqual(place["page"], 4)                                # both later slots were tried, each a skip to the next page
+
+    def test_the_agent_search_past_the_rows_stays_within_the_slots(self):
+        self.searched_before("Card games")
+        got = self.run_fill({"queue_high": 10}, outstanding=["Card games"])   # one slot, the seed's
+        self.assertEqual(self.asked(), ["Control theory"])
+        self.assertEqual(got["searches"], 1)
+
+    def test_the_agent_search_past_the_rows_stays_within_the_total_cap(self):
+        self.searched_before("Card games")
+        self.fill_by_writer(40)
+        got = self.run_fill({"queued_total": 80}, outstanding=["Card games"], stalled=lambda: "first")
+        self.assertTrue(got["capped"])
+        self.assertEqual(self.queued(), 80)
+        self.assertEqual(self.day(), (1, 1))                               # the capped agent search counts for nothing
+
+    def test_a_later_stalled_refill_with_seed_topics_and_outstanding_topics_walks_as_the_first_does(self):
+        self.searched_before("Card games")
+        for n in (1, 2, 3, 4):     # more kept works than either walk takes, so the number taken shows the walk's part
+            crawlqueue.enqueue(self.conn, candidate(f"https://kept.example.net/{n}", source_id=f"openalex:W{n}"),
+                               limits={"queued_total": 10**6, "queued_per_domain": 10**6}, now=NOW, **KW)
+        self.conn.execute("UPDATE candidates SET status = 'kept' WHERE source_id LIKE 'openalex:W%'")
+        self.conn.commit()
+        self.fill_by_writer(40)
+        walks = {}
+        for claim in ("first", "again"):
+            walked = []
+            self.srcs["openalex"].wander = lambda *a, **k: walked.append(len(a[0])) or {"candidates": [], "rejected": []}
+            self.conn.execute("DELETE FROM counters")      # the same day's counts, and the kept work not yet walked, for each claim
+            self.conn.commit()
+            self.cursor = topiccursor.Memory(queries_per_topic=3, max_pages=5)
+            self.searched_before("Card games")
+            self.run_fill({"wander_share": 0.5}, outstanding=["Card games"], stalled=lambda c=claim: c)
+            walks[claim] = walked
+        self.assertTrue(walks["first"])
+        self.assertEqual(walks["first"], walks["again"])
 
     def test_a_later_stalled_refill_with_no_seed_side_walks_no_citations(self):
         self.run_fill(topics=[], agents=PAIR[1:], outstanding=["Card games"], stalled=lambda: False)

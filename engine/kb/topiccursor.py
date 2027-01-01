@@ -36,6 +36,7 @@ from . import KbError
 FILE = os.path.join("crawl", "topic-cursor.sqlite")
 FORMAT = 1
 MAX_COUNT = 10 ** 9
+HELD = "held"    # the `new_rows` of a search that queued no row and held a new one at a stuck site: the streak is left as it was
 MAX_SINCE = 2 ** 40
 MAX_KEY = 2000
 _FIELDS = ("searches", "query", "page", "streak", "since")
@@ -104,12 +105,19 @@ class Memory:
         return dict(row, query=query, page=page)
 
     def advance(self, key, *, new_rows, pages, queries=None):
-        """After a search that counted: one more search, the streak cleared when it queued something new, and the next query or page
+        """After a search that counted: one more search, the streak cleared when it queued something new (`new_rows` True), raised
+        when it found nothing new (False), and left as it was when it queued nothing and held a new row at a stuck site (`HELD`; plan
+        `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A), and the next query or page
         (`pages`: the pages the sources that are on can give, 1 when none takes a page; `queries`: the queries made for the topic,
-        when fewer than the plan's number)."""
+        when fewer than the plan's number). Any other `new_rows` is refused, so that no other value can clear the streak."""
+        if not (new_rows is True or new_rows is False or (type(new_rows) is str and new_rows == HELD)):
+            raise KbError('new_rows is True, False or "held"')
         row = self._moved(self.get(key), pages, queries)
         row["searches"] = min(row["searches"] + 1, MAX_COUNT)
-        row["streak"] = 0 if new_rows else min(row["streak"] + 1, MAX_COUNT)
+        if new_rows is True:
+            row["streak"] = 0
+        elif new_rows is False:
+            row["streak"] = min(row["streak"] + 1, MAX_COUNT)
         self._write(key, row)
 
     def skip(self, key, *, pages, queries=None):

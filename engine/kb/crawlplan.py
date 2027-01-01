@@ -87,7 +87,7 @@ PLAN.update({
     "max_live": ("agents", "int", 120, 1, 10_000),               # live agent topics, outstanding or finished, that the crawl reads
     "test_questions": ("agents", "int", 5, 1, 10),              # test questions written for each agent topic
     "loaded_closeness": ("agents", "share_over_zero", 0.7, 0, 1),   # a test question is answered by a card at least this close (a guess, to be measured)
-    "unserved_after": ("agents", "int", 3, 1, 100),             # searches in a row that queued nothing new before a topic is unserved
+    "unserved_after": ("agents", "int", 3, 1, 100),             # searches in a row that queued nothing new before a topic is unserved (one that held a new row at a stuck site does not count)
     # the requests for one specific work (`docs/specs/crawl-topics.md`, "Requests for a work")
     "requests_per_day": ("agents", "int", 10, 1, 100),          # requested works fetched in a day of the plan, counted apart from fetches_per_day
     "request_lookups_per_day": ("agents", "int", 30, 1, 1000),  # requests looked up at arXiv or OpenAlex in a day, whether or not they end in a fetch

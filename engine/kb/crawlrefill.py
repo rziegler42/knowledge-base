@@ -321,7 +321,8 @@ def _settle(ctx, plan, now, agent, cursors, chat, cache, record, open_store, emb
       query model, a topic not yet searched waits for its questions.
     - **Loaded.** The questions are embedded and compared with the available books (`topicloaded`); each stored question's best
       closeness so far is kept.
-    - **Unserved.** The cursor's streak (not when the cursors last this run only) or the rows of this life all taken and none kept.
+    - **Unserved.** The cursor's streak (not when the cursors last this run only; a search that queued no row and held a new one at
+      a stuck site leaves it as it was) or the rows of this life all taken and none kept.
     - **A model that is down** (the plan's assumption "the query model and the embedding model are on `ned`").
       - A failed call to the query model holds only the topics that wait for their questions: that topic, and every later one with
         none stored or cached, which is not asked at that run (the owner's decisions of 2026-12-05: a failure that depends on one

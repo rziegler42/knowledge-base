@@ -1056,10 +1056,13 @@ class Hardening(Case):
         self.assertIn("fewer than 80 rows are queued", line)
         self.assertIn("and when fewer than 80 rows can be taken now", line)
         self.assertIn("at most every 60 minutes and 12 times a day", line)
-        self.assertIn("after the first of a day they search only your topics and agent topics that are no longer outstanding", line)
+        self.assertIn("each searches the outstanding agent topics as the first does, its searches counted in the day's share", line)
+        self.assertIn("A refill that reaches its rows before any search for an outstanding agent topic, when its next search is not owed to "
+                      "your topics, makes one such search, which adds at most 120 rows more", line)
         self.assertIn("a site stopped for the day does not count", line)
         self.assertIn("until 120 rows are queued", line)
-        self.assertIn("and a citation walk, add none at a site that is stopped for the day or already has 40 rows queued", line)
+        self.assertIn("A topic search, your topics' or an agent topic's, and a citation walk, add none at a site that is stopped for the day or "
+                      "already has 40 rows queued", line)
 
     def test_the_summary_says_that_no_pdf_is_taken_by_default_and_what_limits_apply_when_the_plan_sets_them(self):
         self.set_plan()
@@ -1322,6 +1325,8 @@ class RequestSummary(Case):
                       "6 rows", "24 rows", "4 pages", "queue_low", "queue_high", "max_pages", "seed_share", "backlog_days", "start_rate",
                       "rate_window_days", "max_outstanding", "max_per_project", "max_live", "test_questions", "loaded_closeness", "unserved_after"):
             self.assertIn(words, line)
+        # plan `2027-01-01-search-outstanding-agent-topics-again-in-every-stalled-refill`, increment A
+        self.assertIn("a search that queued nothing and held a new row at a stuck site leaves that count as it was", line)
 
     def test_the_summary_says_the_backlog_is_a_projects_own_under_a_ceiling(self):
         # decision `2026-12-27-the-backlog-bound-of-agent-topics-is-per-project`, plan

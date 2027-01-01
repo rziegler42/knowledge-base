@@ -1,6 +1,6 @@
 # Search outstanding agent topics again in every stalled refill
 
-Status: Proposed
+Status: Completed
 Created: 2027-01-01
 Candidate: none (a correction that follows from a finding: agent topics are not served first while the queue is long)
 Specs: crawl-topics.md, population.md
@@ -251,4 +251,104 @@ topics and their held rows. No wider run: `discover.fill` is called only by `kb/
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in the worktree `agentrefill`:
+- `discover.fill` passes the stuck-site hold for every row of a topic search, so an outstanding agent topic's rows are held back as a
+  seed search's are.
+- Each search counts the rows it held. A search that queued no row and held at least one passes `topiccursor.HELD` to
+  `advance`, which leaves the streak.
+- `advance` takes only `True`, `False` or `"held"` and refuses anything else before it changes the cursor.
+- Wording updated to the new rule: the approval summary's hold and unserved sentences, the docstrings in `discover`, `topicloaded`
+  and `crawlrefill`, the comments of `site_backlog` and `unserved_after` (`crawlplan`, the plan block of `population.md`), the two
+  specs' paragraphs and acceptance item 5, and the README.
+
+Tests:
+- `test_an_outstanding_agent_topic_is_not_held_back` was replaced by six tests in `SiteBacklogTest`:
+  - held at a stopped site and at a backlog, each with the held line;
+  - the streak after a search with only held rows, after one with a held row and a row already seen, after one that queued a row,
+    and after one with nothing new.
+- Two tests in `test_topiccursor`: the held value counts a search and leaves the streak, and other values are refused.
+- Two assertions in `test_crawlapprove`.
+- Against the committed `discover.py`, the four new tests of the hold and the streak failed; the two cursor tests failed against the
+  old `advance`.
+
+Verification, from the worktree root:
+- `KB_CONFIG_DIR=<empty config> <venv python> -W error::ResourceWarning -m unittest engine.tests.test_discover
+  engine.tests.test_topiccursor engine.tests.test_crawlrefill engine.tests.test_crawlapprove`: 593 tests, OK, before and after the
+  review's fixes.
+- `engine.tests.test_crawlplan` was also run, because a comment in `crawlplan.py` changed: 80 tests, OK.
+
+Review: `reviewer` agent, 1 exchange, no blocking finding.
+- Applied:
+  - (F2) acceptance item 5 now says a held search neither counts nor breaks the run, as the code does;
+  - (F4) the test class's docstring states the new rule;
+  - (F5) the backlog test asserts the held line;
+  - (F6) `discover` uses `topiccursor.HELD`, and the key comments of `unserved_after` name the exception.
+- Not done, with reasons:
+  - (F1) no test that an open-copy row at a stuck site is still queued. Open-copy rows and requested-work rows never pass through
+    `discover.fill`: `crawlcopies` and `crawlworks` call `crawlqueue.enqueue` with no hold, and this increment does not touch them. A
+    test would sit in their modules, outside this increment's verification line.
+  - (F3) a side effect the plan does not state, left for the owner: an outstanding topic whose rows at other sites were all taken and
+    none kept, and whose other finds are held at a stuck site, now goes unserved by the rows-of-life rule. Before, its rows waiting at
+    the stuck site kept it outstanding.
+
+### Increment B
+
+Built in the worktree `agentrefill`, on Increment A:
+- `discover.fill`: every refill serves the outstanding topics (`served = out`), a later stalled refill too.
+- The `extra` state is gone, so a later stalled refill's searches count in `topic_searches` and `seed_searches`. A local `later`
+  takes its place in the citation walk's condition, which is otherwise unchanged. A later refill's walk part is computed with the
+  outstanding topics, as the first refill's is.
+- Each refill counts its counted searches of outstanding topics, new-topic searches included. The loop checks the rows after it
+  knows whose turn the next search is. When the rows are reached with no such search made, the next turn not the seed side's, and
+  some topic rows in the refill, it makes one agent search. That search stores at most `queue_high` rows past the rows. A pick that
+  asks no source leaves the condition for the next slot.
+- `_seed_turn`, `_seed_owed`, `_slots` and `_rows_wanted` are unchanged.
+- `_check_order` and `check`: no code change, a docstring note only. The preview takes every slot and from fresh cursors every
+  outstanding topic is new and searched first, so the rule never fires there. Its `rows` still shows `queue_high` and not the up to
+  `queue_high` more.
+- Wording: the approval summary (the Refill sentence and the Requests sentence), the `queue_high` key comments (`discover`, the plan
+  block of `population.md`), the `fill` docstring, `crawl-topics.md` (When a refill runs; At each refill, step 3),
+  `population.md` (A small queue, refilled as needed), and the README (Serving a request).
+
+Tests (`SmallQueueTest`):
+- Changed to the new rule:
+  - `test_a_later_stalled_refill_searches_the_seed_side_only` became `test_a_later_stalled_refill_searches_an_outstanding_topic`:
+    the topic is searched again.
+  - `test_a_later_stalled_refill_with_no_seed_side_asks_nothing` became
+    `test_a_later_stalled_refill_with_no_seed_side_searches_the_outstanding_topic`.
+  - `test_a_later_stalled_refill_does_not_count_in_the_days_split_between_seed_and_agent_searches` became
+    `test_a_later_stalled_refill_counts_in_the_days_split_between_seed_and_agent_searches`: the day's counts go to (2, 1).
+- No share or preview test asserted a refill that ended at its rows before an agent search; none was changed.
+- New tests:
+  - one agent search after a seed search that reached the rows, then the end;
+  - at most `queue_high` rows past the rows;
+  - an agent search that reaches the rows ends the refill;
+  - a next search owed to the seed ends at the rows;
+  - `seed_share` 1, with and without a seed topic;
+  - a new-topic search leaves no agent search past the rows;
+  - an agent pick that asks no source (a skipped query) leaves the next slots to try;
+  - within the slots;
+  - within `queued_total`;
+  - a later refill walks as a first one does.
+- Against Increment A's `discover.py` (commit 101a68d), 8 of the new tests failed. The walk test at first passed on the old code
+  (one kept work). It was given four kept works, and then failed on the old code and passed on the new.
+
+Verification, from the worktree root:
+- `KB_CONFIG_DIR=<empty config> <venv python> -W error::ResourceWarning -m unittest engine.tests.test_discover
+  engine.tests.test_crawlrefill engine.tests.test_crawlapprove engine.tests.test_topiccursor`: 615 tests, OK, before and after the
+  review's fixes.
+
+Review: `reviewer` agent, 1 exchange, no blocking finding.
+- Applied:
+  - (F3) a refill whose rows all go to the citation walk makes no agent search past them, as before;
+  - (F4) the Requests sentence and the `queue_high` key comments name the one search past the rows;
+  - (F5) this Result.
+- Recorded, not changed:
+  - (F1) the loop's condition counts a search a source answered, where the spec's definition of a search is one asked of a source.
+    The reviewer traced the cases (every source refusing, a GitHub skip, a refused new-topic search) and found no path where a
+    second asking search starts after the extra one.
+  - (F2) the preview, as above.
+  - (F6) no test of the other kind of pick that asks no source (a later page that no source that is on takes); the share over a day
+    is held by the existing tests of low refills.

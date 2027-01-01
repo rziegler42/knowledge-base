@@ -1710,10 +1710,13 @@ plan (the `[agents]` keys).
 - *Serving a request* (`kb/discover.py`, `kb/crawlrefill.py`, `kb/crawlstate.py`, `kb/topicloaded.py`, `kb/topiccursor.py`). An
   outstanding topic never searched gets one search at the next run, whatever the queue holds, at most `max_outstanding` such searches
   a UTC day, counted in the queue (`new_topic_searches`), so that neither a topic renewed as soon as it finishes nor a reset cursor
-  file can force more. A search for the seed side, and a citation walk, queue no row at a site that is stopped for the day or that
-  already holds `site_backlog` (40) queued rows. A refill runs when fewer than `queue_low` rows are queued and stops at `queue_high`, and, when fewer than `queue_low` of the
+  file can force more. A topic search, for the seed side or for an outstanding topic, and a citation walk, queue no row at a site that
+  is stopped for the day or that already holds `site_backlog` (40) queued rows; a search that queued no row and held a new one there
+  leaves its topic's streak as it was. A refill runs when fewer than `queue_low` rows are queued and stops at `queue_high`, and, when fewer than `queue_low` of the
   queued rows can be taken now, at most every `stalled_refill_gap_min` minutes (60) and `stalled_refills_per_day` times (12) a crawl
-  day (after the day's first, for the seed side only). Otherwise a refill searches the outstanding
+  day, each serving the outstanding topics as the day's first does. A refill whose rows are reached before it made a search for an
+  outstanding topic, when its next search is not the seed side's, makes one such search, which adds at most `queue_high` rows more.
+  Otherwise a refill searches the outstanding
   topics first (the least searched first, ties to the oldest added), and the seed side (the seed topics and the finished agent
   topics, by weight) whenever its searches of the UTC day would be under `seed_share`; the seed topics have no floor of their own
   within the seed side. The fetch takes the rows of outstanding topics first, and the seed side keeps `seed_share` of a day's
@@ -1722,7 +1725,8 @@ plan (the `[agents]` keys).
   it is **loaded** when each of its `test_questions` test questions (written by the query model after its first search, checked as
   queries, stored with their best closeness so far) is answered by an available book's `neutral_problem` or `neutral_provides` at
   `loaded_closeness` or more, or when its novelty is at the decay floor over a full window; it is **unserved** after `unserved_after`
-  searches in a row that queued nothing new, or when the rows of its life were all taken and none kept. An unserved topic's weight is
+  searches in a row that queued nothing new (one that queued nothing and held a new row at a stuck site leaves the count as it was),
+  or when the rows of its life were all taken and none kept. An unserved topic's weight is
   the floor. An embedding model that is down, or card vectors of another model, change no state at that run; a failed call to the
   query model holds only the topics that wait for their questions, and each run starts asking at a different place.
 - *Another open copy of a refused paper* (`kb/crawlcopies.py`; `docs/specs/population.md`, "Another copy after a refusal"). At each run

@@ -11,7 +11,8 @@ compared with the `neutral_problem` and `neutral_provides` vectors of the **avai
 - a topic is loaded when every question is answered, or when its novelty on the day's record of topic weights (`topicdecay`) is at or
   under `decay_floor` over a full window (`decay_window` measured books: a record that gives a novelty with fewer is not believed).
 
-**Unserved** is counted: `unserved_after` searches in a row that queued nothing new (the streak of its cursor), or its rows of this
+**Unserved** is counted: `unserved_after` searches in a row that queued nothing new (the streak of its cursor; a search that queued
+nothing and held a new row at a stuck site leaves the streak as it was, `topiccursor.HELD`), or its rows of this
 life all taken and none kept. A row that was never queued (blocked, or rejected for its type, when it was found) was never taken and
 does not count.
 
