@@ -2,6 +2,8 @@
 import builtins
 import contextlib
 import copy
+import ctypes
+import errno
 import fcntl
 import hashlib
 import io
@@ -645,6 +647,327 @@ class BatchTest(VectorsCase):
         asked = []
         got = self.build(stop=lambda: asked.append(1) or True)            # nothing waits: no call to stop
         self.assertEqual((asked, got["texts_sent"]), ([], 0))
+
+
+class PatchTest(VectorsCase):
+    """A bounded build over a usable file patches a private clone of it and renames it into place (plan
+    `2027-01-01-keep-the-theme-vectors-current-in-every-idle-window`, Increment A)."""
+
+    BOUND = 1000
+
+    def digest(self):
+        with open(self.path(), "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def rows(self):
+        """Every row of the file but the meta, with the vector bytes, in key order."""
+        with closing(sqlite3.connect(self.path())) as conn:
+            themes = conn.execute("SELECT book_id, version_id, theme_id, card_generation, theme_generation, book_title, citation, theme, hashes "
+                                  "FROM themes ORDER BY book_id, version_id, theme_id").fetchall()
+            vecs = conn.execute("SELECT book_id, version_id, theme_id, field, text_sha256, vector FROM vectors "
+                                "ORDER BY book_id, version_id, theme_id, field").fetchall()
+        return themes, vecs
+
+    def rewritten_rows(self):
+        """The rows a whole build of the same library writes, made over a copy so that the file under test is put back after."""
+        import shutil
+        keep = self.path() + ".test-keep"
+        shutil.copyfile(self.path(), keep)
+        try:
+            themevectors.build(self.store, self.mcfg, launcher=self.launcher, again=True)   # every vector made again, so that the bytes are checked too
+            return self.rows()
+        finally:
+            os.replace(keep, self.path())
+
+    def patched_and_rewritten(self, **kw):
+        """The rows a patch writes with `kw`, and those a bounded rewrite (the patch refused) writes with `kw` over the same file from before the patch."""
+        import shutil
+        keep = self.path() + ".test-before"
+        shutil.copyfile(self.path(), keep)
+        try:
+            patched = self.build(**kw)
+            got = self.rows()
+            shutil.copyfile(keep, self.path())
+            with unittest.mock.patch.object(themevectors, "_patch", return_value=None):
+                rewritten = self.build(**kw)
+            self.assertFalse(rewritten["patched"])
+            return patched, got, self.rows()
+        finally:
+            os.unlink(keep)
+
+    def refile(self, book, version, change):
+        """File a new generation of the book's themes, each theme changed by `change` (a function of a copy of it)."""
+        made = copy.deepcopy(theme.read(self.store, book, version)[1]["themes"])
+        for t in made:
+            change(t)
+        theme.file(self.store, theme.make(book, version, made))
+
+    def leftovers(self):
+        return [n for n in os.listdir(self.store.cfg["index_root"]) if n.startswith(themevectors.BUILD_PREFIX)]
+
+    def test_a_patch_gives_the_rows_a_whole_build_writes(self):
+        first, first_version = self.themed(rows_of(2))
+        gone = self.themed(other_rows(1))[0]
+        self.build()
+        self.themed(rows_of(3, limits="a limit that is new"))          # a new book, with new texts
+        self.store.set_state(gone, "weeded")                                # a book that leaves
+        self.refile(first, first_version, lambda t: t.update(summary=t["summary"] + " Changed."))   # changed texts
+        got = self.build(max_texts=self.BOUND)
+        self.assertTrue(got["patched"] and got["written"])
+        self.assertFalse(got["replaced"])
+        self.assertEqual(self.rows(), self.rewritten_rows())
+        self.assertNotIn(gone, {t[0] for t in self.rows()[0]})
+
+    def test_a_theme_whose_row_changed_but_not_its_texts_keeps_its_vectors_with_nothing_sent(self):
+        book, version = self.themed(rows_of(2))
+        self.build()
+        before = {(b, v, t, f): blob for b, v, t, f, _, blob in self.rows()[1]}
+        calls = self.calls()
+        self.refile(book, version, lambda t: t.update(flags=[{"kind": "a-new-flag", "detail": "a flag that changes the row and not the texts"}]))   # a new generation: new rows, the same texts
+        got = self.build(max_texts=self.BOUND)
+        self.assertEqual((got["texts_sent"], got["made"], self.calls()), (0, 0, calls))
+        self.assertEqual({t[4] for t in self.rows()[0]}, {2})               # the rows of the new generation
+        after = {(b, v, t, f): blob for b, v, t, f, _, blob in self.rows()[1]}
+        self.assertEqual(after, before)                                     # the same bytes, copied from the rows that were deleted
+        self.assertEqual(self.rows(), self.rewritten_rows())
+
+    def test_a_kept_vector_that_the_patch_copies_and_fails_its_check_is_sent_again(self):
+        book, version = self.themed(rows_of(1))
+        self.build()
+        dimension = self.mcfg["models"]["emb"]["dimension"]
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("UPDATE vectors SET vector = ? WHERE field = 'summary'", (struct.pack(f"<{dimension}f", *([float("nan")] * dimension)),))
+            conn.commit()
+        self.refile(book, version, lambda t: t.update(flags=[{"kind": "a-new-flag", "detail": "a flag that changes the row and not the texts"}]))   # the patch copies the theme's vectors
+        got = self.build(max_texts=self.BOUND)
+        self.assertEqual(got["texts_sent"], 1)
+        with closing(themevectors.connect(self.path(), readonly=True)) as conn:
+            themevectors.read_vectors(conn, dimension)                      # every vector is finite now
+
+    def test_a_vector_that_is_not_finite_and_not_copied_is_kept_by_the_patch_and_made_again_by_a_rewrite(self):
+        self.themed(rows_of(1))
+        self.build()
+        dimension = self.mcfg["models"]["emb"]["dimension"]
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("UPDATE vectors SET vector = ? WHERE field = 'summary'", (struct.pack(f"<{dimension}f", *([0.0] * dimension)),))
+            conn.commit()
+        self.themed(other_rows(1))
+        self.build(max_texts=self.BOUND)
+        with closing(themevectors.connect(self.path(), readonly=True)) as conn:
+            self.assertEqual(sum(1 for v in themevectors.iter_vectors(conn, dimension, lenient=True) if v["vector"] is None), 1)
+        self.build()
+        with closing(themevectors.connect(self.path(), readonly=True)) as conn:
+            themevectors.read_vectors(conn, dimension)
+
+    def test_vector_rows_with_no_theme_row_and_fields_no_longer_embedded_are_removed(self):
+        self.themed(rows_of(1))
+        self.build()
+        with closing(sqlite3.connect(self.path())) as conn:
+            b, v, t, f, h, blob = conn.execute("SELECT book_id, version_id, theme_id, field, text_sha256, vector FROM vectors LIMIT 1").fetchone()
+            conn.execute("INSERT INTO vectors VALUES (?, ?, ?, ?, ?, ?)", (b, v, "t9", f, h, blob))          # an orphan
+            conn.execute("INSERT INTO vectors VALUES (?, ?, ?, ?, ?, ?)", (b, v, t, "limits", h, blob))      # a field the theme has not
+            conn.commit()
+        self.build(max_texts=self.BOUND)
+        self.assertEqual(self.rows(), self.rewritten_rows())
+
+    def test_a_patch_that_changes_nothing_writes_nothing_and_keeps_the_time_of_the_build(self):
+        self.themed(rows_of(1))
+        self.build()
+        before, built = self.digest(), self.meta()["built"]
+        got = self.build(max_texts=self.BOUND, stop=lambda: True)
+        self.assertEqual((got["written"], got["texts_sent"], got["themes"]), (False, 0, 1))
+        self.assertEqual((self.digest(), self.meta()["built"]), (before, built))
+
+    def test_the_count_of_what_waits_and_a_bound_below_the_least_send_nothing(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(2))                                          # 12 texts wait
+        before = self.digest()
+        got = self.build(max_texts=5, least=20)
+        self.assertEqual((got["limited"], got["waiting"], got["texts_sent"], got["written"]), (True, 12, 0, False))
+        self.assertEqual(self.digest(), before)
+        got = self.build(max_texts=12, least=20)                            # fewer wait than the least: a bound that holds them all goes on
+        self.assertEqual((got["limited"], got["waiting"], got["texts_sent"]), (False, 12, 12))
+        self.assertEqual(themevectors.waiting_texts(self.store, self.mcfg), 0)
+        for bad in (-1, 1.5, True):
+            with self.subTest(bad), self.assertRaises(KbError):
+                self.build(max_texts=5, least=bad)
+        with self.assertRaises(KbError):
+            self.build(least=20)                                            # a least needs a bound
+
+    def test_a_stop_after_the_last_call_under_the_lock_or_before_the_rename_is_a_cut_that_writes_nothing(self):
+        self.themed(rows_of(1))
+        self.build()
+        book = self.themed(other_rows(1))[0]
+        for looks in (1, 2, 3):                                             # before the one call; then after it, under the lock, before the rename
+            with self.subTest(looks=looks):
+                before, asked = self.digest(), []
+                with self.assertRaises(themeextract.Cut):
+                    self.build(max_texts=self.BOUND, stop=lambda: asked.append(1) or len(asked) > looks)
+                self.assertEqual(self.digest(), before)
+                self.assertEqual(self.leftovers(), [])
+        self.build(max_texts=self.BOUND)
+        self.store.set_state(book, "weeded")                                # a patch that only removes rows and sends nothing
+        before = self.digest()
+        with self.assertRaises(themeextract.Cut):
+            self.build(max_texts=self.BOUND, stop=lambda: True)
+        self.assertEqual(self.digest(), before)
+
+    def test_a_file_written_by_another_writer_after_the_read_is_busy_and_keeps_that_writers_file(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+        done = []
+
+        def other_writer():
+            if not done:
+                done.append(1)
+                themevectors.build(self.store, self.mcfg, launcher=self.launcher)   # the owner's rewrite, between the read and the write
+            return False
+
+        with self.assertRaises(themevectors.Busy):
+            self.build(max_texts=self.BOUND, stop=other_writer)
+        self.assertEqual(len(self.themes_read()), 2)                        # the other writer's file is the one in place
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_file_renamed_in_during_the_read_is_busy(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+        real = themevectors._library
+
+        def library(store):
+            import shutil
+            shutil.copyfile(self.path(), self.path() + ".x")
+            os.replace(self.path() + ".x", self.path())                     # a new file at the name while the read goes on
+            return real(store)
+
+        with unittest.mock.patch.object(themevectors, "_library", library), self.assertRaises(themevectors.Busy):
+            self.build(max_texts=self.BOUND)
+        self.assertEqual(self.calls(), 1)                                   # the first build's call only
+
+    def test_a_locked_file_is_busy_and_never_rewritten_with_one_batch(self):
+        self.themed(rows_of(2))
+        self.build()
+        self.themed(other_rows(1))
+        before = self.digest()
+        with unittest.mock.patch.object(themevectors, "check_entry", side_effect=KbError("the file of theme vectors cannot be read (database is locked)")):
+            with self.assertRaises(themevectors.Busy):
+                self.build(max_texts=6)
+        self.assertEqual(self.digest(), before)
+
+    def test_a_failure_before_the_rename_leaves_the_file_and_no_folder(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+        before = self.digest()
+        with unittest.mock.patch.object(os, "replace", side_effect=OSError(28, "No space left on device")), self.assertRaises(KbError):
+            self.build(max_texts=self.BOUND)
+        self.assertEqual(self.digest(), before)
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(self.build(max_texts=self.BOUND)["texts_sent"], 6)
+
+    def test_a_reader_open_before_the_patch_reads_the_old_file_whole(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+        with closing(themevectors.connect(self.path(), readonly=True)) as conn:
+            self.assertEqual(len(themevectors.read_themes(conn)), 1)
+            self.build(max_texts=self.BOUND)
+            self.assertEqual(len(themevectors.read_themes(conn)), 1)          # the file it opened
+        self.assertEqual(len(self.themes_read()), 2)
+
+    def test_the_patched_file_is_private_and_the_clone_falls_back_to_a_copy(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+        got = self.build(max_texts=self.BOUND)
+        self.assertIn(got["copied"], ("clone", "copy"))
+        self.assertEqual(stat.S_IMODE(os.stat(self.path()).st_mode), 0o600)
+        self.themed(rows_of(1, limits="a limit of a third book"))
+        with unittest.mock.patch.object(themevectors, "_system_clonefile", return_value=None):
+            got = self.build(max_texts=self.BOUND)
+        self.assertEqual(got["copied"], "copy")
+        self.assertEqual(stat.S_IMODE(os.stat(self.path()).st_mode), 0o600)
+        self.assertEqual(self.rows(), self.rewritten_rows())
+
+    def test_a_refused_lock_is_busy_and_writes_nothing(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+        before = self.digest()
+        with themevectors.lock(self.store.cfg["index_root"]), self.assertRaises(themevectors.Busy):
+            self.build(max_texts=self.BOUND, lock_wait=0.1)
+        self.assertEqual(self.digest(), before)
+
+    def test_a_leftover_of_a_killed_build_is_removed_by_the_next_patch_even_one_that_writes_nothing(self):
+        self.themed(rows_of(1))
+        self.build()
+        left = os.path.join(self.store.cfg["index_root"], themevectors.BUILD_PREFIX + "killed")
+        os.mkdir(left)
+        put(os.path.join(left, themevectors.INDEX_FILE), "half")
+        got = self.build(max_texts=self.BOUND)
+        self.assertFalse(got["written"])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_kept_vector_that_fails_its_check_with_no_room_in_the_bound_leaves_its_theme_out_whole(self):
+        book, version = self.themed(rows_of(1))
+        self.build()
+        dimension = self.mcfg["models"]["emb"]["dimension"]
+        with closing(sqlite3.connect(self.path())) as conn:
+            conn.execute("UPDATE vectors SET vector = ? WHERE field = 'summary'", (struct.pack(f"<{dimension}f", *([float("nan")] * dimension)),))
+            conn.commit()
+        self.refile(book, version, lambda t: t.update(flags=[{"kind": "a-new-flag", "detail": "a flag that changes the row and not the texts"}]))
+        got, patched, rewritten = self.patched_and_rewritten(max_texts=0)
+        self.assertEqual((got["texts_sent"], got["themes"]), (0, 0))
+        self.assertEqual(patched, rewritten)                              # left out whole, as a bounded rewrite leaves it
+        self.assertEqual(patched, ([], []))
+        self.assertEqual(self.build(max_texts=self.BOUND)["texts_sent"], 6)   # its rows went with it: every text is sent again
+
+    def test_a_patch_whose_bound_leaves_candidates_out_gives_the_rows_of_a_bounded_rewrite(self):
+        first, first_version = self.themed(rows_of(2))
+        self.build()
+        self.themed(other_rows(1))                                        # a new book: six new texts
+        self.themed(rows_of(1, limits="a limit of a third book"))        # another, sharing all but its limit with the first
+        self.refile(first, first_version, lambda t: t.update(summary=t["summary"] + " Changed."))
+        got, patched, rewritten = self.patched_and_rewritten(max_texts=4)
+        self.assertTrue(got["patched"])
+        self.assertLess(got["texts_sent"], got["waiting"])               # the bound left a candidate out
+        self.assertGreater(got["texts_sent"], 0)
+        self.assertEqual(patched, rewritten)
+
+    def test_a_volume_that_cannot_clone_falls_back_to_a_copy(self):
+        self.themed(rows_of(1))
+        self.build()
+        self.themed(other_rows(1))
+
+        def refusing(src, dst, flags):
+            ctypes.set_errno(errno.ENOTSUP)
+            return -1
+
+        with unittest.mock.patch.object(themevectors, "_system_clonefile", return_value=refusing):
+            got = self.build(max_texts=self.BOUND)
+        self.assertEqual(got["copied"], "copy")
+
+        def failing(src, dst, flags):
+            ctypes.set_errno(errno.EACCES)
+            return -1
+
+        self.themed(rows_of(1, limits="a limit of one more book"))
+        before = self.digest()
+        with unittest.mock.patch.object(themevectors, "_system_clonefile", return_value=failing), self.assertRaises(KbError):
+            self.build(max_texts=self.BOUND)
+        self.assertEqual(self.digest(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_file_that_cannot_be_patched_is_rewritten_and_keeps_its_bound(self):
+        self.themed(rows_of(3))
+        self.build(cfg=with_embedding(model="other-model:1"))
+        got = self.build(max_texts=6)
+        self.assertEqual((got["patched"], got["replaced"], got["texts_sent"]), (False, True, 6))
+        put(self.path(), b"not a database", "wb")
+        got = self.build(max_texts=6)
+        self.assertEqual((got["patched"], got["texts_sent"]), (False, 6))
 
 
 class WhatIsReadTest(VectorsCase):

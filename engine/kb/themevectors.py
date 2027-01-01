@@ -19,7 +19,8 @@ and for each book `card.read` gives its newest card (a book whose newest card is
 and `theme.read` its newest valid generation of themes. No book text, conversion or manifest is opened. A book that is not active, has no
 card that can be read, has no themes, or whose themes cannot be read is left out and counted. It is derived and can be thrown away. `build` keeps the vector of a text whose hash, model and document prefix have not
 changed, sends every other text (once, however many themes hold it) to the embedding model that the config names for `card-embed`, and
-writes a new file in a folder of its own which it renames into place under a lock. A build does not reuse a file that this engine did not
+writes a new file in a folder of its own which it renames into place under a lock; a bounded build over a usable file patches a clone of it
+there instead, writing only the rows that change (`_patch`). A build does not reuse a file that this engine did not
 make, that is damaged or of another format, or that was made for another model, dimension or document prefix: it makes every vector and
 replaces the file when it is whole, and says so (`replaced`). A search refuses such a file.
 
@@ -29,6 +30,8 @@ numbers and not all zeros. A theme read from the file is checked as a theme is (
 The citation line is the card's (`catalog.citation_of`) with the section of the theme's anchor and the language, which no card or theme
 records, so it says `Language: not recorded`."""
 import copy
+import ctypes
+import errno
 import fcntl
 import json
 import math
@@ -86,7 +89,8 @@ def sha256(text):
 
 
 class Busy(KbError):
-    """Another writer holds the lock of the file of theme vectors, and still did after the wait."""
+    """Another writer holds the lock of the file of theme vectors, and still did after the wait; or, for a patch, the file is locked or busy,
+    or was written by another process since it was read."""
 
 
 @contextmanager
@@ -419,7 +423,8 @@ def _stored_hashes(path, entry):
     type and length of each vector and never from its bytes (the plan
     `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`, Increment A). The file is checked as
     `_old_vectors` checks it; a file that is missing, refused or of another model, dimension or prefix, and a database error, give none. A
-    vector of the right length whose numbers are not finite or are all zero is among them: the build finds it and makes it again."""
+    vector of the right length whose numbers are not finite or are all zero is among them: the rewrite finds it and makes it again, and a patch
+    keeps it unless it copies it."""
     if not os.path.lexists(path):
         return set()
     try:
@@ -473,7 +478,284 @@ def _batch(books, old, max_texts):
     return narrowed, taken
 
 
-def build(store, cfg, again=False, launcher=None, root=None, stop=None, max_texts=None, group=None, lock_wait=None):
+CLONE_NOFOLLOW = 0x0001   # clonefile(2): a link at the source is cloned as a link, never followed (the patch then refuses it as a file that is not this engine's)
+COPY_CHUNK = 1 << 20      # the bytes read at a time when the clone falls back to a copy
+_SYSTEM_LIBRARY = "/usr/lib/libSystem.B.dylib"
+_NOT_CLONABLE = {errno.ENOTSUP, errno.EXDEV, errno.ENOSYS, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP)}
+
+
+def _system_clonefile():
+    """The system's `clonefile`, or None where there is none (not macOS, or a library without it). Tests replace it."""
+    try:
+        function = ctypes.CDLL(_SYSTEM_LIBRARY, use_errno=True).clonefile
+    except (OSError, AttributeError):
+        return None
+    function.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32)
+    function.restype = ctypes.c_int
+    return function
+
+
+def _clone(src, dst):
+    """Make `dst`, a new name in the build's own folder, a copy of the file at `src`: an APFS clone, which copies no data, where the system
+    has `clonefile` and the volume takes it, and otherwise a copy of the bytes. A link at `src` is never followed (`CLONE_NOFOLLOW`, and
+    `O_NOFOLLOW` for the copy). `dst` is left at mode 600. Returns `"clone"` or `"copy"`; an error is an `OSError`."""
+    clonefile = _system_clonefile()
+    if clonefile is not None:
+        if clonefile(os.fsencode(src), os.fsencode(dst), CLONE_NOFOLLOW) == 0:
+            os.chmod(dst, 0o600, follow_symlinks=False)
+            return "clone"
+        code = ctypes.get_errno()
+        if code not in _NOT_CLONABLE:
+            raise OSError(code, os.strerror(code))
+    source = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        target = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            while True:
+                chunk = os.read(source, COPY_CHUNK)
+                if not chunk:
+                    break
+                view = memoryview(chunk)
+                while view:
+                    view = view[os.write(target, view):]
+            os.fsync(target)
+        finally:
+            os.close(target)
+    finally:
+        os.close(source)
+    return "copy"
+
+
+def _file_identity(path):
+    """`(device, inode, size, modification time)` of the file at `path`, not following a link, or None when there is none. Every writer of the
+    file takes the writers' lock and puts a new file in place, so a file whose identity is the same under the lock as at the build's read has had
+    no writer since."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _built_of(path):
+    """The `built` of the meta of the file at `path`, or None when it cannot be read."""
+    try:
+        with closing(connect(path, readonly=True)) as conn:
+            return dict(conn.execute("SELECT key, value FROM meta").fetchall()).get("built")
+    except (KbError, sqlite3.Error):
+        return None
+
+
+def _is_busy(error):
+    """True when an error of the database says it is locked or busy, which is another process at work and not a file that cannot be used."""
+    text = str(error).casefold()
+    return "database is locked" in text or "database table is locked" in text or "database is busy" in text
+
+
+def _theme_rows(book, made_theme, texts):
+    """The row of the themes table and the hashes by field that a build writes for one theme of a book of the library."""
+    hashes = {field: sha256(text) for field, text in texts.items()}
+    return ((book["book_id"], book["version_id"], made_theme["id"], book["card_generation"], book["theme_generation"], book["title"],
+             citation_line(book["citation_base"], made_theme["anchor"]["path"]), json.dumps(made_theme, sort_keys=True),
+             json.dumps(hashes, sort_keys=True)), hashes)
+
+
+def _read_for_patch(store, final, entry, max_texts):
+    """What a patch needs, read before any call and without the lock, with the file open for the whole read: its meta, the key, hash, type and
+    length of each stored vector (never its bytes, but those of the kept vectors the batch will copy), its theme rows, the library, and the
+    batch for `max_texts`. None when the file cannot be patched (missing, a link, not this engine's, damaged, for another model, dimension or
+    prefix, or holding a row this engine does not write): the rewrite then replaces it. A file that is locked or busy, or whose identity is
+    not the same after the read as before it, is `Busy`, never None, so that no rewrite holding one batch takes its place."""
+    before = _file_identity(final)
+    if before is None:
+        return None
+    try:
+        if not stat.S_ISREG(os.lstat(final).st_mode):
+            return None
+    except OSError:
+        return None
+    size = 4 * entry["dimension"]
+    try:
+        with closing(connect(final, readonly=True)) as conn:
+            meta = check_entry(conn, entry)
+            stored_vectors, usable = {}, {}     # (book, version, theme) -> {field: (rowid, sha, usable)}; sha -> rowid of a usable row
+            for rowid, book_id, version_id, theme_id, field, sha, kind, length in conn.execute(
+                    "SELECT rowid, book_id, version_id, theme_id, field, text_sha256, typeof(vector), length(vector) FROM vectors"):
+                _check_vector_key(book_id, version_id, theme_id, field, sha)
+                good = kind == "blob" and length == size
+                stored_vectors.setdefault((book_id, version_id, theme_id), {})[field] = (rowid, sha, good)
+                if good:
+                    usable.setdefault(sha, rowid)
+            stored_themes = {(r[0], r[1], r[2]): tuple(r) for r in conn.execute(
+                "SELECT book_id, version_id, theme_id, card_generation, theme_generation, book_title, citation, theme, hashes FROM themes")}
+            books, counts = _library(store)
+            wanted = []                          # (key, row, hashes, texts), in the order of the library
+            for book in books:
+                for made_theme, texts in book["themes"]:
+                    theme_row, hashes = _theme_rows(book, made_theme, texts)
+                    wanted.append(((book["book_id"], book["version_id"], made_theme["id"]), theme_row, hashes, texts))
+            present, candidates = set(), []
+            for key, theme_row, hashes, texts in wanted:
+                fields = stored_vectors.get(key, {})
+                if (stored_themes.get(key) == theme_row and set(fields) == set(hashes)
+                        and all(fields[f][1] == hashes[f] and fields[f][2] for f in hashes)):
+                    present.add(key)             # in the file as a whole build would write it: left as it is
+                else:
+                    candidates.append((key, theme_row, hashes, texts))
+            waiting = len({sha for _, _, hashes, _ in wanted for sha in hashes.values() if sha not in usable})
+            taken, todo, kept_bytes = _batch_for_patch(conn, candidates, usable, entry["dimension"], max_texts)
+    except Busy:
+        raise
+    except (KbError, sqlite3.Error) as e:
+        if _is_busy(e):
+            raise Busy("the file of theme vectors is busy; try again when the other process has finished") from None
+        return None
+    if _file_identity(final) != before or _built_of(final) != meta["built"]:
+        raise Busy("the file of theme vectors changed while it was read; try again")
+    return {"before": before, "meta": meta, "counts": counts, "stored_vectors": stored_vectors, "stored_themes": stored_themes,
+            "present": present, "waiting": waiting, "taken": taken, "todo": todo, "kept_bytes": kept_bytes}
+
+
+def _batch_for_patch(conn, candidates, usable, dimension, max_texts):
+    """`(taken, todo, kept_bytes)`: the candidate themes that fit `max_texts` texts to send, in order and whole (a theme that needs no new text
+    is always taken), the texts to send, and the bytes of the kept vectors the taken themes need, read by rowid and checked. A text whose
+    stored vector fails the check is sent instead, and the batch is made again with it."""
+    bad, kept_bytes = set(), {}
+    while True:
+        taken, todo = [], {}
+        for key, theme_row, hashes, texts in candidates:
+            need = {}
+            for field, text in texts.items():
+                sha = hashes[field]
+                if (sha not in usable or sha in bad) and sha not in todo:
+                    need[sha] = text
+            if len(todo) + len(need) <= max_texts:
+                todo.update(need)
+                taken.append((key, theme_row, hashes))
+        wanted = sorted({sha for _, _, hashes in taken for sha in hashes.values() if sha in usable and sha not in bad and sha not in kept_bytes})
+        fresh_bad = False
+        for start in range(0, len(wanted), 500):
+            part = wanted[start:start + 500]
+            rowids = [usable[sha] for sha in part]
+            blobs = dict(conn.execute(f"SELECT rowid, vector FROM vectors WHERE rowid IN ({','.join('?' * len(rowids))})", rowids).fetchall())
+            for sha, rowid in zip(part, rowids):
+                blob = blobs.get(rowid)
+                try:
+                    unpack(blob, dimension)
+                    kept_bytes[sha] = blob
+                except KbError:
+                    bad.add(sha)
+                    fresh_bad = True
+        if not fresh_bad:
+            return taken, todo, kept_bytes
+
+
+def _patch(store, cfg, name, entry, index_root, final, max_texts, least, stop, launcher, root, group, lock_wait):
+    """A bounded build over a usable file (plan `2027-01-01-keep-the-theme-vectors-current-in-every-idle-window`, Increment A): the batch's
+    texts are embedded, then, under the lock, a private clone of the file is patched in one transaction and renamed into place, so that a
+    reader's open connection keeps the whole file it opened and a build that is killed leaves only its own folder. Returns the result, or None
+    when the file cannot be patched, and the caller rewrites it."""
+    try:                                                              # what a killed build left is removed first, when no other writer holds the lock
+        with lock(index_root, wait=0):
+            _clean_leftovers(index_root)
+    except Busy:
+        pass
+    read = _read_for_patch(store, final, entry, max_texts)
+    if read is None:
+        return None
+    meta, present, taken, todo = read["meta"], read["present"], read["taken"], read["todo"]
+    taken_keys = {key for key, _, _ in taken}
+    final_keys = present | taken_keys
+    doomed_themes = [key for key in read["stored_themes"] if key not in final_keys or key in taken_keys]
+    doomed_vectors = [(rowid,) for key, fields in read["stored_vectors"].items() if key not in final_keys or key in taken_keys
+                      for rowid, _, _ in fields.values()]
+    kept_present = sum(len(read["stored_vectors"].get(key, {})) for key in present)
+    base = {**read["counts"], "waiting": read["waiting"], "patched": True, "replaced": False, "dimension": entry["dimension"], "model": meta["model"],
+            "copied": None, "written": False, "limited": False}
+    if least is not None and max_texts < min(least, read["waiting"]):
+        return {**base, "themes": len(present), "built": len({key[0] for key in present}), "vectors": kept_present, "kept": kept_present,
+                "made": 0, "texts_sent": 0, "limited": True}
+    made_vectors, made_model = {}, None
+    copying = {sha for _, _, hashes in taken for sha in hashes.values() if sha not in todo}
+    keeps = bool(kept_present or copying)                              # as in the rewrite: a model other than the one of the kept vectors is refused
+    items = list(todo.items())
+    per = max(1, models.MAX_EMBED_NUMBERS // entry["dimension"])
+    if group is not None:
+        per = min(per, group)
+    for start in range(0, len(items), per):
+        if stop is not None and stop():
+            raise themeextract.Cut()
+        group_items = items[start:start + per]
+        got = models.embed(cfg, name, [t for _, t in group_items], launcher=launcher, root=root, kind="document")
+        if keeps and got["model"] != meta["model"]:
+            raise KbError(f"the model the bridge reports ({textutil.clean(got['model'], 60)}) is not the one that made the vectors that "
+                          f"are kept ({textutil.clean(meta['model'], 60)}); run `{COMMAND} --again` to make every vector again")
+        if made_model is not None and got["model"] != made_model:
+            raise KbError("the model that the bridge reported changed between the chunks of one build")
+        made_model = got["model"]
+        made_vectors.update({sha: vectors.pack(vec) for (sha, _), vec in zip(group_items, got["vectors"])})
+    theme_rows, vector_rows, made = [], [], 0
+    for key, theme_row, hashes in taken:
+        theme_rows.append(theme_row)
+        for field, sha in hashes.items():
+            if sha in made_vectors:
+                blob, made = made_vectors[sha], made + 1
+            else:
+                blob = read["kept_bytes"][sha]
+            vector_rows.append((key[0], key[1], key[2], field, sha, blob))
+    total = kept_present + len(vector_rows)
+    done = {**base, "themes": len(final_keys), "built": len({key[0] for key in final_keys}), "vectors": total, "kept": total - made, "made": made,
+            "texts_sent": len(todo)}
+    if not doomed_themes and not doomed_vectors and not theme_rows:
+        return done                                                   # nothing changes: nothing is written, and `built` stays as it was
+    if stop is not None and stop():                                   # after the last call, and for a patch that sends nothing
+        raise themeextract.Cut()
+    model = made_model or (meta["model"] if keeps else entry["model"])
+    done["model"] = model
+    new_meta = {"format": str(FORMAT), "model": model, "configured": entry["model"], "dimension": str(entry["dimension"]),
+                "document_prefix_sha256": vectors.prefix_hash(entry), "built": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    how = None
+    with lock(index_root, wait=lock_wait):
+        folder = None
+        try:
+            if stop is not None and stop():                           # the wait for the lock may have passed the caller's time
+                raise themeextract.Cut()
+            if _file_identity(final) != read["before"] or _built_of(final) != meta["built"]:
+                raise Busy("the file of theme vectors was written by another process since it was read; try again")
+            _clean_leftovers(index_root)
+            # as in the rewrite: a folder private to the owner, with a name no one can know before it is made
+            folder = tempfile.mkdtemp(prefix=BUILD_PREFIX, dir=index_root)
+            identity = vectors._identity(folder)
+            fresh = os.path.join(folder, INDEX_FILE)
+            how = _clone(final, fresh)
+            with closing(connect(fresh)) as conn:
+                conn.executemany("DELETE FROM themes WHERE book_id = ? AND version_id = ? AND theme_id = ?", doomed_themes)
+                conn.executemany("DELETE FROM vectors WHERE rowid = ?", doomed_vectors)
+                conn.executemany("INSERT INTO themes (book_id, version_id, theme_id, card_generation, theme_generation, book_title, citation, theme, hashes) "
+                                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", theme_rows)
+                conn.executemany("INSERT INTO vectors (book_id, version_id, theme_id, field, text_sha256, vector) VALUES (?, ?, ?, ?, ?, ?)", vector_rows)
+                conn.execute("DELETE FROM meta")
+                conn.executemany("INSERT INTO meta (key, value) VALUES (?, ?)", sorted(new_meta.items()))
+                conn.commit()                                         # one transaction: the module's connection begins it at the first write
+            store._guard()
+            if vectors._identity(folder) != identity:
+                raise KbError("the folder in which the file of theme vectors was patched is not the one that was made; nothing was put in place")
+            if stop is not None and stop():                           # the last look before the file is put in place
+                raise themeextract.Cut()
+            for stale in (final + "-journal", final + "-wal", final + "-shm"):
+                vectors._remove(stale, "a file of the old theme vectors")
+            os.replace(fresh, final)
+        except sqlite3.Error as e:
+            raise KbError(f"the file of theme vectors could not be written ({e})") from None
+        except OSError as e:
+            raise KbError(f"the file of theme vectors could not be written ({e.strerror or 'error'})") from None
+        finally:
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+    return {**done, "copied": how, "written": True}
+
+
+def build(store, cfg, again=False, launcher=None, root=None, stop=None, max_texts=None, group=None, lock_wait=None, least=None):
     """Build the file of theme vectors again from the cards and the themes and put it in place of the old one. Returns the counts: the books
     listed (`books`), those left out (`inactive`, `no_card`, `no_themes`, `unreadable`) and built (`built`, so that `books` is their sum), the themes built (`themes`),
     the vectors in the file, the vectors `kept` from the old file and `made` now, the texts sent (`texts_sent`, each once), the model the
@@ -489,7 +771,12 @@ def build(store, cfg, again=False, launcher=None, root=None, stop=None, max_text
     about as often as a call takes. `stop` is a function that says true when the caller wants no more calls: it is looked at before each call, and a stop raises
     `themeextract.Cut` with the call not made and nothing written, so that the old file is as it was. `lock_wait` is the seconds to wait for the lock at the write (the catalog's two
     minutes when none is given): a caller that has a time to keep gives a few, and a refusal is `Busy`, with nothing written. `again` and `max_texts` do not go together: every
-    vector made again from a batch would drop the themes embedded before."""
+    vector made again from a batch would drop the themes embedded before.
+
+    **A bounded build over a usable file patches it** (`_patch`; plan `2027-01-01-keep-the-theme-vectors-current-in-every-idle-window`, Increment A): it reads the library once
+    and, from the file, no vector but those the batch copies, then clones the file into a private folder under the lock, writes only the rows that change and renames the clone
+    into place. It looks at `stop` after the last call, once the lock is held and before the rename as well. `least` (with `max_texts` only) sends nothing and writes nothing
+    when the bound is below the smaller of it and the texts that wait (`limited`). The result also says `waiting`, `patched`, `copied`, `written` and `limited`."""
     if type(again) is not bool:
         raise KbError("again is true or false")
     if max_texts is not None and (type(max_texts) is not int or max_texts < 0):
@@ -502,10 +789,25 @@ def build(store, cfg, again=False, launcher=None, root=None, stop=None, max_text
         raise KbError("again makes every vector again and cannot be bounded by max_texts: the file would lose the themes embedded before")
     if stop is not None and not callable(stop):
         raise KbError("stop is a function, or none")
+    if least is not None and (type(least) is not int or least < 0 or max_texts is None):
+        raise KbError("least is a whole number of texts, given only with max_texts, or none")
+    if max_texts is not None:                                       # a bounded build over a usable file patches a clone of it
+        name, _ = models.choose(cfg, "card-embed")
+        entry = models.registry(cfg)[name]
+        store._guard()
+        index_root = store.cfg["index_root"]
+        patched = _patch(store, cfg, name, entry, index_root, path_of(index_root), max_texts, least, stop, launcher, root, group, lock_wait)
+        if patched is not None:
+            return patched
     plan = _plan_build(store, cfg, again)
     name, entry, index_root, final = plan["name"], plan["entry"], plan["index_root"], plan["final"]
     books, counts, old, old_model, reason, todo, keeps = plan["books"], plan["counts"], plan["old"], plan["old_model"], plan["reason"], plan["todo"], plan["keeps"]
+    waiting = len(todo)
     if max_texts is not None:
+        if least is not None and max_texts < min(least, waiting):
+            return {**counts, "themes": 0, "built": 0, "vectors": 0, "kept": 0, "made": 0, "texts_sent": 0, "model": old_model or entry["model"],
+                    "dimension": entry["dimension"], "replaced": False, "waiting": waiting, "patched": False, "copied": None,
+                    "written": False, "limited": True}
         books, todo = _batch(books, old, max_texts)
     made_vectors, made_model = {}, None
     items = list(todo.items())
@@ -572,7 +874,8 @@ def build(store, cfg, again=False, launcher=None, root=None, stop=None, max_text
             if folder is not None:  # whatever went wrong, the old file is as it was and no folder of the build is left
                 shutil.rmtree(folder, ignore_errors=True)
     return {**counts, "vectors": len(vector_rows), "kept": kept, "made": made, "texts_sent": len(todo), "model": model,
-            "dimension": entry["dimension"], "replaced": reason is not None}
+            "dimension": entry["dimension"], "replaced": reason is not None, "waiting": waiting, "patched": False, "copied": None,
+            "written": True, "limited": False}
 
 
 def _shown(value):

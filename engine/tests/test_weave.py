@@ -1811,6 +1811,16 @@ class RepairCase(StatusCase):
 
 @needs_numpy
 class RepairTest(RepairCase):
+    def test_a_patched_file_of_vectors_is_seen_as_a_rewritten_one_and_its_build_is_recorded(self):
+        self.vectors_sql("UPDATE meta SET value = '2020-01-01T00:00:00+00:00' WHERE key = 'built'")   # so that the patch's time is another
+        self.themed(self.themes_of("Z", 2))
+        got = self.build(max_texts=1000)                                  # a bounded build patches the file (plan `2027-01-01-keep-the-theme-vectors-current-in-every-idle-window`)
+        self.assertTrue(got["patched"] and got["written"])
+        state = self.status()
+        self.assertEqual((state["themes_in_vectors_file"], state["waiting"]["new"]), (22, 2))
+        self.repair(force=True)
+        self.assertEqual(weave.read(self.weave_path())["meta"]["vectors_built"], self.meta()["built"])
+
     def test_a_book_that_came_after_the_weave_is_added_by_the_rule_and_the_edges_and_the_median_are_kept(self):
         old, before = weave.read(self.weave_path()), file_sha256(self.weave_path())
         old_names = self.names()

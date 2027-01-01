@@ -667,7 +667,10 @@ class VectorsTest(IdleCase):
         self.books(1)
         with mock.patch.object(themevectors, "lock", wraps=themevectors.lock) as locked:
             self.idle(GOOD)
-        self.assertEqual([c.kwargs.get("wait") for c in locked.call_args_list], [crawlidle.LOCK_LOOK_S, crawlidle.LOCK_WRITE_S])
+        waits = [c.kwargs.get("wait") for c in locked.call_args_list]
+        self.assertEqual(waits[0], crawlidle.LOCK_LOOK_S)
+        self.assertEqual(waits[-1], crawlidle.LOCK_WRITE_S)
+        self.assertTrue(all(w == 0 for w in waits[1:-1]))                  # a patch's look for what a killed build left never waits either
 
     def test_a_lock_that_is_taken_between_the_look_and_the_write_is_a_skipped_step_too_and_not_a_failed_one(self):
         self.books(1)

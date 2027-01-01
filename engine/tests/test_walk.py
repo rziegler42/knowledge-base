@@ -1887,6 +1887,21 @@ class WalkIdentityOfTheVectorsTest(WalkCase):
             with self.assertRaisesRegex(KbError, "ask again", msg=str(over)):
                 walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=self.page(**over))
 
+    def test_a_file_patched_while_the_walk_runs_is_refused(self):
+        with closing_sqlite(themevectors.path_of(self.index_root())) as conn:         # a build time that a patch now cannot repeat
+            conn.execute("UPDATE meta SET value = '2020-01-01T00:00:00+00:00' WHERE key = 'built'")
+        patched = []
+
+        def search(question, limit):
+            if not patched:
+                self.themed(self.themes_of("Z", 1))
+                patched.append(self.build(max_texts=1000))                              # a bounded build patches the file between the walk's read and the search
+            return self.search(question, limit=limit)
+
+        with self.assertRaisesRegex(KbError, "ask again"):
+            walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=search)
+        self.assertTrue(patched[0]["patched"] and patched[0]["written"])
+
     def test_the_same_build_is_accepted_and_reported(self):
         out = walk.theme_walk(self.index_root(), self.mcfg, OnlyReads(self.store), [self.QUESTION], search=self.page(), limit=3)
         self.assertEqual((out["header"]["embedding"]["model"], out["header"]["embedding"]["built"]), (self.meta()["model"], self.meta()["built"]))

@@ -1,6 +1,6 @@
 # Keep the theme vectors current in every idle window, and give the themes the rest of it
 
-Status: Proposed
+Status: In Progress
 Created: 2027-01-01
 Candidate: none (a correction that follows from a measured fault of the idle window: the theme vectors are built only in the long window of a day whose fetches are used up)
 Specs: population, theme
@@ -327,4 +327,58 @@ gated:
 
 ## Result
 
-Empty until work starts.
+### Increment A
+
+Built in the worktree `vecpatch` on 473b6ba.
+
+- `themevectors.build` sends a bounded build over a usable file to `_patch`:
+  - `_read_for_patch` reads, with the file open once: the meta, the key, hash, type and length of each vector, the theme rows and the library.
+    With `_batch_for_patch` it reads the batch and the bytes of only the kept vectors its rows copy, each checked with `unpack`; one that fails
+    is sent again, or its theme is left out whole.
+  - The file's identity (device, inode, size, modification time) and its `built` are compared after the read and again under the lock. A
+    change is `Busy`, and so is an error of the database that says it is locked or busy.
+  - Under the lock a private clone is made (`clonefile` with `CLONE_NOFOLLOW` through `ctypes`, or a copy with `O_NOFOLLOW`, mode 600). The
+    rows that change are written in one transaction, and the clone is renamed into place.
+  - `stop` is looked at before each call, after the last one (or for a patch that sends nothing), once the lock is held, and before the
+    rename.
+  - A patch that changes nothing writes nothing. The leftovers of a killed build are removed first, when the lock is free.
+- `build` also takes `least` and gives `waiting`, `patched`, `copied`, `written` and `limited`, on the rewrite too, whose bound is kept.
+- Docs: `theme.md` and `population.md` (the bullet on bounded batches), the README's theme-vectors paragraph, and the module's docstrings.
+- Beyond the listed areas: `test_crawlidle`'s test of the lock's waits now allows the patch's look for leftovers, which does not wait.
+
+**Measurement (step 5).** On 2027-01-01, over 473b6ba with this increment applied in the worktree, with Python 3.15.0 and sqlite 3.54.1. The
+owner's library was read read-only, a crawl run was active, the embedding was a stub (nothing sent), and these are single runs.
+- The clone of the 3.9 GB file took 0.00 seconds (`clone`).
+- The read took 32.9 to 33.5 seconds, with 10,024 texts waiting.
+- A patch of 40 texts took 33.0 seconds in all, its own read included, and one of 1,500 texts 33.1.
+- Ten patches of 40 in a row took 362.1 seconds, about 36 seconds each: the figure `THEME_FIXED_S` is taken from.
+- The 1,500 texts made the file 20 MB larger, and ten patches of 40 another 5 MB, about the size of the vectors added.
+- The scratch clone was removed.
+
+**Verification as run.**
+- Against 473b6ba's `themevectors.py`, 10 of the 15 first tests of `PatchTest` failed or errored. The five that passed test what the rewrite
+  already did: kept bytes for a changed row, a bad kept vector sent again, orphan rows removed, a failure before the rename, a reader that is
+  open.
+- The plan's line, from the worktree root with the standing environment: `engine.tests.test_themevectors engine.tests.test_walk
+  engine.tests.test_weave engine.tests.test_crawlidle`. Ran 826 tests, OK, with no warning lines, a crawl run being active.
+- In main after the copy (the diffs of the copy compared the same): the same line, Ran 826 tests, OK.
+
+**Review.** The reviewer agent, one exchange of six, found no blocking findings. These were applied:
+- `built` is checked with the identity;
+- the reference of the tests makes every vector again, so that the bytes are checked too;
+- tests of a refused lock, a leftover, a bad kept vector with no room, and `clonefile` refusing with `ENOTSUP` and failing with `EACCES`;
+- a patch whose bound leaves a candidate out, and the bad kept vector with no room, are each compared with a bounded rewrite over a copy of the
+  same file from before the patch (the patch refused), bytes included;
+- leftovers removed at the start;
+- `keeps` counts only the bytes copied;
+- the model of a file with nothing kept is chosen as the rewrite chooses it;
+- a `limited` rewrite does not say `replaced`;
+- the docstrings of `Busy` and `_stored_hashes`, and the two untrue sentences of `population.md`.
+
+Not applied:
+- a text whose first stored row fails its check is sent again even if a second row of the same hash is good (rare, and the rows still equal
+  a rewrite's);
+- any error of the read that is not busy falls to the rewrite, which keeps the old vectors;
+- the locked-file test sets the error's text and does not lock a real database.
+
+A stale theme left out of a bounded patch loses its rows, as in a bounded rewrite, so its texts are all sent again later.
