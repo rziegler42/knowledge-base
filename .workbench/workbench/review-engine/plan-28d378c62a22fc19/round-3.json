@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Scope, second bullet; Increment B, steps 1 and 3",
+      "problem": "The repayment check applies only to the first search. At seed_share 0.99 on an empty day, the first search goes to the seed side. If the refill still needs rows, the second search goes to an agent because the seed side is at 100%. Repaying that search needs 98 more seed searches, so the refill can hit MAX_PICKS with debt the initial check was meant to prevent.",
+      "severity": "major",
+      "suggestion": "Before each agent search, check whether the seed side can repay the resulting debt within the remaining picks. Add a near-1 test where the initial seed search leaves the refill below its row target."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Scope, second bullet; Assumptions and constraints, fourth bullet; Increment B, step 1",
+      "problem": "The seed_share 1 exception covers queue refills, but the plan preserves counted agent searches in new-topic-only refills. After even one such search, no later refill that day can restore the 100% share. This leaves the plan's promise to make up carried debt impossible on a path that crawl-topics.md explicitly preserves.",
+      "severity": "major",
+      "suggestion": "Specify what happens to the new-topic backstop at seed_share 1 and test a new-topic-only refill followed by a queue refill on the same UTC day. Record any approved exception to the daily share in the spec and approval summary."
+    },
+    {
+      "id": "R3-F3",
+      "location": "Goal; Completion criterion 1; Increment B outcome; crawl-topics.md, acceptance criterion 1",
+      "problem": "These plan sections still promise that an outstanding agent topic gets the first search unconditionally. The revised scope permits the seed side to go first when repayment exceeds the pick budget. That exception also changes the accepted decision's agent-first rule and the spec's first-refill acceptance criterion.",
+      "severity": "major",
+      "suggestion": "Reconcile the exception with the accepted decision and apply the resulting rule consistently to the goal, completion criteria, increment outcome, tests, and spec acceptance criteria."
+    },
+    {
+      "id": "R3-F4",
+      "location": "Scope, second bullet; Risks and sensitive actions, first bullet; crawl-topics.md, When a refill runs",
+      "problem": "The plan explicitly allows repayment searches to add rows past the refill target, while crawl-topics.md says a stalled refill adds at most queue_high rows and population.md describes queue_high as the ordinary refill target. Increment B names the specs for ordering changes but leaves the row-limit change implicit.",
+      "severity": "major",
+      "suggestion": "Resolve the row-limit change explicitly. If repayment can exceed queue_high, update both refill descriptions and test the overshoot against queued_total. If the row limit still applies, specify how repayment searches behave once it is reached."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "The revised plan still leaves gaps in seed-share repayment and conflicts with the documented first-search and refill row limits.",
+  "verdict": "changes_needed"
+}

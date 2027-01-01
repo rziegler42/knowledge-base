@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Completion criterion 2; Increment B, steps 1–3",
+      "problem": "The plan guarantees that the seed side reaches its daily share after every queue refill, but also limits make-up searches to the refill's slots. A new-topics-only refill can leave a deficit larger than those slots can repay. For example, after 20 counted agent searches and no seed searches, three seed searches still leave the seed side below a 20% share. A stop, unavailable seed side, or queue cap can also prevent repayment.",
+      "severity": "major",
+      "suggestion": "Define the guarantee for cases where the deficit cannot be repaid, or change the permitted work per refill so repayment is achievable. Add tests for a deficit larger than the slot count and for interrupted or capped refills."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Goal; Scope, second bullet; Completion criterion 1",
+      "problem": "The plan says every queue refill with an outstanding agent topic gives its first search to an agent, but its ordering rule gives the first search to the seed side whenever the day is already below the seed share. That state can follow a new-topics-only refill, which the plan explicitly permits. These requirements cannot both hold.",
+      "severity": "major",
+      "suggestion": "Choose and state which rule takes precedence when a refill begins with a seed deficit, and align the goal, completion criteria, and tests with that choice."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs a consistent, achievable rule for agent priority and repayment of the seed side's search share.",
+  "verdict": "changes_needed"
+}

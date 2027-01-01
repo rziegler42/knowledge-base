@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Scope, second bullet; Completion criterion 2",
+      "problem": "The first-agent rule and the guaranteed seed share cannot both be satisfied when `seed_share` is 1, which the crawl plan accepts. Once an agent search is counted, no finite number of seed searches can make the seed side account for 100% of the day's searches. The refill will exhaust a bound and every later refill will add another agent search before trying again.",
+      "severity": "major",
+      "suggestion": "Define and obtain approval for behavior at `seed_share` 1, reconcile it with the guaranteed-share decision and spec, and add a test for that boundary."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan's search-order guarantee is impossible for an accepted seed-share setting.",
+  "verdict": "changes_needed"
+}

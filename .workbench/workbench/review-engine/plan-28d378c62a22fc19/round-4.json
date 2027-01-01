@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R4-F1",
+      "location": "Increment B, step 3 and Risks and sensitive actions",
+      "problem": "The existing row-stop predicate controls both whether another topic search starts and whether the current search keeps asking sources and storing rows. Relaxing that predicate while no agent search has completed can let the seed search itself exceed the row target. The step also gives no separate boundary for ending the one extra agent search.",
+      "severity": "major",
+      "suggestion": "Specify separate rules for starting the extra agent search and stopping row insertion during each search. Verify that a seed search with results beyond the target stops inserting at the target, then at most one agent search runs within the stated bounds."
+    },
+    {
+      "id": "R4-F2",
+      "location": "Completion criterion 1 and Increment B, step 1",
+      "problem": "Criterion 1 still requires every later stalled refill with an outstanding topic to search it. The unchanged seed rule can spend every available slot on the seed side, and the increment expressly tests that no queue search goes to an agent at seed_share 1.",
+      "severity": "major",
+      "suggestion": "Apply criterion 2’s seed-turn and refill-bound exceptions to criterion 1, and state that searches actually counted in later stalled refills contribute to the daily counters."
+    },
+    {
+      "id": "R4-F3",
+      "location": "Increment B, affected specs; docs/specs/crawl-topics.md, At each refill and acceptance criterion 1; docs/specs/population.md, A small queue, refilled as needed",
+      "problem": "The plan names the row-stop text for revision but leaves the search-order promise unresolved. Both specs still say outstanding topics go first, and crawl-topics.md promises that a newly added topic goes ahead of every seed on its first refill unless the new-topic cap is reached. The plan needs to distinguish the new-topic backstop from ordinary queue picks. The ordinary queue rule also needs to be reconciled with the accepted decision's agent-first wording.",
+      "severity": "major",
+      "suggestion": "Name the ordering prose and acceptance criterion explicitly. Preserve the backstop's priority where it still applies, document seed-first queue picks when the seed is owed a search, and record any change to the accepted decision in a superseding decision."
+    },
+    {
+      "id": "R4-F4",
+      "location": "Increment A, steps 1 and 3",
+      "problem": "The stated exemption covers searches whose finds were all held, but the proposed test in code is zero rows queued and at least one row held. A search with one held candidate and one duplicate therefore also leaves the streak unchanged. The plan gives no expected result for that mixed case.",
+      "severity": "minor",
+      "suggestion": "Define the rule for a search that has both held and duplicate candidates. Align the completion criterion, implementation step, and spec with that rule and add a mixed-result test."
+    }
+  ],
+  "format": 1,
+  "round": 4,
+  "summary": "The plan still needs a precise boundary for the one extra search, consistent completion criteria, and an explicit reconciliation of the search-order rules with the specs and accepted decision.",
+  "verdict": "changes_needed"
+}

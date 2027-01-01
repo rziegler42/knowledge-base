@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R5-F1",
+      "location": "Scope, second bullet; Increment B, steps 1 and 3",
+      "problem": "The plan says every queue search goes to the seed side at seed_share 1. The existing selection rule falls back to an outstanding agent topic when the seed side has no topics, even when _seed_turn returns true. The plan preserves that rule and explicitly tests agent searches in later stalled refills with no seed side.",
+      "severity": "major",
+      "suggestion": "Qualify the seed_share 1 rule to apply when a seed-side topic is available, and test the no-seed fallback at that share."
+    },
+    {
+      "id": "R5-F2",
+      "location": "Non-goals, citation walking; Increment B, steps 2 and 3",
+      "problem": "Keeping the explicit citation-walk condition does not preserve when the walk runs. Later stalled refills currently pass an empty agent list to _seed_owed, so all slots contribute to the citation allocation. Enabling agent topics in those refills can reduce that allocation to zero, which skips the walk even with seed topics and eligible citations available.",
+      "severity": "major",
+      "suggestion": "Specify whether later stalled refills retain their current citation allocation or adopt the same allocation as the first refill. Align the non-goal with that choice and test a later refill with seed topics, outstanding agent topics and eligible citations."
+    },
+    {
+      "id": "R5-F3",
+      "location": "Completion criteria 1–2; Increment B, step 3; crawl-topics.md, What counts as a search",
+      "problem": "The plan leaves it ambiguous whether selecting an agent topic, sending a query, or recording a counted search satisfies the one-agent condition. The current implementation can select a topic without sending a request, such as when its cursor is on a later page and only first-page sources are enabled. Treating that attempt as a search can end the refill without querying a source for an agent topic. The spec also excludes some attempts from the counters that criterion 1 says every search will update.",
+      "severity": "major",
+      "suggestion": "Define the event that satisfies the one-agent condition for both new-topic and ordinary picks, and distinguish it from the event that updates the daily counters. Test an agent pick that sends no request and state whether the refill ends or may use another available slot."
+    },
+    {
+      "id": "R5-F4",
+      "location": "Scope, fourth bullet; Assumptions and constraints, first two bullets; Increment A outcome",
+      "problem": "These passages still describe the streak exemption in terms of all finds being held. Criterion 4 and Increment A's steps explicitly include mixed results when at least one new row is held and none is queued.",
+      "severity": "minor",
+      "suggestion": "Use the criterion 4 condition throughout the plan and in the spec and approval summary updates."
+    }
+  ],
+  "format": 1,
+  "round": 5,
+  "summary": "The plan needs to resolve the no-seed fallback, the citation-walk allocation, and what counts as the required agent search. Its descriptions of the held-row streak exemption also need to agree.",
+  "verdict": "changes_needed"
+}
