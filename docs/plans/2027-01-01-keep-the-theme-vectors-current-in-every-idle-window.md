@@ -215,7 +215,7 @@ window" on the order, the 60 percent share in both windows, the count and the bu
 2. Define the window's parts. "The window" is `end - began`, for the short and the long window alike.
    - The vectors' part ends at `began + VECTORS_SHARE × (end - began)`, and the builds of both kinds get that end as their stop. The card vectors
      take at most `CARD_VECTORS_SHARE` of the vectors' part, with no weave reserve taken from it (`WEAVE_KEEP_S` keeps the weave's time).
-   - The theme vectors are not built when the time to the vectors' end cannot hold `THEME_FIXED_S` and a least batch by `MARGIN`; the part is
+   - The theme vectors are not built when the time to the vectors' end, less `THEME_FIXED_S`, cannot hold a least batch by `MARGIN`; the part is
      then `limited` with no read. One build sends at most `THEME_BATCH_MAX` texts (a starting value of 2,000, about a minute of calls and 20 MB
      of vectors held), and the part runs builds one after another while the time holds another, so a late stop loses one build at most.
    - A stop file ends the window as now, and so does a disk floor.
@@ -238,8 +238,12 @@ window" on the order, the 60 percent share in both windows, the count and the bu
    - each with its source in its comment.
 
    The card vectors keep `_fit` and its constants as they are. `max_texts` for the theme vectors is what the time to the vectors' end holds by
-   those constants, using only `MARGIN` of it and at most `THEME_BATCH_MAX`, with `least = MIN_BATCH`. "Nothing waits" and `limited` come from
-   the build's result.
+   those constants, with `MARGIN` taken of the time left after `THEME_FIXED_S` and not of the whole: `(time left - THEME_FIXED_S) × MARGIN /
+   THEME_SECONDS_A_TEXT`, and at most `THEME_BATCH_MAX`, with `least = MIN_BATCH`. The fixed part is measured closely (33 to 36 seconds in
+   Increment A), and a margin on it would refuse a build that fits: in a 300-second window whose card vectors take the logged 21 to 29 seconds,
+   the 46 to 54 seconds left would hold 0 to 150 texts with the margin on the whole, and hold about 250 to 450 with it on the calls alone. A build
+   that runs past the share's end is cut and its work lost, as step 2 says; the owner chose this on 2027-01-01 ("option a"). "Nothing waits" and
+   `limited` come from the build's result.
 4. Make a cut at the vectors' end return None after its line, and make a failed build of the theme vectors return None after its `failed` line
    and the probe of the embedding entry, as the card vectors do. A trip of the entry's down clock still ends the run, and the stop file still
    ends the window.
