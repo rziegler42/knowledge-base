@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "id": "R1-F1",
+      "location": "Increment A, steps 2–4",
+      "problem": "The proposed hash-only read treats a vector with the right type and length as usable without checking its contents. The current whole build rejects non-finite or all-zero vectors and embeds those texts again, so the bounded build can retain invalid vectors and fail the stated equivalence with a whole build.",
+      "severity": "major",
+      "suggestion": "Specify how retained vectors are validated and how invalid ones are re-embedded within the bound, and test invalid vectors with the correct byte length."
+    },
+    {
+      "id": "R1-F2",
+      "location": "Increment A, step 4",
+      "problem": "The write deletes changed or removed themes and their vector rows before reading kept vector bytes by hash. If the only stored copy of a reused text belongs to a deleted row, its bytes are gone before the replacement row can be inserted.",
+      "severity": "major",
+      "suggestion": "Preserve or stage all needed vector bytes before deleting their source rows, and test a text reused from a removed or changed theme."
+    },
+    {
+      "id": "R1-F3",
+      "location": "Increment A, steps 2–4",
+      "problem": "The plan reads the existing file and calls the model before taking the writers' lock, but does not require revalidating the file after acquiring it. Another writer can replace or update the file in that interval, leaving the planned hashes and rows stale and allowing the in-place write to lose that writer's changes or use incompatible data.",
+      "severity": "major",
+      "suggestion": "Define a file identity or generation check under the lock and abort or replan when the file changed; add a test for an intervening writer."
+    },
+    {
+      "id": "R1-F4",
+      "location": "Scope, full-build fallback; Increment A outcome",
+      "problem": "A missing or unusable file is specified to trigger an unchanged whole build even when the idle window supplies a bound. That can embed the entire library in one window, defeating the bounded-batch and deadline behavior required by the population spec.",
+      "severity": "major",
+      "suggestion": "Specify a bounded fallback for idle-window builds, preserving whole-theme batches and the deadline, and test missing and incompatible files through the idle window."
+    }
+  ],
+  "format": 1,
+  "round": 1,
+  "summary": "The plan needs changes to preserve vector correctness, concurrent writes, and the idle-window bound.",
+  "verdict": "changes_needed"
+}

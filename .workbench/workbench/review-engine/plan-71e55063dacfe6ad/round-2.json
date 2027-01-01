@@ -1,0 +1,15 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment B, step 2; Risks and sensitive actions",
+      "problem": "With the starting values, a 300-second window reserves 150 seconds for vectors and 120 seconds for the weave. If vectors use their share, only 30 seconds remain for themes, not the stated 100 to 150 seconds. The plan therefore does not establish that themes receive the intended useful turn while a vector backlog persists.",
+      "severity": "major",
+      "suggestion": "Choose shares and reserves that leave a measured, useful theme budget, and add an injected-clock test in which vectors consume their full share and themes still make progress."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The proposed starting budgets can leave themes only 30 seconds in a 300-second window, undermining the plan’s goal.",
+  "verdict": "changes_needed"
+}

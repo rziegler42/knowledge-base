@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Increment A, steps 3–4; Increment B, step 2",
+      "problem": "The plan checks the stop only before embedding calls. If the final call, lock wait, or clone patch crosses the vectors cutoff, the build can still publish the file and consume time reserved for themes and weave. A metadata-only patch can reach the write without checking the stop at all. This leaves a gap in the deadline and unchanged-file behavior required by population.md.",
+      "severity": "major",
+      "suggestion": "Check the stop after embedding, after acquiring the lock, and immediately before publishing the clone. Test expiry during the final call and during a metadata-only patch, and verify that the live file stays unchanged and the idle window continues to themes and weave."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Increment B, step 3",
+      "problem": "The plan derives embedding time by subtracting the new patch's fixed cost from historical timings that include the old count and full rewrite. That assigns the savings from the patch to the embedding calls and inflates the per-text estimate used to size short-window batches.",
+      "severity": "major",
+      "suggestion": "Subtract the measured fixed cost of the old path from the historical totals, or time embedding calls separately. Use Increment A's patch measurement only for THEME_FIXED_S."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "Two issues remain in the idle-window timing: a build can publish after its cutoff, and the batch estimate mixes costs from the old and new build paths.",
+  "verdict": "changes_needed"
+}
