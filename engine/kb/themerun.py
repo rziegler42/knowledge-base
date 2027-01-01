@@ -20,7 +20,7 @@ import secrets
 import time
 from collections import Counter
 
-from . import KbError, card, cardstate, convert, ids, models, textutil, theme, themecheck, themeextract, themejournal, themeoverflow
+from . import KbError, card, cardstate, convert, ids, models, textutil, theme, themecheck, themeextract, themejournal, themeoverflow, themerefused
 
 FORMAT = 1
 RECORD = "theme-run.json"
@@ -157,7 +157,7 @@ def _run_names(index_root):
             os.close(fd)
     finally:
         os.close(root_fd)
-    return sorted((n for n in names if cardstate._RUN.fullmatch(n) and n not in (themejournal.RUN, themejournal.RUN_CHECKS, themeoverflow.RUN)), reverse=True)   # the folders of the journals hold no run
+    return sorted((n for n in names if cardstate._RUN.fullmatch(n) and n not in (themejournal.RUN, themejournal.RUN_CHECKS, themeoverflow.RUN, themerefused.RUN)), reverse=True)   # the folders of the journals and the notes hold no run
 
 
 def _earlier_records(index_root):

@@ -18,7 +18,11 @@ time back at a deadline**, so that the next run starts on time. What this step g
 - **Which books.** The active books that have a card, a conversion in use and **no theme generation of any version at all**, oldest first, at most `BATCH` for
   each plan. A book that has themes of any prompt or model, or a generation with no themes, is not planned: a change of the prompt or the model is `themes-run`'s, run by
   the owner, and the window cannot spend its time on a whole library's themes. The test is `themerun._assess`, the one `themerun.plan` uses, after one cheap test, so
-  that a library whose books all have themes costs a listing of generations and no conversion is loaded.
+  that a library whose books all have themes costs a listing of generations and no conversion is loaded. **A book whose themes failed in an earlier window for a
+  reason of its own comes after the others** (plan `2027-01-01-try-books-whose-themes-failed-before-after-the-others-in-the-idle-window`): `themerefused` keeps a
+  note of its failures, raised for a refused answer or an unexpected error, and for a failed call once the probe of the model entries asked for that batch has
+  answered and the run was not stopped by failures in a row; a noted book is assessed and planned only when the batch has room, fewest failures first, and the
+  note is removed when the window makes the book. So a book that is refused in every window no longer spends the themes' time of each before the others.
 - **The card lock has one owner, `themerun.run`**, which takes it before any model call; this step takes none (a second holder, even in this process, is refused). A
   refusal of the lock ends the part with the reason `locked` and no model call, and the run that was planned stays for a later window.
 - **A book that fails is not tried again in the same window.** `themerun.run` already tries it twice; a later batch leaves it out. Three books in a row that fail for a
@@ -38,7 +42,7 @@ import datetime
 import os
 import sqlite3
 
-from . import KbError, crawlguard, crawlplan, crawlrun, crawlstate, theme, themeextract, themerun, themevectors, vectors
+from . import KbError, crawlguard, crawlplan, crawlrun, crawlstate, theme, themeextract, themerefused, themerun, themevectors, vectors
 from . import store as library_store
 from . import weave as library_weave
 
@@ -65,10 +69,12 @@ _OUTCOME = {DEADLINE: "ok", NOTHING: "skipped", STOPPED: "skipped", DISK: "skipp
 
 
 def _eligible(library, cfg, index_root, leave_out):
-    """The books to plan next: up to `BATCH`, oldest first, not in `leave_out`."""
+    """The books to plan next: up to `BATCH`, not in `leave_out`; oldest first the books with no note of `themerefused` for their version in use, then, when the
+    batch has room, those with one, fewest failures first and then by id. A noted book is not assessed while the others fill the batch; a note that cannot be
+    read is no note (`themerefused.count`), so that book takes its place by age."""
     extraction = themerun._current(cfg)[2]
     records = themerun._earlier_records(index_root)
-    chosen = []
+    chosen, noted = [], []
     for book_id in sorted(library.list_books()):
         if book_id in leave_out:
             continue
@@ -77,13 +83,26 @@ def _eligible(library, cfg, index_root, leave_out):
             version_id = book.get("current_version")
             if book.get("state") != "active" or not version_id or any(theme.generations(library, book_id, v) for v in library.version_ids(book_id)):
                 continue
+            failures = themerefused.count(index_root, book_id, version_id)
+            if failures:
+                noted.append((failures, book_id))
+                continue
             if themerun._assess(library, book_id, extraction, False, records)[0] != "make":
                 continue
         except KbError:
             continue
         chosen.append(book_id)
         if len(chosen) >= BATCH:
+            return chosen
+    for _, book_id in sorted(noted):
+        if len(chosen) >= BATCH:
             break
+        try:
+            if themerun._assess(library, book_id, extraction, False, records)[0] != "make":
+                continue
+        except KbError:
+            continue
+        chosen.append(book_id)
     return chosen
 
 
@@ -136,13 +155,32 @@ def _answers(ctx, probe, answered, tasks=TASKS):
     return "ok"
 
 
+def _own_fault(reason):
+    """Whether the reason of a failed item is the book's without asking a model entry: a refused answer, or an unexpected error of the program on the book's data."""
+    return reason == "refused" or (isinstance(reason, str) and reason.startswith("an unexpected error ("))
+
+
+def _note(ctx, book_id, version_id, made=False):
+    """Raise the note of `themerefused` for a book whose themes failed, or remove it for a book made; a note that cannot be written leaves the book as it was."""
+    try:
+        if made:
+            themerefused.remove(ctx.index_root, book_id, version_id)
+        else:
+            themerefused.raise_count(ctx.index_root, book_id, version_id)
+    except KbError:
+        pass
+
+
 def _book_lines(ctx, report):
     """One `themes` line for each book of the report that was made (`ok`), failed a try (`failed`) or was dropped by the run or set aside because its prompt overflowed the model's window (`skipped`, with its fixed reason). Returns the
-    number made, the books that failed and the books that were dropped (neither is to be planned again in this window)."""
-    made, failed, dropped = 0, set(), set()
+    number made, the books that failed, the books that were dropped (neither is to be planned again in this window) and the books and versions that failed as a call
+    (the reason `failed`), whose notes wait for the probe of the model entries. The note of a book made is removed, and that of a book that failed for a reason
+    of its own (`_own_fault`) raised."""
+    made, failed, dropped, calls = 0, set(), set(), []
     for item in report["items"]:
         if item["status"] == "done":
             made += 1
+            _note(ctx, item["book_id"], item["version_id"], made=True)
             stats = item["stats"] or {}
             ctx.log.write("themes", "ok", book=item["book_id"], n=stats.get("calls"), seconds=stats.get("seconds"), now=ctx.clock())
         elif item["status"] == "failed" and item["reason"] == "overflow":
@@ -151,10 +189,14 @@ def _book_lines(ctx, report):
         elif item["status"] == "failed" or (item["status"] == "waiting" and item["attempts"] > 0):
             failed.add(item["book_id"])
             ctx.log.write("themes", "failed", book=item["book_id"], reason=item["reason"] or None, now=ctx.clock())
+            if _own_fault(item["reason"]):
+                _note(ctx, item["book_id"], item["version_id"])
+            elif item["reason"] == "failed":
+                calls.append((item["book_id"], item["version_id"]))
         elif item["status"] == "dropped":
             dropped.add(item["book_id"])
             ctx.log.write("themes", "skipped", book=item["book_id"], reason=item["reason"] or None, now=ctx.clock())
-    return made, failed, dropped
+    return made, failed, dropped, calls
 
 
 def _fit(seconds_left):
@@ -260,12 +302,13 @@ def make_step(open_store=None, statvfs=None, probe=None, launcher=None, root=Non
                 except KbError as error:
                     reason = LOCKED if str(error) == LOCK_REFUSED else FAILED
                     return
-                done, failed, dropped = _book_lines(ctx, report)
+                done, failed, dropped, calls = _book_lines(ctx, report)
                 made += done
                 leave_out |= failed | dropped
                 if failed:
                     if stop_themes():                                  # at the end of the share, or with the stop file there, no model entry is asked
                         break
+                    asked_before = len(answered)
                     verdict = _answers(ctx, probe, answered)
                     if verdict == "down":
                         reason = FAILED
@@ -273,6 +316,9 @@ def make_step(open_store=None, statvfs=None, probe=None, launcher=None, root=Non
                     if verdict != "ok":
                         reason = verdict
                         return
+                    if len(answered) > asked_before and report["stopped"] is None:
+                        for book_id, version_id in calls:                  # the entries answered now, and the run was not stopped by failures in a row: the failed call was the book's
+                            _note(ctx, book_id, version_id)
                 if themes_why:
                     break
                 if report["stopped"] is not None:

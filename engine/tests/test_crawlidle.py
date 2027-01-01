@@ -20,7 +20,7 @@ from engine.tests.test_themecheck import config
 from engine.tests.test_themeextract import JournalFake, row, values
 from engine.tests.test_themerun import GOOD, REFUSED, SAYS, RunCase, scripted
 
-from kb import KbError, cardstate, catalog, crawlguard, crawlidle, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate, models, theme, themerun, themevectors, vectors
+from kb import KbError, cardstate, catalog, crawlguard, crawlidle, crawllog, crawlplan, crawlqueue, crawlrun, crawlstate, models, theme, themerefused, themerun, themevectors, vectors
 
 NOW = datetime.datetime(2026, 11, 18, 12, 0, 0, tzinfo=datetime.timezone.utc)
 HOUR = datetime.timedelta(hours=1)
@@ -528,6 +528,161 @@ class FailureTest(IdleCase):
         self.books(2)
         self.idle(GOOD + GOOD)
         self.assertEqual(self.probes, [])
+
+
+class RefusedNoteTest(IdleCase):
+    """The books whose themes a window could not make for a reason of their own are noted (`themerefused`) and planned after the others in a later window (plan
+    `2027-01-01-try-books-whose-themes-failed-before-after-the-others-in-the-idle-window`, Increment A)."""
+
+    def version(self, book):
+        return self.store.read_book(book)["current_version"]
+
+    def note(self, book):
+        return themerefused.count(self.index_root(), book, self.version(book))
+
+    def next_window(self, run="run-2"):
+        self.log = crawllog.Log(self.index_root(), run, clock=lambda: self.now)
+        self.now += HOUR
+
+    def planned_order(self):
+        """The books of each record of a run, oldest record first (the records are read newest first)."""
+        return [[i["book_id"] for i in r["items"]] for r in reversed(self.run_records())]
+
+    # ---- what raises a note
+    def test_a_refused_book_is_noted_tried_alone_when_it_is_the_only_one_left_and_its_note_is_removed_when_it_is_made(self):
+        self.books(2)
+        bad, good = sorted(self.store.list_books())
+        self.idle(REFUSED + GOOD + REFUSED)
+        self.assertEqual((self.note(bad), self.note(good)), (1, 0))
+        self.next_window()
+        self.idle(REFUSED + REFUSED)                                      # the only book left is planned and tried, twice in its run: one note more a run
+        self.assertEqual(self.note(bad), 2)
+        self.next_window("run-3")
+        self.idle(GOOD)
+        self.assertTrue(self.themed(bad))
+        self.assertEqual(self.note(bad), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.index_root(), cardstate.FOLDER, themerefused.RUN, f"{bad}-{self.version(bad)}.json")))
+
+    def test_an_unexpected_error_is_noted_and_an_overflow_is_not(self):
+        self.books(2)
+        first, second = sorted(self.store.list_books())
+        self.idle([ValueError("x")] + [models.ContextOverflow("x")] + [ValueError("x")])
+        self.assertEqual((self.note(first), self.note(second)), (1, 0))
+
+    def test_a_refusal_whose_retry_the_stop_file_cuts_is_noted(self):
+        self.books(2)
+        bad, good = sorted(self.store.list_books())
+        self.idle(REFUSED + GOOD, on_call=lambda n: n == 4 and self.stop_file())
+        items = {i["book_id"]: i for r in self.run_records() for i in r["items"]}
+        self.assertEqual((items[bad]["status"], items[bad]["attempts"]), ("waiting", 1))
+        self.assertEqual(self.note(bad), 1)
+
+    def test_a_refusal_then_a_failed_call_is_noted_when_the_models_answer_the_probe(self):
+        self.books(1)
+        book = self.store.list_books()[0]
+        self.idle(REFUSED + [KbError("the bridge failed")])
+        self.assertEqual([x["reason"] for x in self.lines("themes")], ["failed"])
+        self.assertEqual(self.probes, ["theme", "theme-check"])
+        self.assertEqual(self.note(book), 1)
+
+    def test_a_failed_call_is_not_noted_when_a_model_entry_is_down(self):
+        self.books(1)
+        book = self.store.list_books()[0]
+        self.up_for = {"theme": False}
+        self.idle(REFUSED + [KbError("the bridge failed")])
+        self.assertEqual(self.ended()["reason"], "failed")
+        self.assertEqual(self.note(book), 0)
+
+    def test_a_failed_call_is_not_noted_when_no_entry_is_asked(self):
+        self.books(1)
+        book = self.store.list_books()[0]
+        self.idle([KbError("the bridge failed")], on_call=lambda n: self.stop_file())
+        self.assertEqual(self.probes, [])
+        self.assertEqual(self.note(book), 0)
+
+    def test_failed_calls_of_a_run_stopped_by_failures_in_a_row_are_not_noted(self):
+        self.books(3)
+        self.idle([KbError("the bridge failed")] * 3)
+        self.assertEqual(self.ended()["reason"], "failed")
+        self.assertEqual(self.probes, ["theme", "theme-check"])           # the entries answered, and still the run said the cause is not the books
+        self.assertEqual([self.note(b) for b in sorted(self.store.list_books())], [0, 0, 0])
+
+    def test_a_failed_call_of_a_later_batch_whose_probe_asks_nothing_is_not_noted(self):
+        self.books(2)
+        first, second = sorted(self.store.list_books())
+        with mock.patch.object(crawlidle, "BATCH", 1):
+            self.idle([KbError("x"), KbError("x"), KbError("x"), KbError("x")])
+        self.assertEqual([x["book"] for x in self.lines("themes")], [first, second])   # one batch each, in this order (the records' names come from real time, so their order is not looked at)
+        self.assertEqual(self.probes, ["theme", "theme-check"])           # asked once, for the first batch
+        self.assertEqual((self.note(first), self.note(second)), (1, 0))
+
+    # ---- the order
+    def test_the_books_with_no_note_come_first_and_the_noted_book_is_made_after_them_in_the_same_batch(self):
+        self.books(3)
+        noted, b, c = sorted(self.store.list_books())
+        themerefused.write(self.index_root(), noted, self.version(noted), 1)
+        self.idle(GOOD * 3)
+        self.assertEqual(self.planned_order(), [[b, c, noted]])
+        self.assertEqual([x["book"] for x in self.lines("themes")], [b, c, noted])
+        self.assertEqual(self.note(noted), 0)
+
+    def test_with_the_stop_file_there_after_the_others_the_noted_book_is_not_begun_and_its_note_is_as_it_was(self):
+        self.books(3)
+        noted, b, c = sorted(self.store.list_books())
+        themerefused.write(self.index_root(), noted, self.version(noted), 1)
+        self.idle(GOOD * 3, on_call=lambda n: n == 4 and self.stop_file())
+        self.assertEqual(len(self.fake.calls), 4)
+        self.assertEqual([x["book"] for x in self.lines("themes")], [b, c])
+        items = {i["book_id"]: i for r in self.run_records() for i in r["items"]}
+        self.assertEqual((items[noted]["status"], items[noted]["attempts"]), ("waiting", 0))
+        self.assertEqual(self.note(noted), 1)
+
+    def test_with_the_themes_time_spent_after_the_others_the_noted_book_is_not_begun_and_its_note_is_as_it_was(self):
+        self.books(3)
+        noted, b, c = sorted(self.store.list_books())
+        themerefused.write(self.index_root(), noted, self.version(noted), 1)
+        self.idle(GOOD * 3, per_call=120)                                 # a window of 600 seconds: the themes end 120 before it, at 480, when the two others are made
+        self.assertEqual(len(self.fake.calls), 4)
+        self.assertEqual([x["book"] for x in self.lines("themes")], [b, c])
+        self.assertEqual(self.note(noted), 1)
+
+    def test_a_refusal_is_noted_whatever_the_probe_says(self):
+        self.books(1)
+        book = self.store.list_books()[0]
+        self.up_for = {"theme": False}
+        self.idle(REFUSED + REFUSED)
+        self.assertEqual(self.probes, ["theme"])
+        self.assertEqual(self.ended()["reason"], "failed")
+        self.assertEqual(self.note(book), 1)
+
+    def test_among_noted_books_fewer_failures_come_first_then_the_lower_id_and_a_note_of_another_version_or_one_unreadable_does_not_count(self):
+        self.books(6)
+        a, b, c, d, other_version, unreadable = sorted(self.store.list_books())
+        themerefused.write(self.index_root(), a, self.version(a), 2)
+        themerefused.write(self.index_root(), b, self.version(b), 1)
+        themerefused.write(self.index_root(), c, self.version(c), 1)
+        themerefused.write(self.index_root(), other_version, "v9", 5)
+        folder = os.path.join(self.index_root(), cardstate.FOLDER, themerefused.RUN)
+        with open(os.path.join(folder, f"{unreadable}-{self.version(unreadable)}.json"), "w") as f:
+            f.write("not json")
+        os.chmod(os.path.join(folder, f"{unreadable}-{self.version(unreadable)}.json"), 0o600)
+        self.assertEqual(crawlidle._eligible(self.store, self.crawl_cfg(), self.index_root(), set()), [d, other_version, unreadable, b, c, a])
+
+    def test_a_noted_book_is_not_assessed_while_the_others_fill_the_batch(self):
+        self.books(4)
+        noted, b, c, d = sorted(self.store.list_books())
+        themerefused.write(self.index_root(), noted, self.version(noted), 1)
+        real, assessed = themerun._assess, []
+
+        def noting(library, book_id, *a, **k):
+            assessed.append(book_id)
+            return real(library, book_id, *a, **k)
+        with mock.patch.object(themerun, "_assess", noting), mock.patch.object(crawlidle, "BATCH", 2):
+            self.assertEqual(crawlidle._eligible(self.store, self.crawl_cfg(), self.index_root(), set()), [b, c])
+            self.assertEqual(assessed, [b, c])                            # d, after the batch was full, and the noted book are not assessed
+            assessed.clear()
+            self.assertEqual(crawlidle._eligible(self.store, self.crawl_cfg(), self.index_root(), {b, c}), [d, noted])
+            self.assertEqual(assessed, [d, noted])
 
 
 class VectorsTest(IdleCase):

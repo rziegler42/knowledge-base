@@ -1,6 +1,6 @@
 # Try the books whose themes failed in earlier windows after the others, in the idle window
 
-Status: Proposed
+Status: Completed
 Created: 2027-01-01
 Candidate: none (a correction that follows from a measured fault: since the new order of the idle window, one book whose themes are refused uses all of the themes' time)
 Specs: population
@@ -169,4 +169,25 @@ result reported, not gated: the books made in each short window, where the refus
 
 ## Result
 
-Empty until work starts.
+The whole plan: Increment A is done, and the plan is Completed. Its verification was run in the worktree and is run again in main after the copy; the
+reading of the crawl log after the owner's `crawl-approve` is reported, not gated.
+
+### Increment A
+
+- **Done:** `kb/themerefused.py` (the note: `write`, `read`, `count`, which reads a note that cannot be read as 0, `raise_count`, capped at `TOP`, and
+  `remove`); `themerun._run_names` leaves `theme-refused` out; `crawlidle._eligible` keeps noted books aside and adds them, sorted by (count, id), only
+  when the walk ends short of `BATCH`; `_book_lines` raises the note for a refusal or an unexpected error, removes it for a book made, and returns the
+  books that failed as a call, whose notes the themes loop raises only when `_answers` asked an entry for that batch (the set `answered` grew), said
+  `ok`, and the run's `stopped` is not set; the module docstring and item (3) of the idle window in `population.md`, which no longer says an open
+  run is taken up.
+- **Verification as run,** from the worktree root with the standing environment:
+  `engine/.venv/bin/python -m unittest engine.tests.test_themerefused engine.tests.test_crawlidle engine.tests.test_themerun`: 259 tests, OK. The first
+  run had one failure: a test read the order of two run records made in the same second, whose names end in a random suffix; it now reads the order
+  of the log lines, and the class then passed five runs in a row. With the old `crawlidle.py` in place, 9 of the first 12 new window tests failed;
+  the 3 that passed are those that no note is written.
+- **Not run:** the rest of the engine's tests; nothing outside the three modules reads the note or `_book_lines`.
+- **Review:** reviewer agent, exchange 1 of 6 for the increment: no blocking findings; five not blocking. Applied: two tests renamed for the stop
+  file they use, and a test added that drives the themes' deadline past a noted book (F1); a test that a refusal is noted when an entry is down
+  (F2); a test that a note of another user counts 0 (F3). Accepted as written: an unexpected error is noted even when three failures in a row
+  stopped the run, as the plan's Scope says (only `failed` depends on the stop), and its effect is on the order only (F4); the check of the whole
+  `stopped`, not only a stop by failures in a row, behaves the same, since a run cut by the window's stop never reaches the probe (F5).
