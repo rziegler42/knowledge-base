@@ -1,6 +1,6 @@
 # Keep the theme vectors current in every idle window, and give the themes the rest of it
 
-Status: In Progress
+Status: Completed
 Created: 2027-01-01
 Candidate: none (a correction that follows from a measured fault of the idle window: the theme vectors are built only in the long window of a day whose fetches are used up)
 Specs: population, theme
@@ -331,6 +331,12 @@ gated:
 
 ## Result
 
+**The plan as a whole.**
+- Both increments are in main, each with its line run there after its copy: A, 826 tests OK; B, 295 tests OK.
+- B does not change `themevectors.py`, so A's run of `test_walk` and `test_weave` stands.
+- The effect on the crawl log is read after the owner's `crawl-approve`, from the next day's windows, and reported, not gated.
+- Left open: the 2.5 seconds spare of the worst short window, to watch in the log as `the share of the vectors ended`.
+
 ### Increment A
 
 Built in the worktree `vecpatch` on 473b6ba.
@@ -386,3 +392,53 @@ Not applied:
 - the locked-file test sets the error's text and does not lock a real database.
 
 A stale theme left out of a bounded patch loses its rows, as in a bounded rewrite, so its texts are all sent again later.
+
+### Increment B
+
+Built first in the worktree `vecpatch` on A's worktree commit. The first review stopped it (below). The owner chose to take the margin of the
+time after the fixed part ("option a"); the plan was amended and approved again, and committed in main. The work then went on in the worktree
+`vecpatchb`, on main at that commit.
+
+- `kb/crawlidle.py`:
+  - The window's order is card vectors, then theme vectors, within `VECTORS_SHARE` (0.25), each with the share's end as its stop. Then the
+    themes, until `end - WEAVE_KEEP_S` (120 = 3 × `WEAVE_LOOK_S` 25 + 45). Then the weave.
+  - `THEMES_SHARE`, `THEME_COUNT_S` and `THEME_BUILD_S` are gone. The new `THEME_FIXED_S` 36, `THEME_SECONDS_A_TEXT` 0.03 and
+    `THEME_BATCH_MAX` 2000 carry their sources.
+  - `_theme_fit` is `(time left - 36) × 0.75 / 0.03`, at most 2,000.
+  - The theme vectors are not counted first. Builds follow one another with `least = MIN_BATCH`, and nothing is read when no least batch fits.
+  - A cut at the share's end is `skipped` with `the share of the vectors ended`, and the window goes on. So does a failed build, after its
+    probe. The stop file and a disk floor end the window.
+  - A build that had to copy the file says so on its `ok` line and is the window's last. A build that sends nothing while texts wait says `no
+    theme fitted the bound` (or `ok` with none sent if it patched rows) and is not made again.
+  - The card vectors take half the share, with no weave reserve.
+- `test_crawlidle`:
+  - `VectorsTest` is rewritten for the new order, including 300-second windows with a card part of 29 seconds.
+  - `TimeBeforeTheCountTest` is gone with the count.
+  - The card, long-window, deadline, window and weave tests are fitted to the new order. Their comments on the 60 percent share now give the
+    themes' end.
+- `population.md` ("The idle window" bullets, the log, acceptance item 20) and the README's two paragraphs.
+- In a 300-second window whose card vectors take 21 to 29 seconds, a build holds about 250 to 450 texts. The worst case leaves about 2.5
+  seconds spare, so a build whose fixed part runs past about 38.5 seconds is cut at the share's end and its read lost. The next day's log
+  should be read for `the share of the vectors ended`.
+
+**Verification as run.**
+- The rewritten `VectorsTest`, run in a scratch copy against A's window: 14 failures and 3 errors of its 24 tests.
+- The plan's line, from the worktree root with the standing environment: `engine.tests.test_crawlidle engine.tests.test_themevectors`. Ran
+  295 tests, OK.
+- In main after the copy (the diffs of the copy compared the same): the same line, Ran 295 tests, OK.
+- Not run: `engine.tests.test_crawlchain`. It builds the chain with the real idle step, and by reading, its one idle check (`settings`) comes
+  before the parts that moved. `themevectors.py` is unchanged by B, so A's `test_walk` and `test_weave` stand.
+
+**Review.** The reviewer agent, two exchanges of six.
+- The first exchange raised one blocking finding. With the margin on the whole time, a short window held 0 to 150 texts, and the window
+  tests hid it by leaving the card part out. The owner chose to amend the plan.
+- These were applied:
+  - the 300-second tests time the card part;
+  - the `limited` branch is exercised through the build;
+  - the old cost sentences are marked as the card vectors';
+  - the copy is named in the log;
+  - short windows with no themes are stated and tested;
+  - a build that sends nothing has a line of its own.
+- The second exchange raised no blocking findings. One edge was applied: a patch that wrote rows with no text sent is an `ok` line.
+- Not changed: the weave's time has no slack for a themes call in flight at the themes' end, which the plan accepts.
+- The `limited` answer of the build cannot be reached from the window, whose bound is never below its least. It stays as a guard.

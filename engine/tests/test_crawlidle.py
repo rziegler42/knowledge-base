@@ -178,7 +178,7 @@ class WindowTest(IdleCase):
         self.assertTrue(all(self.themed(b) for b in books))
         end = self.ended()
         self.assertEqual((end["outcome"], end["reason"], end["n"]), ("ok", "nothing to do", 2))
-        self.assertEqual(end["seconds"], 125)                            # four calls of 30 seconds and the embedding of the vectors, one call of 5
+        self.assertEqual(end["seconds"], 120)                            # four calls of 30 seconds: the vectors come first, and none waited yet
         cardstate_lock = cardstate.lock(self.index_root(), "after")      # the card lock was released
         with cardstate_lock:
             pass
@@ -282,7 +282,7 @@ class LongWindowTest(IdleCase):
         self.books(2)
         self.crawl_plan["themes_window_s"] = 400
         self.idle(GOOD + GOOD, per_call=100, ctx=self.queue(used=4))                    # one fetch short of the limit
-        self.assertEqual(len(self.fake.calls), 3)                                        # as the test of the deadline: the share of 240 seconds is spent after three calls
+        self.assertEqual(len(self.fake.calls), 3)                                        # as the test of the deadline: the themes' time, to 280 seconds, is spent after three calls
         end = self.ended()
         self.assertEqual((end["outcome"], end["reason"], end["n"]), ("ok", "deadline", 1))
 
@@ -304,7 +304,7 @@ class LongWindowTest(IdleCase):
         ctx = self.queue(used=5)
         ctx.deadline = NOW + datetime.timedelta(seconds=250)
         self.idle(GOOD + GOOD, per_call=100, ctx=ctx)
-        self.assertEqual(len(self.fake.calls), 2)                                        # as in the short window: 60 percent of the 250 seconds the run has left
+        self.assertEqual(len(self.fake.calls), 2)                                        # as in the short window: the themes end 120 seconds before the 250 the run has left
         self.assertEqual(self.ended()["reason"], "deadline")
 
     def test_the_long_window_starts_no_call_after_the_end_of_the_day_and_lets_a_call_that_began_before_it_finish(self):
@@ -317,11 +317,14 @@ class LongWindowTest(IdleCase):
         end = self.ended()
         self.assertEqual((end["outcome"], end["reason"], end["seconds"]), ("ok", "deadline", 700))
 
-    def test_the_themes_keep_60_percent_of_the_long_window(self):
+    def test_the_parts_of_the_long_window_are_of_its_own_length(self):
         self.books(5)
         self.crawl_plan["themes_window_full_s"] = 1000
-        self.idle(GOOD * 5, per_call=100, ctx=self.queue(used=5))
-        self.assertEqual(len(self.fake.calls), 6)                                        # calls at 0 to 500; at 600 seconds the share of the themes (60 percent of 1000) is spent
+        patch, seen = VectorsTest.timed_build(self, 0)
+        with patch:
+            self.idle(GOOD * 5, per_call=100, ctx=self.queue(used=5))
+        self.assertEqual(seen[0]["max_texts"], crawlidle._theme_fit(1000 * crawlidle.VECTORS_SHARE))   # the vectors' share: a quarter of 1000 seconds
+        self.assertEqual(len(self.fake.calls), 9)                                        # calls at 0 to 800; at 880 seconds, 120 before the end, the themes' time is spent
         self.assertEqual(self.ended()["reason"], "deadline")
 
     def test_a_window_of_zero_is_off_whatever_the_long_one_says_and_a_long_one_of_zero_is_the_short_window(self):
@@ -379,7 +382,7 @@ class LongWindowTest(IdleCase):
     def test_a_long_window_shorter_than_the_short_one_is_the_window_of_a_used_up_day(self):
         self.books(3)
         self.crawl_plan["themes_window_s"] = 3000
-        self.crawl_plan["themes_window_full_s"] = 400                                    # the earliest of the three ends: the themes get 240 seconds of it
+        self.crawl_plan["themes_window_full_s"] = 400                                    # the earliest of the three ends: the themes get 280 seconds of it
         self.idle(GOOD * 3, per_call=100, ctx=self.queue(used=5))
         self.assertEqual(len(self.fake.calls), 3)
         self.assertEqual(self.ended()["reason"], "deadline")
@@ -405,15 +408,18 @@ class LongWindowTest(IdleCase):
         self.books(2)
         self.idle(GOOD + GOOD, per_call=100, ctx=self.queue(used=5))
         self.assertEqual([x["outcome"] for x in self.lines("themes")], ["ok", "ok"])
-        self.assertTrue(self.embedded)                                                   # the vectors of the books were embedded in the same window
+        self.log = crawllog.Log(self.index_root(), "run-2", clock=lambda: self.now)
+        self.idle([], ctx=self.queue(used=5))
+        self.assertEqual(self.embedded, [6])                                             # the vectors of the books (whose themes share their texts), at the start of the next window
+        self.assertEqual([x["reason"] for x in self.lines("weave")], ["no weave", "no weave"])
 
 
 class DeadlineTest(IdleCase):
     def test_the_window_ends_at_its_deadline_before_the_next_call_and_the_next_window_finishes_the_cut_book_from_its_pieces(self):
         self.books(2)
         first, second = sorted(self.store.list_books())
-        self.crawl_plan["themes_window_s"] = 400                           # the themes get 60 percent of it: 240 seconds
-        self.idle(GOOD + GOOD, per_call=100)                              # book 1: 0 to 200 seconds; book 2: its piece at 200 to 300, then the share is spent
+        self.crawl_plan["themes_window_s"] = 400                           # the themes end 120 seconds before its end: at 280
+        self.idle(GOOD + GOOD, per_call=100)                              # book 1: 0 to 200 seconds; book 2: its piece at 200 to 300, then the themes' time is spent
         self.assertEqual(len(self.fake.calls), 3)
         end = self.ended()
         self.assertEqual((end["outcome"], end["reason"], end["n"]), ("ok", "deadline", 1))
@@ -428,7 +434,7 @@ class DeadlineTest(IdleCase):
     def test_the_window_never_goes_past_the_time_budget_of_the_run(self):
         self.books(2)
         self.idle(GOOD + GOOD, per_call=100, ctx=self.ctx(deadline=NOW + datetime.timedelta(seconds=250)))
-        self.assertEqual(len(self.fake.calls), 2)                         # the themes get 150 seconds of the 250 the run has left: calls at 0 and 100, and at 200 their share is spent
+        self.assertEqual(len(self.fake.calls), 2)                         # the themes end at 130 of the 250 the run has left: calls at 0 and 100, and at 200 their time is spent
         self.assertEqual(self.ended()["reason"], "deadline")
 
     def test_a_stop_file_that_appears_in_the_middle_ends_the_window_before_the_next_call(self):
@@ -525,7 +531,8 @@ class FailureTest(IdleCase):
 
 
 class VectorsTest(IdleCase):
-    """After the themes, the vectors of what was made, in a batch that fits the time left."""
+    """The vectors first, within `VECTORS_SHARE` of the window: those of the cards, then those of the themes in builds that patch the file and fit the time to the share's
+    end, then the themes until `WEAVE_KEEP_S` before the window's end, then the weave (plan `2027-01-01-keep-the-theme-vectors-current-in-every-idle-window`, Increment B)."""
 
     def vector_lines(self):
         return [(x["outcome"], x["reason"], x["n"]) for x in self.lines("theme_vectors")]
@@ -533,82 +540,76 @@ class VectorsTest(IdleCase):
     def waiting(self):
         return themevectors.waiting_texts(self.store, self.crawl_cfg())
 
-    def test_the_vectors_of_the_books_made_are_built_after_the_themes_and_nothing_is_left_waiting(self):
-        self.books(2)
-        self.idle(self.distinct(2))
-        self.assertEqual(self.vector_lines(), [("ok", None, 12)])          # two books of one theme each, six texts each
-        self.assertEqual(self.embedded, [12])
-        self.assertEqual(self.waiting(), 0)
-        self.assertTrue(os.path.exists(themevectors.path_of(self.index_root())))
-        self.assertEqual(self.ended()["reason"], "nothing to do")
+    def clear_log(self):
+        folder = os.path.join(self.index_root(), "crawl", "log")
+        for name in os.listdir(folder):
+            os.unlink(os.path.join(folder, name))
 
-    def test_the_themes_get_sixty_percent_of_the_window_while_more_books_wait_and_the_vectors_get_the_rest(self):
-        self.books(6)
-        self.crawl_plan["themes_window_s"] = 300
-        self.idle(self.distinct(6), per_call=30)                          # a book takes 60 seconds: the third ends at 180, the share of the themes
-        self.assertEqual(len(self.lines("themes")), 3)
-        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])   # 120 seconds left hold no build of the theme vectors
-        end = self.ended()
-        self.assertEqual((end["reason"], end["n"]), ("deadline", 3))
-        self.assertEqual(len(self.run_records()[0]["items"]), 6)          # all six were planned; the share ended the run
+    def next_window(self, run="run-2"):
+        self.log = crawllog.Log(self.index_root(), run, clock=lambda: self.now)
+        self.now += HOUR
 
-    def test_the_themes_use_the_whole_window_when_there_is_nothing_for_the_rest_to_do_with_the_books_that_are_left_to_make(self):
-        self.books(2)
-        self.crawl_plan["themes_window_s"] = 300
-        self.idle(GOOD + GOOD, per_call=30)                               # both books end at 120: before the share
-        self.assertEqual(len(self.lines("themes")), 2)
+    def waiting_themes(self, n=2):
+        """`n` books whose themes a first window made, six texts each with nothing shared; their vectors wait for the next window, whose lines alone are left in the log."""
+        self.books(n)
+        self.idle(self.distinct(n))
+        self.assertEqual(self.vector_lines(), [("skipped", "nothing waits", None)])   # the vectors come before the themes of their window
+        self.assertEqual(self.waiting(), 6 * n)
+        self.clear_log()
+        self.next_window()
 
-    def test_a_batch_that_the_time_left_limits_takes_whole_themes_and_the_next_window_goes_on(self):
-        self.books(3)
-        self.crawl_plan["themes_window_s"] = 300
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=1, WEAVE_RESERVE_S=0.0,
-                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
-            self.idle(self.distinct(3), per_call=30)                            # the themes end at 180; 120 seconds are left, so 12 texts
-            self.assertEqual(self.vector_lines(), [("ok", None, 12)])
-            self.assertEqual(self.embedded, [12])
-            self.assertEqual(self.waiting(), 6)                           # a third theme, whole, waits
-            self.log = crawllog.Log(self.index_root(), "run-2", clock=lambda: self.now)
-            self.now += HOUR
-            self.idle([], per_call=30)                                    # no book is left to make; the six texts that waited fit
-        self.assertEqual(self.waiting(), 0)
+    def timed_build(self, seconds):
+        """`themevectors.build` whose read takes `seconds` on the fake clock before its calls; the keyword arguments of each build are noted."""
+        real, seen = themevectors.build, []
 
-    def test_a_batch_that_the_time_limits_to_fewer_than_the_least_while_more_wait_is_not_begun(self):
-        self.books(3)
-        self.crawl_plan["themes_window_s"] = 200
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0,
-                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
-            self.idle(self.distinct(3), per_call=30)                      # the themes end at 120 with two books made: 80 seconds are left, 8 texts of the 12 that wait
-        self.assertEqual(self.embedded, [])
-        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])
-        self.assertEqual(self.waiting(), 12)
+        def build(*a, **kw):
+            seen.append(kw)
+            self.now += datetime.timedelta(seconds=seconds)
+            return real(*a, **kw)
+        return mock.patch.object(themevectors, "build", build), seen
 
-    def test_a_final_backlog_of_fewer_than_the_least_is_embedded_whole_in_a_window_that_holds_a_least_batch(self):
-        self.books(1)
-        self.crawl_plan["themes_window_s"] = 140
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=4.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0,
-                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
-            self.idle(GOOD, per_call=30)                                  # the theme ends at 60; 80 seconds are left: 20 texts, and 6 wait
-        self.assertEqual(self.embedded, [6])
-        self.assertEqual(self.waiting(), 0)
+    def timed_cards(self, seconds):
+        """The part of the card vectors as one that takes `seconds` on the fake clock and sends nothing (the 21 to 29 seconds of the crawl log of 2026-12-31)."""
+        def cards(*a, **k):
+            self.now += datetime.timedelta(seconds=seconds)
+        return mock.patch.object(crawlidle, "_card_vectors", cards)
 
-    def test_a_final_backlog_of_fewer_than_the_least_waits_in_a_window_that_holds_no_least_batch(self):
-        # the plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`: the time is looked at before the count
-        self.books(1)
-        self.crawl_plan["themes_window_s"] = 100
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=4.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0,
-                                 THEME_COUNT_S=0.0, THEME_BUILD_S=0.0):
-            self.idle(GOOD, per_call=30)                                  # the theme ends at 60; 40 seconds are left: 10 texts, fewer than the least
-        self.assertEqual(self.embedded, [])
-        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])
-        self.assertEqual(self.waiting(), 6)
+    def vectors_ended(self):
+        """A record of the clock when the part of the theme vectors returned."""
+        real, ended = crawlidle._vectors, []
 
-    def test_a_backlog_that_would_need_more_than_the_time_left_but_is_below_the_least_waits_for_a_longer_window(self):
-        self.books(1)
-        self.crawl_plan["themes_window_s"] = 100
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20, WEAVE_RESERVE_S=0.0):
-            self.idle(GOOD, per_call=30)                                  # 40 seconds are left: 4 texts of the 6 that wait
-        self.assertEqual(self.embedded, [])
-        self.assertEqual(self.waiting(), 6)
+        def part(*a, **k):
+            try:
+                return real(*a, **k)
+            finally:
+                ended.append(self.now)
+        return mock.patch.object(crawlidle, "_vectors", part), ended
+
+    def looking_weave(self, look_s):
+        """A stand-in for `kb.weave` with the real kinds, whose look at each kind takes `look_s` seconds and finds nothing due."""
+        looked = []
+
+        def status(index_root, cfg, store, now=None, kind="same-mechanism"):
+            looked.append(kind)
+            self.now += datetime.timedelta(seconds=look_s)
+            return {"repair_due": False, "full_build_needed": False, "waiting": {"total": 0, "new": 0, "changed": 0}}
+        return types.SimpleNamespace(_np=lambda: None, KINDS=crawlidle.library_weave.KINDS, status=status, repair=lambda *a, **k: self.fail("no repair")), looked
+
+    def test_the_constants_are_the_plans_and_the_weave_keeps_a_look_at_each_kind_after_the_first_and_its_reserve(self):
+        self.assertEqual((crawlidle.VECTORS_SHARE, crawlidle.CARD_VECTORS_SHARE, crawlidle.WEAVE_LOOK_S, crawlidle.THEME_BATCH_MAX), (0.25, 0.5, 25, 2000))
+        self.assertEqual((crawlidle.THEME_FIXED_S, crawlidle.THEME_SECONDS_A_TEXT), (36, 0.03))
+        self.assertEqual(crawlidle.WEAVE_KEEP_S, (len(crawlidle.library_weave.KINDS) - 1) * 25 + crawlidle.WEAVE_RESERVE_S)
+        self.assertEqual(crawlidle.WEAVE_KEEP_S, 120)
+        self.assertGreaterEqual(300 - crawlidle.WEAVE_KEEP_S - 300 * crawlidle.VECTORS_SHARE, 100)   # a window of 300 seconds gives the themes at least 100
+
+    def test_the_fit_of_a_build_of_the_theme_vectors_is_its_measured_cost_with_the_margin_on_the_calls_and_at_most_a_batch(self):
+        self.assertEqual(crawlidle._theme_fit(75), int((75 - 36) * 0.75 // 0.03))
+        self.assertGreater(crawlidle._theme_fit(75), 900)
+        self.assertGreaterEqual(crawlidle._theme_fit(46), 240)            # what a window of 300 seconds leaves after card vectors of 29 seconds
+        self.assertLess(crawlidle._theme_fit(36.5), crawlidle.MIN_BATCH)  # barely over the fixed part: no least batch
+        self.assertEqual(crawlidle._theme_fit(36), 0)
+        self.assertEqual((crawlidle._theme_fit(0), crawlidle._theme_fit(-50)), (0, 0))
+        self.assertEqual(crawlidle._theme_fit(900), 2000)
 
     def test_the_fit_is_the_measured_cost_with_the_margin_and_never_below_zero(self):
         # 100 seconds: a quarter kept back, 5 seconds for the build, then 0.35 a text and 5 seconds a call of 40 texts
@@ -618,55 +619,195 @@ class VectorsTest(IdleCase):
         self.assertEqual(crawlidle._fit(-50), 0)
         self.assertEqual(crawlidle._fit(6), 0)                            # under the fixed part of the build
 
-    def test_the_calls_hold_at_most_the_group_of_the_step_and_the_group_is_forty_texts(self):
-        self.assertEqual(crawlidle.EMBED_GROUP, 40)
-        self.books(3)
-        with mock.patch.object(crawlidle, "EMBED_GROUP", 7):
-            self.idle(self.distinct(3))
-        self.assertEqual(self.embedded, [7, 7, 4])
+    def test_the_parts_of_a_window_come_in_order_card_vectors_theme_vectors_themes_weave(self):
+        self.waiting_themes(1)
+        self.books(1)
+        self.idle(GOOD, cards=True)
+        steps = [x["step"] for x in self.lines("card_vectors", "theme_vectors", "themes", "weave", "weave-same-problem")]
+        self.assertEqual(steps, ["card_vectors", "theme_vectors", "themes", "weave", "weave-same-problem"])
+        self.assertEqual(self.vector_lines(), [("ok", None, 6)])
 
-    def test_a_stop_file_made_between_two_calls_ends_the_build_before_the_next_and_writes_no_file(self):
-        self.books(3)
+    def test_the_vectors_of_the_themes_made_in_a_window_are_built_at_the_start_of_the_next(self):
+        self.waiting_themes(2)
+        self.idle([])
+        self.assertEqual(self.vector_lines(), [("ok", None, 12)])
+        self.assertEqual(self.embedded, [12])
+        self.assertEqual(self.waiting(), 0)
+        self.assertEqual(self.ended()["reason"], "nothing to do")
+
+    def test_a_window_of_300_seconds_with_theme_texts_waiting_builds_them_then_makes_themes_and_looks_at_every_kind(self):
+        self.waiting_themes(2)
+        self.books(1)
+        self.crawl_plan["themes_window_s"] = 300
+        weave, looked = self.looking_weave(crawlidle.WEAVE_LOOK_S)
+        patch, seen = self.timed_build(crawlidle.THEME_FIXED_S)
+        with patch, self.timed_cards(29):
+            self.idle(GOOD, per_call=30, weave=weave, cards=True)         # the cards to 29, the build 36 seconds and a call of 5 to 70, the book 70 to 130, the looks from 130
+        self.assertEqual(self.vector_lines(), [("ok", None, 12)])
+        self.assertEqual(seen[0]["max_texts"], crawlidle._theme_fit(300 * crawlidle.VECTORS_SHARE - 29))
+        self.assertGreaterEqual(seen[0]["max_texts"], 240)
+        self.assertEqual(seen[0]["least"], crawlidle.MIN_BATCH)
+        self.assertEqual([x["outcome"] for x in self.lines("themes")], ["ok"])
+        self.assertEqual(looked, list(crawlidle.library_weave.KINDS))   # every kind looked at, none "too little time"
+
+    def test_the_themes_end_the_time_the_weave_keeps_before_the_window_ends_so_that_every_kind_is_looked_at(self):
+        self.books(4)
+        self.crawl_plan["themes_window_s"] = 300
+        weave, looked = self.looking_weave(crawlidle.WEAVE_LOOK_S)
+        self.idle(self.distinct(4), per_call=45, weave=weave)             # calls at 0, 45, 90 and 135; at 180 the themes' time is spent
+        self.assertEqual(len(self.fake.calls), 4)
+        self.assertEqual(looked, list(crawlidle.library_weave.KINDS))   # the looks: 180 to 280, the last with 45 seconds left
+        self.assertEqual(self.ended()["reason"], "deadline")
+
+    def test_a_window_of_300_seconds_whose_vectors_use_their_whole_share_still_makes_themes(self):
+        self.waiting_themes(2)
+        self.books(2)
+        self.crawl_plan["themes_window_s"] = 300
+        patch, _ = self.timed_build(40)
+        ended_patch, ended = self.vectors_ended()
+        with patch, ended_patch, self.timed_cards(29):
+            began = self.now
+            self.idle(self.distinct(2), per_call=30, cards=True)          # the cards to 29, the build 40 seconds and a call of 5 to 74, all twelve texts sent
+        self.assertEqual(self.vector_lines(), [("ok", None, 12)])
+        ended = [(e - began).total_seconds() for e in ended]
+        self.assertEqual(ended, [74])
+        self.assertGreaterEqual(300 - crawlidle.WEAVE_KEEP_S - ended[0], 100)   # the themes have 74 to 180
+        self.assertEqual([x["outcome"] for x in self.lines("themes")], ["ok", "ok"])
+
+    def test_a_build_that_the_end_of_the_share_cuts_writes_nothing_says_so_and_the_themes_and_the_weave_still_run(self):
+        self.waiting_themes(2)
+        self.books(1)
+        path = themevectors.path_of(self.index_root())
+        before = open(path, "rb").read() if os.path.exists(path) else None
         with mock.patch.object(crawlidle, "EMBED_GROUP", 6):
-            self.idle(self.distinct(3), embed_on_call=lambda n: self.stop_file() if n == 1 else None)
-        self.assertEqual(self.embedded, [6])
-        self.assertFalse(os.path.exists(themevectors.path_of(self.index_root())))
-        self.assertEqual(self.vector_lines(), [("skipped", "stopped", None)])
-        self.assertEqual(self.ended()["reason"], "stopped")
+            self.idle(GOOD, embed_per_call=80)                            # the calls end at 80 and 160, past the share's end at 150
+        self.assertEqual(self.embedded, [6, 6])
+        self.assertEqual(self.vector_lines(), [("skipped", crawlidle.SHARE_ENDED, None)])
+        self.assertEqual(open(path, "rb").read() if os.path.exists(path) else None, before)
+        self.assertEqual(self.waiting(), 12 + 6)
+        self.assertEqual([x["outcome"] for x in self.lines("themes")], ["ok"])
+        self.assertEqual([x["reason"] for x in self.lines("weave")], ["no weave"])
+        self.assertEqual(self.ended()["reason"], "deadline")
 
-    def test_a_build_that_fails_is_a_failed_step_and_the_embedding_entry_is_asked_once(self):
+    def test_a_build_that_fails_is_a_failed_line_the_embedding_entry_is_asked_once_and_the_themes_and_the_weave_still_run(self):
+        self.waiting_themes(1)
         self.books(1)
         self.idle(GOOD, embed_fail=True)
         self.assertEqual(self.vector_lines(), [("failed", "the vectors could not be made", None)])
         self.assertEqual(self.probes, ["card-embed"])
-        self.assertEqual(self.ended()["reason"], "failed")
+        self.assertEqual([x["outcome"] for x in self.lines("themes")], ["ok"])
+        self.assertEqual([x["reason"] for x in self.lines("weave")], ["no weave"])
+        self.assertEqual(self.ended()["reason"], "nothing to do")
 
     def test_an_embedding_entry_that_does_not_answer_runs_its_clock_and_trips_the_breaker_in_the_end(self):
-        self.books(1)
+        self.waiting_themes(1)
         self.up_for = {"card-embed": False}
-        self.idle(GOOD, embed_fail=True)
+        self.idle([], embed_fail=True)
         self.assertEqual(self.tripped, [])
         self.now += datetime.timedelta(minutes=31)
-        self.log = crawllog.Log(self.index_root(), "run-2", clock=lambda: self.now)
+        self.log = crawllog.Log(self.index_root(), "run-3", clock=lambda: self.now)
         with self.assertRaises(crawlrun.BreakerTripped):
             self.idle([], embed_fail=True)
         self.assertEqual([k for k, _ in self.tripped], ["model_down"])
 
-    def test_a_vector_file_that_another_writer_holds_is_a_skipped_step_with_no_embedding_and_no_probe(self):
+    def test_a_stop_file_made_between_two_calls_ends_the_build_before_the_next_writes_nothing_and_ends_the_window(self):
+        self.waiting_themes(2)
         self.books(1)
+        path = themevectors.path_of(self.index_root())
+        before = open(path, "rb").read() if os.path.exists(path) else None
+        with mock.patch.object(crawlidle, "EMBED_GROUP", 6):
+            self.idle(GOOD, embed_on_call=lambda n: self.stop_file() if n == 1 else None)
+        self.assertEqual(self.embedded, [6])
+        self.assertEqual(open(path, "rb").read() if os.path.exists(path) else None, before)
+        self.assertEqual(self.vector_lines(), [("skipped", "stopped", None)])
+        self.assertEqual(self.lines("themes"), [])                        # the themes are not begun
+        self.assertEqual(self.ended()["reason"], "stopped")
+
+    def test_a_time_that_holds_no_least_batch_reads_nothing_and_a_bound_below_the_least_is_limited_with_nothing_written(self):
+        self.waiting_themes(1)
+        self.crawl_plan["themes_window_s"] = 300
+        with mock.patch.object(crawlidle, "THEME_FIXED_S", 75), mock.patch.object(themevectors, "build", side_effect=AssertionError("no read")):
+            self.idle([])                                                 # the share of 75 seconds holds only the build's fixed part
+        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])
+        self.assertEqual(self.ended()["reason"], "deadline")
+        self.assertEqual(self.waiting(), 6)
+        self.clear_log()
+        self.next_window("run-3")
+        patch, seen = self.timed_build(0)
+        with patch, mock.patch.object(themevectors, "_patch", return_value={"limited": True, "waiting": 6, "texts_sent": 0}):
+            self.idle([])                                                 # the build's own answer that its bound is under its least
+        self.assertEqual(seen[0]["least"], crawlidle.MIN_BATCH)
+        self.assertEqual(self.vector_lines(), [("skipped", "waits for a longer window", None)])
+        self.assertEqual(self.embedded, [])
+        self.assertEqual(self.waiting(), 6)
+
+    def test_a_build_that_sends_nothing_while_texts_wait_says_so_and_is_not_made_again(self):
+        self.waiting_themes(1)
+        with mock.patch.object(themevectors, "_patch", return_value={"limited": False, "waiting": 6, "texts_sent": 0, "copied": None, "written": False}) as patched:
+            self.idle([])
+        self.assertEqual(patched.call_count, 1)
+        self.assertEqual(self.vector_lines(), [("skipped", crawlidle.NONE_FITTED, None)])
+        self.assertEqual(self.ended()["reason"], "deadline")
+        self.clear_log()
+        self.next_window("run-3")
+        with mock.patch.object(themevectors, "_patch", return_value={"limited": False, "waiting": 6, "texts_sent": 0, "copied": "clone", "written": True}) as patched:
+            self.idle([])                                                 # rows patched that needed no text: an ok line of none sent, and no second build
+        self.assertEqual(patched.call_count, 1)
+        self.assertEqual(self.vector_lines(), [("ok", None, 0)])
+
+    def test_a_window_of_the_time_the_weave_keeps_or_less_makes_no_themes_and_the_weave_has_it(self):
+        self.books(1)
+        self.crawl_plan["themes_window_s"] = crawlidle.WEAVE_KEEP_S
+        weave, looked = self.looking_weave(crawlidle.WEAVE_LOOK_S)
+        self.idle(GOOD, weave=weave)
+        self.assertEqual((self.fake.calls, self.lines("themes")), ([], []))
+        self.assertEqual(looked, list(crawlidle.library_weave.KINDS))
+
+    def test_builds_follow_one_another_while_the_time_holds_another_and_more_wait(self):
+        self.waiting_themes(3)
+        with mock.patch.object(crawlidle, "THEME_BATCH_MAX", 6), mock.patch.object(crawlidle, "MIN_BATCH", 1):
+            self.idle([])
+        self.assertEqual(self.vector_lines(), [("ok", None, 6)] * 3)
+        self.assertEqual(self.waiting(), 0)
+        self.assertEqual(self.ended()["reason"], "nothing to do")
+
+    def test_a_build_that_had_to_copy_the_file_is_not_followed_by_another_in_the_same_window(self):
+        self.waiting_themes(1)
+        self.idle([])                                                     # a file to patch
+        self.books(3)
+        self.idle(self.distinct(3))                                       # the first shares its texts with the book before: twelve texts wait
+        self.assertEqual(self.waiting(), 12)
+        self.clear_log()
+        self.next_window("run-3")
+        with mock.patch.object(crawlidle, "THEME_BATCH_MAX", 6), mock.patch.object(crawlidle, "MIN_BATCH", 1), \
+                mock.patch.object(themevectors, "_system_clonefile", return_value=None):
+            self.idle([])
+        self.assertEqual(self.vector_lines(), [("ok", crawlidle.COPIED, 6)])   # the copy is named on its line
+        self.assertEqual(self.waiting(), 6)
+        self.assertEqual(self.ended()["reason"], "deadline")
+
+    def test_the_calls_hold_at_most_the_group_of_the_step_and_the_group_is_forty_texts(self):
+        self.assertEqual(crawlidle.EMBED_GROUP, 40)
+        self.waiting_themes(3)
+        with mock.patch.object(crawlidle, "EMBED_GROUP", 7):
+            self.idle([])
+        self.assertEqual(self.embedded, [7, 7, 4])
+
+    def test_a_vector_file_that_another_writer_holds_is_a_skipped_step_with_no_embedding_and_no_probe(self):
+        self.waiting_themes(1)
         with mock.patch.object(catalog, "LOCK_WAIT", 0.1), themevectors.lock(self.index_root()):
-            self.idle(GOOD)
+            self.idle([])
         self.assertEqual(self.embedded, [])                               # the lock is looked at before the work, so that the work is not lost
         self.assertEqual(self.vector_lines(), [("skipped", "locked", None)])
         self.assertEqual(self.probes, [])
-        self.assertEqual(self.waiting(), 6)                               # the themes were made and their vectors wait
-        self.assertEqual(self.ended()["reason"], "nothing to do")         # the window goes on to the weave
+        self.assertEqual(self.waiting(), 6)
+        self.assertEqual(self.ended()["reason"], "nothing to do")         # the window goes on to the themes and the weave
 
     def test_the_step_looks_at_the_lock_without_waiting_and_lets_the_write_wait_a_few_seconds_at_most(self):
         self.assertEqual((crawlidle.LOCK_LOOK_S, crawlidle.LOCK_WRITE_S), (0.0, 5.0))        # not the two minutes of the catalog, which no stop is looked at in
-        self.books(1)
+        self.waiting_themes(1)
         with mock.patch.object(themevectors, "lock", wraps=themevectors.lock) as locked:
-            self.idle(GOOD)
+            self.idle([])
         waits = [c.kwargs.get("wait") for c in locked.call_args_list]
         self.assertEqual(waits[0], crawlidle.LOCK_LOOK_S)
         self.assertEqual(waits[-1], crawlidle.LOCK_WRITE_S)
@@ -678,6 +819,7 @@ class VectorsTest(IdleCase):
             self.idle(GOOD)
         self.assertEqual(self.vector_lines(), [("skipped", "locked", None)])
         self.assertEqual(self.probes, [])
+        self.assertEqual([x["outcome"] for x in self.lines("themes")], ["ok"])
 
     def test_the_refusal_of_the_lock_is_a_kb_error_as_it_was(self):
         self.assertTrue(issubclass(themevectors.Busy, KbError))
@@ -693,75 +835,6 @@ class VectorsTest(IdleCase):
         self.idle()
         self.assertEqual(self.vector_lines(), [("skipped", "nothing waits", None)])
         self.assertEqual(self.embedded, [])
-
-
-class TimeBeforeTheCountTest(IdleCase):
-    """The time is looked at before the count of the theme texts that wait, and the build is held to a batch that leaves its own time and the
-    reserve of the weave (plan `2026-12-31-count-the-theme-texts-that-wait-from-their-hashes-so-the-weave-gets-its-turn`, Increment A)."""
-
-    def bounds(self):
-        """A patch of `themevectors.build` that notes the `max_texts` of each build."""
-        real, seen = themevectors.build, []
-
-        def build(*a, **kw):
-            seen.append(kw.get("max_texts"))
-            return real(*a, **kw)
-        return mock.patch.object(themevectors, "build", build), seen
-
-    def test_a_window_with_no_time_for_a_build_counts_nothing_and_the_weave_has_its_turn(self):
-        self.books(6)
-        self.crawl_plan["themes_window_s"] = 300
-        weave, calls = WeaveTest.weave_with(self, WeaveTest.state(self), {"themes_added": 7, "generation": 3})
-        with mock.patch.object(themevectors, "waiting_texts", side_effect=AssertionError("no count")):
-            self.idle(self.distinct(6), per_call=30, weave=weave)          # the themes end at 180: 120 seconds left, less than a build needs
-        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines("theme_vectors")], [("skipped", "waits for a longer window")])
-        self.assertEqual(calls["repair"], [False])
-        self.assertEqual([(x["outcome"], x["n"]) for x in self.lines("weave")], [("ok", 7)])
-
-    def test_a_batch_leaves_the_builds_own_time_and_the_reserve_and_bounds_the_build(self):
-        self.books(3)
-        self.crawl_plan["themes_window_s"] = 600
-        patch, seen = self.bounds()
-        with patch, mock.patch.multiple(crawlidle, SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, MIN_BATCH=1):
-            self.idle(self.distinct(3), per_call=30, embed_per_call=0)     # the themes end at 180: 420 seconds left, 18 texts wait
-            fit = crawlidle._fit(420 - crawlidle.WEAVE_RESERVE_S - crawlidle.THEME_BUILD_S)
-        self.assertLess(fit, 18)
-        self.assertEqual(seen, [fit])
-        self.assertLessEqual(sum(self.embedded), fit)
-
-    def test_the_look_before_the_count_allows_for_the_count_itself(self):
-        self.books(3)
-        self.crawl_plan["themes_window_s"] = 600
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=1.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20,
-                                 WEAVE_RESERVE_S=45.0, THEME_COUNT_S=210.0, THEME_BUILD_S=150.0), \
-                mock.patch.object(themevectors, "waiting_texts", side_effect=AssertionError("no count")):
-            self.idle(self.distinct(3), per_call=30)                       # 420 seconds left: 225 after the reserve and the build, 15 after the count
-        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines("theme_vectors")], [("skipped", "waits for a longer window")])
-
-    def test_a_count_that_runs_past_its_seconds_leaves_a_batch_below_the_least_waiting(self):
-        self.books(3)
-        self.crawl_plan["themes_window_s"] = 600
-        real, counted = themevectors.waiting_texts, []
-
-        def slow(*a, **kw):
-            counted.append(1)
-            self.now += datetime.timedelta(seconds=210)                    # the count takes far more than THEME_COUNT_S
-            return real(*a, **kw)
-        with mock.patch.multiple(crawlidle, SECONDS_A_TEXT=1.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=20,
-                                 WEAVE_RESERVE_S=45.0, THEME_COUNT_S=30.0, THEME_BUILD_S=150.0), \
-                mock.patch.object(themevectors, "waiting_texts", slow):
-            self.idle(self.distinct(3), per_call=30)                       # after the count 210 seconds are left: 15 texts after the reserve and the build, and 18 wait
-        self.assertEqual(counted, [1])                                     # the count ran: the skip is the one after it
-        self.assertEqual(self.embedded, [])
-        self.assertEqual([(x["outcome"], x["reason"]) for x in self.lines("theme_vectors")], [("skipped", "waits for a longer window")])
-
-    def test_the_build_is_bounded_also_when_the_whole_backlog_fits(self):
-        self.books(1)
-        self.crawl_plan["themes_window_s"] = 1000
-        patch, seen = self.bounds()
-        with patch:
-            self.idle(GOOD, per_call=30, embed_per_call=0)
-        self.assertEqual(seen, [6])                                        # the six texts that wait, passed as the bound
 
 
 class WeaveTest(IdleCase):
@@ -842,6 +915,8 @@ class WeaveTest(IdleCase):
         weave, _ = self.weave_with(self.state(), np=no_numpy)
         self.idle(GOOD, weave=weave)
         self.assertEqual(len(self.lines("themes")), 1)
+        self.log = crawllog.Log(self.index_root(), "run-2", clock=lambda: self.now)
+        self.idle([], weave=weave)
         self.assertEqual(self.embedded, [6])
 
     def test_a_repair_that_is_refused_is_a_failed_step_with_a_fixed_reason_and_not_the_text_of_the_refusal(self):
@@ -852,9 +927,9 @@ class WeaveTest(IdleCase):
 
     def test_with_less_than_the_least_time_left_the_weave_is_not_looked_at(self):
         self.books(1)
-        self.crawl_plan["themes_window_s"] = 70
+        self.crawl_plan["themes_window_s"] = 300
         weave, calls = self.weave_with(self.state())
-        self.idle(GOOD, weave=weave, embed_per_call=5)                    # themes to 60, the vectors to 65: five seconds are left
+        self.idle(GOOD, weave=weave, per_call=130)                        # the theme's call at 0 and its check at 130, both begun before 180, end at 260: 40 seconds are left
         self.assertEqual((calls["status"], calls["repair"]), (0, []))
         self.assertEqual(self.weave_lines(), [("skipped", "too little time", None)])
         self.assertEqual((calls["second_status"], self.second_lines()), (0, [("skipped", "too little time", None)]))       # the second kind says so under its own step
@@ -1110,8 +1185,8 @@ class LogTest(IdleCase):
 
 
 class CardVectorsTest(IdleCase):
-    """After the themes and before the vectors of the themes, the vectors of the cards that have none, in a batch that fits the time left (plan `2026-11-20-refresh-the-card-vectors-in-the-idle-window-and-tell-the-skills-what-the-search-covers`,
-    Increment B). A book of the fixture has a card of three embedded fields, so three texts."""
+    """First in the window, the vectors of the cards that have none, in a batch that fits their part of the vectors' share (plan `2026-11-20-refresh-the-card-vectors-in-the-idle-window-and-tell-the-skills-what-the-search-covers`,
+    Increment B; the order and the share, plan `2027-01-01-keep-the-theme-vectors-current-in-every-idle-window`, Increment B). A book of the fixture has a card of three embedded fields, so three texts."""
 
     FIT = dict(SECONDS_A_TEXT=10.0, SECONDS_A_CALL=0.0, BUILD_OVERHEAD_S=0.0, MARGIN=1.0, MIN_BATCH=1, WEAVE_RESERVE_S=0.0)
 
@@ -1129,29 +1204,34 @@ class CardVectorsTest(IdleCase):
         self.log = crawllog.Log(self.index_root(), "run-2", clock=lambda: self.now)
         self.now += HOUR
 
-    def test_the_vectors_of_the_cards_are_built_after_the_themes_and_before_the_vectors_of_the_themes(self):
+    def test_the_vectors_of_the_cards_are_built_first_then_those_of_the_themes_then_the_themes(self):
         self.books(2)
         self.idle(self.distinct(2), cards=True)
         self.assertEqual(self.card_lines(), [("ok", None, 6)])            # two cards of three texts
-        self.assertEqual(self.embedded, [6, 12])                          # the cards, then the six texts of each of the two themes
-        self.assertEqual([x["step"] for x in self.lines("themes", "card_vectors", "theme_vectors")], ["themes", "themes", "card_vectors", "theme_vectors"])
+        self.assertEqual(self.embedded, [6])                              # the cards; no theme waited yet
+        self.assertEqual([x["step"] for x in self.lines("themes", "card_vectors", "theme_vectors")], ["card_vectors", "theme_vectors", "themes", "themes"])
+        self.next_window()
+        self.idle([], cards=True)
+        self.assertEqual(self.embedded, [12])                             # the six texts of each of the two themes, in the next window
         self.assertEqual((self.waiting(), themevectors.waiting_texts(self.store, self.crawl_cfg())), (0, 0))
         self.assertTrue(os.path.exists(vectors.path_of(self.index_root())))
-        self.assertEqual(self.ended()["reason"], "nothing to do")
+        self.assertEqual([x["reason"] for x in self.lines("idle")], ["nothing to do"] * 2)
 
     def test_a_library_whose_card_vectors_are_current_costs_a_count_and_no_model_call(self):
         self.books(1)
-        self.idle(GOOD, cards=True)
+        with self.no_themes():
+            self.idle([], cards=True)
         self.next_window()
-        self.idle([], cards=True)
+        with self.no_themes():
+            self.idle([], cards=True)
         self.assertEqual(self.card_lines()[-1], ("skipped", "nothing waits", None))
         self.assertEqual(self.embedded, [])                               # the second window sent nothing (the fake notes only the calls of its own window)
 
     def test_a_batch_that_the_time_limits_takes_whole_cards_and_the_next_window_goes_on(self):
         self.books(3)
-        self.crawl_plan["themes_window_s"] = 100
+        self.crawl_plan["themes_window_s"] = 240
         with mock.patch.multiple(crawlidle, **self.FIT), self.no_themes():
-            self.idle([], cards=True)                                     # 100 seconds, half of them for the cards: 5 texts fit, one card of three
+            self.idle([], cards=True)                                     # a share of 60 seconds, half of it for the cards: 3 texts fit, one card
             self.assertEqual(self.card_lines(), [("ok", None, 3)])
             self.assertEqual(self.ended()["reason"], "deadline")          # a batch that the time held back says so: the window ran out of time, not of work
             self.assertEqual(self.waiting(), 6)
@@ -1165,10 +1245,10 @@ class CardVectorsTest(IdleCase):
     def test_the_cards_take_no_more_than_half_of_what_is_left_so_that_the_vectors_of_the_themes_have_the_rest(self):
         self.assertEqual(crawlidle.CARD_VECTORS_SHARE, 0.5)
         self.books(3)
-        self.crawl_plan["themes_window_s"] = 100
+        self.crawl_plan["themes_window_s"] = 240
         with mock.patch.multiple(crawlidle, **self.FIT), self.no_themes():
             self.idle([], cards=True)
-        self.assertEqual(self.embedded, [3])                              # a share of 1.0 would have fitted nine texts, three cards
+        self.assertEqual(self.embedded, [3])                              # the whole share of 60 seconds would have fitted six texts, two cards
 
     def test_a_batch_that_the_time_limits_to_fewer_than_the_least_while_more_wait_is_not_begun(self):
         self.books(3)
@@ -1183,7 +1263,7 @@ class CardVectorsTest(IdleCase):
         self.books(1)
         self.crawl_plan["themes_window_s"] = 100
         with mock.patch.multiple(crawlidle, **{**self.FIT, "MIN_BATCH": 20, "SECONDS_A_TEXT": 4.0}), self.no_themes():
-            self.idle([], cards=True)                                     # 50 seconds for the cards at 4 a text: 12 texts, and 3 wait
+            self.idle([], cards=True)                                     # 12.5 seconds for the cards at 4 a text: 3 texts, and 3 wait
         self.assertEqual(self.embedded, [3])
         self.assertEqual(self.waiting(), 0)
 
@@ -1224,12 +1304,14 @@ class CardVectorsTest(IdleCase):
 
     def test_a_failure_of_the_cards_does_not_stop_the_vectors_of_the_themes_or_the_weave(self):
         self.books(1)
+        self.idle(GOOD)                                                   # a window that makes the book's themes, without this part
+        self.next_window()
         with mock.patch.object(vectors, "build", side_effect=KbError("the model is not the one that made the vectors that are kept")):
-            self.idle(GOOD, cards=True)
+            self.idle([], cards=True)
         self.assertEqual(self.card_lines(), [("failed", "the vectors could not be made", None)])
-        self.assertEqual([(x["outcome"], x["n"]) for x in self.lines("theme_vectors")], [("ok", 6)])      # the themes of the book made in this window are embedded all the same
+        self.assertEqual([(x["outcome"], x["n"]) for x in self.lines("theme_vectors")][-1], ("ok", 6))    # the themes of the book made before are embedded all the same
         self.assertEqual(self.embedded, [6])
-        self.assertEqual(self.ended()["reason"], "nothing to do")
+        self.assertEqual(self.lines("idle")[-1]["reason"], "nothing to do")
         self.assertEqual(self.probes, ["card-embed"])
 
     def test_a_catalog_lock_that_another_writer_holds_is_a_skipped_step_with_no_embedding_and_no_probe(self):
