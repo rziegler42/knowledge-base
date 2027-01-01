@@ -65,7 +65,7 @@ does, without that moving the topic towards unserved.
   that followed, the owner chose to keep the seed's rule as it is and let the refill's rows not end it before an agent search.
 - The plan of 2026-12-16 (`2026-12-16-keep-the-crawl-fetching-when-one-site-fills-the-queue-and-refuses`) made later stalled refills
   seed-only and left an outstanding topic's rows unheld, because such rows could fill each added refill at the stuck site and its tries
-  towards unserved could run out within hours. Increment A closes the stuck-site part of that: the rows are held, and a search whose
+  towards unserved could run out within hours. Increment A closes the stuck-site part of that: the rows are held, and a search that
   queued no row and held a new row does not move the streak. It does not close the rest: a topic whose searches find only rows already seen still
   raises its streak at each search, and with one outstanding topic a refill may give it all of its agent searches, so such a topic can
   go unserved within one refill instead of over days. That is the stated rule of `unserved_after`, reached sooner.
