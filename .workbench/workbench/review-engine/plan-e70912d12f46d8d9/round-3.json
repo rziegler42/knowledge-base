@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R3-F1",
+      "location": "Completion criterion 3 and Increment A, step 3",
+      "problem": "The run report keeps only the latest failure reason. If the first attempt is refused and the retry fails with reason `failed`, the proposed `_book_lines` check records no note. A repeatedly refused book can therefore keep leading later windows.",
+      "severity": "major",
+      "suggestion": "Track whether either attempt had a qualifying failure, count it once for the run if themes remain unmade, and add a test for a refusal followed by a failed call."
+    },
+    {
+      "id": "R3-F2",
+      "location": "Assumptions and constraints and Increment A, step 4",
+      "problem": "The plan promises to treat an unreadable note as absent, but does not specify where that fallback occurs. The existing `_eligible` loop skips the book on `KbError`, so a note lookup that raises inside that handler would omit the book from every batch.",
+      "severity": "minor",
+      "suggestion": "Specify that note reads convert `KbError` to an absent note before the existing eligibility handler can skip the book. Test that a book with an unreadable note is still planned by age."
+    }
+  ],
+  "format": 1,
+  "round": 3,
+  "summary": "A retry can overwrite a qualifying failure and leave the book at the front of the next window. The plan should also specify and test the unreadable-note fallback.",
+  "verdict": "changes_needed"
+}

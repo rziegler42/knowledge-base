@@ -1,0 +1,22 @@
+{
+  "findings": [
+    {
+      "id": "R2-F1",
+      "location": "Increment A, step 3; completion criterion 3",
+      "problem": "The plan records only items with status `failed`, but `themerun` leaves an item `waiting` after its first refusal or unexpected error. If the window ends before its retry, the report retains that status and reason, so the failure is not noted and the same book can lead the next window again.",
+      "severity": "major",
+      "suggestion": "Count a reported `waiting` item with a charged attempt and a qualifying reason as well, and test a refusal followed by the window ending before its retry."
+    },
+    {
+      "id": "R2-F2",
+      "location": "Scope, `crawlidle._eligible`",
+      "problem": "The claim that the new walk reads no book the current walk would not read conflicts with deferring noted books. For example, if the first eligible book is noted and 20 later books are unnoted, the new walk must read the 21st book to fill the batch, while the current walk stops after 20.",
+      "severity": "minor",
+      "suggestion": "Correct the bound and describe the extra traversal needed to find unnoted candidates."
+    }
+  ],
+  "format": 1,
+  "round": 2,
+  "summary": "The plan misses failures left waiting when the window ends and states an incorrect bound on the eligibility walk.",
+  "verdict": "changes_needed"
+}

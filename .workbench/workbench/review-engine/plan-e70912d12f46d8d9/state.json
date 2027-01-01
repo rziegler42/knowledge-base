@@ -1,0 +1,146 @@
+{
+  "closed": null,
+  "decisions": [
+    {
+      "at": "2027-01-01T16:17:45Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R1-F1",
+      "reason": "Criterion 4, the scope and the test now bound the assessment by the batch being full in the new order, and accept one more call for a book put earlier that fails"
+    },
+    {
+      "at": "2027-01-01T16:26:34Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F1",
+      "reason": "The scope, step 3 and a test now count an item left waiting with an attempt charged, as the window already logs it as failed"
+    },
+    {
+      "at": "2027-01-01T16:26:34Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R2-F2",
+      "reason": "The scope now says the walk reads at most one more book for each noted book it passes, and its note"
+    },
+    {
+      "at": "2027-01-01T16:27:35Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F1",
+      "reason": "A failed call now counts once the existing probe says the model entries answer, which catches a refusal whose retry failed as a call, with a test"
+    },
+    {
+      "at": "2027-01-01T16:27:36Z",
+      "choice": "applied",
+      "earlier": [],
+      "finding": "R3-F2",
+      "reason": "The note read itself turns an error into no note before the eligibility handler, with a test that such a book is planned by age"
+    }
+  ],
+  "format": 1,
+  "generation": 9,
+  "kind": "plan",
+  "path": "docs/plans/2027-01-01-try-books-whose-themes-failed-before-after-the-others-in-the-idle-window.md",
+  "rounds": [
+    {
+      "at": "2027-01-01T16:17:35Z",
+      "bridge": "ask-codex",
+      "document_sha256": "27171ba6e9755a3fec8270e01246f6247f66361193300d1897c95df1684af846",
+      "file": "round-1.json",
+      "findings": [
+        {
+          "id": "R1-F1",
+          "severity": "major"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 1,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "36fb1035ad0bf36bdd66a47c881707d558dfaeeb7d777d593facea38d2a99daf",
+      "usage": {
+        "input_tokens": 102991,
+        "output_tokens": 830,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2027-01-01T16:26:18Z",
+      "bridge": "ask-codex",
+      "document_sha256": "1a87477074050ec186a8fee2cb09adf23be671f4e7c01730089691c86d7a3604",
+      "file": "round-2.json",
+      "findings": [
+        {
+          "id": "R2-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R2-F2",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.1-terra",
+      "n": 2,
+      "profile": "standard",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "medium",
+        "model": "gpt-6.1-terra",
+        "options": {}
+      },
+      "sha256": "4ebc54cbb7b629765fe9208a78de984b18a7163d5682821397b285eb9f19a534",
+      "usage": {
+        "input_tokens": 148132,
+        "output_tokens": 832,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    },
+    {
+      "at": "2027-01-01T16:27:11Z",
+      "bridge": "ask-codex",
+      "document_sha256": "c80799fb0191b72c2d6de77d5e695dfe3b19fe5b069ffb7a11f1c1d9605b102d",
+      "file": "round-3.json",
+      "findings": [
+        {
+          "id": "R3-F1",
+          "severity": "major"
+        },
+        {
+          "id": "R3-F2",
+          "severity": "minor"
+        }
+      ],
+      "mismatch": false,
+      "model": "gpt-6.2-sol",
+      "n": 3,
+      "profile": "second-opinion",
+      "reading": "changes_needed",
+      "requested": {
+        "effort": "low",
+        "model": "gpt-6.2-sol",
+        "options": {}
+      },
+      "sha256": "fb340b55586e0cffb2045904075208378cf91836f1b1b4fae3cbbd317de4d453",
+      "usage": {
+        "input_tokens": 222451,
+        "output_tokens": 855,
+        "total_tokens": null
+      },
+      "verdict": "changes_needed"
+    }
+  ],
+  "seal": "c2afe6b37150878444e5f8ad7709002889d98ac79e6935b6aa121c70a2dceaaa",
+  "window": {
+    "bound": 3,
+    "first": 1
+  }
+}
